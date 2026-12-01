@@ -26,6 +26,10 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>DIVINA utilise Face ID pour sécuriser et simplifier ta connexion.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>DIVINA utilise l’appareil photo pour documenter les retours de produits.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>DIVINA accède aux photos choisies pour illustrer les articles et les retours.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>
