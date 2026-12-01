@@ -105,7 +105,7 @@ deno.serve(async (request) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     return jsonResponse(400, { error: "Adresse e-mail invalide" });
   }
-  if (!["VENDEUR", "GESTIONNAIRE", "PROPRIETAIRE"].includes(role)) {
+  if (!["VENDEUR", "GESTIONNAIRE", "PROPRIETAIRE", "LIVREUR"].includes(role)) {
     return jsonResponse(400, { error: "Rôle invalide" });
   }
 

@@ -366,6 +366,8 @@ create policy promotions_manage_owner
   using (public.current_employe_role() = 'PROPRIETAIRE')
   with check (public.current_employe_role() = 'PROPRIETAIRE');
 
+drop function if exists public.get_articles();
+
 create or replace function public.get_articles()
 returns table (
   code text,

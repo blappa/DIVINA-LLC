@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:divina_shopping/app.dart';
+import 'commandes_vente.dart';
+import 'notifications_employes.dart';
 import 'supabase_service.dart';
+import 'ventes_jour.dart';
 
 class VendeusePage extends StatefulWidget {
   const VendeusePage({super.key});
@@ -22,6 +26,82 @@ class _VendeusePageState extends State<VendeusePage> {
   List<Map<String, dynamic>> mesVentes = [];
   bool chargementMesVentes = false;
   String? erreurMesVentes;
+  int livraisonsEnAttente = 0;
+  int etiquettesEnAttente = 0;
+  StreamSubscription<List<ConnectivityResult>>? _connectivite;
+  Timer? _notificationsTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_actualiserProfil());
+    unawaited(chargerMesVentes());
+    _notificationsTimer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => unawaited(verifierNotificationsTelephone()),
+    );
+    _connectivite = Connectivity().onConnectivityChanged.listen((resultats) {
+      if (resultats.any((resultat) => resultat != ConnectivityResult.none)) {
+        unawaited(_actualiserProfil());
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_connectivite?.cancel());
+    _notificationsTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _actualiserProfil() async {
+    try {
+      final commandes = await Supa.getCommandesVente();
+      await notifierNouveauxCodesBarres();
+      final notifications = await Supa.getNotificationsEmploye();
+      if (!mounted) return;
+      setState(() {
+        livraisonsEnAttente = commandes
+            .where(
+              (commande) =>
+                  commande['statut'] == 'EN_ATTENTE' ||
+                  commande['statut'] == 'EN_LIVRAISON' ||
+                  commande['statut'] == 'IMPRESSION_CODE_BARRE',
+            )
+            .length;
+        etiquettesEnAttente = notifications
+            .where((notification) => notification['imprime_le'] == null)
+            .length;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de synchroniser le profil : $error'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _ouvrirLivraisons() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const CommandesVentePage(role: 'VENDEUR'),
+      ),
+    );
+    await _actualiserProfil();
+  }
+
+  Future<void> _ouvrirEtiquettes() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const NotificationsEmployePage(role: 'VENDEUR'),
+      ),
+    );
+    await _actualiserProfil();
+  }
 
   List<Produit> get resultats {
     if (recherche.isEmpty) return Donnees.produits;
@@ -42,7 +122,10 @@ class _VendeusePageState extends State<VendeusePage> {
     return s;
   }
 
-  int get totalMesVentesDuJour => mesVentes.fold(
+  List<Map<String, dynamic>> get ventesProduitsDuJourLocal =>
+      mesVentes.where((vente) => vente['is_delivery_fee'] != true).toList();
+
+  int get totalMesVentesDuJour => ventesProduitsDuJourLocal.fold(
     0,
     (total, vente) => total + ((vente['total'] as num?)?.toInt() ?? 0),
   );
@@ -117,6 +200,21 @@ class _VendeusePageState extends State<VendeusePage> {
     ajouterParCode(code);
   }
 
+  Future<void> _scannerDepuisRecherche() async {
+    final code = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (context) => const ScannerPage()),
+    );
+    if (code == null || !mounted) return;
+    ajouterParCode(code);
+    if (produitChoisi != null) {
+      setState(() {
+        modeScanner = false;
+        onglet = 0;
+      });
+    }
+  }
+
   Future<void> validerVente() async {
     if (panier.isEmpty) {
       ScaffoldMessenger.of(
@@ -182,9 +280,16 @@ class _VendeusePageState extends State<VendeusePage> {
         foregroundColor: Colors.white,
         centerTitle: true,
         title: Text(
-          const ['Vendre', 'Recherche', 'Mes ventes', 'Profil'][onglet],
+          const ['Vendre', 'Recherche', 'Mes ventes', 'Menu'][onglet],
           style: const TextStyle(fontWeight: FontWeight.w900),
         ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: 'Déconnexion',
+            onPressed: () => fermerSession(context),
+          ),
+        ],
       ),
       // ===== CENTRÉ ICI =====
       body: IndexedStack(
@@ -525,7 +630,10 @@ class _VendeusePageState extends State<VendeusePage> {
             icon: Icon(Icons.receipt_long),
             label: 'Mes ventes',
           ),
-          BottomNavigationBarItem(icon: Icon(Icons.person), label: 'Profil'),
+          BottomNavigationBarItem(
+            icon: Icon(Icons.menu),
+            label: 'Menu',
+          ),
         ],
       ),
     );
@@ -538,18 +646,35 @@ class _VendeusePageState extends State<VendeusePage> {
         children: [
           Padding(
             padding: const EdgeInsets.all(16),
-            child: TextField(
-              onChanged: (value) => setState(() => recherche = value),
-              decoration: InputDecoration(
-                hintText: 'Rechercher par code ou nom',
-                prefixIcon: const Icon(Icons.search),
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(16),
-                  borderSide: BorderSide.none,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    onChanged: (value) => setState(() => recherche = value),
+                    decoration: InputDecoration(
+                      hintText: 'Rechercher par code ou nom',
+                      prefixIcon: const Icon(Icons.search),
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
                 ),
-              ),
+                const SizedBox(width: 10),
+                IconButton.filled(
+                  onPressed: _scannerDepuisRecherche,
+                  tooltip: 'Scanner un code-barres',
+                  style: IconButton.styleFrom(
+                    backgroundColor: bleuNuit,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(52, 52),
+                  ),
+                  icon: const Icon(Icons.qr_code_scanner_rounded),
+                ),
+              ],
             ),
           ),
           Expanded(
@@ -610,7 +735,7 @@ class _VendeusePageState extends State<VendeusePage> {
                 ),
               ),
               Text(
-                '${mesVentes.length} vente(s)',
+                '${ventesProduitsDuJourLocal.length} vente(s)',
                 style: const TextStyle(color: Colors.white70),
               ),
             ],
@@ -628,7 +753,7 @@ class _VendeusePageState extends State<VendeusePage> {
             erreurMesVentes == null &&
             mesVentes.isEmpty)
           const Center(child: Text('Aucune vente aujourd’hui.')),
-        for (final vente in mesVentes)
+        for (final vente in ventesProduitsDuJourLocal)
           Card(
             child: ListTile(
               title: Text(vente['produit']?.toString() ?? 'Vente'),
@@ -646,47 +771,293 @@ class _VendeusePageState extends State<VendeusePage> {
     ),
   );
 
-  Widget _buildProfil() => ListView(
-    padding: const EdgeInsets.all(20),
-    children: [
-      CircleAvatar(
-        radius: 36,
-        backgroundColor: bleuC.withValues(alpha: 0.12),
-        child: const Icon(Icons.person, color: bleuC, size: 36),
-      ),
-      const SizedBox(height: 12),
-      Text(
-        Donnees.vendeuseActive,
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          color: bleuNuit,
-          fontSize: 20,
-          fontWeight: FontWeight.w900,
+  String _formatFcfa(int montant) =>
+      montant.toString().replaceAllMapped(
+        RegExp(r'\B(?=(\d{3})+(?!\d))'),
+        (match) => ' ',
+      );
+
+  Widget _buildProfil() => Container(
+    color: const Color(0xFFF8FAFC),
+    child: SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(18, 18, 18, 28),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 700),
+          child: Column(
+            children: [
+              const SizedBox(height: 6),
+              Container(
+                width: 108,
+                height: 108,
+                decoration: BoxDecoration(
+                  color: bleuC,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.point_of_sale,
+                  color: Colors.white,
+                  size: 58,
+                ),
+              ),
+              if (Donnees.vendeuseActive.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text(
+                  Donnees.vendeuseActive,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: bleuNuit,
+                    fontSize: 28,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 24),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 22,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  boxShadow: [
+                    BoxShadow(
+                      color: bleuNuit.withValues(alpha: 0.08),
+                      blurRadius: 18,
+                      offset: const Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Aujourd’hui',
+                            style: TextStyle(
+                              color: bleuC,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          const Text(
+                            'Ventes:',
+                            style: TextStyle(
+                              color: bleuNuit,
+                              fontSize: 20,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${_formatFcfa(totalMesVentesDuJour)} FCFA',
+                            style: const TextStyle(
+                              color: bleuNuit,
+                              fontSize: 32,
+                              height: 1,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const SizedBox(height: 36),
+                          const Text(
+                            'Livraisons:',
+                            style: TextStyle(
+                              color: bleuNuit,
+                              fontSize: 20,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${ventesProduitsDuJourLocal.length}',
+                            style: const TextStyle(
+                              color: bleuNuit,
+                              fontSize: 32,
+                              height: 1,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+              _buildMenuCard(
+                icon: Icons.receipt_long,
+                title: 'Ventes du jour',
+                subtitle:
+                    'Ventes et frais des commandes\nqui vous sont attribuées',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const VentesJourPage()),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _buildMenuCard(
+                icon: Icons.account_balance_wallet,
+                title: 'Dépenses du jour',
+                subtitle: 'Soumettre et suivre vos dépenses',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const DepensesJourPage(role: 'VENDEUR'),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _buildMenuCard(
+                icon: Icons.description,
+                title: 'Mes ventes',
+                subtitle: '${_formatFcfa(totalMesVentesDuJour)} FCFA',
+                onTap: () {
+                  setState(() => onglet = 2);
+                  unawaited(chargerMesVentes());
+                },
+                badge: null,
+                compact: true,
+              ),
+              const SizedBox(height: 12),
+              _buildMenuCard(
+                icon: Icons.local_shipping,
+                title: 'Livraisons à effectuer',
+                onTap: _ouvrirLivraisons,
+                badge: livraisonsEnAttente,
+                compact: true,
+              ),
+              const SizedBox(height: 12),
+              _buildMenuCard(
+                icon: Icons.qr_code_2,
+                title: 'Étiquettes à imprimer',
+                onTap: _ouvrirEtiquettes,
+                badge: etiquettesEnAttente,
+                compact: true,
+              ),
+              const SizedBox(height: 20),
+            ],
+          ),
         ),
       ),
-      const SizedBox(height: 20),
-      ListTile(
-        leading: const Icon(Icons.receipt_long),
-        title: const Text('Ventes du jour'),
-        subtitle: Text('$totalMesVentesDuJour FCFA'),
-        onTap: () {
-          setState(() => onglet = 2);
-          unawaited(chargerMesVentes());
-        },
-      ),
-      const SizedBox(height: 16),
-      ElevatedButton.icon(
-        onPressed: () => fermerSession(context),
-        icon: const Icon(Icons.logout),
-        label: const Text('DÉCONNEXION'),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: bleuNuit,
-          foregroundColor: Colors.white,
-          minimumSize: const Size.fromHeight(48),
-        ),
-      ),
-    ],
+    ),
   );
+
+  Widget _buildMenuCard({
+    required IconData icon,
+    required String title,
+    String? subtitle,
+    required VoidCallback onTap,
+    int? badge,
+    bool compact = false,
+  }) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      clipBehavior: Clip.antiAlias,
+      elevation: 0,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          constraints: BoxConstraints(minHeight: compact ? 96 : 112),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(color: const Color(0xFFE8EDF3)),
+            boxShadow: [
+              BoxShadow(
+                color: bleuNuit.withValues(alpha: 0.06),
+                blurRadius: 16,
+                offset: const Offset(0, 5),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 62,
+                height: 62,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEAF1FF),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(icon, color: bleuNuit, size: 38),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: subtitle == null
+                    ? Text(
+                        title,
+                        style: const TextStyle(
+                          color: bleuNuit,
+                          fontSize: 20,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      )
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Text(
+                            title,
+                            style: const TextStyle(
+                              color: bleuNuit,
+                              fontSize: 20,
+                              height: 1.05,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            subtitle,
+                            style: const TextStyle(
+                              color: bleuNuit,
+                              fontSize: 16,
+                              height: 1.15,
+                            ),
+                          ),
+                        ],
+                      ),
+              ),
+              if (badge != null && badge > 0)
+                Container(
+                  width: 48,
+                  height: 48,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFFE53935),
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    '$badge',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                )
+              else
+                const Icon(
+                  Icons.chevron_right,
+                  color: bleuNuit,
+                  size: 34,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget modeBouton(String t, String s, IconData i, bool a, VoidCallback f) {
     return InkWell(
@@ -761,7 +1132,7 @@ class ScannerPage extends StatefulWidget {
 
 class _ScannerPageState extends State<ScannerPage> {
   final MobileScannerController controller = MobileScannerController(
-    facing: CameraFacing.front,
+    facing: CameraFacing.back,
     detectionSpeed: DetectionSpeed.normal,
     autoStart: true,
   );
