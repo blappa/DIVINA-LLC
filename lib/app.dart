@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, kIsWeb, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -8,7 +9,10 @@ import 'biometric_service.dart';
 import 'proprietaire.dart';
 import 'gestionnaire.dart';
 import 'vendeuse.dart';
+import 'livreur.dart';
 import 'supabase_service.dart';
+import 'messages_erreur.dart';
+import 'notification_service.dart';
 
 const _supabaseUrl = 'https://ufamochcgwxqwhbzetnz.supabase.co';
 const _supabasePublishableKey =
@@ -24,6 +28,7 @@ Future<void> initializeDivina() async {
       authFlowType: kIsWeb ? AuthFlowType.implicit : AuthFlowType.pkce,
     ),
   );
+  await NotificationService.initialize();
 }
 
 String? _messageErreurLienReinitialisation() {
@@ -54,20 +59,32 @@ String _messageErreurMiseAJourMotDePasse(
         '${error.message}';
   }
   if (error is StateError) return messageSessionAbsente;
-  return 'Erreur inattendue : $error';
+  return 'Erreur inattendue : ${texteErreur(error)}';
 }
 
 Future<void> chargerDonneesDivina(String role) async {
+  if (role == 'LIVREUR') {
+    Donnees.produits = [];
+    Donnees.ventesJour = [];
+    Donnees.depenses = [];
+    Donnees.approvisionnements = [];
+    Donnees.caMois = [];
+    GestionEmployes.liste = [];
+    return;
+  }
   Donnees.produits = await Supa.getArticles();
   Donnees.ventesJour = await Supa.getVentes();
+  Donnees.depenses = await Supa.getDepenses();
   if (role != 'VENDEUR') {
-    Donnees.depenses = await Supa.getDepenses();
     Donnees.approvisionnements = await Supa.getApprovisionnements();
     GestionEmployes.liste = await Supa.getEmployes();
   }
   final Map<String, int> caParMois = {};
   for (final vente in Donnees.ventesJour) {
-    final createdAt = DateTime.tryParse(vente['created_at']?.toString() ?? '');
+    if (vente['is_delivery_fee'] == true) continue;
+    final createdAt = DateTime.tryParse(
+      vente['created_at']?.toString() ?? '',
+    )?.toLocal();
     if (createdAt == null) continue;
     final mois =
         '${createdAt.year}-${createdAt.month.toString().padLeft(2, '0')}';
@@ -82,7 +99,9 @@ Future<void> chargerDonneesDivina(String role) async {
 Widget pagePourRole(String role) => switch (role) {
   'PROPRIETAIRE' => const ProprietairePage(),
   'GESTIONNAIRE' => const GestionnairePage(),
-  _ => const VendeusePage(),
+  'VENDEUR' => const VendeusePage(),
+  'LIVREUR' => const LivreurPage(),
+  _ => throw StateError('Aucun profil applicatif pour le rôle $role.'),
 };
 
 Future<void> fermerSession(BuildContext context) async {
@@ -188,18 +207,18 @@ class _DivinaEntryPageState extends State<DivinaEntryPage> {
       if (employe == null || !employe.actif) {
         throw StateError('Session sans employé actif associé.');
       }
+      final role = employe.role.trim().toUpperCase();
+      final pageEmploye = pagePourRole(role);
       if (Supa.motDePasseInitialAConfigurer) {
         if (mounted) {
           setState(() => page = PasswordSetupPage(employe: employe));
         }
         return;
       }
-      await chargerDonneesDivina(employe.role);
+      await chargerDonneesDivina(role);
       if (recuperationEnCours) return;
-      if (employe.role == 'VENDEUR') {
-        Donnees.vendeuseActive = employe.prenom;
-      }
-      if (mounted) setState(() => page = pagePourRole(employe.role));
+      Donnees.vendeuseActive = employe.prenom;
+      if (mounted) setState(() => page = pageEmploye);
     } catch (error) {
       if (recuperationEnCours) return;
       debugPrint('Échec de restauration de la session Divina : $error');
@@ -288,9 +307,7 @@ class _PasswordResetRequestPageState extends State<PasswordResetRequestPage> {
   Future<void> _demanderNouveauLien() async {
     final email = emailController.text.trim().toLowerCase();
     if (email.isEmpty) {
-      setState(
-        () => erreur = 'Saisis l’adresse e-mail du compte propriétaire.',
-      );
+      setState(() => erreur = 'Saisis l’adresse e-mail associée à ton compte.');
       return;
     }
 
@@ -304,7 +321,7 @@ class _PasswordResetRequestPageState extends State<PasswordResetRequestPage> {
       if (mounted) {
         setState(
           () => confirmation =
-              'Si cette adresse correspond au compte propriétaire, un nouveau lien a été envoyé. Ouvre le dernier courriel pour choisir ton nouveau mot de passe.',
+              'Si cette adresse correspond à un compte actif, un nouveau lien a été envoyé. Ouvre le dernier courriel pour choisir ton nouveau mot de passe.',
         );
       }
     } catch (error) {
@@ -358,7 +375,7 @@ class _PasswordResetRequestPageState extends State<PasswordResetRequestPage> {
                   keyboardType: TextInputType.emailAddress,
                   autocorrect: false,
                   decoration: const InputDecoration(
-                    labelText: 'Adresse e-mail du compte propriétaire',
+                    labelText: 'Adresse e-mail du compte',
                     border: OutlineInputBorder(),
                     prefixIcon: Icon(Icons.email),
                   ),
@@ -592,9 +609,7 @@ class _PasswordSetupPageState extends State<PasswordSetupPage> {
         service: BiometricLoginService(),
       );
       await chargerDonneesDivina(widget.employe.role);
-      if (widget.employe.role == 'VENDEUR') {
-        Donnees.vendeuseActive = widget.employe.prenom;
-      }
+      Donnees.vendeuseActive = widget.employe.prenom;
       if (mounted) {
         Navigator.pushReplacement(
           context,
@@ -603,13 +618,13 @@ class _PasswordSetupPageState extends State<PasswordSetupPage> {
       }
     } catch (error) {
       debugPrint(
-        'Mot de passe enregistré, mais échec du chargement du compte : $error',
+        'Mot de passe enregistré, mais échec du chargement du compte : ${texteErreur(error)}',
       );
       if (mounted) {
         setState(
           () => erreur =
               'Le mot de passe a été enregistré, mais le chargement du compte '
-              'a échoué. Recharge la page ou reconnecte-toi. Détail : $error',
+              'a échoué. Recharge la page ou reconnecte-toi. Détail : ${texteErreur(error)}',
         );
       }
     } finally {
@@ -695,7 +710,6 @@ class MobileStyleWelcomePage extends StatefulWidget {
 class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
   final emailController = TextEditingController();
   final motDePasseController = TextEditingController();
-  String? role;
   String erreur = '';
   bool voirMotDePasse = false;
   bool connexionEnCours = false;
@@ -705,17 +719,21 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
   BiometricCredentials? identifiantsBiometriques;
   String? erreurBiometrique;
 
-  Color get couleurRole => switch (role) {
-    'PROPRIETAIRE' => rougeC,
-    'GESTIONNAIRE' => vertC,
-    _ => bleuC,
-  };
+  bool get biometrieDisponible => typesBiometriques.any(
+    (type) =>
+        type == BiometricType.fingerprint ||
+        type == BiometricType.face ||
+        type == BiometricType.weak ||
+        type == BiometricType.strong,
+  );
+
+  bool get afficherBiometrieAndroid =>
+      defaultTargetPlatform == TargetPlatform.android && biometrieDisponible;
 
   @override
   void initState() {
     super.initState();
     final messageLienExpire = _messageErreurLienReinitialisation();
-    if (messageLienExpire != null) role = 'PROPRIETAIRE';
     message = widget.messageInitial ?? messageLienExpire ?? '';
     _chargerBiometrie();
   }
@@ -785,20 +803,10 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
     super.dispose();
   }
 
-  void choisirRole(String valeur) {
-    setState(() {
-      role = valeur;
-      emailController.clear();
-      motDePasseController.clear();
-      erreur = '';
-      message = '';
-    });
-  }
-
   Future<void> demanderReinitialisation() async {
     final email = emailController.text.trim().toLowerCase();
     if (email.isEmpty) {
-      setState(() => erreur = 'Saisis l’e-mail du compte propriétaire.');
+      setState(() => erreur = 'Saisis l’adresse e-mail associée à ton compte.');
       return;
     }
     setState(() {
@@ -811,7 +819,7 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
       if (mounted) {
         setState(
           () => message =
-              'Si cette adresse correspond au compte propriétaire, un lien de réinitialisation sera envoyé.',
+              'Si cette adresse correspond à un compte actif, un lien de réinitialisation sera envoyé.',
         );
       }
     } catch (error) {
@@ -848,7 +856,7 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
   }
 
   Future<void> seConnecterAvecBiometrie() async {
-    if (connexionEnCours || role == null) return;
+    if (connexionEnCours) return;
     setState(() {
       connexionEnCours = true;
       erreur = '';
@@ -864,15 +872,6 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
           setState(
             () => erreur =
                 'Connecte-toi avec ton mot de passe pour activer cette option.',
-          );
-        }
-        return;
-      }
-      if (identifiants.role != role) {
-        if (mounted) {
-          setState(
-            () => erreur =
-                'La biométrie enregistrée ne correspond pas au rôle sélectionné.',
           );
         }
         return;
@@ -904,15 +903,23 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
         }
         return;
       }
-      if (employe.role.trim().toUpperCase() != role) {
+      final roleEmploye = employe.role.trim().toUpperCase();
+      if (!const {
+        'PROPRIETAIRE',
+        'GESTIONNAIRE',
+        'VENDEUR',
+        'LIVREUR',
+      }.contains(roleEmploye)) {
         await Supa.deconnecter();
         if (mounted) {
           setState(
-            () => erreur = 'Ce compte ne correspond pas au rôle sélectionné.',
+            () => erreur =
+                'Aucun profil de connexion n’est disponible pour ce compte.',
           );
         }
         return;
       }
+      final pageEmploye = pagePourRole(roleEmploye);
       if (Supa.motDePasseInitialAConfigurer) {
         if (mounted) {
           Navigator.pushReplacement(
@@ -930,17 +937,15 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
         context,
         email: email,
         motDePasse: motDePasse,
-        role: employe.role,
+        role: roleEmploye,
         service: biometrie,
       );
-      await chargerDonneesDivina(employe.role);
-      if (employe.role == 'VENDEUR') {
-        Donnees.vendeuseActive = employe.prenom;
-      }
+      await chargerDonneesDivina(roleEmploye);
+      Donnees.vendeuseActive = employe.prenom;
       if (mounted) {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(builder: (_) => pagePourRole(employe.role)),
+          MaterialPageRoute(builder: (_) => pageEmploye),
         );
       }
     } catch (error) {
@@ -994,108 +999,11 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
                         ],
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: role == null ? _buildChoixRole() : _buildConnexion(),
+                child: _buildConnexion(),
               ),
             ),
           );
         },
-      ),
-    );
-  }
-
-  Widget _buildChoixRole() {
-    return Container(
-      color: const Color(0xFFFFF8E7),
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Text(
-            'DIVINA LLC',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 36,
-              fontWeight: FontWeight.w900,
-              color: bleuNuit,
-            ),
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Qui êtes-vous ?',
-            textAlign: TextAlign.center,
-            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 24),
-          _boutonRole('PROPRIETAIRE', Icons.person, rougeC),
-          const SizedBox(height: 16),
-          _boutonRole('GESTIONNAIRE', Icons.assignment, vertC),
-          const SizedBox(height: 16),
-          _boutonRole(
-            'VENDEUR',
-            Icons.store,
-            bleuC,
-            sousTitre: '- Vente seulement',
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _boutonRole(
-    String titre,
-    IconData icone,
-    Color couleur, {
-    String? sousTitre,
-  }) {
-    return InkWell(
-      onTap: () => choisirRole(titre),
-      borderRadius: BorderRadius.circular(12),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border.all(color: couleur, width: 1.2),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Row(
-          children: [
-            CircleAvatar(
-              radius: 31,
-              backgroundColor: couleur,
-              child: Icon(icone, color: Colors.white, size: 34),
-            ),
-            const SizedBox(width: 12),
-            Container(width: 1, height: 52, color: couleur),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    titre,
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w900,
-                      color: couleur,
-                    ),
-                  ),
-                  if (sousTitre != null)
-                    Text(
-                      sousTitre,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                        color: couleur,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            Icon(Icons.arrow_forward_ios, size: 18, color: couleur),
-          ],
-        ),
       ),
     );
   }
@@ -1110,17 +1018,6 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
           color: const Color(0xFF0A1A4A),
           child: Column(
             children: [
-              Align(
-                alignment: Alignment.centerLeft,
-                child: IconButton(
-                  onPressed: () => setState(() {
-                    role = null;
-                    erreur = '';
-                    message = '';
-                  }),
-                  icon: const Icon(Icons.arrow_back, color: Colors.white),
-                ),
-              ),
               Container(
                 width: 72,
                 height: 72,
@@ -1150,10 +1047,10 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
                 ),
               ),
               const SizedBox(height: 12),
-              Text(
-                'CONNEXION - $role',
+              const Text(
+                'CONNEXION',
                 textAlign: TextAlign.center,
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.white,
                   fontSize: 18,
                   fontWeight: FontWeight.w900,
@@ -1213,16 +1110,13 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
                   message = '';
                 }),
               ),
-              if (role == 'PROPRIETAIRE')
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: connexionEnCours
-                        ? null
-                        : demanderReinitialisation,
-                    child: const Text('Mot de passe oublié ?'),
-                  ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: connexionEnCours ? null : demanderReinitialisation,
+                  child: const Text('Mot de passe oublié ?'),
                 ),
+              ),
               if (erreur.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -1251,7 +1145,7 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
                 child: ElevatedButton(
                   onPressed: connexionEnCours ? null : seConnecter,
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: couleurRole,
+                    backgroundColor: vertC,
                     foregroundColor: Colors.white,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
@@ -1266,16 +1160,14 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
                             color: Colors.white,
                           ),
                         )
-                      : Text(
-                          'SE CONNECTER - $role',
+                      : const Text(
+                          'SE CONNECTER',
                           textAlign: TextAlign.center,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
+                          style: TextStyle(fontWeight: FontWeight.bold),
                         ),
                 ),
               ),
-              if (identifiantsBiometriques?.role == role &&
-                  (typesBiometriques.contains(BiometricType.fingerprint) ||
-                      typesBiometriques.contains(BiometricType.face))) ...[
+              if (identifiantsBiometriques != null && biometrieDisponible) ...[
                 const SizedBox(height: 18),
                 const Row(
                   children: [
@@ -1293,20 +1185,28 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    if (typesBiometriques.contains(BiometricType.fingerprint))
+                    if (typesBiometriques.contains(BiometricType.fingerprint) ||
+                        afficherBiometrieAndroid)
                       Expanded(
                         child: _boutonBiometrique(
                           'EMPREINTE',
+                          'digitale',
                           Icons.fingerprint,
                         ),
                       ),
-                    if (typesBiometriques.contains(BiometricType.fingerprint) &&
-                        typesBiometriques.contains(BiometricType.face))
-                      const SizedBox(width: 10),
-                    if (typesBiometriques.contains(BiometricType.face))
+                    if ((typesBiometriques.contains(
+                              BiometricType.fingerprint,
+                            ) ||
+                            afficherBiometrieAndroid) &&
+                        (typesBiometriques.contains(BiometricType.face) ||
+                            afficherBiometrieAndroid))
+                      const SizedBox(width: 12),
+                    if (typesBiometriques.contains(BiometricType.face) ||
+                        afficherBiometrieAndroid)
                       Expanded(
                         child: _boutonBiometrique(
                           'VISAGE',
+                          'reconnaissance faciale',
                           Icons.face_retouching_natural,
                         ),
                       ),
@@ -1341,24 +1241,38 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
     );
   }
 
-  Widget _boutonBiometrique(String label, IconData icon) {
+  Widget _boutonBiometrique(String label, String sousTitre, IconData icon) {
+    const bleuBiometrique = Color(0xFF1769E0);
     return OutlinedButton(
       onPressed: connexionEnCours ? null : seConnecterAvecBiometrie,
       style: OutlinedButton.styleFrom(
-        foregroundColor: couleurRole,
-        side: BorderSide(color: couleurRole),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        foregroundColor: bleuBiometrique,
+        side: const BorderSide(color: bleuBiometrique, width: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       ),
-      child: Column(
-        children: [
-          Icon(icon, size: 25),
-          const SizedBox(height: 3),
-          Text(
-            label,
-            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
-          ),
-        ],
+      child: SizedBox(
+        height: 96,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(icon, size: 46),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              style: const TextStyle(
+                color: bleuNuit,
+                fontSize: 17,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+            Text(
+              sousTitre,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.blueGrey, fontSize: 12),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1434,20 +1348,26 @@ Future<void> _proposerBiometrie(
 }
 
 class Produit {
-  final String code;
-  final String nom;
+  String code;
+  String nom;
   int prixVente;
   int stock;
   final String categorie;
   int prixAchat;
+  double? prixAchatUsd;
+  String? localisationFournisseur;
+  String? imageUrl;
   Produit(
     this.code,
     this.nom,
     this.prixVente,
     this.stock,
     this.categorie,
-    this.prixAchat,
-  );
+    this.prixAchat, {
+    this.imageUrl,
+    this.prixAchatUsd,
+    this.localisationFournisseur,
+  });
 }
 
 class Employe {
@@ -1477,3 +1397,61 @@ class Donnees {
   static List<Map<String, dynamic>> approvisionnements = [];
   static String vendeuseActive = '';
 }
+
+DateTime? _dateLocale(Object? valeur) {
+  final date = DateTime.tryParse(valeur?.toString() ?? '');
+  return date?.toLocal();
+}
+
+bool _estDateAujourdhui(DateTime? date) {
+  if (date == null) return false;
+  final maintenant = DateTime.now();
+  return date.year == maintenant.year &&
+      date.month == maintenant.month &&
+      date.day == maintenant.day;
+}
+
+List<Map<String, dynamic>> ventesProduitsDuJour(
+  List<Map<String, dynamic>> ventes,
+) => ventes
+    .where(
+      (vente) =>
+          vente['is_delivery_fee'] != true &&
+          _estDateAujourdhui(_dateLocale(vente['created_at'])),
+    )
+    .toList();
+
+List<Map<String, dynamic>> fraisLivraisonDuJour(
+  List<Map<String, dynamic>> ventes,
+) => ventes
+    .where(
+      (vente) =>
+          vente['is_delivery_fee'] == true &&
+          _estDateAujourdhui(_dateLocale(vente['created_at'])),
+    )
+    .toList();
+
+List<Map<String, dynamic>> depensesDuJour(
+  List<Map<String, dynamic>> depenses,
+) => depenses
+    .where(
+      (depense) => _estDateAujourdhui(
+        _dateLocale(depense['date_depense'] ?? depense['created_at']),
+      ),
+    )
+    .toList();
+
+List<Map<String, dynamic>> depensesValideesDuJour(
+  List<Map<String, dynamic>> depenses,
+) => depensesDuJour(depenses).where((depense) {
+  final statut = depense['statut_validation']?.toString();
+  return statut == null || statut == 'VALIDEE';
+}).toList();
+
+String libelleStatutDepense(Object? valeur) => switch (valeur?.toString()) {
+  'EN_ATTENTE_GESTIONNAIRE' => 'En attente du gestionnaire',
+  'EN_ATTENTE_PROPRIETAIRE' => 'En attente du propriétaire',
+  'VALIDEE' => 'Validée',
+  'REFUSEE' => 'Refusée',
+  _ => 'Statut inconnu',
+};

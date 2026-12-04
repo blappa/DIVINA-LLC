@@ -1,0 +1,514 @@
+import 'dart:convert';
+
+import 'package:divina_shopping/app.dart';
+import 'package:divina_shopping/approvisionnement.dart';
+import 'package:divina_shopping/article_image.dart';
+import 'package:divina_shopping/police_pdf.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class _StockageTest extends GotrueAsyncStorage {
+  @override
+  Future<String?> getItem({required String key}) async => null;
+
+  @override
+  Future<void> removeItem({required String key}) async {}
+
+  @override
+  Future<void> setItem({required String key, required String value}) async {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final receptions = <Map<String, dynamic>>[];
+  final associations = <Map<String, dynamic>>[];
+  setUp(associations.clear);
+  setUpAll(() async {
+    await Supabase.initialize(
+      url: 'https://example.invalid',
+      publishableKey: 'test-key',
+      accessToken: () async => 'test-token',
+      authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
+      httpClient: MockClient((request) async {
+        Object response;
+        switch (request.url.path) {
+          case '/rest/v1/fournisseurs':
+            response = [
+              {'id': 'f1', 'nom': 'Local', 'localisation': 'CAMEROUN'},
+              {'id': 'f2', 'nom': 'International', 'localisation': 'ETRANGER'},
+            ];
+          case '/rest/v1/rpc/get_taux_change_usd':
+            response = 600;
+          case '/rest/v1/rpc/get_demandes_approvisionnement':
+          case '/rest/v1/rpc/get_commandes_fournisseurs':
+            response = [];
+          case '/rest/v1/rpc/fournisseurs_articles_simulation_devise':
+            response = associations;
+          case '/rest/v1/rpc/enregistrer_approvisionnement_devise':
+            receptions.add(jsonDecode(request.body) as Map<String, dynamic>);
+            final achat =
+                receptions.last['p_localisation_attendue'] == 'ETRANGER'
+                ? (double.parse(receptions.last['p_montant'] as String) * 600)
+                      .round()
+                : int.parse(receptions.last['p_montant'] as String);
+            response = {
+              'quantite': 5,
+              'prix_achat': achat,
+              'prix_achat_usd': achat / 600,
+              'fournisseur_localisation':
+                  receptions.last['p_localisation_attendue'],
+              'prix_vente': 900,
+            };
+          default:
+            throw StateError('Requête inattendue : ${request.url.path}');
+        }
+        return http.Response(
+          jsonEncode(response),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+  });
+
+  testWidgets('records the purchase price without changing the sale price', (
+    tester,
+  ) async {
+    receptions.clear();
+    final oldReceptions = Donnees.approvisionnements;
+    Donnees.approvisionnements = [];
+    addTearDown(() => Donnees.approvisionnements = oldReceptions);
+    final article = Produit('00123', 'Article', 900, 2, 'Test', 400);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ApprovisionnementPage(
+          role: 'Propriétaire',
+          produitInitial: article,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Fournisseur'));
+    await tester.tap(find.text('Fournisseur'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Local').last);
+    await tester.pumpAndSettle();
+    final prix = find.widgetWithText(TextField, 'Prix d’achat (FCFA)');
+    expect(find.text('Prix de vente'), findsNothing);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Quantité reçue *'),
+      '3',
+    );
+    await tester.enterText(prix, '500');
+    await tester.ensureVisible(find.text('VALIDER APPROVISIONNEMENT'));
+    await tester.tap(find.text('VALIDER APPROVISIONNEMENT'));
+    await tester.pumpAndSettle();
+    expect(receptions, hasLength(1));
+    expect(receptions.single['p_montant'], '500');
+    expect(receptions.single['p_localisation_attendue'], 'CAMEROUN');
+    expect(receptions.single['p_taux_attendu'], '600');
+    expect(article.prixAchat, 500);
+    expect(article.prixVente, 900);
+  });
+
+  testWidgets('rejects an invalid purchase price', (tester) async {
+    receptions.clear();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ApprovisionnementPage(
+          role: 'Propriétaire',
+          produitInitial: Produit('001', 'Article', 900, 2, 'Test', 400),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Fournisseur'));
+    await tester.tap(find.text('Fournisseur'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('International').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Quantité reçue *'),
+      '3',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Prix d’achat (USD)'),
+      '-1',
+    );
+    await tester.ensureVisible(find.text('VALIDER APPROVISIONNEMENT'));
+    await tester.tap(find.text('VALIDER APPROVISIONNEMENT'));
+    await tester.pumpAndSettle();
+    expect(find.text('Prix d’achat invalide.'), findsOneWidget);
+    expect(receptions, isEmpty);
+  });
+
+  testWidgets('changing supplier clears the amount before entering USD', (
+    tester,
+  ) async {
+    receptions.clear();
+    final oldReceptions = Donnees.approvisionnements;
+    Donnees.approvisionnements = [];
+    addTearDown(() => Donnees.approvisionnements = oldReceptions);
+    final article = Produit('001', 'Article', 900, 2, 'Test', 400);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ApprovisionnementPage(
+          role: 'Propriétaire',
+          produitInitial: article,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Fournisseur'));
+    await tester.tap(find.text('Fournisseur'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Local').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Prix d’achat (FCFA)'),
+      '500',
+    );
+    await tester.tap(find.text('Local').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('International').last);
+    await tester.pumpAndSettle();
+    final prix = find.widgetWithText(TextField, 'Prix d’achat (USD)');
+    expect(tester.widget<TextField>(prix).controller!.text, isEmpty);
+    await tester.enterText(prix, '1,25');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Quantité reçue *'),
+      '3',
+    );
+    await tester.ensureVisible(find.text('VALIDER APPROVISIONNEMENT'));
+    await tester.tap(find.text('VALIDER APPROVISIONNEMENT'));
+    await tester.pumpAndSettle();
+    expect(receptions.single['p_montant'], '1.25');
+    expect(receptions.single['p_localisation_attendue'], 'ETRANGER');
+    expect(article.prixAchat, 750);
+  });
+
+  testWidgets('prefills the supplier and price and keeps them editable', (
+    tester,
+  ) async {
+    receptions.clear();
+    associations.add({'code': '001', 'fournisseur_id': 'f2'});
+    final oldProducts = Donnees.produits;
+    final oldReceptions = Donnees.approvisionnements;
+    addTearDown(() {
+      Donnees.produits = oldProducts;
+      Donnees.approvisionnements = oldReceptions;
+    });
+    final article = Produit(
+      '001',
+      'Article',
+      900,
+      2,
+      'Test',
+      750,
+      localisationFournisseur: 'ETRANGER',
+      prixAchatUsd: 1.25,
+    );
+    Donnees.produits = [article];
+    Donnees.approvisionnements = [];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ApprovisionnementPage(
+          role: 'Propriétaire',
+          produitInitial: article,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('International'), findsOneWidget);
+    final prixUsd = find.widgetWithText(TextField, 'Prix d’achat (USD)');
+    expect(tester.widget<TextField>(prixUsd).controller!.text, '1.25');
+    expect(tester.widget<TextField>(prixUsd).enabled, isTrue);
+    expect(
+      tester
+          .widget<TextField>(find.widgetWithText(TextField, 'Quantité reçue *'))
+          .controller!
+          .text,
+      isEmpty,
+    );
+
+    await tester.ensureVisible(find.text('Fournisseur'));
+    await tester.tap(find.text('International'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Local').last);
+    await tester.pumpAndSettle();
+    final prixFcfa = find.widgetWithText(TextField, 'Prix d’achat (FCFA)');
+    expect(tester.widget<TextField>(prixFcfa).controller!.text, isEmpty);
+    await tester.enterText(prixFcfa, '500');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Quantité reçue *'),
+      '3',
+    );
+    await tester.ensureVisible(find.text('VALIDER APPROVISIONNEMENT'));
+    await tester.tap(find.text('VALIDER APPROVISIONNEMENT'));
+    await tester.pumpAndSettle();
+    expect(receptions.single['p_fournisseur_id'], 'f1');
+    expect(receptions.single['p_montant'], '500');
+
+    await tester.tap(find.text('Article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Local'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextField>(
+            find.widgetWithText(TextField, 'Prix d’achat (FCFA)'),
+          )
+          .controller!
+          .text,
+      '500',
+    );
+  });
+
+  testWidgets('leaves a missing foreign purchase price empty and editable', (
+    tester,
+  ) async {
+    associations.add({'code': '002', 'fournisseur_id': 'f2'});
+    final article = Produit(
+      '002',
+      'Article',
+      900,
+      2,
+      'Test',
+      400,
+      localisationFournisseur: 'ETRANGER',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ApprovisionnementPage(
+          role: 'Propriétaire',
+          produitInitial: article,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('International'), findsOneWidget);
+    final prix = tester.widget<TextField>(
+      find.widgetWithText(TextField, 'Prix d’achat (USD)'),
+    );
+    expect(prix.controller!.text, isEmpty);
+    expect(prix.enabled, isTrue);
+  });
+
+  testWidgets('prefills the supplier and price for a scanned article', (
+    tester,
+  ) async {
+    associations.add({'code': '00123', 'fournisseur_id': 'f1'});
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    Donnees.produits = [
+      Produit(
+        '00123',
+        'Article scanné',
+        900,
+        2,
+        'Test',
+        400,
+        localisationFournisseur: 'CAMEROUN',
+      ),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: ApprovisionnementPage(role: 'Propriétaire')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SCANNER'));
+    tester.state<NavigatorState>(find.byType(Navigator)).pop('00123');
+    await tester.pumpAndSettle();
+    expect(find.text('Local'), findsOneWidget);
+    expect(
+      tester
+          .widget<TextField>(
+            find.widgetWithText(TextField, 'Prix d’achat (FCFA)'),
+          )
+          .controller!
+          .text,
+      '400',
+    );
+  });
+
+  testWidgets('preselects the alert article for quantity entry', (
+    tester,
+  ) async {
+    final article = Produit('00123', 'Article en rupture', 900, 0, 'Test', 400);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ApprovisionnementPage(
+          role: 'Gestionnaire',
+          produitInitial: article,
+        ),
+      ),
+    );
+
+    expect(find.text('Produit : Article en rupture'), findsOneWidget);
+    expect(find.text('IMPRIMER L’ÉTIQUETTE'), findsOneWidget);
+    expect(find.text('Code 00123'), findsNothing);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is TextField &&
+            widget.decoration?.labelText == 'Quantité reçue *' &&
+            widget.autofocus,
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('shows purchase prices in supplier currency only to the owner', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    Donnees.produits = [
+      Produit(
+        '0428103101682',
+        'Local',
+        900,
+        2,
+        'Test',
+        400,
+        localisationFournisseur: 'CAMEROUN',
+      ),
+      Produit(
+        '002',
+        'Import',
+        1800,
+        2,
+        'Test',
+        750,
+        localisationFournisseur: 'ETRANGER',
+        prixAchatUsd: 1.25,
+      ),
+      Produit(
+        '003',
+        'Sans prix USD',
+        2400,
+        2,
+        'Test',
+        800,
+        localisationFournisseur: 'ETRANGER',
+      ),
+    ];
+
+    await tester.pumpWidget(
+      const MaterialApp(home: ApprovisionnementPage(role: 'Propriétaire')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('PRIX D’ACHAT'), findsNWidgets(3));
+    expect(find.text('400 FCFA'), findsOneWidget);
+    expect(find.text('1.25 USD'), findsOneWidget);
+    expect(find.text('800 FCFA (prix USD manquant)'), findsOneWidget);
+    expect(find.text('Code 0428103101682'), findsOneWidget);
+    expect(find.text('Stock : 2'), findsNWidgets(3));
+    expect(find.text('900 F'), findsNothing);
+
+    await tester.pumpWidget(
+      const MaterialApp(home: ApprovisionnementPage(role: 'Gestionnaire')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('PRIX D’ACHAT'), findsNothing);
+    expect(find.text('400 FCFA'), findsNothing);
+    expect(find.text('900 F'), findsNothing);
+  });
+
+  testWidgets('shows the image for listed and scanned articles', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    Donnees.produits = [
+      Produit(
+        '00123',
+        'Article',
+        900,
+        2,
+        'Test',
+        400,
+        imageUrl: 'https://example.com/article.png',
+      ),
+    ];
+
+    await tester.pumpWidget(
+      const MaterialApp(home: ApprovisionnementPage(role: 'Gestionnaire')),
+    );
+    expect(
+      tester.widget<ArticleImage>(find.byType(ArticleImage)).chemin,
+      'https://example.com/article.png',
+    );
+    await tester.tap(find.text('SCANNER'));
+    tester.state<NavigatorState>(find.byType(Navigator)).pop('00123');
+    await tester.pumpAndSettle();
+    expect(find.text('Produit : Article'), findsOneWidget);
+    expect(find.text('IMPRIMER L’ÉTIQUETTE'), findsOneWidget);
+    expect(
+      tester.widget<ArticleImage>(find.byType(ArticleImage)).chemin,
+      'https://example.com/article.png',
+    );
+  });
+
+  testWidgets('reports missing photo instead of printing an incomplete label', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ApprovisionnementPage(
+          role: 'Gestionnaire',
+          produitInitial: Produit('001', 'Article', 900, 2, 'Test', 400),
+        ),
+      ),
+    );
+    await tester.tap(find.text('IMPRIMER L’ÉTIQUETTE'));
+    await tester.pump();
+    expect(find.textContaining('ne possède pas de photo'), findsOneWidget);
+  });
+
+  test('builds a photo label PDF', () async {
+    final image = pw.MemoryImage(
+      base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4'
+        'z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+      ),
+    );
+    final document = creerEtiquetteApprovisionnement(
+      Produit('00123', 'Article', 900, 2, 'Test', 400),
+      image,
+      await chargerPolicePdf(),
+    );
+    expect(document.document.pdfPageList.pages.length, 1);
+    final format = document.document.pdfPageList.pages.single.pageFormat;
+    expect(format.width, PdfPageFormat.a4.width);
+    expect(format.height, PdfPageFormat.a4.height);
+    expect((await document.save()).length, greaterThan(0));
+    final customFormat = PdfPageFormat(
+      20 * PdfPageFormat.mm,
+      40 * PdfPageFormat.mm,
+    );
+    final custom = creerEtiquetteApprovisionnement(
+      Produit('00123', 'Article', 900, 2, 'Test', 400),
+      image,
+      await chargerPolicePdf(),
+      formatEtiquette: customFormat,
+    );
+    expect(
+      custom.document.pdfPageList.pages.single.pageFormat.width,
+      customFormat.width,
+    );
+    expect(
+      custom.document.pdfPageList.pages.single.pageFormat.height,
+      customFormat.height,
+    );
+    expect((await custom.save()).length, greaterThan(0));
+  });
+}
