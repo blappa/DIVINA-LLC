@@ -28,6 +28,10 @@ migrate_working_dir/
 **/ios/Flutter/.last_build_id
 .dart_tool/
 .flutter-plugins-dependencies
+
+# Build outputs - large files
+build/app/outputs/flutter-apk/*.apk
+releases/production/*.apk
 .pub-cache/
 .pub/
 /build/
