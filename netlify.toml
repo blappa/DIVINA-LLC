@@ -1,0 +1,26 @@
+# Netlify configuration for DIVINA LLC
+
+[build]
+publish = "build/web"
+command = "flutter build web"
+
+# Headers for APK and other static files
+[[headers]]
+for = "/*.apk"
+[headers.values]
+Content-Type = "application/vnd.android.package-archive"
+Content-Disposition = "attachment; filename=divina.apk"
+Cache-Control = "public, max-age=31536000"
+
+# Allow direct access to files in root
+[[headers]]
+for = "/*"
+[headers.values]
+Access-Control-Allow-Origin = "*"
+
+# Redirect 404s to index.html for SPA routing
+[[redirects]]
+from = "/*"
+to = "/index.html"
+status = 200
+force = false
