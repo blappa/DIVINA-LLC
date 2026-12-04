@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'messages_erreur.dart';
 
 import 'app.dart';
+import 'cadre_liste_vide.dart';
 import 'supabase_service.dart';
 
 class FournisseursPage extends StatefulWidget {
@@ -42,7 +44,7 @@ class _FournisseursPageState extends State<FournisseursPage> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        erreur = error.toString();
+        erreur = texteErreur(error);
         chargement = false;
       });
     }
@@ -51,54 +53,117 @@ class _FournisseursPageState extends State<FournisseursPage> {
   Future<void> _ajouter() async {
     final nom = TextEditingController();
     final contact = TextEditingController();
-    final valeurs = await showDialog<(String, String)>(
+    String? localisation;
+    final route = DialogRoute<(String, String, String)>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Nouveau fournisseur'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nom,
-              autofocus: true,
-              decoration: const InputDecoration(labelText: 'Nom *'),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('Nouveau fournisseur'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nom,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Nom *'),
+              ),
+              TextField(
+                controller: contact,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(labelText: 'Contact'),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: localisation,
+                decoration: const InputDecoration(labelText: 'Localisation *'),
+                items: const [
+                  DropdownMenuItem(value: 'CAMEROUN', child: Text('Cameroun')),
+                  DropdownMenuItem(value: 'ETRANGER', child: Text('Étranger')),
+                ],
+                onChanged: (value) =>
+                    setDialogState(() => localisation = value),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('ANNULER'),
             ),
-            TextField(
-              controller: contact,
-              keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Contact'),
+            FilledButton(
+              onPressed: () {
+                if (nom.text.trim().isEmpty || localisation == null) return;
+                Navigator.pop(dialogContext, (
+                  nom.text.trim(),
+                  contact.text.trim(),
+                  localisation!,
+                ));
+              },
+              child: const Text('ENREGISTRER'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('ANNULER'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (nom.text.trim().isEmpty) return;
-              Navigator.pop(dialogContext, (
-                nom.text.trim(),
-                contact.text.trim(),
-              ));
-            },
-            child: const Text('ENREGISTRER'),
-          ),
-        ],
       ),
     );
+    final valeurs = await Navigator.of(
+      context,
+      rootNavigator: true,
+    ).push(route);
+    await route.completed;
     nom.dispose();
     contact.dispose();
     if (valeurs == null) return;
 
     try {
-      await Supa.ajouterFournisseur(nom: valeurs.$1, contact: valeurs.$2);
+      await Supa.ajouterFournisseur(
+        nom: valeurs.$1,
+        contact: valeurs.$2,
+        localisation: valeurs.$3,
+      );
       await _charger();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible d’ajouter le fournisseur : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible d’ajouter le fournisseur : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _modifierLocalisation(Map<String, dynamic> fournisseur) async {
+    final localisation = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text('Localisation de ${fournisseur['nom']}'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, 'CAMEROUN'),
+            child: const Text('Cameroun · FCFA'),
+          ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialogContext, 'ETRANGER'),
+            child: const Text('Étranger · USD'),
+          ),
+        ],
+      ),
+    );
+    if (localisation == null) return;
+    try {
+      await Supa.modifierLocalisationFournisseur(
+        fournisseur['id'].toString(),
+        localisation,
+      );
+      await _charger();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de modifier la localisation : ${texteErreur(error)}',
+          ),
+        ),
       );
     }
   }
@@ -131,7 +196,9 @@ class _FournisseursPageState extends State<FournisseursPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible de supprimer le fournisseur : $error'),
+          content: Text(
+            'Impossible de supprimer le fournisseur : ${texteErreur(error)}',
+          ),
         ),
       );
     }
@@ -159,11 +226,19 @@ class _FournisseursPageState extends State<FournisseursPage> {
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text('Impossible de charger les fournisseurs : $erreur'),
+                child: Text(
+                  'Impossible de charger les fournisseurs : ${texteErreur(erreur)}',
+                ),
               ),
             )
           : fournisseurs.isEmpty
-          ? const Center(child: Text('Aucun fournisseur enregistré.'))
+          ? const Padding(
+              padding: EdgeInsets.all(12),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: CadreListeVide('Aucun fournisseur enregistré.'),
+              ),
+            )
           : ListView.builder(
               padding: const EdgeInsets.all(12),
               itemCount: fournisseurs.length,
@@ -176,14 +251,30 @@ class _FournisseursPageState extends State<FournisseursPage> {
                     ),
                     title: Text(fournisseur['nom']?.toString() ?? ''),
                     subtitle: Text(
-                      fournisseur['contact']?.toString().isNotEmpty == true
-                          ? fournisseur['contact'].toString()
-                          : 'Aucun contact',
+                      '${fournisseur['contact']?.toString().isNotEmpty == true ? fournisseur['contact'] : 'Aucun contact'}'
+                      '\n${switch (fournisseur['localisation']) {
+                        'CAMEROUN' => 'Cameroun · FCFA',
+                        'ETRANGER' => 'Étranger · USD',
+                        _ => 'Localisation à renseigner',
+                      }}',
                     ),
-                    trailing: IconButton(
-                      tooltip: 'Supprimer',
-                      icon: const Icon(Icons.delete_outline, color: Colors.red),
-                      onPressed: () => _supprimer(fournisseur),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Modifier la localisation',
+                          icon: const Icon(Icons.edit_location_alt_outlined),
+                          onPressed: () => _modifierLocalisation(fournisseur),
+                        ),
+                        IconButton(
+                          tooltip: 'Supprimer',
+                          icon: const Icon(
+                            Icons.delete_outline,
+                            color: Colors.red,
+                          ),
+                          onPressed: () => _supprimer(fournisseur),
+                        ),
+                      ],
                     ),
                   ),
                 );

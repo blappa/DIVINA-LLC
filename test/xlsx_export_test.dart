@@ -57,23 +57,133 @@ void main() {
         'Nom',
         'Code-barres',
         'Quantité',
-        'Prix d’achat',
+        'Prix unitaire',
         'Prix de vente',
       ],
       rows: [
-        ['', 'Article test', '001234', 4, 500, 900],
+        ['', 'Article test', '001234', 4, 1.234, 900],
       ],
       images: [XlsxEmbeddedImage(rowIndex: 0, bytes: image, extension: 'png')],
     );
 
     final products = lireProduitsExcel(bytes);
     expect(products, hasLength(1));
-    expect(products.single.code, '001234');
     expect(products.single.nom, 'Article test');
     expect(products.single.quantite, 4);
-    expect(products.single.prixAchat, 500);
-    expect(products.single.prixVente, 900);
+    expect(products.single.prixAchatUsd, '1.234');
     expect(products.single.image, orderedEquals(image));
     expect(products.single.extensionImage, 'png');
+  });
+
+  test('reads an image anchored to one cell and a purchase price header', () {
+    final image = Uint8List.fromList([0x89, 0x50, 0x4e, 0x47]);
+    final bytes = creerClasseurExcel(
+      headers: const ['Image', 'Nom', 'Quantité', "Prix d'achat (USD)"],
+      rows: const [
+        ['', 'Article', 4, 1.25],
+      ],
+      images: [XlsxEmbeddedImage(rowIndex: 0, bytes: image, extension: 'png')],
+    );
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final modified = Archive();
+    for (final file in archive.files) {
+      var content = file.content as List<int>;
+      if (file.name == 'xl/drawings/drawing1.xml') {
+        content = utf8.encode(
+          utf8.decode(content).replaceAll('twoCellAnchor', 'oneCellAnchor'),
+        );
+      }
+      modified.addFile(ArchiveFile(file.name, content.length, content));
+    }
+    final workbook = Uint8List.fromList(ZipEncoder().encode(modified));
+
+    final product = lireProduitsExcel(workbook, devise: 'USD').single;
+    expect(product.prixAchatUsd, '1.25');
+    expect(product.image, orderedEquals(image));
+    expect(
+      () => lireProduitsExcel(workbook, devise: 'FCFA'),
+      throwsFormatException,
+    );
+  });
+
+  test('accepts Excel floating point artifacts in integer fields', () {
+    final bytes = creerClasseurExcel(
+      headers: const ['Nom', 'Quantité', 'Prix unitaire'],
+      rows: const [
+        ['Article', 12.0, 1.2000000000002],
+      ],
+    );
+
+    final product = lireProduitsExcel(bytes).single;
+    expect(product.quantite, 12);
+    expect(product.prixAchatUsd, '1.2');
+  });
+
+  test('rejects genuine fractional integer fields', () {
+    for (final row in [
+      ['Article', 1.5, 1.5],
+      ['Article', 12, -1],
+      ['Article', 12, 1.23456789],
+    ]) {
+      final bytes = creerClasseurExcel(
+        headers: const ['Nom', 'Quantité', 'Prix unitaire'],
+        rows: [row],
+      );
+      expect(() => lireProduitsExcel(bytes), throwsFormatException);
+    }
+  });
+
+  test('rejects duplicate matching column headers', () {
+    final bytes = creerClasseurExcel(
+      headers: const [
+        'Description',
+        'Quantité',
+        'Prix unitaire',
+        'Prix unitaire',
+      ],
+      rows: const [
+        ['Article', 1, 2, 3],
+      ],
+    );
+    expect(() => lireProduitsExcel(bytes), throwsFormatException);
+  });
+
+  test('rejects excess precision in text without rounding it away', () {
+    final bytes = creerClasseurExcel(
+      headers: const ['Description', 'Quantité', 'Prix unitaire'],
+      rows: const [
+        ['Article', 1, '1.2345670001'],
+      ],
+    );
+    expect(() => lireProduitsExcel(bytes), throwsFormatException);
+  });
+
+  test('validates explicit currency and integer FCFA amounts', () {
+    final usd = creerClasseurExcel(
+      headers: const ['Nom', 'Quantité', 'Prix unitaire USD'],
+      rows: const [
+        ['Article', 1, 1.25],
+      ],
+    );
+    expect(() => lireProduitsExcel(usd, devise: 'FCFA'), throwsFormatException);
+    expect(lireProduitsExcel(usd, devise: 'USD').single.prixAchatUsd, '1.25');
+    final fcfa = creerClasseurExcel(
+      headers: const ['Nom', 'Quantité', 'Prix unitaire FCFA'],
+      rows: const [
+        ['Article', 1, 750],
+      ],
+    );
+    expect(lireProduitsExcel(fcfa, devise: 'FCFA').single.prixAchatUsd, '750');
+    expect(() => lireProduitsExcel(fcfa, devise: 'USD'), throwsFormatException);
+    final decimal = creerClasseurExcel(
+      headers: const ['Nom', 'Quantité', 'Prix unitaire'],
+      rows: const [
+        ['Article', 1, 1.25],
+      ],
+    );
+    expect(
+      () => lireProduitsExcel(decimal, devise: 'FCFA'),
+      throwsFormatException,
+    );
   });
 }

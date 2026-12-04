@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:divina_shopping/app.dart';
+import 'cadre_liste_vide.dart';
 
 class StatistiquesPage extends StatefulWidget {
   const StatistiquesPage({super.key});
@@ -241,6 +242,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   ),
                   child: Column(
                     children: [
+                      if (caMois.isEmpty)
+                        const CadreListeVide('Aucune donnée mensuelle.'),
                       for (var m in caMois)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 10),
@@ -308,6 +311,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
                 ),
                 const SizedBox(height: 8),
+                if (top3.isEmpty)
+                  const CadreListeVide('Aucune vente de produit.'),
                 for (int i = 0; i < top3.length; i++)
                   Container(
                     margin: const EdgeInsets.only(bottom: 8),

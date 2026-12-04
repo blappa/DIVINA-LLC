@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'messages_erreur.dart';
 
 import 'package:flutter/material.dart';
 
@@ -114,7 +115,9 @@ class _PromotionsPageState extends State<PromotionsPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible d’enregistrer la promotion : $error'),
+          content: Text(
+            'Impossible d’enregistrer la promotion : ${texteErreur(error)}',
+          ),
         ),
       );
     }
@@ -127,7 +130,11 @@ class _PromotionsPageState extends State<PromotionsPage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de modifier la promotion : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de modifier la promotion : ${texteErreur(error)}',
+          ),
+        ),
       );
     }
   }
@@ -162,7 +169,9 @@ class _PromotionsPageState extends State<PromotionsPage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible de supprimer la promotion : $error'),
+          content: Text(
+            'Impossible de supprimer la promotion : ${texteErreur(error)}',
+          ),
         ),
       );
     }

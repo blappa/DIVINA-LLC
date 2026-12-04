@@ -11,6 +11,7 @@ import 'gestionnaire.dart';
 import 'vendeuse.dart';
 import 'livreur.dart';
 import 'supabase_service.dart';
+import 'messages_erreur.dart';
 import 'notification_service.dart';
 
 const _supabaseUrl = 'https://ufamochcgwxqwhbzetnz.supabase.co';
@@ -58,7 +59,7 @@ String _messageErreurMiseAJourMotDePasse(
         '${error.message}';
   }
   if (error is StateError) return messageSessionAbsente;
-  return 'Erreur inattendue : $error';
+  return 'Erreur inattendue : ${texteErreur(error)}';
 }
 
 Future<void> chargerDonneesDivina(String role) async {
@@ -617,13 +618,13 @@ class _PasswordSetupPageState extends State<PasswordSetupPage> {
       }
     } catch (error) {
       debugPrint(
-        'Mot de passe enregistré, mais échec du chargement du compte : $error',
+        'Mot de passe enregistré, mais échec du chargement du compte : ${texteErreur(error)}',
       );
       if (mounted) {
         setState(
           () => erreur =
               'Le mot de passe a été enregistré, mais le chargement du compte '
-              'a échoué. Recharge la page ou reconnecte-toi. Détail : $error',
+              'a échoué. Recharge la page ou reconnecte-toi. Détail : ${texteErreur(error)}',
         );
       }
     } finally {
@@ -1353,6 +1354,8 @@ class Produit {
   int stock;
   final String categorie;
   int prixAchat;
+  double? prixAchatUsd;
+  String? localisationFournisseur;
   String? imageUrl;
   Produit(
     this.code,
@@ -1362,6 +1365,8 @@ class Produit {
     this.categorie,
     this.prixAchat, {
     this.imageUrl,
+    this.prixAchatUsd,
+    this.localisationFournisseur,
   });
 }
 

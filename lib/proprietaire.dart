@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
+import 'messages_erreur.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:file_picker/file_picker.dart';
@@ -9,17 +10,23 @@ import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:divina_shopping/app.dart';
 import 'article_image.dart';
+import 'cadre_liste_vide.dart';
 import 'vendeuse.dart';
 import 'statistiques.dart';
 import 'approvisionnement.dart';
 import 'supabase_service.dart';
 import 'commandes_fournisseur.dart';
 import 'commandes_vente.dart';
+import 'configuration_proprietaire.dart';
 import 'simulation_objectif.dart';
 import 'notifications_employes.dart';
 import 'ventes_jour.dart';
+import 'ventes_directes.dart';
 import 'articles_stock.dart';
 import 'fournisseurs.dart';
+import 'import_fournisseur_dialog.dart';
+import 'montants.dart';
+import 'prix_achat.dart';
 import 'reimpression_etiquettes.dart';
 import 'livreur.dart';
 import 'promotions.dart';
@@ -131,7 +138,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Impossible de synchroniser les notifications : $error',
+              'Impossible de synchroniser les notifications : ${texteErreur(error)}',
             ),
           ),
         );
@@ -199,7 +206,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible de modifier le code-barres : $error'),
+          content: Text(
+            'Impossible de modifier le code-barres : ${texteErreur(error)}',
+          ),
         ),
       );
     }
@@ -301,7 +310,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Synchronisation impossible : $error'),
+          content: Text('Synchronisation impossible : ${texteErreur(error)}'),
           backgroundColor: Colors.red,
         ),
       );
@@ -325,7 +334,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible d’enregistrer la dépense : $error'),
+          content: Text(
+            'Impossible d’enregistrer la dépense : ${texteErreur(error)}',
+          ),
           backgroundColor: Colors.red,
         ),
       );
@@ -360,10 +371,16 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     Uint8List? photoOctets;
 
     try {
-      final fournisseurs = await Supa.getFournisseurs();
+      final fournisseurs = await Supa.getFournisseursDetails();
+      final taux = await Supa.getTauxChangeUsd();
       if (!mounted) return;
       if (fournisseurs.isEmpty) {
         throw StateError('Aucun fournisseur actif n’est disponible.');
+      }
+      if (taux == null) {
+        throw StateError(
+          'Définissez le taux global USD/FCFA avant de saisir un prix.',
+        );
       }
       var fournisseurChoisi = fournisseurs.first;
       final navigator = Navigator.of(context);
@@ -443,32 +460,48 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                             : null,
                       ),
                       DropdownButtonFormField<String>(
-                        initialValue: fournisseurChoisi,
+                        initialValue: fournisseurChoisi['id'].toString(),
                         decoration: const InputDecoration(
                           labelText: 'Fournisseur',
                         ),
                         items: fournisseurs
                             .map(
-                              (nom) => DropdownMenuItem(
-                                value: nom,
-                                child: Text(nom),
+                              (fournisseur) => DropdownMenuItem(
+                                value: fournisseur['id'].toString(),
+                                child: Text(fournisseur['nom'].toString()),
                               ),
                             )
                             .toList(),
                         onChanged: (value) {
-                          if (value != null) fournisseurChoisi = value;
+                          if (value != null) {
+                            setDialogState(() {
+                              fournisseurChoisi = fournisseurs.firstWhere(
+                                (fournisseur) =>
+                                    fournisseur['id'].toString() == value,
+                              );
+                              prixAchat.clear();
+                            });
+                          }
                         },
                         validator: (value) =>
                             value == null ? 'Sélectionne un fournisseur' : null,
                       ),
                       TextFormField(
                         controller: prixAchat,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Prix d’achat (FCFA)',
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
                         ),
-                        validator: (value) =>
-                            _validerEntierNonNegatif(value, 'Le prix d’achat'),
+                        decoration: InputDecoration(
+                          labelText:
+                              'Prix d’achat (${fournisseurChoisi['localisation'] == 'ETRANGER' ? 'USD' : 'FCFA'})',
+                          helperText: fournisseurChoisi['localisation'] == null
+                              ? 'Localisation inconnue : prix saisi en FCFA.'
+                              : null,
+                        ),
+                        validator: (value) => validerPrixFournisseur(
+                          value,
+                          fournisseurChoisi['localisation']?.toString(),
+                        ),
                       ),
                     ],
                   ),
@@ -487,7 +520,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     'code': code.text.trim(),
                     'description': description.text.trim(),
                     'prixAchat': prixAchat.text.trim(),
-                    'fournisseur': fournisseurChoisi,
+                    'fournisseurId': fournisseurChoisi['id'].toString(),
+                    'localisation': fournisseurChoisi['localisation'],
                     'photo': photo,
                   });
                 },
@@ -505,9 +539,16 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       var article = await Supa.creerArticle(
         code: valeurs['code']! as String,
         description: valeurs['description']! as String,
-        prixAchat: int.parse(valeurs['prixAchat']! as String),
-        fournisseur: valeurs['fournisseur']! as String,
+        montant: normaliserDecimal(
+          valeurs['prixAchat']! as String,
+          positif: false,
+        )!,
+        fournisseurId: valeurs['fournisseurId']! as String,
+        localisation: valeurs['localisation'] as String?,
+        taux: taux,
       );
+      final usdCree = article.prixAchatUsd;
+      final localisation = article.localisationFournisseur;
       final image = valeurs['photo'] as XFile?;
       if (image != null) {
         String? chemin;
@@ -526,7 +567,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
                 content: Text(
-                  'Article créé, mais la photo n’a pas été enregistrée : $error',
+                  'Article créé, mais la photo n’a pas été enregistrée : ${texteErreur(error)}',
                 ),
               ),
             );
@@ -534,6 +575,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         }
       }
       if (!mounted) return;
+      article.prixAchatUsd = usdCree;
+      article.localisationFournisseur = localisation;
       setState(() => Donnees.produits.add(article));
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -543,7 +586,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de créer l’article : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de créer l’article : ${texteErreur(error)}',
+          ),
+        ),
       );
     } finally {
       code.dispose();
@@ -581,18 +628,51 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         throw StateError('Le fichier Excel est vide ou illisible.');
       }
 
-      final produits = lireProduitsExcel(bytes);
+      var produits = lireProduitsExcel(bytes, devise: null);
       final imagesTeleversees = <String>[];
       var importEnregistre = false;
+      var importEnvoye = false;
       try {
+        final fournisseurs = await Supa.getFournisseursDetails();
+        if (!mounted) return;
+        if (fournisseurs.isEmpty) {
+          throw StateError(
+            'Aucun fournisseur actif. Ajoutez un fournisseur avant l’import.',
+          );
+        }
+        final tauxActuel = await Supa.getTauxChangeUsd();
+        if (!mounted) return;
+        final selectionImport =
+            await showDialog<({String fournisseurId, String taux})>(
+              context: context,
+              builder: (_) => ImportFournisseurDialog(
+                fournisseurs: fournisseurs,
+                nombreArticles: produits.length,
+                nombreImages: produits.where((p) => p.image != null).length,
+                tauxInitial: tauxActuel,
+              ),
+            );
+        if (selectionImport == null || !mounted) return;
+        final fournisseur = fournisseurs.firstWhere(
+          (element) =>
+              element['id'].toString() == selectionImport.fournisseurId,
+        );
+        final localisation = fournisseur['localisation']?.toString();
+        produits = lireProduitsExcel(
+          bytes,
+          devise: localisation == 'ETRANGER' ? 'USD' : 'FCFA',
+        );
+
         final lignes = <Map<String, dynamic>>[];
+        final codesUtilises = Donnees.produits.map((p) => p.code).toSet();
         for (final produit in produits) {
+          var code = _nouveauCodeBarres();
+          while (!codesUtilises.add(code)) {
+            code = _nouveauCodeBarres();
+          }
           String? imageUrl;
           if (produit.image != null && produit.extensionImage != null) {
-            final codeFichier = produit.code.replaceAll(
-              RegExp(r'[^A-Za-z0-9_-]'),
-              '_',
-            );
+            final codeFichier = code;
             final extension = produit.extensionImage!;
             final chemin =
                 'articles/import/${codeFichier}_${DateTime.now().microsecondsSinceEpoch}.$extension';
@@ -605,16 +685,21 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             imageUrl = chemin;
           }
           lignes.add({
-            'code': produit.code,
+            'code': code,
             'nom': produit.nom,
             'quantite': produit.quantite,
-            'prix_achat': produit.prixAchat,
-            'prix_vente': produit.prixVente,
+            'prix_montant': produit.prixAchatUsd,
             'image_url': imageUrl,
           });
         }
 
-        final nombre = await Supa.importerArticles(lignes);
+        importEnvoye = true;
+        final nombre = await Supa.importerArticles(
+          lignes,
+          fournisseurId: selectionImport.fournisseurId,
+          taux: selectionImport.taux,
+          localisation: localisation,
+        );
         importEnregistre = true;
         try {
           Donnees.produits = await Supa.getArticles();
@@ -622,7 +707,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           if (!mounted) return;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-              content: Text('$nombre article(s) importé(s) avec succès.'),
+              content: Text(
+                '$nombre article(s) importé(s) avec succès, ${imagesTeleversees.length} image(s) enregistrée(s).',
+              ),
               backgroundColor: vertC,
             ),
           );
@@ -631,14 +718,14 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(
-                '$nombre article(s) importé(s), mais la liste n’a pas pu être actualisée : $error',
+                '$nombre article(s) importé(s), mais la liste n’a pas pu être actualisée : ${texteErreur(error)}',
               ),
             ),
           );
         }
       } catch (error) {
         final erreursNettoyage = <String>[];
-        if (!importEnregistre) {
+        if (!importEnregistre && !importEnvoye) {
           for (final chemin in imagesTeleversees) {
             try {
               await Supa.supprimerImage(chemin);
@@ -648,19 +735,27 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           }
         }
         if (!mounted) return;
-        final detailNettoyage = erreursNettoyage.isEmpty
+        final detailNettoyage = importEnvoye && !importEnregistre
+            ? '\nLe résultat est incertain. Vérifiez les articles avant de réessayer ; les photos ont été conservées.'
+            : erreursNettoyage.isEmpty
             ? ''
             : '\nNettoyage incomplet : ${erreursNettoyage.join('; ')}';
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Import Excel impossible : $error$detailNettoyage'),
+            content: Text(
+              'Import Excel impossible : ${texteErreur(error)}$detailNettoyage',
+            ),
           ),
         );
       }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de lire le fichier Excel : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de lire le fichier Excel : ${texteErreur(error)}',
+          ),
+        ),
       );
     }
   }
@@ -668,12 +763,23 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   Future<void> modifierArticle(Produit article) async {
     final formulaire = GlobalKey<FormState>();
     final nom = TextEditingController(text: article.nom);
-    final prixAchat = TextEditingController(text: '${article.prixAchat}');
+    final etranger = article.localisationFournisseur == 'ETRANGER';
+    final prixAchat = TextEditingController(
+      text: etranger
+          ? (article.prixAchatUsd == null
+                ? ''
+                : formaterUsd(article.prixAchatUsd!))
+          : '${article.prixAchat}',
+    );
     final prixVente = TextEditingController(text: '${article.prixVente}');
-    XFile? nouvellePhoto;
-    Uint8List? nouvellePhotoOctets;
-    var retirerPhoto = false;
     try {
+      final taux = await Supa.getTauxChangeUsd();
+      if (!mounted) return;
+      if (taux == null) {
+        throw StateError(
+          'Définissez le taux global USD/FCFA avant de saisir un prix.',
+        );
+      }
       final navigator = Navigator.of(context);
       final route = DialogRoute<Map<String, Object?>>(
         context: context,
@@ -701,12 +807,22 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                       ),
                       TextFormField(
                         controller: prixAchat,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Prix d’achat (FCFA)',
+                        keyboardType: const TextInputType.numberWithOptions(
+                          decimal: true,
                         ),
-                        validator: (value) =>
-                            _validerEntierNonNegatif(value, 'Le prix d’achat'),
+                        decoration: InputDecoration(
+                          labelText:
+                              'Prix d’achat (${etranger ? 'USD' : 'FCFA'})',
+                          helperText: etranger && article.prixAchatUsd == null
+                              ? 'Prix USD manquant ; prix existant : ${article.prixAchat} FCFA. Saisissez le prix USD.'
+                              : article.localisationFournisseur == null
+                              ? 'Localisation inconnue : prix saisi en FCFA.'
+                              : null,
+                        ),
+                        validator: (value) => validerPrixFournisseur(
+                          value,
+                          article.localisationFournisseur,
+                        ),
                       ),
                       TextFormField(
                         controller: prixVente,
@@ -718,56 +834,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                             _validerEntierNonNegatif(value, 'Le prix de vente'),
                       ),
                       const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          if (nouvellePhotoOctets != null)
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: Image.memory(
-                                nouvellePhotoOctets!,
-                                width: 64,
-                                height: 64,
-                                fit: BoxFit.cover,
-                              ),
-                            )
-                          else
-                            ArticleImage(
-                              chemin: retirerPhoto ? null : article.imageUrl,
-                              taille: 64,
-                            ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                final photo = await ImagePicker().pickImage(
-                                  source: ImageSource.gallery,
-                                  imageQuality: 85,
-                                  maxWidth: 1400,
-                                );
-                                if (photo == null) return;
-                                setDialogState(() {
-                                  nouvellePhoto = photo;
-                                  retirerPhoto = false;
-                                });
-                                nouvellePhotoOctets = await photo.readAsBytes();
-                                setDialogState(() {});
-                              },
-                              icon: const Icon(Icons.image_outlined),
-                              label: const Text('Changer la photo'),
-                            ),
-                          ),
-                        ],
+                      ArticleImage(
+                        chemin: article.imageUrl,
+                        code: article.code,
+                        taille: 64,
                       ),
-                      if (article.imageUrl != null || nouvellePhoto != null)
-                        TextButton.icon(
-                          onPressed: () => setDialogState(() {
-                            nouvellePhoto = null;
-                            nouvellePhotoOctets = null;
-                            retirerPhoto = true;
-                          }),
-                          icon: const Icon(Icons.delete_outline),
-                          label: const Text('Retirer la photo'),
-                        ),
+                      const Text('Gérez les photos depuis Articles & stock.'),
                     ],
                   ),
                 ),
@@ -785,8 +857,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     'nom': nom.text.trim(),
                     'prixAchat': prixAchat.text.trim(),
                     'prixVente': prixVente.text.trim(),
-                    'retirerPhoto': retirerPhoto,
-                    'photo': nouvellePhoto,
                   });
                 },
                 child: const Text('ENREGISTRER'),
@@ -800,36 +870,32 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       if (!mounted) return;
       if (valeurs == null) return;
 
-      final photo = valeurs['photo'] as XFile?;
-      var photoUrl = retirerPhoto ? null : article.imageUrl;
-      String? nouveauChemin;
-      if (photo != null) {
-        nouveauChemin = await _televerserPhotoArticle(article.code, photo);
-        photoUrl = nouveauChemin;
-      }
-      try {
-        final articleModifie = await Supa.modifierArticle(
-          code: article.code,
-          nom: valeurs['nom']! as String,
-          prixAchat: int.parse(valeurs['prixAchat']! as String),
-          prixVente: int.parse(valeurs['prixVente']! as String),
-          imageUrl: photoUrl,
+      final articleModifie = await Supa.modifierDetailsArticle(
+        code: article.code,
+        nom: valeurs['nom']! as String,
+        montant: normaliserDecimal(
+          valeurs['prixAchat']! as String,
+          positif: false,
+        )!,
+        prixVente: int.parse(valeurs['prixVente']! as String),
+        localisation: article.localisationFournisseur,
+        taux: taux,
+      );
+      if (!mounted) return;
+      setState(() {
+        final index = Donnees.produits.indexWhere(
+          (element) => element.code == article.code,
         );
-        if (!mounted) return;
-        setState(() {
-          final index = Donnees.produits.indexWhere(
-            (element) => element.code == article.code,
-          );
-          if (index >= 0) Donnees.produits[index] = articleModifie;
-        });
-      } catch (_) {
-        if (nouveauChemin != null) await Supa.supprimerImage(nouveauChemin);
-        rethrow;
-      }
+        if (index >= 0) Donnees.produits[index] = articleModifie;
+      });
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de modifier l’article : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de modifier l’article : ${texteErreur(error)}',
+          ),
+        ),
       );
     } finally {
       nom.dispose();
@@ -846,7 +912,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     return null;
   }
 
-  void genererCodeBarres(TextEditingController code) {
+  String _nouveauCodeBarres() {
     final random = Random.secure();
     final chiffres = List.generate(12, (_) => random.nextInt(10));
     final somme = chiffres.indexed.fold<int>(
@@ -854,7 +920,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       (total, chiffre) => total + chiffre.$2 * (chiffre.$1.isOdd ? 3 : 1),
     );
     final cle = (10 - somme % 10) % 10;
-    code.text = '${chiffres.join()}$cle';
+    return '${chiffres.join()}$cle';
+  }
+
+  void genererCodeBarres(TextEditingController code) {
+    code.text = _nouveauCodeBarres();
   }
 
   Future<void> ouvrirMenuAdmin(String entree) async {
@@ -870,6 +940,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               role: 'PROPRIETAIRE',
               onCreateArticle: creerArticle,
               onImportProducts: importerArticlesExcel,
+              onEditArticle: modifierArticle,
             ),
           ),
         );
@@ -902,7 +973,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       case 'Ventes du jour':
         await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => VentesJourPage(onRapport: rapport)),
+          MaterialPageRoute(
+            builder: (_) =>
+                VentesJourPage(role: 'PROPRIETAIRE', onRapport: rapport),
+          ),
         );
         return;
       case 'Dépenses du jour':
@@ -916,7 +990,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       case 'Vendre':
         await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const VendeusePage()),
+          MaterialPageRoute(
+            builder: (_) => const VendeusePage(role: 'PROPRIETAIRE'),
+          ),
         );
         return;
       case 'Approvisionner le stock':
@@ -955,11 +1031,19 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ),
         );
         return;
-      case 'Créer un profil / Utilisateurs':
-        employe(null);
-        return;
-      case 'Synchronisation des données':
-        await sync();
+      case 'Configuration':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => ConfigurationProprietairePage(
+              onSynchroniser: sync,
+              onCreerProfil: () => employe(null),
+              onPrixActualises: () {
+                if (mounted) setState(() {});
+              },
+            ),
+          ),
+        );
         return;
       default:
         ScaffoldMessenger.of(context).showSnackBar(
@@ -1051,7 +1135,53 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible d’envoyer le lien : $error')),
+        SnackBar(
+          content: Text('Impossible d’envoyer le lien : ${texteErreur(error)}'),
+        ),
+      );
+    }
+  }
+
+  Future<void> gererQualificationLivraison(Employe personne) async {
+    try {
+      final qualification = await Supa.getQualificationLivraison(personne.id);
+      if (!mounted) return;
+      final suspendu = qualification['suspendu'] == true;
+      final reactiver = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text('Livraisons · ${personne.prenom}'),
+          content: Text(
+            'Rejets depuis la dernière réactivation : ${qualification['rejets']}.\n'
+            '${suspendu ? 'Accès aux livraisons suspendu.' : 'Accès aux livraisons autorisé.'}',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('FERMER'),
+            ),
+            if (suspendu)
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('RÉACTIVER LES LIVRAISONS'),
+              ),
+          ],
+        ),
+      );
+      if (reactiver != true) return;
+      await Supa.reactiverQualificationLivraison(personne.id);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Accès aux livraisons réactivé.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de gérer les livraisons : ${texteErreur(error)}',
+          ),
+        ),
       );
     }
   }
@@ -1061,51 +1191,60 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     final id = TextEditingController(text: e?.nom ?? '');
     final email = TextEditingController(text: e?.email ?? '');
     String role = e?.role ?? 'VENDEUR';
+    String? erreurFormulaire;
+    bool enregistrement = false;
     showDialog(
       context: context,
       builder: (x) => StatefulBuilder(
         builder: (x, sd) => AlertDialog(
           title: Text(e == null ? 'Nouvel Employé' : 'Modifier ${e.prenom}'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: pr,
-                decoration: const InputDecoration(labelText: 'Prénom'),
-              ),
-              TextField(
-                controller: id,
-                decoration: const InputDecoration(labelText: 'Nom'),
-              ),
-              TextField(
-                controller: email,
-                enabled: e == null || e.email.isEmpty,
-                keyboardType: TextInputType.emailAddress,
-                decoration: InputDecoration(
-                  labelText: 'E-mail',
-                  helperText: e == null || e.email.isEmpty
-                      ? 'Une invitation sera envoyée à cette adresse.'
-                      : 'L’e-mail du compte Auth ne se modifie pas ici.',
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (erreurFormulaire != null)
+                  Text(
+                    erreurFormulaire!,
+                    style: TextStyle(color: Theme.of(x).colorScheme.error),
+                  ),
+                TextField(
+                  controller: pr,
+                  decoration: const InputDecoration(labelText: 'Prénom'),
                 ),
-              ),
-              DropdownButton<String>(
-                value: role,
-                isExpanded: true,
-                items: const [
-                  DropdownMenuItem(value: 'VENDEUR', child: Text('VENDEUR')),
-                  DropdownMenuItem(
-                    value: 'GESTIONNAIRE',
-                    child: Text('GESTIONNAIRE'),
+                TextField(
+                  controller: id,
+                  decoration: const InputDecoration(labelText: 'Nom'),
+                ),
+                TextField(
+                  controller: email,
+                  enabled: e == null || e.email.isEmpty,
+                  keyboardType: TextInputType.emailAddress,
+                  decoration: InputDecoration(
+                    labelText: 'E-mail',
+                    helperText: e == null || e.email.isEmpty
+                        ? 'Une invitation sera envoyée à cette adresse.'
+                        : 'L’e-mail du compte Auth ne se modifie pas ici.',
                   ),
-                  DropdownMenuItem(
-                    value: 'PROPRIETAIRE',
-                    child: Text('PROPRIETAIRE'),
-                  ),
-                  DropdownMenuItem(value: 'LIVREUR', child: Text('LIVREUR')),
-                ],
-                onChanged: (value) => sd(() => role = value ?? 'VENDEUR'),
-              ),
-            ],
+                ),
+                DropdownButton<String>(
+                  value: role,
+                  isExpanded: true,
+                  items: const [
+                    DropdownMenuItem(value: 'VENDEUR', child: Text('VENDEUR')),
+                    DropdownMenuItem(
+                      value: 'GESTIONNAIRE',
+                      child: Text('GESTIONNAIRE'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'PROPRIETAIRE',
+                      child: Text('PROPRIETAIRE'),
+                    ),
+                    DropdownMenuItem(value: 'LIVREUR', child: Text('LIVREUR')),
+                  ],
+                  onChanged: (value) => sd(() => role = value ?? 'VENDEUR'),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
@@ -1113,77 +1252,103 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               child: const Text('ANNULER'),
             ),
             ElevatedButton(
-              onPressed: () async {
-                if (pr.text.trim().isEmpty ||
-                    id.text.trim().isEmpty ||
-                    ((e == null || e.email.isEmpty) &&
-                        email.text.trim().isEmpty)) {
-                  return;
-                }
-                try {
-                  if (e == null) {
-                    final nouvelEmploye = Employe(
-                      id: '',
-                      prenom: pr.text.trim(),
-                      nom: id.text.trim(),
-                      email: email.text.trim().toLowerCase(),
-                      role: role,
-                      actif: true,
-                      dateEntree: DateTime.now().toIso8601String().substring(
-                        0,
-                        10,
-                      ),
-                    );
-                    final employeInvite = await Supa.inviterEmploye(
-                      nouvelEmploye,
-                    );
-                    if (!mounted) return;
-                    setState(() => GestionEmployes.liste.add(employeInvite));
-                  } else if (e.email.isEmpty && email.text.trim().isNotEmpty) {
-                    final employeInvite = await Supa.inviterEmploye(
-                      Employe(
-                        id: e.id,
-                        prenom: pr.text.trim(),
-                        nom: id.text.trim(),
-                        email: email.text.trim().toLowerCase(),
-                        role: role,
-                        actif: e.actif,
-                        dateEntree: e.dateEntree.isEmpty
-                            ? DateTime.now().toIso8601String().substring(0, 10)
-                            : e.dateEntree,
-                      ),
-                    );
-                    if (!mounted) return;
-                    final index = GestionEmployes.liste.indexOf(e);
-                    if (index >= 0) {
-                      setState(
-                        () => GestionEmployes.liste[index] = employeInvite,
-                      );
-                    }
-                  } else {
-                    final ancienNom = e.nom;
-                    e.prenom = pr.text.trim();
-                    e.nom = id.text.trim();
-                    e.role = role;
-                    await Supa.modifierEmploye(e, ancienNom: ancienNom);
-                    if (!mounted) return;
-                    setState(() {});
-                  }
-                  if (!mounted || !x.mounted) return;
-                  Navigator.pop(x);
-                } catch (error) {
-                  debugPrint('Échec de l’enregistrement de l’employé : $error');
-                  if (!mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Impossible d’enregistrer ou d’inviter cet employé',
-                      ),
-                      backgroundColor: Colors.red,
-                    ),
-                  );
-                }
-              },
+              onPressed: enregistrement
+                  ? null
+                  : () async {
+                      if (pr.text.trim().isEmpty ||
+                          id.text.trim().isEmpty ||
+                          ((e == null || e.email.isEmpty) &&
+                              email.text.trim().isEmpty)) {
+                        sd(
+                          () => erreurFormulaire =
+                              'Prénom, nom et e-mail sont requis.',
+                        );
+                        return;
+                      }
+                      sd(() {
+                        erreurFormulaire = null;
+                        enregistrement = true;
+                      });
+                      try {
+                        if (e == null) {
+                          final nouvelEmploye = Employe(
+                            id: '',
+                            prenom: pr.text.trim(),
+                            nom: id.text.trim(),
+                            email: email.text.trim().toLowerCase(),
+                            role: role,
+                            actif: true,
+                            dateEntree: DateTime.now()
+                                .toIso8601String()
+                                .substring(0, 10),
+                          );
+                          final employeInvite = await Supa.inviterEmploye(
+                            nouvelEmploye,
+                          );
+                          if (!mounted) return;
+                          setState(
+                            () => GestionEmployes.liste.add(employeInvite),
+                          );
+                        } else if (e.email.isEmpty &&
+                            email.text.trim().isNotEmpty) {
+                          final employeInvite = await Supa.inviterEmploye(
+                            Employe(
+                              id: e.id,
+                              prenom: pr.text.trim(),
+                              nom: id.text.trim(),
+                              email: email.text.trim().toLowerCase(),
+                              role: role,
+                              actif: e.actif,
+                              dateEntree: e.dateEntree.isEmpty
+                                  ? DateTime.now().toIso8601String().substring(
+                                      0,
+                                      10,
+                                    )
+                                  : e.dateEntree,
+                            ),
+                          );
+                          if (!mounted) return;
+                          final index = GestionEmployes.liste.indexOf(e);
+                          if (index >= 0) {
+                            setState(
+                              () =>
+                                  GestionEmployes.liste[index] = employeInvite,
+                            );
+                          }
+                        } else {
+                          final modification = Employe(
+                            id: e.id,
+                            prenom: pr.text.trim(),
+                            nom: id.text.trim(),
+                            email: e.email,
+                            role: role,
+                            actif: e.actif,
+                            dateEntree: e.dateEntree,
+                          );
+                          await Supa.modifierEmploye(modification);
+                          if (!mounted) return;
+                          setState(() {
+                            e.prenom = modification.prenom;
+                            e.nom = modification.nom;
+                            e.role = modification.role;
+                          });
+                        }
+                        if (!mounted || !x.mounted) return;
+                        Navigator.pop(x);
+                      } catch (error) {
+                        debugPrint(
+                          'Échec de l’enregistrement de l’employé : $error',
+                        );
+                        if (!mounted || !x.mounted) return;
+                        sd(
+                          () => erreurFormulaire =
+                              'Impossible d’enregistrer ou d’inviter cet employé : ${texteErreur(error)}',
+                        );
+                      } finally {
+                        if (mounted && x.mounted)
+                          sd(() => enregistrement = false);
+                      }
+                    },
               child: const Text('ENREGISTRER'),
             ),
           ],
@@ -1325,8 +1490,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               ('Dépenses du jour', Icons.payments),
               ('Statistiques', Icons.bar_chart),
               ('Promotions', Icons.local_offer),
-              ('Créer un profil / Utilisateurs', Icons.person_add),
-              ('Synchronisation des données', Icons.sync),
+              ('Configuration', Icons.settings),
             ])
               ListTile(
                 leading: Icon(entree.$2),
@@ -1466,7 +1630,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         onPressed: () => Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => const VendeusePage(),
+                            builder: (_) =>
+                                const VendeusePage(role: 'PROPRIETAIRE'),
                           ),
                         ),
                         icon: const Icon(Icons.point_of_sale),
@@ -1513,7 +1678,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         onPressed: () => Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => VentesJourPage(onRapport: rapport),
+                            builder: (_) => VentesJourPage(
+                              role: 'PROPRIETAIRE',
+                              onRapport: rapport,
+                            ),
                           ),
                         ),
                         icon: const Icon(Icons.receipt_long),
@@ -1585,10 +1753,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 const SizedBox(height: 20),
                 titre('DEPENSES DU JOUR'), const SizedBox(height: 10),
                 if (depensesAujourdhui.isEmpty)
-                  const Text(
-                    'Aucune dépense aujourd’hui.',
-                    textAlign: TextAlign.center,
-                  )
+                  const CadreListeVide('Aucune dépense aujourd’hui.')
                 else
                   _listeAvecDefilement(
                     nombre: depensesAujourdhui.length,
@@ -1617,10 +1782,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 const SizedBox(height: 20),
                 titre('DERNIERES VENTES DU JOUR'), const SizedBox(height: 10),
                 if (ventesAujourdhui.isEmpty)
-                  const Text(
-                    'Aucune vente aujourd’hui.',
-                    textAlign: TextAlign.center,
-                  )
+                  const CadreListeVide('Aucune vente aujourd’hui.')
                 else
                   _listeAvecDefilement(
                     nombre: ventesAujourdhui.length,
@@ -1711,6 +1873,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 20),
                 titre('VENTES PAR VENDEUR'), const SizedBox(height: 10),
+                if (!GestionEmployes.liste.any((e) => e.role == 'VENDEUR'))
+                  const CadreListeVide('Aucun vendeur.'),
                 for (var v in GestionEmployes.liste.where(
                   (e) => e.role == 'VENDEUR',
                 ))
@@ -1734,8 +1898,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ),
                 const SizedBox(height: 20),
                 titre('ALERTES STOCK'), const SizedBox(height: 10),
-                if (alertes.isEmpty)
-                  const Text('Aucune alerte', textAlign: TextAlign.center),
+                if (alertes.isEmpty) const CadreListeVide('Aucune alerte'),
                 if (alertes.isNotEmpty)
                   _listeAvecDefilement(
                     nombre: alertes.length,
@@ -1778,50 +1941,57 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ],
                 ),
                 const SizedBox(height: 10),
-                _listeAvecDefilement(
-                  nombre: Donnees.produits.length,
-                  hauteurElement: 76,
-                  construire: (context, index) {
-                    final produit = Donnees.produits[index];
-                    return Card(
-                      child: ListTile(
-                        leading: ArticleImage(chemin: produit.imageUrl),
-                        onTap: () => modifierArticle(produit),
-                        title: Text(
-                          produit.nom,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(
-                          '${produit.prixVente} FCFA - ${produit.categorie} - Code: ${produit.code}',
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              '${produit.stock}',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w900,
-                                color: produit.stock < 5
-                                    ? Colors.red
-                                    : Colors.green,
+                if (Donnees.produits.isEmpty)
+                  const CadreListeVide('Aucun article en stock.')
+                else
+                  _listeAvecDefilement(
+                    nombre: Donnees.produits.length,
+                    hauteurElement: 96,
+                    construire: (context, index) {
+                      final produit = Donnees.produits[index];
+                      return Card(
+                        child: ListTile(
+                          leading: ArticleImage(
+                            chemin: produit.imageUrl,
+                            code: produit.code,
+                          ),
+                          onTap: () => modifierArticle(produit),
+                          title: Text(
+                            produit.nom,
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(
+                            'Vente : ${produit.prixVente} FCFA - ${produit.categorie} - Code: ${produit.code}'
+                            '\nAchat : ${prixAchatAffiche(produit)}',
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${produit.stock}',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  color: produit.stock < 5
+                                      ? Colors.red
+                                      : Colors.green,
+                                ),
                               ),
-                            ),
-                            IconButton(
-                              tooltip: 'Modifier l’article',
-                              icon: const Icon(Icons.edit_outlined),
-                              onPressed: () => modifierArticle(produit),
-                            ),
-                            IconButton(
-                              tooltip: 'Générer un nouveau code-barres',
-                              icon: const Icon(Icons.qr_code_2),
-                              onPressed: () => modifierCodeBarres(produit),
-                            ),
-                          ],
+                              IconButton(
+                                tooltip: 'Modifier l’article',
+                                icon: const Icon(Icons.edit_outlined),
+                                onPressed: () => modifierArticle(produit),
+                              ),
+                              IconButton(
+                                tooltip: 'Générer un nouveau code-barres',
+                                icon: const Icon(Icons.qr_code_2),
+                                onPressed: () => modifierCodeBarres(produit),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                    );
-                  },
-                ),
+                      );
+                    },
+                  ),
                 const SizedBox(height: 20),
                 // ===== EMPLOYÉS CENTRÉ =====
                 Row(
@@ -1837,6 +2007,17 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const VentesDirectesPage(),
+                    ),
+                  ),
+                  icon: const Icon(Icons.verified_user_outlined),
+                  label: const Text('VALIDATION DES VENTES'),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -1878,85 +2059,101 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(height: 12),
-                _listeAvecDefilement(
-                  nombre: lf.length,
-                  hauteurElement: 82,
-                  construire: (context, index) {
-                    final personne = lf[index];
-                    return Card(
-                      child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: personne.role == 'PROPRIETAIRE'
-                              ? rougeC
-                              : personne.role == 'GESTIONNAIRE'
-                              ? vertC
-                              : bleuC,
-                          child: Text(
-                            personne.prenom.isEmpty ? '?' : personne.prenom[0],
-                            style: const TextStyle(color: Colors.white),
+                if (lf.isEmpty)
+                  const CadreListeVide('Aucun employé trouvé.')
+                else
+                  _listeAvecDefilement(
+                    nombre: lf.length,
+                    hauteurElement: 82,
+                    construire: (context, index) {
+                      final personne = lf[index];
+                      return Card(
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: personne.role == 'PROPRIETAIRE'
+                                ? rougeC
+                                : personne.role == 'GESTIONNAIRE'
+                                ? vertC
+                                : bleuC,
+                            child: Text(
+                              personne.prenom.isEmpty
+                                  ? '?'
+                                  : personne.prenom[0],
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                          ),
+                          title: Text(
+                            '${personne.prenom} - ${personne.role}',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          subtitle: Text(
+                            'Nom: ${personne.nom} | ${personne.email}'
+                            '${personne.actif ? '' : '\nAccès bloqué'}',
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              PopupMenuButton<String>(
+                                tooltip: 'Actions sur l’employé',
+                                onSelected: (action) async {
+                                  if (action == 'modifier') {
+                                    employe(personne);
+                                  } else if (action == 'livraisons') {
+                                    await gererQualificationLivraison(personne);
+                                  } else if (action == 'basculer_acces') {
+                                    final ancien = personne.actif;
+                                    personne.actif = !ancien;
+                                    try {
+                                      await Supa.modifierEmploye(personne);
+                                    } catch (error) {
+                                      personne.actif = ancien;
+                                      if (!mounted) return;
+                                      ScaffoldMessenger.of(
+                                        this.context,
+                                      ).showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Impossible de modifier l’accès : ${texteErreur(error)}',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                    if (!mounted) return;
+                                    setState(() {});
+                                  } else {
+                                    envoyerLienReinitialisation(personne);
+                                  }
+                                },
+                                itemBuilder: (context) => [
+                                  const PopupMenuItem(
+                                    value: 'modifier',
+                                    child: Text('Modifier'),
+                                  ),
+                                  if (personne.role != 'PROPRIETAIRE')
+                                    const PopupMenuItem(
+                                      value: 'livraisons',
+                                      child: Text('Accès aux livraisons'),
+                                    ),
+                                  PopupMenuItem(
+                                    value: 'basculer_acces',
+                                    child: Text(
+                                      personne.actif ? 'Bloquer' : 'Activer',
+                                    ),
+                                  ),
+                                  const PopupMenuItem(
+                                    value: 'reinitialiser',
+                                    child: Text(
+                                      'Réinitialiser le mot de passe',
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
-                        title: Text(
-                          '${personne.prenom} - ${personne.role}',
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(
-                          'Nom: ${personne.nom} | ${personne.email}'
-                          '${personne.actif ? '' : '\nAccès bloqué'}',
-                        ),
-                        trailing: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            PopupMenuButton<String>(
-                              tooltip: 'Actions sur l’employé',
-                              onSelected: (action) async {
-                                if (action == 'modifier') {
-                                  employe(personne);
-                                } else if (action == 'basculer_acces') {
-                                  final ancien = personne.actif;
-                                  personne.actif = !ancien;
-                                  try {
-                                    await Supa.modifierEmploye(personne);
-                                  } catch (error) {
-                                    personne.actif = ancien;
-                                    if (!mounted) return;
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Impossible de modifier l’accès : $error',
-                                        ),
-                                      ),
-                                    );
-                                  }
-                                  if (!mounted) return;
-                                  setState(() {});
-                                } else {
-                                  envoyerLienReinitialisation(personne);
-                                }
-                              },
-                              itemBuilder: (context) => [
-                                const PopupMenuItem(
-                                  value: 'modifier',
-                                  child: Text('Modifier'),
-                                ),
-                                PopupMenuItem(
-                                  value: 'basculer_acces',
-                                  child: Text(
-                                    personne.actif ? 'Bloquer' : 'Activer',
-                                  ),
-                                ),
-                                const PopupMenuItem(
-                                  value: 'reinitialiser',
-                                  child: Text('Réinitialiser le mot de passe'),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
+                      );
+                    },
+                  ),
                 const SizedBox(height: 20),
               ],
             ),
