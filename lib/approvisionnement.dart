@@ -1,8 +1,74 @@
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'package:flutter/material.dart';
 import 'package:divina_shopping/app.dart';
+import 'article_image.dart';
+import 'cadre_liste_vide.dart';
+import 'etiquettes_pdf.dart';
+import 'police_pdf.dart';
 import 'vendeuse.dart'; // pour réutiliser ScannerPage
 import 'supabase_service.dart';
 import 'commandes_fournisseur.dart';
+import 'montants.dart';
+import 'prix_achat.dart';
+import 'messages_erreur.dart';
+
+pw.Document creerEtiquetteApprovisionnement(
+  Produit produit,
+  pw.ImageProvider image,
+  pw.Font police, {
+  PdfPageFormat? formatEtiquette,
+}) {
+  final barcode = pw.Barcode.code128();
+  barcode.verify(produit.code);
+  final document = pw.Document(
+    theme: pw.ThemeData.withFont(base: police, bold: police),
+  );
+  pw.Widget contenu() => pw.Column(
+    mainAxisAlignment: pw.MainAxisAlignment.center,
+    children: [
+      pw.Text(
+        produit.nom,
+        maxLines: 2,
+        textAlign: pw.TextAlign.center,
+        style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+      ),
+      pw.SizedBox(height: 2 * PdfPageFormat.mm),
+      pw.Row(
+        mainAxisAlignment: pw.MainAxisAlignment.center,
+        children: [
+          pw.Image(
+            image,
+            width: 18 * PdfPageFormat.mm,
+            height: 18 * PdfPageFormat.mm,
+            fit: pw.BoxFit.contain,
+          ),
+          pw.SizedBox(width: 2 * PdfPageFormat.mm),
+          pw.Expanded(
+            child: pw.Column(
+              children: [
+                pw.BarcodeWidget(
+                  barcode: barcode,
+                  data: produit.code,
+                  height: 14 * PdfPageFormat.mm,
+                  drawText: false,
+                ),
+                pw.Text(produit.code, style: const pw.TextStyle(fontSize: 8)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ],
+  );
+  document.addPage(
+    formatEtiquette != null
+        ? pageEtiquettePersonnalisee(formatEtiquette, contenu())
+        : pageEtiquetteA4(contenu()),
+  );
+  return document;
+}
 
 class ApprovisionnementPage extends StatefulWidget {
   final String role; // 'Gestionnaire' ou 'Propriétaire'
@@ -20,38 +86,98 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   Produit? produitChoisi;
   String recherche = '';
   final qteCtrl = TextEditingController();
-  final prixVenteCtrl = TextEditingController();
+  final prixAchatCtrl = TextEditingController();
   final fournisseurCtrl = TextEditingController();
   DateTime date = DateTime.now();
   bool enCours = false;
+  bool impressionEnCours = false;
   bool chargementDemandes = false;
   List<Map<String, dynamic>> demandes = [];
-  List<String> fournisseursListe = [];
+  List<Map<String, dynamic>> fournisseursListe = [];
+  Map<String, String> fournisseursParArticle = {};
+  String? tauxGlobal;
+
+  Map<String, dynamic>? get fournisseurSelectionne {
+    for (final fournisseur in fournisseursListe) {
+      if (fournisseur['id'].toString() == fournisseurCtrl.text) {
+        return fournisseur;
+      }
+    }
+    return null;
+  }
 
   bool get _proprietaire => widget.role == 'Propriétaire';
 
+  void _renseignerFournisseurEtPrix(Produit produit) {
+    fournisseurCtrl.clear();
+    prixAchatCtrl.clear();
+    final fournisseurId = fournisseursParArticle[produit.code];
+    if (fournisseurId == null ||
+        !fournisseursListe.any((f) => f['id'].toString() == fournisseurId)) {
+      return;
+    }
+    fournisseurCtrl.text = fournisseurId;
+    final localisation = fournisseurSelectionne!['localisation']?.toString();
+    if (localisation != produit.localisationFournisseur) return;
+    if (localisation == 'ETRANGER') {
+      if (produit.prixAchatUsd != null) {
+        prixAchatCtrl.text = formaterUsd(produit.prixAchatUsd!);
+      }
+    } else {
+      prixAchatCtrl.text = produit.prixAchat.toString();
+    }
+  }
+
+  void _selectionnerProduit(Produit produit) {
+    produitChoisi = produit;
+    _renseignerFournisseurEtPrix(produit);
+  }
+
   Future<void> _chargerFournisseurs() async {
     try {
-      final liste = await Supa.getFournisseurs();
-      if (mounted) setState(() => fournisseursListe = liste);
-    } catch (_) {}
+      final liste = await Supa.getFournisseursDetails();
+      final taux = await Supa.getTauxChangeUsd();
+      final associations = await Supa.getFournisseursArticlesSimulation();
+      if (mounted) {
+        setState(() {
+          fournisseursListe = liste;
+          tauxGlobal = taux;
+          fournisseursParArticle = {
+            for (final association in associations)
+              if (association['code'] != null &&
+                  association['fournisseur_id'] != null)
+                association['code'].toString(): association['fournisseur_id']
+                    .toString(),
+          };
+          if (produitChoisi != null) {
+            _renseignerFournisseurEtPrix(produitChoisi!);
+          }
+        });
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de charger les fournisseurs, leurs articles ou le taux : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
   }
 
   @override
   void initState() {
     super.initState();
-    _chargerFournisseurs();
+    if (_proprietaire) _chargerFournisseurs();
     produitChoisi = widget.produitInitial;
-    if (produitChoisi != null) {
-      prixVenteCtrl.text = produitChoisi!.prixVente.toString();
-    }
     if (_proprietaire) _chargerDemandes();
   }
 
   @override
   void dispose() {
     qteCtrl.dispose();
-    prixVenteCtrl.dispose();
+    prixAchatCtrl.dispose();
     fournisseurCtrl.dispose();
     super.dispose();
   }
@@ -69,7 +195,11 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       if (!mounted) return;
       setState(() => chargementDemandes = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de charger les demandes : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de charger les demandes : ${texteErreur(error)}',
+          ),
+        ),
       );
     }
   }
@@ -96,13 +226,49 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         .toList();
     if (trouve.isNotEmpty) {
       setState(() {
-        produitChoisi = trouve.first;
-        prixVenteCtrl.text = trouve.first.prixVente.toString();
+        _selectionnerProduit(trouve.first);
       });
     } else {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Produit introuvable')));
+    }
+  }
+
+  Future<void> _imprimerEtiquette(Produit produit) async {
+    setState(() => impressionEnCours = true);
+    try {
+      final chemin = produit.imageUrl;
+      if (chemin == null || chemin.isEmpty) {
+        throw StateError('Cet article ne possède pas de photo.');
+      }
+      final url = await Supa.urlImage(chemin);
+      final image = await networkImage(url);
+      final police = await chargerPolicePdf();
+      final format = await chargerFormatEtiquettes();
+      final pdf = await creerEtiquetteApprovisionnement(
+        produit,
+        image,
+        police,
+        formatEtiquette: format,
+      ).save();
+      await Printing.layoutPdf(
+        name: 'etiquette-${produit.code}.pdf',
+        format: format ?? PdfPageFormat.a4,
+        forceCustomPrintPaper: format != null,
+        onLayout: (_) async => pdf,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible d’imprimer l’étiquette : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => impressionEnCours = false);
     }
   }
 
@@ -113,6 +279,35 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Quantité invalide')));
+      return;
+    }
+    final fournisseur = fournisseurSelectionne;
+    if (_proprietaire && fournisseur == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sélectionnez un fournisseur.')),
+      );
+      return;
+    }
+    final erreurPrix = _proprietaire
+        ? validerPrixFournisseur(
+            prixAchatCtrl.text,
+            fournisseur!['localisation']?.toString(),
+          )
+        : null;
+    if (erreurPrix != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(erreurPrix)));
+      return;
+    }
+    if (_proprietaire && tauxGlobal == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Définissez le taux global USD/FCFA avant de saisir un prix.',
+          ),
+        ),
+      );
       return;
     }
 
@@ -128,7 +323,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Demande ${demande['reference']} envoyée au propriétaire. '
+              'Demande ${demande['reference']} soumise pour validation. '
               'Le stock sera mis à jour après confirmation.',
             ),
           ),
@@ -136,35 +331,37 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         setState(() {
           produitChoisi = null;
           qteCtrl.clear();
-          prixVenteCtrl.clear();
+          prixAchatCtrl.clear();
           fournisseurCtrl.clear();
         });
         return;
       }
-      final pv = int.tryParse(prixVenteCtrl.text) ?? produit.prixVente;
       final dateTexte = '${date.day}/${date.month}/${date.year}';
-      final fournisseur = fournisseurCtrl.text.trim().isEmpty
-          ? 'Inconnu'
-          : fournisseurCtrl.text.trim();
-      final result = await Supa.enregistrerApprovisionnement(
-        produit.code,
-        qte,
-        fournisseur,
-        dateTexte,
-        prixVente: widget.role == 'Propriétaire' ? pv : null,
+      final result = await Supa.enregistrerApprovisionnementDevise(
+        code: produit.code,
+        quantite: qte,
+        fournisseurId: fournisseur!['id'].toString(),
+        date: dateTexte,
+        montant: normaliserDecimal(prixAchatCtrl.text, positif: false)!,
+        taux: tauxGlobal!,
+        localisation: fournisseur['localisation']?.toString(),
       );
       produit.stock = (result['quantite'] as num).toInt();
       if (result['prix_achat'] != null) {
         produit.prixAchat = (result['prix_achat'] as num).toInt();
       }
       produit.prixVente = (result['prix_vente'] as num).toInt();
+      produit.prixAchatUsd = (result['prix_achat_usd'] as num?)?.toDouble();
+      produit.localisationFournisseur = result['fournisseur_localisation']
+          ?.toString();
+      fournisseursParArticle[produit.code] = fournisseur['id'].toString();
       Donnees.approvisionnements.add({
         'produit': produit.nom,
         'code': produit.code,
         'qte': qte,
         'prixAchat': result['prix_achat'],
         'prixVente': result['prix_vente'],
-        'fournisseur': fournisseur,
+        'fournisseur': fournisseur['nom'].toString(),
         'date': dateTexte,
         'par': Donnees.vendeuseActive,
         'synced': true,
@@ -176,14 +373,16 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       setState(() {
         produitChoisi = null;
         qteCtrl.clear();
-        prixVenteCtrl.clear();
+        prixAchatCtrl.clear();
         fournisseurCtrl.clear();
       });
       if (_proprietaire) await _chargerDemandes();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Échec de l’approvisionnement : $error')),
+        SnackBar(
+          content: Text('Échec de l’approvisionnement : ${texteErreur(error)}'),
+        ),
       );
     } finally {
       if (mounted) setState(() => enCours = false);
@@ -286,7 +485,11 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de traiter la demande : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de traiter la demande : ${texteErreur(error)}',
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => enCours = false);
@@ -431,25 +634,126 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                   ],
                 ),
                 const SizedBox(height: 16),
+                if (produitChoisi == null && resultats.isEmpty)
+                  const CadreListeVide('Aucun article trouvé.'),
                 if (produitChoisi == null)
                   for (var p in resultats)
                     Container(
                       margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        title: Text(p.nom, textAlign: TextAlign.center),
-                        subtitle: Text(
-                          'Code ${p.code} - Stock : ${p.stock}',
-                          textAlign: TextAlign.center,
-                        ),
-                        trailing: Text('${p.prixVente} F'),
-                        tileColor: Colors.white,
-                        shape: RoundedRectangleBorder(
+                      child: Material(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkWell(
                           borderRadius: BorderRadius.circular(12),
+                          onTap: () => setState(() {
+                            _selectionnerProduit(p);
+                          }),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Row(
+                              children: [
+                                ArticleImage(chemin: p.imageUrl, code: p.code),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        p.nom,
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          color: bleuNuit,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 5),
+                                      Wrap(
+                                        alignment: WrapAlignment.center,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        spacing: 6,
+                                        runSpacing: 4,
+                                        children: [
+                                          Text(
+                                            'Code ${p.code}',
+                                            textAlign: TextAlign.center,
+                                            style: const TextStyle(
+                                              color: Color(0xFF596579),
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFEAF0F8),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                            child: Text(
+                                              'Stock : ${p.stock}',
+                                              style: const TextStyle(
+                                                color: bleuNuit,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (_proprietaire) ...[
+                                  const SizedBox(width: 8),
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 125,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF5EFE6),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: dore),
+                                      ),
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.end,
+                                        children: [
+                                          const Text(
+                                            'PRIX D’ACHAT',
+                                            textAlign: TextAlign.right,
+                                            style: TextStyle(
+                                              color: bleuNuit,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          Text(
+                                            prixAchatAffiche(p),
+                                            textAlign: TextAlign.right,
+                                            style: const TextStyle(
+                                              color: bleuNuit,
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w900,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
                         ),
-                        onTap: () => setState(() {
-                          produitChoisi = p;
-                          prixVenteCtrl.text = p.prixVente.toString();
-                        }),
                       ),
                     ),
                 if (produitChoisi != null) ...[
@@ -463,6 +767,23 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
+                        ArticleImage(
+                          chemin: produitChoisi!.imageUrl,
+                          code: produitChoisi!.code,
+                          taille: 96,
+                        ),
+                        const SizedBox(height: 12),
+                        OutlinedButton.icon(
+                          onPressed: impressionEnCours
+                              ? null
+                              : () => _imprimerEtiquette(produitChoisi!),
+                          icon: const Icon(Icons.print),
+                          label: Text(
+                            impressionEnCours
+                                ? 'PRÉPARATION...'
+                                : 'IMPRIMER L’ÉTIQUETTE',
+                          ),
+                        ),
                         Row(
                           children: [
                             Expanded(
@@ -480,6 +801,8 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                                   : () => setState(() {
                                       produitChoisi = null;
                                       qteCtrl.clear();
+                                      fournisseurCtrl.clear();
+                                      prixAchatCtrl.clear();
                                     }),
                               child: const Text('CHANGER'),
                             ),
@@ -498,12 +821,23 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                         if (widget.role == 'Propriétaire') ...[
                           const SizedBox(height: 10),
                           TextField(
-                            controller: prixVenteCtrl,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Prix de vente',
-                              border: OutlineInputBorder(),
+                            controller: prixAchatCtrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
                             ),
+                            decoration: InputDecoration(
+                              labelText: fournisseurSelectionne == null
+                                  ? 'Prix d’achat — sélectionnez un fournisseur'
+                                  : 'Prix d’achat (${fournisseurSelectionne!['localisation'] == 'ETRANGER' ? 'USD' : 'FCFA'})',
+                              helperText: fournisseurSelectionne == null
+                                  ? 'Prix actuel : ${prixAchatAffiche(produitChoisi!)}'
+                                  : fournisseurSelectionne!['localisation'] ==
+                                        null
+                                  ? 'Localisation inconnue : prix saisi en FCFA.'
+                                  : null,
+                              border: const OutlineInputBorder(),
+                            ),
+                            enabled: fournisseurSelectionne != null,
                           ),
                         ],
                         const SizedBox(height: 10),
@@ -519,15 +853,16 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                             ),
                             items: fournisseursListe
                                 .map(
-                                  (nom) => DropdownMenuItem(
-                                    value: nom,
-                                    child: Text(nom),
+                                  (fournisseur) => DropdownMenuItem(
+                                    value: fournisseur['id'].toString(),
+                                    child: Text(fournisseur['nom'].toString()),
                                   ),
                                 )
                                 .toList(),
-                            onChanged: (valeur) => setState(
-                              () => fournisseurCtrl.text = valeur ?? '',
-                            ),
+                            onChanged: (valeur) => setState(() {
+                              fournisseurCtrl.text = valeur ?? '';
+                              prixAchatCtrl.clear();
+                            }),
                           ),
                         const SizedBox(height: 10),
                         Row(

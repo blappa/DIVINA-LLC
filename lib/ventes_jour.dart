@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'messages_erreur.dart';
 
 import 'package:flutter/material.dart';
 import 'app.dart';
+import 'commandes_vente.dart';
 import 'supabase_service.dart';
+import 'suivi_ventes_jour.dart';
 
 int _montant(Object? valeur) => valeur is num ? valeur.toInt() : 0;
 
@@ -13,8 +16,9 @@ String _heure(Object? valeur) {
 }
 
 class VentesJourPage extends StatefulWidget {
-  const VentesJourPage({super.key, this.onRapport});
+  const VentesJourPage({super.key, required this.role, this.onRapport});
 
+  final String role;
   final VoidCallback? onRapport;
 
   @override
@@ -22,51 +26,65 @@ class VentesJourPage extends StatefulWidget {
 }
 
 class _VentesJourPageState extends State<VentesJourPage> {
-  int? _totalFrais;
-  Object? _erreurFrais;
-  bool _chargementFrais = true;
+  List<Map<String, dynamic>> _commandes = [];
+  List<Map<String, dynamic>> _ventes = [];
+  String? _erreur;
+  bool _chargement = true;
+  int _generation = 0;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_chargerFrais());
+    unawaited(_charger());
   }
 
-  Future<void> _chargerFrais() async {
+  Future<void> _charger() async {
+    final generation = ++_generation;
     setState(() {
-      _chargementFrais = true;
-      _erreurFrais = null;
+      _chargement = true;
+      _erreur = null;
     });
     final now = DateTime.now();
     final debut = DateTime(now.year, now.month, now.day);
-    final fin = debut.add(const Duration(days: 1));
+    final fin = DateTime(now.year, now.month, now.day + 1);
     try {
-      final total = await Supa.getFraisLivraisonVentesJour(debut, fin);
-      if (!mounted) return;
+      final commandes = await Supa.getCommandesVentesJour(debut, fin);
+      final ventes = widget.role == 'LIVREUR'
+          ? <Map<String, dynamic>>[]
+          : await Supa.getMesVentesDuJour();
+      if (!mounted || generation != _generation) return;
       setState(() {
-        _totalFrais = total;
-        _chargementFrais = false;
+        _commandes = commandes;
+        _ventes = ventes;
+        _chargement = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
       setState(() {
-        _erreurFrais = error;
-        _chargementFrais = false;
+        _erreur = texteErreur(error);
+        _chargement = false;
       });
     }
   }
 
+  Future<void> _ouvrirCommande(Map<String, dynamic> commande) async {
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            DetailCommandeVentePage(commande: commande, role: widget.role),
+      ),
+    );
+    if (mounted) await _charger();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final ventes = ventesProduitsDuJour(Donnees.ventesJour);
-    final totalVentes = ventes.fold<int>(
-      0,
-      (total, vente) => total + _montant(vente['total']),
-    );
-
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Ventes du jour'),
+        title: Text(
+          widget.role == 'LIVREUR' ? 'Livraisons du jour' : 'Ventes du jour',
+        ),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
         actions: widget.onRapport == null
@@ -79,72 +97,16 @@ class _VentesJourPageState extends State<VentesJourPage> {
                 ),
               ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.point_of_sale, color: bleuNuit),
-                  title: const Text('Ventes de produits'),
-                  trailing: Text('$totalVentes FCFA'),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(
-                    Icons.delivery_dining,
-                    color: Colors.orange,
-                  ),
-                  title: const Text('Frais de livraison des commandes'),
-                  subtitle: _erreurFrais == null
-                      ? null
-                      : const Text(
-                          'Impossible de charger le total. Touchez pour réessayer.',
-                        ),
-                  onTap: _erreurFrais == null
-                      ? null
-                      : () => unawaited(_chargerFrais()),
-                  trailing: _chargementFrais
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : _erreurFrais != null
-                      ? const Icon(Icons.error_outline, color: Colors.red)
-                      : _totalFrais == null
-                      ? const Text('—')
-                      : Text('$_totalFrais FCFA'),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          if (ventes.isEmpty)
-            const Card(
-              child: Padding(
-                padding: EdgeInsets.all(24),
-                child: Center(child: Text('Aucune vente aujourd’hui.')),
-              ),
-            )
-          else
-            ...ventes.map(
-              (vente) => Card(
-                child: ListTile(
-                  leading: const Icon(Icons.shopping_bag_outlined),
-                  title: Text(vente['produit']?.toString() ?? 'Article'),
-                  subtitle: Text(
-                    '${vente['qte'] ?? 0} article(s) • ${vente['client'] ?? 'Client'} ${_heure(vente['created_at'])}',
-                  ),
-                  trailing: Text(
-                    '${_montant(vente['total'])} F',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-              ),
-            ),
-        ],
+      body: SuiviVentesJour(
+        ventes: _ventes,
+        commandes: _commandes,
+        maintenant: DateTime.now(),
+        chargement: _chargement,
+        erreur: _erreur,
+        actualiser: _charger,
+        ouvrirCommande: widget.role == 'LIVREUR' ? null : _ouvrirCommande,
+        afficherFrais: true,
+        estLivreur: widget.role == 'LIVREUR',
       ),
       floatingActionButton: widget.onRapport == null
           ? null
@@ -258,7 +220,11 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
       if (!mounted) return false;
       setState(() => _chargement = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de charger les dépenses : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de charger les dépenses : ${texteErreur(error)}',
+          ),
+        ),
       );
       return false;
     }
@@ -272,8 +238,7 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
       if (!await _charger()) return;
       if (!mounted) return;
       final message = switch (widget.role) {
-        'VENDEUR' => 'Dépense envoyée au gestionnaire pour validation.',
-        'GESTIONNAIRE' => 'Dépense soumise au propriétaire.',
+        'VENDEUR' || 'GESTIONNAIRE' => 'Dépense soumise pour validation.',
         _ => 'Dépense enregistrée et validée.',
       };
       ScaffoldMessenger.of(
@@ -282,7 +247,11 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible d’enregistrer la dépense : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible d’enregistrer la dépense : ${texteErreur(error)}',
+          ),
+        ),
       );
     }
   }
@@ -349,7 +318,11 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de traiter la dépense : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de traiter la dépense : ${texteErreur(error)}',
+          ),
+        ),
       );
     }
   }

@@ -1,16 +1,24 @@
 import 'dart:async';
+import 'messages_erreur.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:divina_shopping/app.dart';
+import 'article_image.dart';
+import 'cadre_liste_vide.dart';
 import 'commandes_vente.dart';
+import 'suivi_ventes_jour.dart';
 import 'notifications_employes.dart';
 import 'supabase_service.dart';
 import 'ventes_jour.dart';
 
+const _brouillonsActifs = bool.fromEnvironment('BROUILLONS_VENTE');
+
 class VendeusePage extends StatefulWidget {
-  const VendeusePage({super.key});
+  const VendeusePage({super.key, this.role = 'VENDEUR', this.ouvrirScanner});
+  final String role;
+  final Future<String?> Function(BuildContext)? ouvrirScanner;
   @override
   State<VendeusePage> createState() => _VendeusePageState();
 }
@@ -18,28 +26,32 @@ class VendeusePage extends StatefulWidget {
 class _VendeusePageState extends State<VendeusePage> {
   bool modeScanner = true;
   String recherche = '';
-  Produit? produitChoisi;
-  int quantite = 1;
-  String paiement = 'Especes';
   List<Map<String, dynamic>> panier = [];
   int onglet = 0;
   List<Map<String, dynamic>> mesVentes = [];
+  List<Map<String, dynamic>> mesCommandes = [];
   bool chargementMesVentes = false;
   String? erreurMesVentes;
+  int _generationChargementVentes = 0;
   int livraisonsEnAttente = 0;
   int etiquettesEnAttente = 0;
+  Future<int>? _nombreBrouillons;
   StreamSubscription<List<ConnectivityResult>>? _connectivite;
   Timer? _notificationsTimer;
+  final ScrollController _produitsScrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
     unawaited(_actualiserProfil());
     unawaited(chargerMesVentes());
-    _notificationsTimer = Timer.periodic(
-      const Duration(minutes: 1),
-      (_) => unawaited(verifierNotificationsTelephone()),
-    );
+    if (_brouillonsActifs) {
+      _nombreBrouillons = Future.sync(Supa.compterBrouillonsVente);
+    }
+    _notificationsTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(verifierNotificationsTelephone());
+      if (_brouillonsActifs) _actualiserBrouillons();
+    });
     _connectivite = Connectivity().onConnectivityChanged.listen((resultats) {
       if (resultats.any((resultat) => resultat != ConnectivityResult.none)) {
         unawaited(_actualiserProfil());
@@ -51,6 +63,7 @@ class _VendeusePageState extends State<VendeusePage> {
   void dispose() {
     unawaited(_connectivite?.cancel());
     _notificationsTimer?.cancel();
+    _produitsScrollController.dispose();
     super.dispose();
   }
 
@@ -77,7 +90,9 @@ class _VendeusePageState extends State<VendeusePage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible de synchroniser le profil : $error'),
+          content: Text(
+            'Impossible de synchroniser le profil : ${texteErreur(error)}',
+          ),
         ),
       );
     }
@@ -91,6 +106,30 @@ class _VendeusePageState extends State<VendeusePage> {
       ),
     );
     await _actualiserProfil();
+  }
+
+  void _actualiserBrouillons() {
+    setState(() {
+      _nombreBrouillons = Future.sync(Supa.compterBrouillonsVente);
+    });
+  }
+
+  Future<void> _ouvrirBrouillons() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => BrouillonsVentePage(role: widget.role)),
+    );
+    if (mounted) _actualiserBrouillons();
+  }
+
+  Future<void> _nouvelleCommande() async {
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NouvelleCommandeVentePage(role: widget.role),
+      ),
+    );
+    if (mounted && _brouillonsActifs) _actualiserBrouillons();
   }
 
   Future<void> _ouvrirEtiquettes() async {
@@ -122,58 +161,102 @@ class _VendeusePageState extends State<VendeusePage> {
     return s;
   }
 
-  List<Map<String, dynamic>> get ventesProduitsDuJourLocal =>
-      mesVentes.where((vente) => vente['is_delivery_fee'] != true).toList();
+  int get nombreArticles =>
+      panier.fold(0, (nombre, ligne) => nombre + (ligne['qte'] as int));
 
-  int get totalMesVentesDuJour => ventesProduitsDuJourLocal.fold(
-    0,
-    (total, vente) => total + ((vente['total'] as num?)?.toInt() ?? 0),
-  );
+  int get totalMesVentesDuJour =>
+      totalVentesConfirmeesDuJour(mesCommandes, DateTime.now());
 
   Future<void> chargerMesVentes() async {
+    final generation = ++_generationChargementVentes;
     setState(() {
       chargementMesVentes = true;
       erreurMesVentes = null;
     });
     try {
       final ventes = await Supa.getMesVentesDuJour();
-      if (!mounted) return;
+      final now = DateTime.now();
+      final commandes = await Supa.getCommandesVentesJour(
+        DateTime(now.year, now.month, now.day),
+        DateTime(now.year, now.month, now.day + 1),
+      );
+      if (!mounted || generation != _generationChargementVentes) return;
       setState(() {
         mesVentes = ventes;
+        mesCommandes = commandes;
         chargementMesVentes = false;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _generationChargementVentes) return;
       setState(() {
-        erreurMesVentes = error.toString();
+        erreurMesVentes = texteErreur(error);
         chargementMesVentes = false;
       });
     }
   }
 
-  void ajouterAuPanier() {
-    if (produitChoisi == null) return;
-    setState(() {
-      panier.add({'produit': produitChoisi!, 'qte': quantite});
-      produitChoisi = null;
-      quantite = 1;
-      recherche = '';
-    });
+  Future<void> _ouvrirMaCommande(Map<String, dynamic> commande) async {
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            DetailCommandeVentePage(commande: commande, role: widget.role),
+      ),
+    );
+    if (mounted) await chargerMesVentes();
   }
 
-  void ajouterParCode(String code) {
+  bool _estDansPanier(Produit produit) =>
+      panier.any((ligne) => (ligne['produit'] as Produit).code == produit.code);
+
+  bool ajouterAuPanier(Produit produit) {
+    if (_estDansPanier(produit)) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              '${produit.nom} est déjà dans le panier. '
+              'Ouvrez le panier pour modifier la quantité.',
+            ),
+          ),
+        );
+      return false;
+    }
+    setState(() => panier.add({'produit': produit, 'qte': 1}));
+    return true;
+  }
+
+  bool ajouterParCode(String code) {
     Produit? trouve;
     for (var p in Donnees.produits) {
       if (p.code == code.trim()) trouve = p;
     }
     if (trouve != null) {
-      setState(() {
-        produitChoisi = trouve;
-        quantite = 1;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('${trouve.nom} trouve'), backgroundColor: vertC),
+      final produit = trouve;
+      final index = panier.indexWhere(
+        (ligne) => (ligne['produit'] as Produit).code == produit.code,
       );
+      if (index >= 0) {
+        setState(
+          () => panier[index]['qte'] = (panier[index]['qte'] as int) + 1,
+        );
+      } else {
+        ajouterAuPanier(produit);
+      }
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              index >= 0
+                  ? 'Quantité de ${produit.nom} augmentée dans le panier'
+                  : '${produit.nom} ajouté au panier',
+            ),
+            backgroundColor: vertC,
+          ),
+        );
+      return true;
     } else {
       showDialog(
         context: context,
@@ -188,26 +271,30 @@ class _VendeusePageState extends State<VendeusePage> {
           ],
         ),
       );
+      return false;
     }
   }
 
   Future<void> ouvrirScanner() async {
-    String? code = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(builder: (context) => const ScannerPage()),
-    );
-    if (code == null) return;
+    final code =
+        await (widget.ouvrirScanner?.call(context) ??
+            Navigator.push<String>(
+              context,
+              MaterialPageRoute(builder: (context) => const ScannerPage()),
+            ));
+    if (code == null || !mounted) return;
     ajouterParCode(code);
   }
 
   Future<void> _scannerDepuisRecherche() async {
-    final code = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(builder: (context) => const ScannerPage()),
-    );
+    final code =
+        await (widget.ouvrirScanner?.call(context) ??
+            Navigator.push<String>(
+              context,
+              MaterialPageRoute(builder: (context) => const ScannerPage()),
+            ));
     if (code == null || !mounted) return;
-    ajouterParCode(code);
-    if (produitChoisi != null) {
+    if (ajouterParCode(code)) {
       setState(() {
         modeScanner = false;
         onglet = 0;
@@ -215,64 +302,242 @@ class _VendeusePageState extends State<VendeusePage> {
     }
   }
 
-  Future<void> validerVente() async {
+  Future<void> envoyerCommande() async {
     if (panier.isEmpty) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Panier vide !')));
       return;
     }
-    for (var e in panier) {
-      final p = e['produit'] as Produit;
-      final q = e['qte'] as int;
-      try {
-        final vente = await Supa.enregistrerVente(p.code, q);
-        p.stock -= q;
-        Donnees.ventesJour.add(vente);
-        mesVentes.insert(0, vente);
-      } catch (error) {
-        debugPrint('Échec de l’enregistrement de la vente : $error');
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('La vente n’a pas pu être enregistrée dans Supabase'),
-            backgroundColor: Colors.red,
-          ),
-        );
-        return;
-      }
-    }
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Vente validee !', textAlign: TextAlign.center),
-        content: Text(
-          'Total : $total FCFA\nPaiement : $paiement',
-          textAlign: TextAlign.center,
+    final creee = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NouvelleCommandeVentePage(
+          role: widget.role,
+          quantitesInitiales: {
+            for (final ligne in panier)
+              (ligne['produit'] as Produit).code: ligne['qte'] as int,
+          },
         ),
-        actions: [
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: () {
-                setState(() => panier.clear());
-                Navigator.pop(context);
-              },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: bleuNuit,
-                foregroundColor: Colors.white,
+      ),
+    );
+    if (creee == true && mounted) setState(() => panier.clear());
+  }
+
+  Future<void> ouvrirPanier() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setPanierState) {
+          void modifierPanier(VoidCallback modification) {
+            setState(modification);
+            setPanierState(() {});
+          }
+
+          return SizedBox(
+            height: MediaQuery.sizeOf(context).height * 0.85,
+            child: SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 700),
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Mon panier',
+                                style: TextStyle(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w900,
+                                  color: bleuNuit,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Fermer le panier',
+                              onPressed: () => Navigator.pop(sheetContext),
+                              icon: const Icon(Icons.close),
+                            ),
+                          ],
+                        ),
+                        Expanded(
+                          child: panier.isEmpty
+                              ? const Align(
+                                  alignment: Alignment.topCenter,
+                                  child: CadreListeVide(
+                                    'Votre panier est vide.',
+                                  ),
+                                )
+                              : ListView.builder(
+                                  key: const ValueKey('panier-vente'),
+                                  itemCount: panier.length,
+                                  itemBuilder: (context, i) {
+                                    final produit =
+                                        panier[i]['produit'] as Produit;
+                                    final qte = panier[i]['qte'] as int;
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 8),
+                                      padding: const EdgeInsets.all(12),
+                                      decoration: BoxDecoration(
+                                        color: fond,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              ArticleImage(
+                                                chemin: produit.imageUrl,
+                                                code: produit.code,
+                                                taille: 48,
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      '${produit.nom} x$qte',
+                                                    ),
+                                                    Text(
+                                                      'Code-barres : ${produit.code}',
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        color: Colors.grey,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Flexible(
+                                                child: Text(
+                                                  '${produit.prixVente * qte} F',
+                                                  textAlign: TextAlign.end,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w900,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.end,
+                                            children: [
+                                              IconButton(
+                                                tooltip: 'Retirer une unité',
+                                                icon: const Icon(
+                                                  Icons.remove_circle_outline,
+                                                ),
+                                                onPressed: () =>
+                                                    modifierPanier(() {
+                                                      if (qte == 1) {
+                                                        panier.removeAt(i);
+                                                      } else {
+                                                        panier[i]['qte'] =
+                                                            qte - 1;
+                                                      }
+                                                    }),
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Ajouter une unité',
+                                                icon: const Icon(
+                                                  Icons.add_circle_outline,
+                                                ),
+                                                onPressed: () => modifierPanier(
+                                                  () => panier[i]['qte'] =
+                                                      qte + 1,
+                                                ),
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Supprimer l’article',
+                                                icon: const Icon(
+                                                  Icons.close,
+                                                  size: 18,
+                                                ),
+                                                onPressed: () => modifierPanier(
+                                                  () => panier.removeAt(i),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                        ),
+                        Text(
+                          'TOTAL : $total FCFA',
+                          style: const TextStyle(
+                            color: bleuNuit,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w900,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          widget.role == 'PROPRIETAIRE'
+                              ? 'La vente sera préparée comme une commande de livraison.'
+                              : 'La vente sera proposée pour livraison ou soumise au propriétaire selon vos autorisations.',
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 56,
+                          child: ElevatedButton(
+                            onPressed: panier.isEmpty
+                                ? null
+                                : () async {
+                                    await envoyerCommande();
+                                    if (sheetContext.mounted) {
+                                      setPanierState(() {});
+                                    }
+                                  },
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: vertC,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'VALIDER LA VENTE - $total FCFA',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
-              child: const Text('NOUVELLE VENTE'),
             ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final produits = resultats;
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -284,6 +549,16 @@ class _VendeusePageState extends State<VendeusePage> {
           style: const TextStyle(fontWeight: FontWeight.w900),
         ),
         actions: [
+          if (onglet == 0)
+            IconButton(
+              tooltip: 'Ouvrir le panier',
+              onPressed: ouvrirPanier,
+              icon: Badge(
+                isLabelVisible: panier.isNotEmpty,
+                label: Text('$nombreArticles'),
+                child: const Icon(Icons.shopping_cart_outlined),
+              ),
+            ),
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Déconnexion',
@@ -291,318 +566,221 @@ class _VendeusePageState extends State<VendeusePage> {
           ),
         ],
       ),
-      // ===== CENTRÉ ICI =====
       body: IndexedStack(
         index: onglet,
         children: [
           Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 700),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 18,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: modeBouton(
-                            'SCANNER',
-                            'Camera',
-                            Icons.qr_code_scanner_rounded,
-                            modeScanner,
-                            () => setState(() => modeScanner = true),
-                          ),
+              constraints: const BoxConstraints(maxWidth: 1100),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxHeight: constraints.maxHeight * 0.65,
                         ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: modeBouton(
-                            'MANUEL',
-                            'Code ou nom',
-                            Icons.keyboard_alt_rounded,
-                            !modeScanner,
-                            () => setState(() => modeScanner = false),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    if (modeScanner)
-                      InkWell(
-                        onTap: ouvrirScanner,
-                        child: Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.symmetric(vertical: 22),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [bleuNuit, Color(0xFF1E4A9A)],
-                            ),
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: const Column(
-                            crossAxisAlignment: CrossAxisAlignment.center,
+                        child: SingleChildScrollView(
+                          primary: false,
+                          child: Column(
                             children: [
-                              Icon(
-                                Icons.qr_code_scanner_rounded,
-                                color: Colors.white,
-                                size: 42,
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: modeBouton(
+                                      'SCANNER',
+                                      'Camera',
+                                      Icons.qr_code_scanner_rounded,
+                                      modeScanner,
+                                      () => setState(() => modeScanner = true),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: modeBouton(
+                                      'MANUEL',
+                                      'Code ou nom',
+                                      Icons.keyboard_alt_rounded,
+                                      !modeScanner,
+                                      () => setState(() => modeScanner = false),
+                                    ),
+                                  ),
+                                ],
                               ),
-                              Text(
-                                'SCANNER L ARTICLE',
+                              const SizedBox(height: 16),
+                              if (modeScanner)
+                                InkWell(
+                                  onTap: ouvrirScanner,
+                                  child: Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 22,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      gradient: const LinearGradient(
+                                        colors: [bleuNuit, Color(0xFF1E4A9A)],
+                                      ),
+                                      borderRadius: BorderRadius.circular(20),
+                                    ),
+                                    child: const Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.center,
+                                      children: [
+                                        Icon(
+                                          Icons.qr_code_scanner_rounded,
+                                          color: Colors.white,
+                                          size: 42,
+                                        ),
+                                        Text(
+                                          'SCANNER L ARTICLE',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            color: Colors.white,
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 16,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              else
+                                TextField(
+                                  onChanged: (v) =>
+                                      setState(() => recherche = v),
+                                  decoration: InputDecoration(
+                                    hintText: 'Rechercher : 001, Dentelle...',
+                                    prefixIcon: const Icon(
+                                      Icons.search_rounded,
+                                    ),
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide.none,
+                                    ),
+                                  ),
+                                ),
+                              const SizedBox(height: 20),
+                              const Text(
+                                'Produits disponibles',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 16,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-                    else
-                      TextField(
-                        onChanged: (v) => setState(() => recherche = v),
-                        decoration: InputDecoration(
-                          hintText: 'Rechercher : 001, Dentelle...',
-                          prefixIcon: const Icon(Icons.search_rounded),
-                          filled: true,
-                          fillColor: Colors.white,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 20),
-                    const Text(
-                      'Produits disponibles',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                        color: bleuNuit,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    for (var p in resultats)
-                      InkWell(
-                        onTap: () => setState(() => produitChoisi = p),
-                        child: Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.all(14),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      p.nom,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    Text(
-                                      'Code ${p.code} - Stock : ${p.stock}',
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.grey,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Text(
-                                '${p.prixVente} F',
-                                style: const TextStyle(
+                                  fontSize: 17,
                                   fontWeight: FontWeight.w900,
                                   color: bleuNuit,
                                 ),
                               ),
+                              const SizedBox(height: 10),
                             ],
                           ),
                         ),
                       ),
-                    if (produitChoisi != null)
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: bleuC),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                produitChoisi!.nom,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
+                      Expanded(
+                        child: produits.isEmpty
+                            ? const Align(
+                                alignment: Alignment.topCenter,
+                                child: CadreListeVide('Aucun article trouvé.'),
+                              )
+                            : Scrollbar(
+                                controller: _produitsScrollController,
+                                thumbVisibility: true,
+                                child: ListView.builder(
+                                  key: const ValueKey('liste-articles-vente'),
+                                  controller: _produitsScrollController,
+                                  padding: EdgeInsets.zero,
+                                  itemCount: produits.length,
+                                  itemBuilder: (context, index) {
+                                    final p = produits[index];
+                                    final dansPanier = _estDansPanier(p);
+                                    return Container(
+                                      margin: const EdgeInsets.only(bottom: 10),
+                                      padding: const EdgeInsets.all(14),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              ArticleImage(
+                                                chemin: p.imageUrl,
+                                                code: p.code,
+                                              ),
+                                              const SizedBox(width: 10),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      p.nom,
+                                                      style: const TextStyle(
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      'Code ${p.code} - Stock : ${p.stock}',
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        color: Colors.grey,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          Wrap(
+                                            alignment:
+                                                WrapAlignment.spaceBetween,
+                                            crossAxisAlignment:
+                                                WrapCrossAlignment.center,
+                                            children: [
+                                              Text(
+                                                '${p.prixVente} F',
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w900,
+                                                  color: bleuNuit,
+                                                ),
+                                              ),
+                                              TextButton.icon(
+                                                onPressed: () =>
+                                                    ajouterAuPanier(p),
+                                                style: dansPanier
+                                                    ? TextButton.styleFrom(
+                                                        foregroundColor:
+                                                            Colors.grey,
+                                                      )
+                                                    : null,
+                                                icon: Icon(
+                                                  dansPanier
+                                                      ? Icons.shopping_cart
+                                                      : Icons.add_shopping_cart,
+                                                ),
+                                                label: Text(
+                                                  dansPanier
+                                                      ? 'Déjà dans le panier'
+                                                      : 'Ajouter au panier',
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
-                            ),
-                            IconButton(
-                              onPressed: () => setState(() {
-                                if (quantite > 1) quantite--;
-                              }),
-                              icon: const Icon(Icons.remove_circle_outline),
-                            ),
-                            Text(
-                              '$quantite',
-                              style: const TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            IconButton(
-                              onPressed: () => setState(() => quantite++),
-                              icon: const Icon(Icons.add_circle),
-                            ),
-                            ElevatedButton(
-                              onPressed: ajouterAuPanier,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: bleuNuit,
-                                foregroundColor: Colors.white,
-                              ),
-                              child: const Text('AJOUTER'),
-                            ),
-                          ],
-                        ),
                       ),
-                    const SizedBox(height: 20),
-                    const Text(
-                      'Panier',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                        color: bleuNuit,
-                      ),
-                    ),
-                    for (int i = 0; i < panier.length; i++)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${(panier[i]['produit'] as Produit).nom} x${panier[i]['qte']}',
-                              ),
-                            ),
-                            Text(
-                              '${(panier[i]['produit'] as Produit).prixVente * (panier[i]['qte'] as int)} F',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.close, size: 18),
-                              onPressed: () =>
-                                  setState(() => panier.removeAt(i)),
-                            ),
-                          ],
-                        ),
-                      ),
-                    if (panier.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: bleuNuit,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Text(
-                              'TOTAL',
-                              style: TextStyle(
-                                color: Colors.white70,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Text(
-                              '$total FCFA',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    const SizedBox(height: 20),
-                    const Text(
-                      'Mode de paiement',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                        color: bleuNuit,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: payBouton(
-                            'Especes',
-                            paiement == 'Especes',
-                            () => setState(() => paiement = 'Especes'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: payBouton(
-                            'MTN MoMo',
-                            paiement == 'MoMo',
-                            () => setState(() => paiement = 'MoMo'),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: payBouton(
-                            'Orange Money',
-                            paiement == 'Orange Money',
-                            () => setState(() => paiement = 'Orange Money'),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 20),
-                    SizedBox(
-                      width: double.infinity,
-                      height: 56,
-                      child: ElevatedButton(
-                        onPressed: validerVente,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: vertC,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                        child: Text(
-                          'VALIDER LA VENTE - $total FCFA',
-                          style: const TextStyle(fontWeight: FontWeight.w900),
-                        ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -612,6 +790,15 @@ class _VendeusePageState extends State<VendeusePage> {
           _buildProfil(),
         ],
       ),
+      floatingActionButton: onglet == 3
+          ? FloatingActionButton.extended(
+              onPressed: _nouvelleCommande,
+              backgroundColor: rougeC,
+              foregroundColor: Colors.white,
+              icon: const Icon(Icons.add_shopping_cart),
+              label: const Text('PLACER UNE COMMANDE'),
+            )
+          : null,
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: onglet,
         selectedItemColor: bleuC,
@@ -619,6 +806,7 @@ class _VendeusePageState extends State<VendeusePage> {
         onTap: (index) {
           setState(() => onglet = index);
           if (index == 2) unawaited(chargerMesVentes());
+          if (index == 3 && _brouillonsActifs) _actualiserBrouillons();
         },
         items: const [
           BottomNavigationBarItem(
@@ -630,10 +818,7 @@ class _VendeusePageState extends State<VendeusePage> {
             icon: Icon(Icons.receipt_long),
             label: 'Mes ventes',
           ),
-          BottomNavigationBarItem(
-            icon: Icon(Icons.menu),
-            label: 'Menu',
-          ),
+          BottomNavigationBarItem(icon: Icon(Icons.menu), label: 'Menu'),
         ],
       ),
     );
@@ -681,19 +866,24 @@ class _VendeusePageState extends State<VendeusePage> {
             child: ListView(
               padding: const EdgeInsets.symmetric(horizontal: 16),
               children: [
+                if (resultats.isEmpty)
+                  const CadreListeVide('Aucun article trouvé.'),
                 for (final produit in resultats)
                   ListTile(
                     tileColor: Colors.white,
                     title: Text(produit.nom),
                     subtitle: Text(
-                      'Code ${produit.code} · ${produit.stock} en stock',
+                      'Code ${produit.code} · ${produit.stock} en stock'
+                      '${_estDansPanier(produit) ? ' · Déjà dans le panier' : ''}',
                     ),
                     trailing: Text('${produit.prixVente} FCFA'),
-                    onTap: () => setState(() {
-                      produitChoisi = produit;
-                      modeScanner = false;
-                      onglet = 0;
-                    }),
+                    onTap: () {
+                      ajouterAuPanier(produit);
+                      setState(() {
+                        modeScanner = false;
+                        onglet = 0;
+                      });
+                    },
                   ),
               ],
             ),
@@ -703,79 +893,20 @@ class _VendeusePageState extends State<VendeusePage> {
     ),
   );
 
-  Widget _buildMesVentes() => RefreshIndicator(
-    onRefresh: chargerMesVentes,
-    child: ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.all(16),
-      children: [
-        Container(
-          padding: const EdgeInsets.all(20),
-          decoration: BoxDecoration(
-            color: bleuNuit,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Column(
-            children: [
-              const Text(
-                'TOTAL DE MES VENTES AUJOURD’HUI',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.white70,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '$totalMesVentesDuJour FCFA',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-              Text(
-                '${ventesProduitsDuJourLocal.length} vente(s)',
-                style: const TextStyle(color: Colors.white70),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        if (chargementMesVentes)
-          const Center(child: CircularProgressIndicator()),
-        if (erreurMesVentes != null)
-          Text(
-            'Impossible de charger vos ventes : $erreurMesVentes',
-            style: const TextStyle(color: rougeC),
-          ),
-        if (!chargementMesVentes &&
-            erreurMesVentes == null &&
-            mesVentes.isEmpty)
-          const Center(child: Text('Aucune vente aujourd’hui.')),
-        for (final vente in ventesProduitsDuJourLocal)
-          Card(
-            child: ListTile(
-              title: Text(vente['produit']?.toString() ?? 'Vente'),
-              subtitle: Text(
-                '${vente['qte'] ?? 0} article(s) · '
-                '${vente['created_at'] ?? ''}',
-              ),
-              trailing: Text(
-                '${vente['total'] ?? 0} FCFA',
-                style: const TextStyle(fontWeight: FontWeight.bold),
-              ),
-            ),
-          ),
-      ],
-    ),
+  Widget _buildMesVentes() => SuiviVentesJour(
+    ventes: mesVentes,
+    commandes: mesCommandes,
+    maintenant: DateTime.now(),
+    chargement: chargementMesVentes,
+    erreur: erreurMesVentes,
+    actualiser: chargerMesVentes,
+    ouvrirCommande: _ouvrirMaCommande,
   );
 
-  String _formatFcfa(int montant) =>
-      montant.toString().replaceAllMapped(
-        RegExp(r'\B(?=(\d{3})+(?!\d))'),
-        (match) => ' ',
-      );
+  String _formatFcfa(int montant) => montant.toString().replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (match) => ' ',
+  );
 
   Widget _buildProfil() => Container(
     color: const Color(0xFFF8FAFC),
@@ -790,10 +921,7 @@ class _VendeusePageState extends State<VendeusePage> {
               Container(
                 width: 108,
                 height: 108,
-                decoration: BoxDecoration(
-                  color: bleuC,
-                  shape: BoxShape.circle,
-                ),
+                decoration: BoxDecoration(color: bleuC, shape: BoxShape.circle),
                 child: const Icon(
                   Icons.point_of_sale,
                   color: Colors.white,
@@ -847,14 +975,13 @@ class _VendeusePageState extends State<VendeusePage> {
                           const SizedBox(height: 18),
                           const Text(
                             'Ventes:',
-                            style: TextStyle(
-                              color: bleuNuit,
-                              fontSize: 20,
-                            ),
+                            style: TextStyle(color: bleuNuit, fontSize: 20),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '${_formatFcfa(totalMesVentesDuJour)} FCFA',
+                            chargementMesVentes || erreurMesVentes != null
+                                ? '—'
+                                : '${_formatFcfa(totalMesVentesDuJour)} FCFA',
                             style: const TextStyle(
                               color: bleuNuit,
                               fontSize: 32,
@@ -872,14 +999,13 @@ class _VendeusePageState extends State<VendeusePage> {
                           const SizedBox(height: 36),
                           const Text(
                             'Livraisons:',
-                            style: TextStyle(
-                              color: bleuNuit,
-                              fontSize: 20,
-                            ),
+                            style: TextStyle(color: bleuNuit, fontSize: 20),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            '${ventesProduitsDuJourLocal.length}',
+                            chargementMesVentes || erreurMesVentes != null
+                                ? '—'
+                                : '${commandesConfirmeesDuJour(mesCommandes, DateTime.now()).length}',
                             style: const TextStyle(
                               color: bleuNuit,
                               fontSize: 32,
@@ -893,6 +1019,8 @@ class _VendeusePageState extends State<VendeusePage> {
                   ],
                 ),
               ),
+              if (erreurMesVentes != null)
+                const Text('Impossible de charger les ventes du jour.'),
               const SizedBox(height: 16),
               _buildMenuCard(
                 icon: Icons.receipt_long,
@@ -901,7 +1029,9 @@ class _VendeusePageState extends State<VendeusePage> {
                     'Ventes et frais des commandes\nqui vous sont attribuées',
                 onTap: () => Navigator.push(
                   context,
-                  MaterialPageRoute(builder: (_) => const VentesJourPage()),
+                  MaterialPageRoute(
+                    builder: (_) => VentesJourPage(role: widget.role),
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -936,6 +1066,23 @@ class _VendeusePageState extends State<VendeusePage> {
                 badge: livraisonsEnAttente,
                 compact: true,
               ),
+              if (_brouillonsActifs) ...[
+                const SizedBox(height: 12),
+                FutureBuilder<int>(
+                  future: _nombreBrouillons,
+                  builder: (context, snapshot) => _buildMenuCard(
+                    icon: Icons.drafts_outlined,
+                    title: 'Mes brouillons',
+                    subtitle: snapshot.hasError
+                        ? 'Nombre indisponible'
+                        : 'Consulter les commandes en brouillon',
+                    onTap: _ouvrirBrouillons,
+                    badge: snapshot.hasError ? null : snapshot.data,
+                    erreurBadge: snapshot.hasError,
+                    compact: true,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               _buildMenuCard(
                 icon: Icons.qr_code_2,
@@ -958,6 +1105,7 @@ class _VendeusePageState extends State<VendeusePage> {
     String? subtitle,
     required VoidCallback onTap,
     int? badge,
+    bool erreurBadge = false,
     bool compact = false,
   }) {
     return Material(
@@ -1028,7 +1176,7 @@ class _VendeusePageState extends State<VendeusePage> {
                         ],
                       ),
               ),
-              if (badge != null && badge > 0)
+              if (erreurBadge || (badge != null && badge > 0))
                 Container(
                   width: 48,
                   height: 48,
@@ -1038,7 +1186,7 @@ class _VendeusePageState extends State<VendeusePage> {
                     shape: BoxShape.circle,
                   ),
                   child: Text(
-                    '$badge',
+                    erreurBadge ? '!' : '$badge',
                     style: const TextStyle(
                       color: Colors.white,
                       fontSize: 22,
@@ -1047,11 +1195,7 @@ class _VendeusePageState extends State<VendeusePage> {
                   ),
                 )
               else
-                const Icon(
-                  Icons.chevron_right,
-                  color: bleuNuit,
-                  size: 34,
-                ),
+                const Icon(Icons.chevron_right, color: bleuNuit, size: 34),
             ],
           ),
         ),
@@ -1089,34 +1233,6 @@ class _VendeusePageState extends State<VendeusePage> {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget payBouton(String n, bool a, VoidCallback f) {
-    return InkWell(
-      onTap: f,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        decoration: BoxDecoration(
-          color: a ? const Color(0xFFE3F2FD) : Colors.white,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            color: a ? bleuC : Colors.grey.shade200,
-            width: a ? 2 : 1,
-          ),
-        ),
-        child: Center(
-          child: Text(
-            n,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontWeight: FontWeight.bold,
-              fontSize: 12,
-              color: a ? bleuC : Colors.black,
-            ),
-          ),
         ),
       ),
     );

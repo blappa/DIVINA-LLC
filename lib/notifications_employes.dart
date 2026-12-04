@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
+import 'messages_erreur.dart';
 
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
@@ -7,7 +8,10 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import 'app.dart';
+import 'cadre_liste_vide.dart';
+import 'etiquettes_pdf.dart';
 import 'notification_service.dart';
+import 'police_pdf.dart';
 import 'supabase_service.dart';
 
 Future<void> notifierNouveauxCodesBarres() async {
@@ -157,42 +161,24 @@ class _NotificationsEmployePageState extends State<NotificationsEmployePage> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _erreur = error.toString();
+        _erreur = texteErreur(error);
         _chargement = false;
       });
     }
   }
 
-  Future<Uint8List> _genererEtiquette(String produit, String code) async {
-    final document = pw.Document();
-    document.addPage(
-      pw.Page(
-        pageFormat: const PdfPageFormat(
-          60 * PdfPageFormat.mm,
-          40 * PdfPageFormat.mm,
-        ),
-        build: (_) => pw.Center(
-          child: pw.Column(
-            mainAxisAlignment: pw.MainAxisAlignment.center,
-            children: [
-              pw.Text(
-                produit,
-                textAlign: pw.TextAlign.center,
-                style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
-              ),
-              pw.SizedBox(height: 4),
-              pw.BarcodeWidget(
-                barcode: pw.Barcode.code128(),
-                data: code,
-                width: 48 * PdfPageFormat.mm,
-                height: 18 * PdfPageFormat.mm,
-              ),
-              pw.Text(code),
-            ],
-          ),
-        ),
-      ),
+  Future<Uint8List> _genererEtiquette(
+    String produit,
+    String code,
+    PdfPageFormat? format,
+  ) async {
+    final police = format == null ? null : await chargerPolicePdf();
+    final document = pw.Document(
+      theme: police == null
+          ? null
+          : pw.ThemeData.withFont(base: police, bold: police),
     );
+    document.addPage(pageCodeBarres(produit, code, format));
     return document.save();
   }
 
@@ -200,12 +186,16 @@ class _NotificationsEmployePageState extends State<NotificationsEmployePage> {
     final id = notification['id'].toString();
     setState(() => _impressionEnCours = id);
     try {
+      final format = await chargerFormatEtiquettes();
       final pdf = await _genererEtiquette(
         notification['produit'].toString(),
         notification['nouveau_code'].toString(),
+        format,
       );
       final imprime = await Printing.layoutPdf(
         name: 'etiquette-${notification['nouveau_code']}.pdf',
+        format: format ?? PdfPageFormat.a4,
+        forceCustomPrintPaper: format != null,
         onLayout: (_) async => pdf,
       );
       if (!imprime) return;
@@ -229,7 +219,11 @@ class _NotificationsEmployePageState extends State<NotificationsEmployePage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible d’imprimer l’étiquette : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible d’imprimer l’étiquette : ${texteErreur(error)}',
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _impressionEnCours = null);
@@ -273,16 +267,16 @@ class _NotificationsEmployePageState extends State<NotificationsEmployePage> {
     );
     if (confirmer != true) return;
     try {
-      await Supa.supprimerNotificationEmploye(
-        notification['id'].toString(),
-      );
+      await Supa.supprimerNotificationEmploye(notification['id'].toString());
       if (!mounted) return;
       await _charger();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible de supprimer l’étiquette : $error'),
+          content: Text(
+            'Impossible de supprimer l’étiquette : ${texteErreur(error)}',
+          ),
         ),
       );
     }
@@ -319,10 +313,9 @@ class _NotificationsEmployePageState extends State<NotificationsEmployePage> {
               children: [
                 if (_notifications.isEmpty)
                   const Padding(
-                    padding: EdgeInsets.only(top: 80),
-                    child: Text(
+                    padding: EdgeInsets.only(top: 16),
+                    child: CadreListeVide(
                       'Aucune nouvelle étiquette à imprimer.',
-                      textAlign: TextAlign.center,
                     ),
                   ),
                 for (final notification in _notifications)

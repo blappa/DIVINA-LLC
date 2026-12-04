@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'messages_erreur.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:divina_shopping/app.dart';
+import 'dernieres_ventes_dashboard.dart';
+import 'cadre_liste_vide.dart';
 import 'vendeuse.dart';
 import 'supabase_service.dart';
 import 'approvisionnement.dart';
@@ -77,7 +80,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Impossible de synchroniser les notifications : $error',
+            'Impossible de synchroniser les notifications : ${texteErreur(error)}',
           ),
         ),
       );
@@ -129,13 +132,15 @@ class _GestionnairePageState extends State<GestionnairePage> {
       if (!mounted) return;
       setState(() => Donnees.depenses = depenses);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Dépense soumise au propriétaire.')),
+        const SnackBar(content: Text('Dépense soumise pour validation.')),
       );
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible d’enregistrer la dépense : $error'),
+          content: Text(
+            'Impossible d’enregistrer la dépense : ${texteErreur(error)}',
+          ),
           backgroundColor: Colors.red,
         ),
       );
@@ -173,7 +178,10 @@ class _GestionnairePageState extends State<GestionnairePage> {
   Future<void> ouvrirVentesJour() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => VentesJourPage(onRapport: voirRapport)),
+      MaterialPageRoute(
+        builder: (_) =>
+            VentesJourPage(role: 'GESTIONNAIRE', onRapport: voirRapport),
+      ),
     );
   }
 
@@ -256,7 +264,9 @@ class _GestionnairePageState extends State<GestionnairePage> {
       case 'Vendre':
         await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const VendeusePage()),
+          MaterialPageRoute(
+            builder: (_) => const VendeusePage(role: 'GESTIONNAIRE'),
+          ),
         );
         return;
       case 'Approvisionner le stock':
@@ -407,6 +417,20 @@ class _GestionnairePageState extends State<GestionnairePage> {
         ),
       ),
       // ===== CENTRÉ ICI =====
+      floatingActionButton: FloatingActionButton.extended(
+        onPressed: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                const NouvelleCommandeVentePage(role: 'GESTIONNAIRE'),
+          ),
+        ),
+        backgroundColor: rougeC,
+        foregroundColor: Colors.white,
+        icon: const Icon(Icons.add_shopping_cart),
+        label: const Text('PLACER UNE COMMANDE'),
+      ),
+      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 900),
@@ -448,6 +472,13 @@ class _GestionnairePageState extends State<GestionnairePage> {
                         '${Donnees.produits.length} produits',
                         bleuC,
                         Icons.inventory_2_rounded,
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                const ArticlesStockPage(role: 'GESTIONNAIRE'),
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 12),
@@ -485,7 +516,8 @@ class _GestionnairePageState extends State<GestionnairePage> {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (context) => const VendeusePage(),
+                              builder: (context) =>
+                                  const VendeusePage(role: 'GESTIONNAIRE'),
                             ),
                           );
                         },
@@ -523,6 +555,8 @@ class _GestionnairePageState extends State<GestionnairePage> {
                     color: bleuNuit,
                   ),
                 ),
+                const SizedBox(height: 8),
+                if (parVendeur.isEmpty) const CadreListeVide('Aucune vente'),
                 for (var entry in parVendeur.entries)
                   Container(
                     margin: const EdgeInsets.only(bottom: 10),
@@ -568,8 +602,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                if (ruptures.isEmpty)
-                  const Text('Aucune alerte', textAlign: TextAlign.center),
+                if (ruptures.isEmpty) const CadreListeVide('Aucune alerte'),
                 if (ruptures.isNotEmpty)
                   _listeAvecDefilement(
                     nombre: ruptures.length,
@@ -632,10 +665,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
                   ],
                 ),
                 if (depensesAujourdhui.isEmpty)
-                  const Text(
-                    'Aucune dépense aujourd’hui.',
-                    textAlign: TextAlign.center,
-                  )
+                  const CadreListeVide('Aucune dépense aujourd’hui.')
                 else
                   _listeAvecDefilement(
                     nombre: depensesAujourdhui.length,
@@ -694,45 +724,11 @@ class _GestionnairePageState extends State<GestionnairePage> {
                 ),
                 const SizedBox(height: 8),
                 if (ventesAujourdhui.isEmpty)
-                  const Text(
-                    'Aucune vente aujourd’hui.',
-                    textAlign: TextAlign.center,
-                  )
+                  const CadreListeVide('Aucune vente aujourd’hui.')
                 else
-                  _listeAvecDefilement(
-                    nombre: ventesAujourdhui.length,
-                    hauteurElement: 60,
-                    construire: (context, index) {
-                      final vente = ventesAujourdhui[index];
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                '${vente['produit']}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              '${vente['total']} F',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w900,
-                                color: vertC,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
+                  DernieresVentesDashboard(
+                    ventes: ventesAujourdhui,
+                    produits: Donnees.produits,
                   ),
                 const SizedBox(height: 20),
               ],
@@ -765,50 +761,63 @@ class _GestionnairePageState extends State<GestionnairePage> {
     );
   }
 
-  Widget kpiSimple(String t, String v, String s, Color c, IconData i) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
+  Widget kpiSimple(
+    String t,
+    String v,
+    String s,
+    Color c,
+    IconData i, {
+    VoidCallback? onTap,
+  }) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      child: InkWell(
         borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Icon(i, color: c, size: 16),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  t,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w800,
-                    color: Colors.grey.shade600,
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(i, color: c, size: 16),
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      t,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        color: Colors.grey.shade600,
+                      ),
+                    ),
                   ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                v,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w900,
+                  color: c,
+                  decoration: onTap == null ? null : TextDecoration.underline,
+                  decorationColor: c,
                 ),
+              ),
+              Text(
+                s,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 11, color: Colors.grey),
               ),
             ],
           ),
-          const SizedBox(height: 10),
-          Text(
-            v,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w900,
-              color: c,
-            ),
-          ),
-          Text(
-            s,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 11, color: Colors.grey),
-          ),
-        ],
+        ),
       ),
     );
   }

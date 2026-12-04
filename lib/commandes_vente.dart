@@ -1,20 +1,55 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:typed_data';
+import 'messages_erreur.dart';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:divina_shopping/article_image.dart';
+import 'package:share_plus/share_plus.dart';
 
 import 'app.dart';
+import 'cadre_liste_vide.dart';
+import 'etiquettes_pdf.dart';
+import 'photo_commande.dart';
+import 'police_pdf.dart';
+import 'reconnaissance_photo.dart';
+import 'retraits_livraison.dart';
 import 'supabase_service.dart';
+import 'vendeuse.dart' show ScannerPage;
+
+const _brouillonsActifs = bool.fromEnvironment('BROUILLONS_VENTE');
+const _reconnaissanceActive = bool.fromEnvironment('RECONNAISSANCE_PHOTO');
+
+Uint8List _marquerPhoto((Uint8List, String) arguments) =>
+    photoAvecCodeBarres(arguments.$1, arguments.$2);
+
+Map<String, Uint8List> _associerPhotos(
+  (List<Uint8List>, Set<String>) arguments,
+) => associerPhotosSelection(arguments.$1, arguments.$2);
+
+Uint8List _preparerPhoto((Uint8List, String) arguments) =>
+    preparerPhotoSelection(arguments.$1, arguments.$2);
 
 class NouvelleCommandeVentePage extends StatefulWidget {
-  const NouvelleCommandeVentePage({super.key, required this.role});
+  const NouvelleCommandeVentePage({
+    super.key,
+    required this.role,
+    this.quantitesInitiales = const {},
+    this.brouillon,
+    this.reconnaissancePhoto,
+  });
 
   final String role;
+  final Map<String, int> quantitesInitiales;
+  final Map<String, dynamic>? brouillon;
+  final ReconnaissancePhoto? reconnaissancePhoto;
 
   @override
   State<NouvelleCommandeVentePage> createState() =>
@@ -29,16 +64,31 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   final _livraisonCtrl = TextEditingController(text: '0');
   final Map<String, int> _quantites = {};
   final Map<String, int> _prixUnitaires = {};
+  final Map<String, String> _photosProposition = {};
+  final Map<String, String> _photosSelection = {};
+  final Map<String, Uint8List> _photosEnAttente = {};
+  final Map<String, Uint8List> _photosOriginalesEnAttente = {};
+  final Map<String, String> _photosOriginales = {};
   final Set<String> _assignees = {};
   List<Employe> _employes = [];
   bool _chargement = true;
   bool _enregistrement = false;
+  bool _selectionClientConfirmee = false;
+  String? _brouillonId;
+  int? _versionBrouillon;
   String? _erreur;
+  String? _erreurPhoto;
+  String? _progressionPhoto;
+  late final ReconnaissancePhoto _reconnaissance =
+      widget.reconnaissancePhoto ?? ReconnaissancePhoto();
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
+  bool get _creationProprietaire =>
+      (widget.brouillon?['role_creation'] ?? widget.role) == 'PROPRIETAIRE';
+  bool get _prixModifiables => _proprietaire && _creationProprietaire;
 
   int get _sousTotal => Donnees.produits.fold<int>(0, (total, produit) {
-    final prix = _proprietaire
+    final prix = _creationProprietaire
         ? (_prixUnitaires[produit.code] ?? produit.prixVente)
         : produit.prixVente;
     return total + prix * (_quantites[produit.code] ?? 0);
@@ -49,10 +99,110 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   @override
   void initState() {
     super.initState();
-    if (_proprietaire) {
+    if (widget.brouillon != null) {
+      try {
+        _chargerBrouillon(widget.brouillon!);
+      } on FormatException catch (error) {
+        _erreur = error.message.toString();
+        _chargement = false;
+        return;
+      }
+    } else {
+      _quantites.addAll(widget.quantitesInitiales);
+    }
+    for (final produit in Donnees.produits) {
+      if (_quantites.containsKey(produit.code)) {
+        _prixUnitaires.putIfAbsent(produit.code, () => produit.prixVente);
+      }
+    }
+    if (_prixModifiables) {
       unawaited(_chargerEmployes());
     } else {
       _chargement = false;
+    }
+  }
+
+  void _chargerBrouillon(Map<String, dynamic> brouillon) {
+    final donnees = brouillon['donnees'];
+    if (brouillon['id'] is! String ||
+        brouillon['version'] is! int ||
+        !const [
+          'PROPRIETAIRE',
+          'GESTIONNAIRE',
+          'VENDEUR',
+        ].contains(brouillon['role_creation']) ||
+        donnees is! Map ||
+        donnees['client'] is! String ||
+        donnees['telephone'] is! String ||
+        donnees['adresse'] is! String ||
+        donnees['frais_livraison'] is! int ||
+        (donnees.containsKey('selection_client_confirmee') &&
+            donnees['selection_client_confirmee'] is! bool) ||
+        donnees['lignes'] is! List ||
+        donnees['assignees'] is! List) {
+      throw const FormatException('Les données du brouillon sont invalides.');
+    }
+    _clientCtrl.text = donnees['client'] as String;
+    _telephoneCtrl.text = donnees['telephone'] as String;
+    _adresseCtrl.text = donnees['adresse'] as String;
+    _livraisonCtrl.text = '${donnees['frais_livraison']}';
+    _brouillonId = brouillon['id'] as String;
+    _versionBrouillon = brouillon['version'] as int;
+    _selectionClientConfirmee = donnees['selection_client_confirmee'] == true;
+    for (final assignee in donnees['assignees'] as List) {
+      if (assignee is! String || !_assignees.add(assignee)) {
+        throw const FormatException(
+          'Les affectations du brouillon sont invalides.',
+        );
+      }
+    }
+    for (final ligne in donnees['lignes'] as List) {
+      if (ligne is! Map ||
+          ligne['code'] is! String ||
+          ligne['quantite'] is! int ||
+          (ligne['quantite'] as int) <= 0 ||
+          _quantites.containsKey(ligne['code']) ||
+          (ligne.containsKey('photo_proposition') &&
+              ligne['photo_proposition'] is! String) ||
+          (ligne.containsKey('photo_selection_client') &&
+              ligne['photo_selection_client'] is! String) ||
+          (ligne.containsKey('photo_catalogue_source') &&
+              ligne['photo_catalogue_source'] is! String) ||
+          (_creationProprietaire &&
+              (ligne['prix_unitaire'] is! int ||
+                  (ligne['prix_unitaire'] as int) < 0))) {
+        throw const FormatException(
+          'Les articles du brouillon sont invalides.',
+        );
+      }
+      final code = ligne['code'] as String;
+      if (!Donnees.produits.any((produit) => produit.code == code)) {
+        throw FormatException('L’article $code du brouillon est indisponible.');
+      }
+      _quantites[code] = ligne['quantite'] as int;
+      if (ligne['photo_proposition'] case final String chemin) {
+        _photosProposition[code] = chemin;
+      }
+      if (ligne['photo_selection_client'] case final String chemin) {
+        _photosSelection[code] = chemin;
+      }
+      if (ligne['photo_catalogue_source'] case final String chemin) {
+        _photosOriginales[code] = chemin;
+      }
+      if (_creationProprietaire) {
+        _prixUnitaires[code] = ligne['prix_unitaire'] as int;
+      }
+    }
+    if (_selectionClientConfirmee &&
+        (_quantites.isEmpty ||
+            _quantites.keys.any(
+              (code) =>
+                  !_photosProposition.containsKey(code) ||
+                  !_photosSelection.containsKey(code),
+            ))) {
+      throw const FormatException(
+        'Les photos confirmées du brouillon sont incomplètes.',
+      );
     }
   }
 
@@ -82,7 +232,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _erreur = error.toString();
+        _erreur = texteErreur(error);
         _chargement = false;
       });
     }
@@ -92,35 +242,705 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     final article = await showModalBottomSheet<Produit>(
       context: context,
       isScrollControlled: true,
-      builder: (context) => SafeArea(
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * 0.7,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              const Text(
-                'Choisir un article',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              for (final produit in Donnees.produits)
-                ListTile(
-                  title: Text(produit.nom),
-                  subtitle: Text(
-                    'Code ${produit.code} · Stock ${produit.stock}',
+      builder: (sheetContext) {
+        String? erreurScan;
+        return StatefulBuilder(
+          builder: (context, actualiser) => SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.7,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
+                  const Text(
+                    'Choisir un article',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                   ),
-                  trailing: Text('${produit.prixVente} FCFA'),
-                  onTap: () => Navigator.pop(context, produit),
-                ),
-            ],
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final code = await Navigator.push<String>(
+                        sheetContext,
+                        MaterialPageRoute(builder: (_) => const ScannerPage()),
+                      );
+                      if (code == null || !sheetContext.mounted) return;
+                      final articles = Donnees.produits.where(
+                        (produit) => produit.code == code.trim(),
+                      );
+                      if (articles.isEmpty) {
+                        actualiser(() {
+                          erreurScan =
+                              'Article introuvable pour le code $code.';
+                        });
+                      } else {
+                        Navigator.pop(sheetContext, articles.first);
+                      }
+                    },
+                    icon: const Icon(Icons.qr_code_scanner),
+                    label: const Text('SCANNER UN ARTICLE'),
+                  ),
+                  if (erreurScan != null)
+                    Text(
+                      erreurScan!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  if (Donnees.produits.isEmpty)
+                    const CadreListeVide('Aucun article disponible.'),
+                  for (final produit in Donnees.produits)
+                    ListTile(
+                      leading: ArticleImage(
+                        chemin: produit.imageUrl,
+                        code: produit.code,
+                      ),
+                      title: Text(produit.nom),
+                      subtitle: Text(
+                        'Code ${produit.code} · Stock ${produit.stock}',
+                      ),
+                      trailing: Text('${produit.prixVente} FCFA'),
+                      onTap: () => Navigator.pop(sheetContext, produit),
+                    ),
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
     if (article == null || !mounted) return;
     setState(() {
+      if (!_quantites.containsKey(article.code)) {
+        _selectionClientConfirmee = false;
+      }
       _prixUnitaires.putIfAbsent(article.code, () => article.prixVente);
       _quantites[article.code] = (_quantites[article.code] ?? 0) + 1;
     });
+  }
+
+  void _retirerArticle(String code) {
+    _selectionClientConfirmee = false;
+    _quantites.remove(code);
+    _photosProposition.remove(code);
+    _photosSelection.remove(code);
+    _photosEnAttente.remove(code);
+    _photosOriginalesEnAttente.remove(code);
+    _photosOriginales.remove(code);
+  }
+
+  String _cheminNouvellePhoto() {
+    final aleatoire = math.Random.secure();
+    final identifiant = List.generate(
+      16,
+      (_) => aleatoire.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    return '$_brouillonId/$identifiant.jpg';
+  }
+
+  void _signalerErreurPhoto(String message) {
+    setState(() => _erreurPhoto = message);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red.shade800),
+    );
+  }
+
+  Future<void> _enregistrerPhotoProposition(
+    Produit produit,
+    Uint8List contenu,
+  ) async {
+    final originale = await compute(preparerPhotoCatalogue, contenu);
+    final marquee = await compute(_marquerPhoto, (contenu, produit.code));
+    if (marquee.length > 5242880) {
+      throw const FormatException('La photo marquée dépasse 5 Mo.');
+    }
+    final relue = await compute(_associerPhotos, ([marquee], {produit.code}));
+    if (!relue.containsKey(produit.code)) {
+      throw const FormatException('Le code de la photo est illisible.');
+    }
+    String? chemin;
+    String? cheminOriginal;
+    if (_brouillonId != null) {
+      chemin = _cheminNouvellePhoto();
+      await Supa.televerserPhotoBrouillon(chemin: chemin, contenu: marquee);
+      cheminOriginal = _cheminNouvellePhoto();
+      await Supa.televerserPhotoBrouillon(
+        chemin: cheminOriginal,
+        contenu: originale,
+      );
+    }
+    if (!mounted) return;
+    setState(() {
+      _quantites.putIfAbsent(produit.code, () => 1);
+      _prixUnitaires.putIfAbsent(produit.code, () => produit.prixVente);
+      if (chemin == null) {
+        _photosEnAttente[produit.code] = marquee;
+        _photosOriginalesEnAttente[produit.code] = originale;
+      } else {
+        _photosProposition[produit.code] = chemin;
+        _photosOriginales[produit.code] = cheminOriginal!;
+        _photosEnAttente.remove(produit.code);
+        _photosOriginalesEnAttente.remove(produit.code);
+      }
+      _photosSelection.remove(produit.code);
+      _selectionClientConfirmee = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Photo prête pour la commande.')),
+    );
+  }
+
+  Future<void> _ajouterPhotoProposition(Produit produit) async {
+    setState(() {
+      _enregistrement = true;
+      _erreurPhoto = null;
+    });
+    try {
+      final photo = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        requestFullMetadata: false,
+      );
+      if (photo == null || !mounted) return;
+      await _enregistrerPhotoProposition(produit, await photo.readAsBytes());
+    } catch (error) {
+      if (!mounted) return;
+      _signalerErreurPhoto(
+        'Impossible d’ajouter la photo : ${texteErreur(error)}',
+      );
+    } finally {
+      if (mounted) setState(() => _enregistrement = false);
+    }
+  }
+
+  Future<void> _ajouterArticleDepuisPhoto() async {
+    setState(() {
+      _enregistrement = true;
+      _erreurPhoto = null;
+    });
+    try {
+      final photo = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        requestFullMetadata: false,
+      );
+      if (photo == null || !mounted) return;
+      final contenu = await photo.readAsBytes();
+      if (!mounted) return;
+      ResultatReconnaissancePhoto? resultat;
+      String? erreurReconnaissance;
+      if (_reconnaissanceActive) {
+        setState(() => _progressionPhoto = 'Analyse de la photo…');
+        try {
+          resultat = await _reconnaissance.rechercher(
+            contenu,
+            Donnees.produits,
+            progression: (termine, total) {
+              if (mounted) {
+                setState(
+                  () => _progressionPhoto =
+                      'Analyse des articles : $termine / $total',
+                );
+              }
+            },
+          );
+        } on Exception catch (error) {
+          erreurReconnaissance =
+              'Reconnaissance indisponible : ${texteErreur(error)}';
+          debugPrint(erreurReconnaissance);
+        }
+      }
+      if (!mounted) return;
+      var afficherCatalogue = resultat == null || resultat.propositions.isEmpty;
+      var aucuneCorrespondance = false;
+      final produit = await showModalBottomSheet<Produit>(
+        context: context,
+        isScrollControlled: true,
+        builder: (context) => StatefulBuilder(
+          builder: (context, actualiser) => SafeArea(
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * 0.8,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      !_reconnaissanceActive
+                          ? 'Choisissez l’article correspondant à la photo. La reconnaissance automatique n’est pas encore disponible.'
+                          : erreurReconnaissance ??
+                                (resultat == null ||
+                                        resultat.propositions.isEmpty
+                                    ? 'Aucune proposition disponible. Choisissez manuellement l’article.'
+                                    : 'Propositions expérimentales : vérifiez la photo et choisissez l’article correspondant.'),
+                      style: TextStyle(
+                        color:
+                            _reconnaissanceActive &&
+                                (erreurReconnaissance != null ||
+                                    resultat == null ||
+                                    resultat.propositions.isEmpty)
+                            ? Colors.red.shade800
+                            : null,
+                      ),
+                    ),
+                  ),
+                  if (resultat != null && resultat.imagesIndisponibles > 0)
+                    Text(
+                      '${resultat.imagesIndisponibles} photo(s) du catalogue n’ont pas pu être analysées.',
+                      style: TextStyle(color: Colors.red.shade800),
+                    ),
+                  if (aucuneCorrespondance)
+                    Text(
+                      'Aucune correspondance confirmée : choisissez manuellement un article.',
+                      style: TextStyle(color: Colors.red.shade800),
+                    ),
+                  Image.memory(
+                    contenu,
+                    height: 100,
+                    cacheWidth: 400,
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stackTrace) =>
+                        const Text('Impossible de lire la photo sélectionnée.'),
+                  ),
+                  Expanded(
+                    child: ListView(
+                      children: [
+                        if (_reconnaissanceActive &&
+                            resultat != null &&
+                            resultat.propositions.isNotEmpty &&
+                            !afficherCatalogue) ...[
+                          for (final proposition in resultat.propositions)
+                            ListTile(
+                              leading: ArticleImage(
+                                chemin: proposition.produit.imageUrl,
+                                code: proposition.produit.code,
+                              ),
+                              title: Text(proposition.produit.nom),
+                              subtitle: Text(
+                                'Code ${proposition.produit.code}',
+                              ),
+                              onTap: () =>
+                                  Navigator.pop(context, proposition.produit),
+                            ),
+                          TextButton(
+                            onPressed: () => actualiser(() {
+                              afficherCatalogue = true;
+                              aucuneCorrespondance = true;
+                            }),
+                            child: Text(
+                              'AUCUNE CORRESPONDANCE — CHOISIR MANUELLEMENT',
+                              style: TextStyle(color: Colors.red.shade800),
+                            ),
+                          ),
+                        ] else ...[
+                          if (Donnees.produits.isEmpty)
+                            const CadreListeVide('Aucun article disponible.'),
+                          for (final produit in Donnees.produits)
+                            ListTile(
+                              leading: ArticleImage(
+                                chemin: produit.imageUrl,
+                                code: produit.code,
+                              ),
+                              title: Text(produit.nom),
+                              subtitle: Text('Code ${produit.code}'),
+                              onTap: () => Navigator.pop(context, produit),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      if (produit == null || !mounted) return;
+      await _enregistrerPhotoProposition(produit, contenu);
+    } catch (error) {
+      if (!mounted) return;
+      _signalerErreurPhoto(
+        'Impossible d’ajouter la photo : ${texteErreur(error)}',
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _enregistrement = false;
+          _progressionPhoto = null;
+        });
+      }
+    }
+  }
+
+  Future<void> _importerSelectionClient() async {
+    setState(() {
+      _enregistrement = true;
+      _erreurPhoto = null;
+    });
+    try {
+      final fichiers = await ImagePicker().pickMultiImage(
+        requestFullMetadata: false,
+      );
+      if (fichiers.isEmpty || !mounted) return;
+      final photos = <Uint8List>[];
+      for (final fichier in fichiers) {
+        photos.add(await fichier.readAsBytes());
+      }
+      final selection = await compute(_associerPhotos, (
+        photos,
+        _quantites.keys.toSet(),
+      ));
+      final codesSansProposition = selection.keys
+          .where((code) => !_photosProposition.containsKey(code))
+          .toList();
+      if (codesSansProposition.isNotEmpty) {
+        throw FormatException(
+          'Ajoutez d’abord une photo proposée pour : ${codesSansProposition.join(', ')}.',
+        );
+      }
+      final jpeg = <String, Uint8List>{};
+      for (final entree in selection.entries) {
+        jpeg[entree.key] = await compute(_preparerPhoto, (
+          entree.value,
+          entree.key,
+        ));
+      }
+      if (!mounted) return;
+      final confirme = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Vérifier la sélection du client'),
+          content: SizedBox(
+            width: 450,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Vérifiez chaque photo et son article. Les autres articles seront retirés du brouillon ; choisissez ensuite les quantités.',
+                  ),
+                  for (final entree in jpeg.entries)
+                    ListTile(
+                      leading: Image.memory(
+                        entree.value,
+                        width: 56,
+                        height: 56,
+                        fit: BoxFit.cover,
+                      ),
+                      title: Text(
+                        Donnees.produits
+                            .firstWhere((produit) => produit.code == entree.key)
+                            .nom,
+                      ),
+                      subtitle: Text('Code ${entree.key}'),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('ANNULER'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('CONFIRMER LA SÉLECTION'),
+            ),
+          ],
+        ),
+      );
+      if (confirme != true || !mounted) return;
+      final chemins = <String, String>{};
+      for (final entree in jpeg.entries) {
+        final chemin = _cheminNouvellePhoto();
+        await Supa.televerserPhotoBrouillon(
+          chemin: chemin,
+          contenu: entree.value,
+        );
+        chemins[entree.key] = chemin;
+      }
+      if (!mounted) return;
+      setState(() {
+        for (final code in _quantites.keys.toList()) {
+          if (!chemins.containsKey(code)) _retirerArticle(code);
+        }
+        for (final code in chemins.keys) {
+          _quantites[code] = 1;
+        }
+        _photosSelection
+          ..clear()
+          ..addAll(chemins);
+        _selectionClientConfirmee = true;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Choisissez les quantités, puis enregistrez le brouillon.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _signalerErreurPhoto(
+        'Impossible d’importer la sélection : ${texteErreur(error)}',
+      );
+    } finally {
+      if (mounted) setState(() => _enregistrement = false);
+    }
+  }
+
+  Future<Map<String, dynamic>> _sauvegarderBrouillon() async {
+    final brouillon = await Supa.sauverBrouillonVente(
+      id: _brouillonId,
+      version: _versionBrouillon,
+      donnees: {
+        'client': _clientCtrl.text.trim(),
+        'telephone': _telephoneCtrl.text.trim(),
+        'adresse': _adresseCtrl.text.trim(),
+        'frais_livraison': _fraisLivraison,
+        'assignees': _creationProprietaire ? _assignees.toList() : <String>[],
+        'lignes': _quantites.entries
+            .map(
+              (entry) => {
+                'code': entry.key,
+                'quantite': entry.value,
+                if (_creationProprietaire)
+                  'prix_unitaire': _prixUnitaires[entry.key]!,
+                if (_photosProposition[entry.key] case final String chemin)
+                  'photo_proposition': chemin,
+                if (_photosSelection[entry.key] case final String chemin)
+                  'photo_selection_client': chemin,
+                if (_photosOriginales[entry.key] case final String chemin)
+                  'photo_catalogue_source': chemin,
+              },
+            )
+            .toList(),
+        'selection_client_confirmee': _selectionClientConfirmee,
+      },
+    );
+    if (brouillon['id'] is! String ||
+        brouillon['version'] is! int ||
+        (_brouillonId != null && brouillon['id'] != _brouillonId) ||
+        (_versionBrouillon != null &&
+            (brouillon['version'] as int) <= _versionBrouillon!)) {
+      throw StateError(
+        'Réponse de sauvegarde invalide. Actualisez le brouillon.',
+      );
+    }
+    _brouillonId = brouillon['id'] as String;
+    _versionBrouillon = brouillon['version'] as int;
+    return brouillon;
+  }
+
+  Future<void> _sauverBrouillon() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (_quantites.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Ajoutez un article au brouillon.')),
+      );
+      return;
+    }
+    setState(() => _enregistrement = true);
+    var brouillonEnregistre = false;
+    try {
+      var brouillon = await _sauvegarderBrouillon();
+      brouillonEnregistre = true;
+      var photosAjoutees = false;
+      for (final entree in _photosEnAttente.entries.toList()) {
+        final chemin = _cheminNouvellePhoto();
+        await Supa.televerserPhotoBrouillon(
+          chemin: chemin,
+          contenu: entree.value,
+        );
+        final originale = _photosOriginalesEnAttente[entree.key];
+        if (originale == null) {
+          throw StateError('Photo originale manquante pour ${entree.key}.');
+        }
+        final cheminOriginal = _cheminNouvellePhoto();
+        await Supa.televerserPhotoBrouillon(
+          chemin: cheminOriginal,
+          contenu: originale,
+        );
+        _photosProposition[entree.key] = chemin;
+        _photosOriginales[entree.key] = cheminOriginal;
+        _photosEnAttente.remove(entree.key);
+        _photosOriginalesEnAttente.remove(entree.key);
+        photosAjoutees = true;
+      }
+      if (photosAjoutees) brouillon = await _sauvegarderBrouillon();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Brouillon ${brouillon['reference']} enregistré.'),
+        ),
+      );
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            brouillonEnregistre
+                ? 'Brouillon enregistré, mais les photos ne sont pas toutes confirmées : ${texteErreur(error)}. Vérifiez le brouillon avant de réessayer.'
+                : 'Enregistrement non confirmé : ${texteErreur(error)}. Vérifiez et actualisez la liste des brouillons avant de réessayer.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _enregistrement = false);
+    }
+  }
+
+  Future<void> _soumettreBrouillon() async {
+    if (!_formKey.currentState!.validate()) return;
+    if (_quantites.isEmpty) {
+      _signalerErreurPhoto('Ajoutez un article avant de soumettre.');
+      return;
+    }
+    if (_creationProprietaire && _assignees.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Affectez le suivi à un employé.')),
+      );
+      return;
+    }
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Confirmer la commande'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Client : ${_clientCtrl.text.trim()}'),
+              for (final produit in Donnees.produits)
+                if (_quantites.containsKey(produit.code))
+                  Text(
+                    '${produit.nom} · ${produit.code} × ${_quantites[produit.code]}',
+                  ),
+              const SizedBox(height: 8),
+              Text('Total : ${_sousTotal + _fraisLivraison} FCFA'),
+              const SizedBox(height: 8),
+              Text(
+                _creationProprietaire
+                    ? 'La commande sera proposée pour livraison.'
+                    : 'La commande sera proposée pour livraison ou soumise au propriétaire selon vos autorisations.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('CONFIRMER ET SOUMETTRE'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return;
+    setState(() => _enregistrement = true);
+    var sauvegardeReussie = false;
+    try {
+      await _sauvegarderBrouillon();
+      sauvegardeReussie = true;
+      if (!mounted) return;
+      final photos = await _preparerPhotosCatalogue();
+      final commande = await Supa.soumettreBrouillonVente(
+        id: _brouillonId!,
+        version: _versionBrouillon!,
+        photos: photos,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            commande['statut'] == 'EN_ATTENTE'
+                ? 'Commande ${commande['reference']} créée et proposée pour livraison.'
+                : 'Commande ${commande['reference']} soumise pour validation.',
+          ),
+          backgroundColor: vertC,
+        ),
+      );
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            sauvegardeReussie
+                ? 'Soumission non confirmée : ${texteErreur(error)}. Vérifiez la liste des commandes avant de réessayer.'
+                : 'Enregistrement non confirmé : ${texteErreur(error)}. Vérifiez et actualisez la liste des brouillons avant de réessayer.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _enregistrement = false);
+    }
+  }
+
+  Future<List<Map<String, String>>> _preparerPhotosCatalogue() async {
+    final codes = {
+      ..._photosOriginales.keys,
+      ..._photosOriginalesEnAttente.keys,
+    }..removeWhere((code) => !_quantites.containsKey(code));
+    if (codes.isEmpty) return [];
+    final utilisateur = Supa.client.auth.currentUser?.id;
+    if (utilisateur == null) {
+      throw StateError('Aucune session active pour enregistrer les photos.');
+    }
+    final photos = <Map<String, String>>[];
+    for (final code in codes) {
+      final contenu =
+          _photosOriginalesEnAttente[code] ??
+          await Supa.telechargerPhotoBrouillon(_photosOriginales[code]!);
+      final galerie = await Supa.getPhotosArticle(code);
+      var semblable = false;
+      for (final photo in galerie) {
+        final uri = Uri.tryParse(photo.chemin);
+        final Uint8List existante;
+        if (uri != null && uri.hasScheme) {
+          if (uri.scheme != 'http' && uri.scheme != 'https') {
+            throw const FormatException('Adresse de photo invalide.');
+          }
+          final reponse = await http
+              .get(uri)
+              .timeout(const Duration(seconds: 30));
+          if (reponse.statusCode != 200) {
+            throw StateError(
+              'Photo du catalogue indisponible : HTTP ${reponse.statusCode}.',
+            );
+          }
+          existante = reponse.bodyBytes;
+        } else {
+          existante = await Supa.telechargerImage(photo.chemin);
+        }
+        if (await compute(photosCatalogueSemblables, (contenu, existante))) {
+          semblable = true;
+          break;
+        }
+      }
+      if (semblable) continue;
+      final aleatoire = math.Random.secure();
+      final identifiant = List.generate(
+        16,
+        (_) => aleatoire.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+      final chemin = 'articles/commandes/$utilisateur/$identifiant.jpg';
+      await Supa.televerserImage(
+        chemin: chemin,
+        contenu: contenu,
+        typeContenu: 'image/jpeg',
+      );
+      photos.add({
+        'code': code,
+        'chemin': chemin,
+        'empreinte': sha256.convert(contenu).toString(),
+      });
+    }
+    return photos;
   }
 
   Future<void> _enregistrer() async {
@@ -138,6 +958,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
 
     setState(() => _enregistrement = true);
     try {
+      final photos = await _preparerPhotosCatalogue();
       final commande = await Supa.creerCommandeVente(
         nomClient: _clientCtrl.text.trim(),
         telephone: _telephoneCtrl.text.trim(),
@@ -153,14 +974,15 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
             )
             .toList(),
         assignees: _proprietaire ? _assignees.toList() : const [],
+        photos: photos,
       );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            _proprietaire
+            commande['statut'] == 'EN_ATTENTE'
                 ? 'Commande ${commande['reference']} créée et proposée aux livreurs actifs.'
-                : 'Commande ${commande['reference']} soumise au propriétaire.',
+                : 'Commande ${commande['reference']} soumise pour validation.',
           ),
           backgroundColor: vertC,
         ),
@@ -169,7 +991,11 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de créer la commande : $error')),
+        SnackBar(
+          content: Text(
+            'Création non confirmée : ${texteErreur(error)}. Vérifiez la liste des commandes avant de réessayer.',
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _enregistrement = false);
@@ -184,9 +1010,16 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
-        title: const Text('NOUVELLE COMMANDE DE VENTE'),
+        title: Text(
+          widget.brouillon == null
+              ? 'NOUVELLE COMMANDE DE VENTE'
+              : 'MODIFIER LE BROUILLON',
+        ),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
+        actions: [
+          if (_brouillonsActifs) _NotificationBrouillons(role: widget.role),
+        ],
       ),
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
@@ -194,7 +1027,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Text('Impossible de charger les employés : $_erreur'),
+                child: Text('Impossible de charger la commande : $_erreur'),
               ),
             )
           : Center(
@@ -207,6 +1040,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                     children: [
                       TextFormField(
                         controller: _clientCtrl,
+                        enabled: !_enregistrement,
                         decoration: const InputDecoration(
                           labelText: 'Nom du client *',
                           border: OutlineInputBorder(),
@@ -219,6 +1053,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _telephoneCtrl,
+                        enabled: !_enregistrement,
                         keyboardType: TextInputType.phone,
                         decoration: const InputDecoration(
                           labelText: 'Téléphone',
@@ -228,6 +1063,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _adresseCtrl,
+                        enabled: !_enregistrement,
                         decoration: const InputDecoration(
                           labelText: 'Adresse de livraison *',
                           border: OutlineInputBorder(),
@@ -242,7 +1078,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                         children: [
                           Expanded(
                             child: Text(
-                              _proprietaire
+                              _creationProprietaire
                                   ? 'Articles et prix de cette commande'
                                   : 'Articles au prix par défaut',
                               style: TextStyle(
@@ -252,7 +1088,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                             ),
                           ),
                           FilledButton.icon(
-                            onPressed: _ajouterArticle,
+                            onPressed: _enregistrement ? null : _ajouterArticle,
                             icon: const Icon(Icons.add),
                             label: const Text('ARTICLE'),
                           ),
@@ -261,7 +1097,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                       if (produitsChoisis.isEmpty)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 16),
-                          child: Text('Ajoutez les articles de la commande.'),
+                          child: CadreListeVide(
+                            'Ajoutez les articles de la commande.',
+                          ),
                         ),
                       for (final produit in produitsChoisis)
                         Card(
@@ -271,6 +1109,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                               children: [
                                 ArticleImage(
                                   chemin: produit.imageUrl,
+                                  code: produit.code,
                                   taille: 52,
                                 ),
                                 const SizedBox(width: 10),
@@ -286,11 +1125,12 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                         ),
                                       ),
                                       Text('Code ${produit.code}'),
-                                      if (_proprietaire)
+                                      if (_prixModifiables)
                                         SizedBox(
                                           width: 150,
                                           child: TextFormField(
                                             key: ValueKey(produit.code),
+                                            enabled: !_enregistrement,
                                             initialValue:
                                                 '${_prixUnitaires[produit.code] ?? produit.prixVente}',
                                             keyboardType: TextInputType.number,
@@ -323,11 +1163,42 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                         )
                                       else
                                         Text(
-                                          'Prix par défaut : ${produit.prixVente} FCFA',
+                                          _creationProprietaire
+                                              ? 'Prix : ${_prixUnitaires[produit.code]} FCFA'
+                                              : 'Prix par défaut : ${produit.prixVente} FCFA',
                                         ),
                                       Text(
                                         'Quantité : ${_quantites[produit.code]}',
                                       ),
+                                      if (widget.brouillon != null) ...[
+                                        TextButton.icon(
+                                          onPressed: _enregistrement
+                                              ? null
+                                              : () => _ajouterPhotoProposition(
+                                                  produit,
+                                                ),
+                                          icon: const Icon(
+                                            Icons.add_a_photo_outlined,
+                                          ),
+                                          label: Text(
+                                            _photosProposition.containsKey(
+                                                  produit.code,
+                                                )
+                                                ? 'Changer la photo proposée'
+                                                : 'Ajouter une photo proposée',
+                                          ),
+                                        ),
+                                        if (_photosSelection.containsKey(
+                                          produit.code,
+                                        ))
+                                          const Text('Photo client importée'),
+                                      ] else if (_photosEnAttente.containsKey(
+                                            produit.code,
+                                          ) ||
+                                          _photosProposition.containsKey(
+                                            produit.code,
+                                          ))
+                                        const Text('Photo prête à enregistrer'),
                                     ],
                                   ),
                                 ),
@@ -336,26 +1207,30 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                   children: [
                                     IconButton(
                                       tooltip: 'Ajouter une unité',
-                                      onPressed: () => setState(
-                                        () => _quantites[produit.code] =
-                                            _quantites[produit.code]! + 1,
-                                      ),
+                                      onPressed: _enregistrement
+                                          ? null
+                                          : () => setState(
+                                              () => _quantites[produit.code] =
+                                                  _quantites[produit.code]! + 1,
+                                            ),
                                       icon: const Icon(
                                         Icons.add_circle_outline,
                                       ),
                                     ),
                                     IconButton(
                                       tooltip: 'Retirer une unité',
-                                      onPressed: () => setState(() {
-                                        final quantite =
-                                            _quantites[produit.code]!;
-                                        if (quantite == 1) {
-                                          _quantites.remove(produit.code);
-                                        } else {
-                                          _quantites[produit.code] =
-                                              quantite - 1;
-                                        }
-                                      }),
+                                      onPressed: _enregistrement
+                                          ? null
+                                          : () => setState(() {
+                                              final quantite =
+                                                  _quantites[produit.code]!;
+                                              if (quantite == 1) {
+                                                _retirerArticle(produit.code);
+                                              } else {
+                                                _quantites[produit.code] =
+                                                    quantite - 1;
+                                              }
+                                            }),
                                       icon: const Icon(
                                         Icons.remove_circle_outline,
                                       ),
@@ -364,18 +1239,51 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                 ),
                                 IconButton(
                                   tooltip: 'Supprimer l’article',
-                                  onPressed: () => setState(
-                                    () => _quantites.remove(produit.code),
-                                  ),
+                                  onPressed: _enregistrement
+                                      ? null
+                                      : () => setState(
+                                          () => _retirerArticle(produit.code),
+                                        ),
                                   icon: const Icon(Icons.close),
                                 ),
                               ],
                             ),
                           ),
                         ),
+                      if (widget.brouillon != null ||
+                          (_brouillonsActifs && _reconnaissanceActive)) ...[
+                        if (_progressionPhoto != null) Text(_progressionPhoto!),
+                        OutlinedButton.icon(
+                          onPressed: _enregistrement
+                              ? null
+                              : _ajouterArticleDepuisPhoto,
+                          icon: const Icon(Icons.add_photo_alternate_outlined),
+                          label: const Text(
+                            'AJOUTER UN ARTICLE DEPUIS UNE PHOTO',
+                          ),
+                        ),
+                      ],
+                      if (widget.brouillon != null) ...[
+                        OutlinedButton.icon(
+                          onPressed: _enregistrement
+                              ? null
+                              : _importerSelectionClient,
+                          icon: const Icon(Icons.photo_library_outlined),
+                          label: const Text('IMPORTER LES PHOTOS DU CLIENT'),
+                        ),
+                      ],
+                      if (_erreurPhoto != null)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            _erreurPhoto!,
+                            style: TextStyle(color: Colors.red.shade800),
+                          ),
+                        ),
                       const SizedBox(height: 12),
                       TextFormField(
                         controller: _livraisonCtrl,
+                        enabled: !_enregistrement,
                         keyboardType: TextInputType.number,
                         decoration: const InputDecoration(
                           labelText: 'Coût de la livraison (FCFA) *',
@@ -408,7 +1316,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                           ),
                         ),
                       ),
-                      if (_proprietaire) ...[
+                      if (_prixModifiables) ...[
                         const SizedBox(height: 20),
                         const Text(
                           'Attribuer le suivi de la commande à',
@@ -420,7 +1328,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                         if (_employes.isEmpty)
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 12),
-                            child: Text(
+                            child: CadreListeVide(
                               'Aucun gestionnaire ou vendeur actif à affecter.',
                             ),
                           ),
@@ -429,45 +1337,64 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                             value: _assignees.contains(employe.id),
                             title: Text('${employe.prenom} ${employe.nom}'),
                             subtitle: Text(employe.role),
-                            onChanged: (value) => setState(() {
-                              if (value == true) {
-                                _assignees.add(employe.id);
-                              } else {
-                                _assignees.remove(employe.id);
-                              }
-                            }),
+                            onChanged: _enregistrement
+                                ? null
+                                : (value) => setState(() {
+                                    if (value == true) {
+                                      _assignees.add(employe.id);
+                                    } else {
+                                      _assignees.remove(employe.id);
+                                    }
+                                  }),
                           ),
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 12),
                           child: Text(
-                            'Les livreurs actifs recevront une alerte sonore ou vibrante : 10 minutes pour accepter, puis 2 heures pour livrer. Le premier à accepter prendra la livraison.',
+                            'Une offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 8 h à 14 h, heure du Cameroun. Après acceptation, le retrait doit être confirmé dans les 2 heures, puis la livraison effectuée en 4 heures.',
                             textAlign: TextAlign.center,
                           ),
                         ),
-                      ] else
+                      ] else if (!_creationProprietaire)
                         const Padding(
                           padding: EdgeInsets.symmetric(vertical: 16),
                           child: Text(
-                            'Le propriétaire validera le prix et les frais avant de proposer la livraison aux livreurs actifs.',
+                            'Le prix et les frais seront validés avant de proposer la livraison aux livreurs actifs.',
                             textAlign: TextAlign.center,
                           ),
                         ),
                       const SizedBox(height: 20),
-                      FilledButton(
-                        onPressed: _enregistrement ? null : _enregistrer,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: vertC,
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(vertical: 16),
+                      if (_brouillonsActifs || widget.brouillon != null) ...[
+                        OutlinedButton.icon(
+                          onPressed: _enregistrement ? null : _sauverBrouillon,
+                          icon: const Icon(Icons.save_outlined),
+                          label: const Text('ENREGISTRER EN BROUILLON'),
                         ),
-                        child: _enregistrement
-                            ? const CircularProgressIndicator()
-                            : Text(
-                                _proprietaire
-                                    ? 'CRÉER ET ENVOYER POUR LIVRAISON'
-                                    : 'SOUMETTRE AU PROPRIÉTAIRE',
-                              ),
-                      ),
+                        const SizedBox(height: 12),
+                      ],
+                      if (widget.brouillon == null)
+                        FilledButton(
+                          onPressed: _enregistrement ? null : _enregistrer,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: vertC,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 16),
+                          ),
+                          child: _enregistrement
+                              ? const CircularProgressIndicator()
+                              : Text(
+                                  _proprietaire
+                                      ? 'CRÉER ET ENVOYER POUR LIVRAISON'
+                                      : 'SOUMETTRE POUR VALIDATION',
+                                ),
+                        )
+                      else ...[
+                        FilledButton(
+                          onPressed: _enregistrement
+                              ? null
+                              : _soumettreBrouillon,
+                          child: const Text('SOUMETTRE LA COMMANDE'),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -506,7 +1433,7 @@ class CommandesVentePage extends StatefulWidget {
   State<CommandesVentePage> createState() => _CommandesVentePageState();
 }
 
-String _dateHeure(Object? value) {
+String dateHeureCommandeVente(Object? value) {
   final date = DateTime.tryParse(value?.toString() ?? '')?.toLocal();
   if (date == null) return '';
   String deux(int n) => n.toString().padLeft(2, '0');
@@ -536,7 +1463,7 @@ List<String> _lignesSuiviCommande(Map<String, dynamic>? suivi) {
       _ => 'Livreur',
     };
     lignes.add(
-      '$role : $livreur — accepté le ${_dateHeure(suivi['acceptee_le'])}',
+      '$role : $livreur — accepté le ${dateHeureCommandeVente(suivi['acceptee_le'])}',
     );
   }
   return lignes;
@@ -558,6 +1485,10 @@ class _CommandesVentePageState extends State<CommandesVentePage> {
   bool _chargement = true;
   String? _erreur;
   String _filtre = 'TOUS';
+  int? _nombreBrouillons;
+  bool _erreurNombreBrouillons = false;
+  int _requeteBrouillons = 0;
+  Timer? _timerBrouillons;
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
 
@@ -565,9 +1496,41 @@ class _CommandesVentePageState extends State<CommandesVentePage> {
   void initState() {
     super.initState();
     unawaited(_charger());
+    if (_brouillonsActifs) {
+      _timerBrouillons = Timer.periodic(
+        const Duration(minutes: 1),
+        (_) => unawaited(_chargerNombreBrouillons()),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _timerBrouillons?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _chargerNombreBrouillons() async {
+    final requete = ++_requeteBrouillons;
+    try {
+      final nombre = await Supa.compterBrouillonsVente();
+      if (!mounted || requete != _requeteBrouillons) return;
+      setState(() {
+        _nombreBrouillons = nombre;
+        _erreurNombreBrouillons = false;
+      });
+    } catch (error) {
+      debugPrint('Nombre de brouillons indisponible : $error');
+      if (!mounted || requete != _requeteBrouillons) return;
+      setState(() {
+        _nombreBrouillons = null;
+        _erreurNombreBrouillons = true;
+      });
+    }
   }
 
   Future<void> _charger() async {
+    if (_brouillonsActifs) unawaited(_chargerNombreBrouillons());
     setState(() {
       _chargement = true;
       _erreur = null;
@@ -584,7 +1547,7 @@ class _CommandesVentePageState extends State<CommandesVentePage> {
     } catch (error) {
       if (!mounted) return;
       setState(() {
-        _erreur = error.toString();
+        _erreur = texteErreur(error);
         _chargement = false;
       });
     }
@@ -608,15 +1571,29 @@ class _CommandesVentePageState extends State<CommandesVentePage> {
         builder: (_) => NouvelleCommandeVentePage(role: widget.role),
       ),
     );
-    if (creee == true && mounted) await _charger();
+    if (!mounted) return;
+    if (creee == true) {
+      await _charger();
+    } else if (_brouillonsActifs) {
+      await _chargerNombreBrouillons();
+    }
+  }
+
+  Future<void> _ouvrirBrouillons() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => BrouillonsVentePage(role: widget.role)),
+    );
+    if (mounted) await _charger();
   }
 
   @override
   Widget build(BuildContext context) {
-    String statutAffiche(Map<String, dynamic> commande) => _statutAffiche(
-      commande['statut'].toString(),
-      _suivis[commande['id'].toString()]?['livraison_statut']?.toString(),
-    );
+    String statutAffiche(Map<String, dynamic> commande) =>
+        statutAfficheCommandeVente(
+          commande['statut'].toString(),
+          _suivis[commande['id'].toString()]?['livraison_statut']?.toString(),
+        );
     final commandesFiltrees = _filtre == 'TOUS'
         ? _commandes
         : _commandes
@@ -628,14 +1605,40 @@ class _CommandesVentePageState extends State<CommandesVentePage> {
         title: const Text('COMMANDES DE VENTE'),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: 'Retraits à confirmer',
+            icon: const Icon(Icons.inventory_2_outlined),
+            onPressed: () => Navigator.push<void>(
+              context,
+              MaterialPageRoute(builder: (_) => const RetraitsLivraisonPage()),
+            ),
+          ),
+          if (_brouillonsActifs)
+            IconButton(
+              tooltip: _erreurNombreBrouillons
+                  ? 'Brouillons : nombre indisponible'
+                  : 'Brouillons',
+              icon: Badge(
+                backgroundColor: Colors.red,
+                isLabelVisible:
+                    _erreurNombreBrouillons || (_nombreBrouillons ?? 0) > 0,
+                label: Text(
+                  _erreurNombreBrouillons ? '!' : '$_nombreBrouillons',
+                ),
+                child: const Icon(Icons.drafts_outlined),
+              ),
+              onPressed: _ouvrirBrouillons,
+            ),
+        ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _nouvelleCommande,
-        icon: const Icon(Icons.add_shopping_cart),
-        label: Text(
-          _proprietaire ? 'NOUVELLE COMMANDE' : 'DEMANDER UNE COMMANDE',
-        ),
-      ),
+      floatingActionButton: _proprietaire
+          ? FloatingActionButton.extended(
+              onPressed: _nouvelleCommande,
+              icon: const Icon(Icons.add_shopping_cart),
+              label: const Text('NOUVELLE COMMANDE'),
+            )
+          : null,
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
@@ -655,64 +1658,466 @@ class _CommandesVentePageState extends State<CommandesVentePage> {
             )
           : RefreshIndicator(
               onRefresh: _charger,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                children: [
-                  Wrap(
-                    spacing: 8,
+              child: Scrollbar(
+                thumbVisibility: true,
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        for (final filtre in const [
+                          'TOUS',
+                          'A_VALIDER',
+                          'EN_ATTENTE',
+                          'EN_LIVRAISON',
+                          'NON_LIVREE',
+                          'EN_PAIEMENT',
+                          'LIVREE',
+                          'RETOUR_DEMANDE',
+                          'IMPRESSION_CODE_BARRE',
+                          'ANNULEE',
+                        ])
+                          ChoiceChip(
+                            label: Text(_libelleStatut(filtre)),
+                            selected: _filtre == filtre,
+                            onSelected: (_) => setState(() => _filtre = filtre),
+                          ),
+                      ],
+                    ),
+                    if (commandesFiltrees.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 16),
+                        child: CadreListeVide('Aucune commande de livraison.'),
+                      ),
+                    for (final commande in commandesFiltrees)
+                      Card(
+                        child: ListTile(
+                          onTap: () => _ouvrirCommande(commande),
+                          title: Text(
+                            '${commande['reference']} · ${commande['client']}',
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('${commande['adresse_livraison']}'),
+                              Container(
+                                margin: const EdgeInsets.symmetric(vertical: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.pink.shade50,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: Colors.pink.shade200,
+                                  ),
+                                ),
+                                child: Text(
+                                  'Total : ${commande['total']} FCFA',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w900,
+                                    color: Colors.pink.shade800,
+                                  ),
+                                ),
+                              ),
+                              ..._lignesSuiviCommande(
+                                _suivis[commande['id'].toString()],
+                              ).map(Text.new),
+                            ],
+                          ),
+                          trailing: StatutCommandeVente(
+                            statut: statutAffiche(commande),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+class _NotificationBrouillons extends StatefulWidget {
+  const _NotificationBrouillons({required this.role});
+  final String role;
+
+  @override
+  State<_NotificationBrouillons> createState() =>
+      _NotificationBrouillonsState();
+}
+
+class _NotificationBrouillonsState extends State<_NotificationBrouillons> {
+  int? _nombre;
+  bool _erreur = false;
+  Timer? _timer;
+  int _requete = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_charger());
+    _timer = Timer.periodic(
+      const Duration(minutes: 1),
+      (_) => unawaited(_charger()),
+    );
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _charger() async {
+    final requete = ++_requete;
+    try {
+      final nombre = await Supa.compterBrouillonsVente();
+      if (!mounted || requete != _requete) return;
+      setState(() {
+        _nombre = nombre;
+        _erreur = false;
+      });
+    } catch (error) {
+      debugPrint('Nombre de brouillons indisponible : $error');
+      if (!mounted || requete != _requete) return;
+      setState(() {
+        _nombre = null;
+        _erreur = true;
+      });
+    }
+  }
+
+  Future<void> _ouvrir() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => BrouillonsVentePage(role: widget.role)),
+    );
+    if (mounted) await _charger();
+  }
+
+  @override
+  Widget build(BuildContext context) => IconButton(
+    tooltip: _erreur ? 'Brouillons : nombre indisponible' : 'Brouillons',
+    onPressed: _ouvrir,
+    icon: Badge(
+      backgroundColor: Colors.red,
+      isLabelVisible: _erreur || (_nombre ?? 0) > 0,
+      label: Text(_erreur ? '!' : '$_nombre'),
+      child: const Icon(Icons.drafts_outlined),
+    ),
+  );
+}
+
+class BrouillonsVentePage extends StatefulWidget {
+  const BrouillonsVentePage({super.key, required this.role});
+
+  final String role;
+
+  @override
+  State<BrouillonsVentePage> createState() => _BrouillonsVentePageState();
+}
+
+class _BrouillonsVentePageState extends State<BrouillonsVentePage> {
+  late Future<List<Map<String, dynamic>>> _brouillons;
+  bool _partageEnCours = false;
+  bool _suppressionEnCours = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _actualiser();
+  }
+
+  void _actualiser() {
+    _brouillons = Supa.getBrouillonsVente();
+  }
+
+  Future<void> _ouvrir(Map<String, dynamic> brouillon) async {
+    await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            NouvelleCommandeVentePage(role: widget.role, brouillon: brouillon),
+      ),
+    );
+    if (mounted) setState(_actualiser);
+  }
+
+  Future<void> _supprimer(Map<String, dynamic> brouillon) async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer le brouillon ?'),
+        content: Text(
+          'Le brouillon ${brouillon['reference']} et ses photos seront supprimés. '
+          'Les photos du catalogue seront conservées.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('SUPPRIMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return;
+    setState(() => _suppressionEnCours = true);
+    try {
+      await Supa.supprimerBrouillonVente(
+        id: brouillon['id'] as String,
+        version: brouillon['version'] as int,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Brouillon supprimé.')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Suppression non confirmée : ${texteErreur(error)}. Actualisez et réessayez.',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _suppressionEnCours = false;
+          _actualiser();
+        });
+      }
+    }
+  }
+
+  Future<void> _partager(Map<String, dynamic> brouillon) async {
+    final boite = context.findRenderObject() as RenderBox?;
+    final origine = boite == null
+        ? null
+        : boite.localToGlobal(Offset.zero) & boite.size;
+    setState(() => _partageEnCours = true);
+    try {
+      final actuel = await Supa.getBrouillonVente(brouillon['id'].toString());
+      final donnees = actuel['donnees'];
+      if (donnees is! Map ||
+          donnees['lignes'] is! List ||
+          (donnees['lignes'] as List).isEmpty) {
+        throw const FormatException('Le brouillon ne contient aucun article.');
+      }
+      final fichiers = <XFile>[];
+      final noms = <String>[];
+      for (final ligne in donnees['lignes'] as List) {
+        if (ligne is! Map ||
+            ligne['code'] is! String ||
+            ligne['photo_proposition'] is! String) {
+          throw const FormatException(
+            'Ajoutez et enregistrez une photo pour chaque article.',
+          );
+        }
+        final bytes = await Supa.telechargerPhotoBrouillon(
+          ligne['photo_proposition'] as String,
+        );
+        fichiers.add(XFile.fromData(bytes, mimeType: 'image/jpeg'));
+        noms.add('article_${fichiers.length}.jpg');
+      }
+      if (!mounted) return;
+      final confirme = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Partager les photos'),
+          content: Text(
+            '${fichiers.length} photo(s) du brouillon ${actuel['reference']} sont prêtes. Choisissez WhatsApp dans le menu ; sur le Web, elles peuvent être téléchargées.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('ANNULER'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('PARTAGER'),
+            ),
+          ],
+        ),
+      );
+      if (confirme != true || !mounted) return;
+      await SharePlus.instance.share(
+        ShareParams(
+          title: 'Photos de la commande ${actuel['reference']}',
+          files: fichiers,
+          fileNameOverrides: noms,
+          sharePositionOrigin: origine,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de partager les photos : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _partageEnCours = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: fond,
+      appBar: AppBar(
+        title: const Text('BROUILLONS DE VENTE'),
+        backgroundColor: bleuNuit,
+        foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: 'Actualiser',
+            onPressed: () => setState(_actualiser),
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
+      ),
+      body: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _brouillons,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Text(
+                'Impossible de charger les brouillons : ${snapshot.error}',
+              ),
+            );
+          }
+          final brouillons = snapshot.requireData;
+          if (brouillons.isEmpty) {
+            return const Padding(
+              padding: EdgeInsets.all(16),
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: CadreListeVide('Aucun brouillon de vente.'),
+              ),
+            );
+          }
+          return ListView.builder(
+            itemCount: brouillons.length,
+            itemBuilder: (context, index) {
+              final brouillon = brouillons[index];
+              final donnees = brouillon['donnees'];
+              final client = donnees is Map ? donnees['client'] : null;
+              final suppression = brouillon['suppression_en_cours'] == true;
+              final peutSupprimer = {
+                'PROPRIETAIRE',
+                'GESTIONNAIRE',
+                'VENDEUR',
+              }.contains(widget.role);
+              return Card(
+                child: ListTile(
+                  title: Text('${brouillon['reference']} · ${client ?? ''}'),
+                  subtitle: Text(
+                    suppression
+                        ? 'Suppression incomplète : réessayez.'
+                        : 'Modifié le ${dateHeureCommandeVente(brouillon['modifie_le'])}',
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (final filtre in const [
-                        'TOUS',
-                        'A_VALIDER',
-                        'EN_ATTENTE',
-                        'EN_LIVRAISON',
-                        'NON_LIVREE',
-                        'EN_PAIEMENT',
-                        'LIVREE',
-                        'RETOUR_DEMANDE',
-                        'IMPRESSION_CODE_BARRE',
-                        'ANNULEE',
-                      ])
-                        ChoiceChip(
-                          label: Text(_libelleStatut(filtre)),
-                          selected: _filtre == filtre,
-                          onSelected: (_) => setState(() => _filtre = filtre),
+                      IconButton(
+                        tooltip: 'Partager les photos',
+                        onPressed:
+                            _partageEnCours ||
+                                _suppressionEnCours ||
+                                suppression
+                            ? null
+                            : () => _partager(brouillon),
+                        icon: const Icon(Icons.share_outlined),
+                      ),
+                      if (peutSupprimer)
+                        IconButton(
+                          tooltip: 'Supprimer le brouillon',
+                          onPressed: _suppressionEnCours || _partageEnCours
+                              ? null
+                              : () => _supprimer(brouillon),
+                          icon: const Icon(Icons.delete_outline),
                         ),
                     ],
                   ),
-                  if (commandesFiltrees.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 80),
-                      child: Text(
-                        'Aucune commande de livraison.',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                  for (final commande in commandesFiltrees)
-                    Card(
-                      child: ListTile(
-                        onTap: () => _ouvrirCommande(commande),
-                        title: Text(
-                          '${commande['reference']} · ${commande['client']}',
-                          style: const TextStyle(fontWeight: FontWeight.w800),
-                        ),
-                        subtitle: Text(
-                          [
-                            '${commande['adresse_livraison']}',
-                            'Total : ${commande['total']} FCFA',
-                            ..._lignesSuiviCommande(
-                              _suivis[commande['id'].toString()],
-                            ),
-                          ].join('\n'),
-                        ),
-                        trailing: _StatutCommandeVente(
-                          statut: statutAffiche(commande),
-                        ),
-                      ),
-                    ),
-                ],
+                  onTap: _suppressionEnCours || suppression
+                      ? null
+                      : () => _ouvrir(brouillon),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _PhotoCommandeDialog extends StatefulWidget {
+  const _PhotoCommandeDialog({required this.chemin, required this.titre});
+
+  final String chemin;
+  final String titre;
+
+  @override
+  State<_PhotoCommandeDialog> createState() => _PhotoCommandeDialogState();
+}
+
+class _PhotoCommandeDialogState extends State<_PhotoCommandeDialog> {
+  late final Future<Uint8List> _photo;
+
+  @override
+  void initState() {
+    super.initState();
+    _photo = Supa.telechargerPhotoBrouillon(widget.chemin);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.titre),
+      content: SizedBox(
+        width: 420,
+        child: FutureBuilder<Uint8List>(
+          future: _photo,
+          builder: (context, snapshot) {
+            if (snapshot.connectionState != ConnectionState.done) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (snapshot.hasError) {
+              return Text('Impossible de charger la photo : ${snapshot.error}');
+            }
+            return SingleChildScrollView(
+              child: Image.memory(
+                snapshot.requireData,
+                fit: BoxFit.contain,
+                errorBuilder: (context, error, stackTrace) =>
+                    const Text('Impossible de lire la photo.'),
               ),
-            ),
+            );
+          },
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('FERMER'),
+        ),
+      ],
     );
   }
 }
@@ -739,11 +2144,13 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   Map<String, dynamic>? _suivi;
   String? _monId;
   final Map<String, TextEditingController> _prixControllers = {};
-  final TextEditingController _fraisLivraisonCtrl = TextEditingController();
   final Set<String> _assignees = {};
   bool _chargement = true;
   bool _actionEnCours = false;
+  bool _livraisonDirectePermise = false;
   String? _paiement;
+  int? _fraisModifies;
+  int? _totalModifie;
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
   bool get _attenteValidation => widget.commande['statut'] == 'A_VALIDER';
@@ -756,8 +2163,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   @override
   void initState() {
     super.initState();
-    _fraisLivraisonCtrl.text =
-        widget.commande['frais_livraison']?.toString() ?? '0';
     unawaited(_chargerLignes());
   }
 
@@ -766,7 +2171,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     for (final controller in _prixControllers.values) {
       controller.dispose();
     }
-    _fraisLivraisonCtrl.dispose();
     super.dispose();
   }
 
@@ -774,6 +2178,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     try {
       final lignes = await Supa.getLignesCommandeVente(
         widget.commande['id'].toString(),
+        inclurePhotosBrouillon: _brouillonsActifs,
       );
       final employes = _proprietaire && (_attenteValidation || _ouverte)
           ? await Supa.getEmployes()
@@ -781,6 +2186,13 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       final livraison = await Supa.getLivraisonCommandeVente(
         widget.commande['id'].toString(),
       );
+      final livraisonDirectePermise =
+          _ouverte &&
+              (livraison?['statut'] == 'A_ACCEPTER' ||
+                  livraison?['statut'] == 'EXPIREE') &&
+              livraison?['livreur_id'] == null
+          ? await Supa.peutLivrerDirectement(widget.commande['id'].toString())
+          : false;
       final suivis = await _chargerSuivis();
       final moi = await Supa.getEmployeConnecte();
       if (!mounted) return;
@@ -800,6 +2212,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
           }
         }
         _livraison = livraison;
+        _livraisonDirectePermise = livraisonDirectePermise;
         _suivi = suivis[widget.commande['id'].toString()];
         _monId = moi?.id;
         for (final ligne in lignes) {
@@ -816,18 +2229,31 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       if (!mounted) return;
       setState(() => _chargement = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de charger les articles : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de charger les articles : ${texteErreur(error)}',
+          ),
+        ),
       );
     }
   }
 
+  void _afficherPhotoCommande(String chemin, String titre) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => _PhotoCommandeDialog(chemin: chemin, titre: titre),
+    );
+  }
+
   Future<void> _validerCommande() async {
-    final frais = int.tryParse(_fraisLivraisonCtrl.text.trim());
+    final frais = int.tryParse(
+      (_fraisModifies ?? widget.commande['frais_livraison'])?.toString() ?? '0',
+    );
     if (frais == null || frais < 0 || _assignees.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Entrez un coût valide et attribuez le suivi à un employé.',
+            'Vérifiez le coût de livraison et attribuez le suivi à un employé.',
           ),
         ),
       );
@@ -867,7 +2293,88 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de valider la commande : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de valider la commande : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _actionEnCours = false);
+    }
+  }
+
+  Future<void> _modifierFraisLivraison() async {
+    final controller = TextEditingController(
+      text: '${_fraisModifies ?? widget.commande['frais_livraison']}',
+    );
+    final formulaire = GlobalKey<FormState>();
+    final route = DialogRoute<int>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Modifier le coût de livraison'),
+        content: Form(
+          key: formulaire,
+          child: TextFormField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(
+              labelText: 'Coût de livraison (FCFA)',
+            ),
+            validator: (value) {
+              final frais = int.tryParse(value?.trim() ?? '');
+              return frais == null || frais < 0 || frais > 2147483647
+                  ? 'Entrez un montant entier positif ou nul.'
+                  : null;
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (formulaire.currentState!.validate()) {
+                Navigator.pop(context, int.parse(controller.text.trim()));
+              }
+            },
+            child: const Text('ENREGISTRER'),
+          ),
+        ],
+      ),
+    );
+    final frais = await Navigator.of(context, rootNavigator: true).push(route);
+    await route.completed;
+    controller.dispose();
+    if (frais == null || !mounted) return;
+    setState(() => _actionEnCours = true);
+    try {
+      final result = await Supa.modifierFraisLivraisonCommandeVente(
+        widget.commande['id'].toString(),
+        frais,
+      );
+      final nouveauFrais = result['frais_livraison'];
+      final nouveauTotal = result['total'];
+      if (nouveauFrais is! int || nouveauTotal is! int) {
+        throw const FormatException('Réponse de modification invalide');
+      }
+      if (!mounted) return;
+      setState(() {
+        _fraisModifies = nouveauFrais;
+        _totalModifie = nouveauTotal;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Coût de livraison modifié.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Modification non confirmée : ${texteErreur(error)}'),
+        ),
       );
     } finally {
       if (mounted) setState(() => _actionEnCours = false);
@@ -909,9 +2416,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Action impossible : $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Action impossible : ${texteErreur(error)}')),
+      );
     } finally {
       if (mounted) setState(() => _actionEnCours = false);
     }
@@ -919,8 +2426,49 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
 
   Future<void> _accepterLivraison() => _actionLivraison(
     () => Supa.accepterLivraisonCommandeVente(widget.commande['id'].toString()),
-    'Vous avez accepté la livraison. Vous avez 2 heures pour livrer.',
+    'Livraison acceptée. Scannez les articles à la boutique.',
   );
+
+  Future<void> _ouvrirRetrait() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) =>
+            RetraitLivraisonPage(commandeId: widget.commande['id'].toString()),
+      ),
+    );
+    if (mounted) await _chargerLignes();
+  }
+
+  Future<void> _rejeterMaLivraison() async {
+    final confirme = await confirmerRejetLivraison(
+      context,
+      retraitConfirme: _livraison?['livrer_avant'] != null,
+    );
+    if (!confirme || !mounted) return;
+    setState(() => _actionEnCours = true);
+    try {
+      final resultat = await Supa.rejeterLivraisonCommandeVente(
+        widget.commande['id'].toString(),
+      );
+      await _chargerLignes();
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(messageRejetLivraison(resultat))));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de rejeter la livraison : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _actionEnCours = false);
+    }
+  }
 
   Future<void> _terminerMaLivraison(bool livree) async {
     String? motif;
@@ -984,7 +2532,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible de réactiver la livraison : $error'),
+          content: Text(
+            'Impossible de réactiver la livraison : ${texteErreur(error)}',
+          ),
         ),
       );
     } finally {
@@ -1023,7 +2573,11 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible d’annuler la commande : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible d’annuler la commande : ${texteErreur(error)}',
+          ),
+        ),
       );
       setState(() => _actionEnCours = false);
     }
@@ -1106,7 +2660,11 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de traiter le retour : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de traiter le retour : ${texteErreur(error)}',
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _actionEnCours = false);
@@ -1155,7 +2713,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                           else
                             ArticleImage(
                               chemin: ligne['image_produit_url']?.toString(),
+                              code: ligne['code']?.toString(),
                               taille: 56,
+                              conserverPhotoHistorique: true,
                             ),
                           const SizedBox(width: 8),
                           Expanded(
@@ -1214,7 +2774,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                 FocusScope.of(dialogContext).unfocus();
                 Navigator.pop(dialogContext, true);
               },
-              child: const Text('ENVOYER AU PROPRIÉTAIRE'),
+              child: const Text('SOUMETTRE POUR VALIDATION'),
             ),
           ],
         ),
@@ -1256,7 +2816,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Demande de retour envoyée au propriétaire.'),
+          content: Text('Demande de retour soumise pour validation.'),
           backgroundColor: vertC,
         ),
       );
@@ -1267,7 +2827,11 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de demander le retour : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de demander le retour : ${texteErreur(error)}',
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _actionEnCours = false);
@@ -1277,36 +2841,21 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   Future<void> _imprimerRetour() async {
     setState(() => _actionEnCours = true);
     try {
-      final document = pw.Document();
+      final format = await chargerFormatEtiquettes();
+      final police = format == null ? null : await chargerPolicePdf();
+      final document = pw.Document(
+        theme: police == null
+            ? null
+            : pw.ThemeData.withFont(base: police, bold: police),
+      );
       for (final ligne in _lignes) {
         final quantite = (ligne['quantite'] as num).toInt();
         for (var index = 0; index < quantite; index++) {
           document.addPage(
-            pw.Page(
-              pageFormat: const PdfPageFormat(
-                60 * PdfPageFormat.mm,
-                40 * PdfPageFormat.mm,
-              ),
-              build: (_) => pw.Center(
-                child: pw.Column(
-                  mainAxisAlignment: pw.MainAxisAlignment.center,
-                  children: [
-                    pw.Text(
-                      ligne['produit'].toString(),
-                      textAlign: pw.TextAlign.center,
-                      style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
-                    ),
-                    pw.SizedBox(height: 4),
-                    pw.BarcodeWidget(
-                      barcode: pw.Barcode.code128(),
-                      data: ligne['code'].toString(),
-                      width: 48 * PdfPageFormat.mm,
-                      height: 18 * PdfPageFormat.mm,
-                    ),
-                    pw.Text(ligne['code'].toString()),
-                  ],
-                ),
-              ),
+            pageCodeBarres(
+              ligne['produit'].toString(),
+              ligne['code'].toString(),
+              format,
             ),
           );
         }
@@ -1314,6 +2863,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       final bytes = await document.save();
       final imprime = await Printing.layoutPdf(
         name: 'retour-${widget.commande['reference']}.pdf',
+        format: format ?? PdfPageFormat.a4,
+        forceCustomPrintPaper: format != null,
         onLayout: (_) async => bytes,
       );
       if (!imprime) return;
@@ -1333,7 +2884,11 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Impossible de terminer le retour : $error')),
+        SnackBar(
+          content: Text(
+            'Impossible de terminer le retour : ${texteErreur(error)}',
+          ),
+        ),
       );
     } finally {
       if (mounted) setState(() => _actionEnCours = false);
@@ -1343,12 +2898,11 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   Future<void> _terminer() async {
     if (_paiement == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Sélectionnez le paiement encaissé.'),
-        ),
+        const SnackBar(content: Text('Sélectionnez le paiement encaissé.')),
       );
       return;
     }
+
     setState(() => _actionEnCours = true);
     try {
       await Supa.confirmerLivraisonCommandeVente(
@@ -1367,7 +2921,55 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Impossible de confirmer la livraison : $error'),
+          content: Text(
+            'Impossible de confirmer la livraison : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _actionEnCours = false);
+    }
+  }
+
+  Future<void> _terminerDirectement() async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Confirmer la livraison directe ?'),
+        content: const Text(
+          'Confirmez que le client a reçu les articles et payé. La commande ne sera plus proposée aux livreurs.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('RETOUR'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('CONFIRMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted || _paiement == null) return;
+    setState(() => _actionEnCours = true);
+    try {
+      await Supa.confirmerLivraisonDirecte(
+        widget.commande['id'].toString(),
+        _paiement!,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Livraison confirmée et vente enregistrée.'),
+        ),
+      );
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Livraison non confirmée : ${texteErreur(error)}'),
         ),
       );
     } finally {
@@ -1409,10 +3011,11 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                           Text('Téléphone : ${commande['client_telephone']}'),
                         Text('Adresse : ${commande['adresse_livraison']}'),
                         const Divider(),
-                        _StatutCommandeVente(
-                          statut: _statutAffiche(
+                        StatutCommandeVente(
+                          statut: statutAfficheCommandeVente(
                             commande['statut'].toString(),
-                            (_livraison?['statut'] ?? _suivi?['livraison_statut'])
+                            (_livraison?['statut'] ??
+                                    _suivi?['livraison_statut'])
                                 ?.toString(),
                           ),
                         ),
@@ -1433,8 +3036,23 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                             .isNotEmpty)
                           Text('Annulée le : ${commande['annulee_le']}'),
                         _total('Marchandise', commande['montant_marchandise']),
-                        _total('Livraison', commande['frais_livraison']),
-                        _total('TOTAL FIXE', commande['total'], bold: true),
+                        _total(
+                          'Livraison',
+                          _fraisModifies ?? commande['frais_livraison'],
+                        ),
+                        _total(
+                          'TOTAL',
+                          _totalModifie ?? commande['total'],
+                          bold: true,
+                        ),
+                        if (_proprietaire && (_attenteValidation || _ouverte))
+                          OutlinedButton.icon(
+                            onPressed: _actionEnCours
+                                ? null
+                                : _modifierFraisLivraison,
+                            icon: const Icon(Icons.edit_outlined),
+                            label: const Text('MODIFIER LE COÛT DE LIVRAISON'),
+                          ),
                       ],
                     ),
                   ),
@@ -1451,6 +3069,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                             children: [
                               ArticleImage(
                                 chemin: ligne['image_produit_url']?.toString(),
+                                code: ligne['code']?.toString(),
+                                conserverPhotoHistorique: true,
                               ),
                               const SizedBox(width: 10),
                               Expanded(
@@ -1493,6 +3113,28 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                               ),
                             ],
                           ),
+                          if (_brouillonsActifs) ...[
+                            if (ligne['photo_proposition_url']
+                                case final String chemin when chemin.isNotEmpty)
+                              TextButton.icon(
+                                onPressed: () => _afficherPhotoCommande(
+                                  chemin,
+                                  'Photo proposée',
+                                ),
+                                icon: const Icon(Icons.photo_outlined),
+                                label: const Text('Voir la photo proposée'),
+                              ),
+                            if (ligne['photo_selection_client_url']
+                                case final String chemin when chemin.isNotEmpty)
+                              TextButton.icon(
+                                onPressed: () => _afficherPhotoCommande(
+                                  chemin,
+                                  'Photo confirmée par le client',
+                                ),
+                                icon: const Icon(Icons.photo_outlined),
+                                label: const Text('Voir la photo du client'),
+                              ),
+                          ],
                           if ((ligne['photo_retour_url'] ?? '')
                               .toString()
                               .isNotEmpty) ...[
@@ -1510,15 +3152,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   ),
                 if (_attenteValidation && _proprietaire) ...[
                   const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _fraisLivraisonCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Coût de livraison validé (FCFA)',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
                   const Text(
                     'Attribuer le suivi de la commande à',
                     style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
@@ -1526,7 +3159,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   if (_employes.isEmpty)
                     const Padding(
                       padding: EdgeInsets.symmetric(vertical: 12),
-                      child: Text(
+                      child: CadreListeVide(
                         'Aucun gestionnaire ou vendeur actif à affecter.',
                       ),
                     ),
@@ -1546,7 +3179,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
                     child: Text(
-                      'Après validation, les livreurs actifs recevront une alerte sonore ou vibrante : 10 minutes pour accepter, puis 2 heures pour livrer. Le premier à accepter prendra la livraison.',
+                      'Après validation, l’offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 8 h à 14 h, heure du Cameroun. Après acceptation, le retrait doit être confirmé dans les 2 heures, puis la livraison effectuée en 4 heures.',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -1602,7 +3235,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                       label: const Text('RÉACTIVER LA LIVRAISON'),
                     ),
                   OutlinedButton.icon(
-                    onPressed: _actionEnCours ? null : _annulerCommandeNonLivree,
+                    onPressed: _actionEnCours
+                        ? null
+                        : _annulerCommandeNonLivree,
                     icon: const Icon(Icons.cancel_outlined),
                     label: const Text('ANNULER LA COMMANDE'),
                   ),
@@ -1617,23 +3252,45 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                 ],
                 if (_jeLivre) ...[
                   const SizedBox(height: 12),
+                  if (_livraison?['livrer_avant'] == null)
+                    FilledButton.icon(
+                      onPressed: _actionEnCours ? null : _ouvrirRetrait,
+                      icon: const Icon(Icons.qr_code_scanner),
+                      label: const Text('SCANNER LE RETRAIT'),
+                    ),
                   FilledButton.icon(
-                    onPressed: _actionEnCours
+                    onPressed:
+                        _actionEnCours || _livraison?['livrer_avant'] == null
                         ? null
                         : () => _terminerMaLivraison(true),
                     icon: const Icon(Icons.check),
                     label: const Text('LIVRÉE'),
                   ),
+                  if (_livraison?['livrer_avant'] != null)
+                    OutlinedButton(
+                      onPressed: _actionEnCours
+                          ? null
+                          : () => _terminerMaLivraison(false),
+                      child: const Text('NON LIVRÉE'),
+                    ),
                   OutlinedButton(
-                    onPressed: _actionEnCours
-                        ? null
-                        : () => _terminerMaLivraison(false),
-                    child: const Text('NON LIVRÉE'),
+                    onPressed: _actionEnCours ? null : _rejeterMaLivraison,
+                    child: const Text('REJETER LA LIVRAISON'),
                   ),
                 ],
+                if (!_jeLivre &&
+                    _ouverte &&
+                    _livraison?['statut'] == 'EN_COURS' &&
+                    _livraison?['livrer_avant'] == null)
+                  OutlinedButton.icon(
+                    onPressed: _actionEnCours ? null : _ouvrirRetrait,
+                    icon: const Icon(Icons.inventory_2_outlined),
+                    label: const Text('VÉRIFIER LE RETRAIT'),
+                  ),
                 if (_ouverte &&
                     _livraison != null &&
-                    _livraison?['statut'] != 'LIVREE') ...[
+                    _livraison?['statut'] != 'LIVREE' &&
+                    !_livraisonDirectePermise) ...[
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
                     child: Text(
@@ -1656,7 +3313,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                 ],
                 if (_ouverte &&
                     (_livraison == null ||
-                        _livraison?['statut'] == 'LIVREE')) ...[
+                        _livraison?['statut'] == 'LIVREE' ||
+                        _livraisonDirectePermise)) ...[
                   const SizedBox(height: 12),
                   DropdownButtonFormField<String>(
                     initialValue: _paiement,
@@ -1679,13 +3337,14 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                         child: Text('Orange Money'),
                       ),
                     ],
-                    onChanged: (value) =>
-                        setState(() => _paiement = value),
+                    onChanged: (value) => setState(() => _paiement = value),
                   ),
                   const SizedBox(height: 12),
                   FilledButton(
                     onPressed: _actionEnCours || _paiement == null
                         ? null
+                        : _livraisonDirectePermise
+                        ? _terminerDirectement
                         : _terminer,
                     style: FilledButton.styleFrom(
                       backgroundColor: vertC,
@@ -1694,7 +3353,11 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     ),
                     child: _actionEnCours
                         ? const CircularProgressIndicator()
-                        : const Text('ENREGISTRER LE PAIEMENT ET LA LIVRAISON'),
+                        : Text(
+                            _livraisonDirectePermise
+                                ? 'ENREGISTRER LE PAIEMENT ET LA LIVRAISON DIRECTE'
+                                : 'ENREGISTRER LE PAIEMENT ET LA LIVRAISON',
+                          ),
                   ),
                 ],
               ],
@@ -1723,15 +3386,17 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   }
 }
 
-class _StatutCommandeVente extends StatelessWidget {
-  const _StatutCommandeVente({required this.statut});
+class StatutCommandeVente extends StatelessWidget {
+  const StatutCommandeVente({super.key, required this.statut});
 
   final String statut;
 
   @override
   Widget build(BuildContext context) {
     final couleur = switch (statut) {
-      'A_VALIDER' || 'RETOUR_DEMANDE' => Colors.deepOrange,
+      'A_VALIDER' ||
+      'RETOUR_DEMANDE' ||
+      'RETOUR_A_CONFIRMER' => Colors.deepOrange,
       'EN_ATTENTE' => Colors.orange.shade800,
       'EN_LIVRAISON' => bleuC,
       'NON_LIVREE' || 'EXPIREE' => Colors.red,
@@ -1759,10 +3424,11 @@ class _StatutCommandeVente extends StatelessWidget {
   }
 }
 
-String _statutAffiche(String statut, String? livraisonStatut) {
-  if (statut != 'EN_LIVRAISON') return statut;
+String statutAfficheCommandeVente(String statut, String? livraisonStatut) {
+  if (statut != 'EN_LIVRAISON' && statut != 'EN_ATTENTE') return statut;
   return switch (livraisonStatut) {
     'NON_LIVREE' => 'NON_LIVREE',
+    'RETOUR_A_CONFIRMER' => 'RETOUR_A_CONFIRMER',
     'EXPIREE' => 'EXPIREE',
     'LIVREE' => 'EN_PAIEMENT',
     _ => statut,
@@ -1774,9 +3440,10 @@ String _libelleStatut(String statut) => switch (statut) {
   'EN_ATTENTE' => 'En attente',
   'EN_LIVRAISON' => 'En livraison',
   'NON_LIVREE' => 'Non livrée',
+  'RETOUR_A_CONFIRMER' => 'Retour des articles à confirmer',
   'EXPIREE' => 'Expirée',
   'EN_PAIEMENT' => 'En paiement',
-  'LIVREE' => 'Livrée',
+  'LIVREE' => 'Livrée et confirmée',
   'RETOUR_DEMANDE' => 'Retour à valider',
   'IMPRESSION_CODE_BARRE' => 'Impression code-barres',
   'ANNULEE' => 'Annulée',
