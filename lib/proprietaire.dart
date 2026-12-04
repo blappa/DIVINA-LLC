@@ -1496,7 +1496,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               ),
             ExpansionTile(
               leading: const Icon(Icons.shopping_cart),
-              title: const Text('VENTE'),
+              title: const Text('Vente'),
               children: [
                 for (final item in const [
                   ('Vendre', Icons.point_of_sale),
@@ -1517,7 +1517,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             ),
             ExpansionTile(
               leading: const Icon(Icons.shopping_bag),
-              title: const Text('ACHAT'),
+              title: const Text('Achat'),
               children: [
                 for (final item in const [
                   ('Commandes fournisseurs', Icons.pending_actions),
@@ -1538,7 +1538,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             ),
             ExpansionTile(
               leading: const Icon(Icons.inventory),
-              title: const Text('STOCK'),
+              title: const Text('Stock'),
               children: [
                 for (final item in const [
                   ('Articles & stock', Icons.category),
@@ -1553,7 +1553,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             ),
             ExpansionTile(
               leading: const Icon(Icons.settings),
-              title: const Text('CONFIGURATION'),
+              title: const Text('Configuration'),
               children: [
                 for (final item in const [
                   ('Créer un profil / Utilisateurs', Icons.person_add),

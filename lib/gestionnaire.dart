@@ -395,7 +395,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
               ),
             ExpansionTile(
               leading: const Icon(Icons.shopping_cart),
-              title: const Text('VENTE'),
+              title: const Text('Vente'),
               children: [
                 for (final item in const [
                   ('Vendre', Icons.point_of_sale),
@@ -416,7 +416,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
             ),
             ExpansionTile(
               leading: const Icon(Icons.shopping_bag),
-              title: const Text('ACHAT'),
+              title: const Text('Achat'),
               children: [
                 for (final item in const [
                   ('Commandes en attente', Icons.pending_actions),
@@ -436,7 +436,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
             ),
             ExpansionTile(
               leading: const Icon(Icons.inventory),
-              title: const Text('STOCK'),
+              title: const Text('Stock'),
               children: [
                 for (final item in const [
                   ('Articles & stock', Icons.category),
