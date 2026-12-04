@@ -1490,62 +1490,105 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               onTap: () => ouvrirMenuAdmin('Tableau de bord'),
             ),
             Divider(),
-            ExpansionTile(
-              leading: const Icon(Icons.shopping_cart),
-              title: const Text('Vente'),
-              children: [
-                for (final item in const [
-                  ('Vendre', Icons.point_of_sale),
-                  ('Commandes de vente', Icons.local_shipping),
-                  ('Ventes du jour', Icons.receipt_long),
-                ])
-                  ListTile(
-                    leading: Icon(item.$2),
-                    title: Text(item.$1),
-                    trailing: switch (item.$1) {
-                      'Commandes de vente' when livraisonsEnAttente > 0 =>
-                        Badge(label: Text('$livraisonsEnAttente')),
-                      _ => null,
-                    },
-                    onTap: () => ouvrirMenuAdmin(item.$1),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuAdmin(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Vendre',
+                  child: Row(
+                    children: [
+                      Icon(Icons.point_of_sale),
+                      SizedBox(width: 8),
+                      Text('Vendre'),
+                    ],
                   ),
+                ),
+                const PopupMenuItem(
+                  value: 'Commandes de vente',
+                  child: Row(
+                    children: [
+                      Icon(Icons.local_shipping),
+                      SizedBox(width: 8),
+                      Text('Commandes de vente'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Ventes du jour',
+                  child: Row(
+                    children: [
+                      Icon(Icons.receipt_long),
+                      SizedBox(width: 8),
+                      Text('Ventes du jour'),
+                    ],
+                  ),
+                ),
               ],
+              child: ListTile(
+                leading: const Icon(Icons.shopping_cart),
+                title: const Text('Vente'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
             ),
-            ExpansionTile(
-              leading: const Icon(Icons.shopping_bag),
-              title: const Text('Achat'),
-              children: [
-                for (final item in const [
-                  ('Commandes fournisseurs', Icons.pending_actions),
-                  ('Fournisseurs', Icons.location_city),
-                ])
-                  ListTile(
-                    leading: Icon(item.$2),
-                    title: Text(item.$1),
-                    trailing: switch (item.$1) {
-                      'Commandes fournisseurs'
-                          when commandesFournisseursEnAttente > 0 =>
-                        Badge(label: Text('$commandesFournisseursEnAttente')),
-                      _ => null,
-                    },
-                    onTap: () => ouvrirMenuAdmin(item.$1),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuAdmin(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Commandes fournisseurs',
+                  child: Row(
+                    children: [
+                      Icon(Icons.pending_actions),
+                      SizedBox(width: 8),
+                      Text('Commandes fournisseurs'),
+                    ],
                   ),
+                ),
+                const PopupMenuItem(
+                  value: 'Fournisseurs',
+                  child: Row(
+                    children: [
+                      Icon(Icons.location_city),
+                      SizedBox(width: 8),
+                      Text('Fournisseurs'),
+                    ],
+                  ),
+                ),
               ],
+              child: ListTile(
+                leading: const Icon(Icons.shopping_bag),
+                title: const Text('Achat'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
             ),
-            ExpansionTile(
-              leading: const Icon(Icons.inventory),
-              title: const Text('Stock'),
-              children: [
-                for (final item in const [
-                  ('Articles & stock', Icons.category),
-                  ('Approvisionner le stock', Icons.inventory_2),
-                ])
-                  ListTile(
-                    leading: Icon(item.$2),
-                    title: Text(item.$1),
-                    onTap: () => ouvrirMenuAdmin(item.$1),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuAdmin(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Articles & stock',
+                  child: Row(
+                    children: [
+                      Icon(Icons.category),
+                      SizedBox(width: 8),
+                      Text('Articles & stock'),
+                    ],
                   ),
+                ),
+                const PopupMenuItem(
+                  value: 'Approvisionner le stock',
+                  child: Row(
+                    children: [
+                      Icon(Icons.inventory_2),
+                      SizedBox(width: 8),
+                      Text('Approvisionner le stock'),
+                    ],
+                  ),
+                ),
               ],
+              child: ListTile(
+                leading: const Icon(Icons.inventory),
+                title: const Text('Stock'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
             ),
             ListTile(
               leading: const Icon(Icons.local_printshop),
@@ -1577,22 +1620,55 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 title: Text(entree.$1),
                 onTap: () => ouvrirMenuAdmin(entree.$1),
               ),
-            ExpansionTile(
-              leading: const Icon(Icons.settings),
-              title: const Text('Configuration'),
-              children: [
-                for (final item in const [
-                  ('Créer un profil / Utilisateurs', Icons.person_add),
-                  ('Validation des ventes', Icons.verified_user_outlined),
-                  ('Taux USD et coefficient de vente', Icons.currency_exchange),
-                  ('Dimensions d\'impression des etiquettes', Icons.straighten),
-                ])
-                  ListTile(
-                    leading: Icon(item.$2),
-                    title: Text(item.$1),
-                    onTap: () => ouvrirMenuAdmin(item.$1),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuAdmin(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Créer un profil / Utilisateurs',
+                  child: Row(
+                    children: [
+                      Icon(Icons.person_add),
+                      SizedBox(width: 8),
+                      Text('Créer un profil / Utilisateurs'),
+                    ],
                   ),
+                ),
+                const PopupMenuItem(
+                  value: 'Validation des ventes',
+                  child: Row(
+                    children: [
+                      Icon(Icons.verified_user_outlined),
+                      SizedBox(width: 8),
+                      Text('Validation des ventes'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Taux USD et coefficient de vente',
+                  child: Row(
+                    children: [
+                      Icon(Icons.currency_exchange),
+                      SizedBox(width: 8),
+                      Text('Taux USD et coefficient de vente'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Dimensions d\'impression des etiquettes',
+                  child: Row(
+                    children: [
+                      Icon(Icons.straighten),
+                      SizedBox(width: 8),
+                      Text('Dimensions d\'impression des etiquettes'),
+                    ],
+                  ),
+                ),
               ],
+              child: ListTile(
+                leading: const Icon(Icons.settings),
+                title: const Text('Configuration'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
             ),
           ],
         ),
