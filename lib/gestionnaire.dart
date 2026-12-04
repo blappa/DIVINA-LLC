@@ -389,6 +389,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
               title: const Text('Tableau de bord'),
               onTap: () => ouvrirMenuGestionnaire('Tableau de bord'),
             ),
+            Divider(),
             ExpansionTile(
               leading: const Icon(Icons.shopping_cart),
               title: const Text('Vente'),
