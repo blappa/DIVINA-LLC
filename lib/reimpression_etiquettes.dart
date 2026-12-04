@@ -20,6 +20,68 @@ Future<void> enregistrerFormatEtiquettes(PdfPageFormat? format) =>
       hauteurMm: format == null ? null : format.height / PdfPageFormat.mm,
     );
 
+// Page simple pour configuration des dimensions d'étiquettes
+class DimensionsEtiquettesPageSimple extends StatefulWidget {
+  const DimensionsEtiquettesPageSimple();
+
+  @override
+  State<DimensionsEtiquettesPageSimple> createState() =>
+      _DimensionsEtiquettesPageSimpleState();
+}
+
+class _DimensionsEtiquettesPageSimpleState
+    extends State<DimensionsEtiquettesPageSimple> {
+  late Future<PdfPageFormat?> _format;
+
+  @override
+  void initState() {
+    super.initState();
+    _format = chargerFormatEtiquettes();
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Dimensions des étiquettes'),
+      backgroundColor: rougeC,
+      foregroundColor: Colors.white,
+    ),
+    body: FutureBuilder<PdfPageFormat?>(
+      future: _format,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snapshot.hasError) {
+          return Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Impossible de charger le format : ${texteErreur(snapshot.error!)}',
+                ),
+                TextButton(
+                  onPressed: () => setState(() {
+                    _format = chargerFormatEtiquettes();
+                  }),
+                  child: const Text('RÉESSAYER'),
+                ),
+              ],
+            ),
+          );
+        }
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: FormulaireFormatEtiquettes(
+            formatEnregistre: snapshot.data,
+            onEnregistrerFormat: enregistrerFormatEtiquettes,
+          ),
+        );
+      },
+    ),
+  );
+}
+
 pw.Document creerFichierCodesBarres(
   List<Produit> produits,
   pw.Font police, {

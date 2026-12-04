@@ -247,6 +247,14 @@ class _GestionnairePageState extends State<GestionnairePage> {
     switch (entree) {
       case 'Tableau de bord':
         return;
+      case 'Vendre':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const VendeusePage(role: 'GESTIONNAIRE'),
+          ),
+        );
+        return;
       case 'Articles & stock':
         await Navigator.push(
           context,
@@ -260,14 +268,6 @@ class _GestionnairePageState extends State<GestionnairePage> {
         return;
       case 'Dépenses du jour':
         await ouvrirDepensesJour();
-        return;
-      case 'Vendre':
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => const VendeusePage(role: 'GESTIONNAIRE'),
-          ),
-        );
         return;
       case 'Approvisionner le stock':
         ouvrirApprovisionnement();
@@ -307,9 +307,6 @@ class _GestionnairePageState extends State<GestionnairePage> {
             builder: (_) => const PromotionsPage(role: 'GESTIONNAIRE'),
           ),
         );
-        return;
-      case 'Synchronisation des données':
-        synchroniser();
         return;
       default:
         ScaffoldMessenger.of(context).showSnackBar(
@@ -389,30 +386,79 @@ class _GestionnairePageState extends State<GestionnairePage> {
             ),
             for (final entree in const [
               ('Tableau de bord', Icons.dashboard),
-              ('Vendre', Icons.point_of_sale),
-              ('Approvisionner le stock', Icons.inventory),
-              ('Réimprimer étiquette', Icons.local_printshop),
-              ('Livraisons à effectuer', Icons.local_shipping),
-              ('Commandes en attente', Icons.pending_actions),
-              ('Articles & stock', Icons.category),
-              ('Ventes du jour', Icons.receipt_long),
-              ('Dépenses du jour', Icons.payments),
               ('Promotions', Icons.local_offer),
-              ('Synchronisation des données', Icons.sync),
             ])
               ListTile(
                 leading: Icon(entree.$2),
                 title: Text(entree.$1),
-                trailing: switch (entree.$1) {
-                  'Livraisons à effectuer' when livraisonsEnAttente > 0 =>
-                    Badge(label: Text('$livraisonsEnAttente')),
-                  'Commandes en attente'
-                      when commandesFournisseursEnAttente > 0 =>
-                    Badge(label: Text('$commandesFournisseursEnAttente')),
-                  _ => null,
-                },
                 onTap: () => ouvrirMenuGestionnaire(entree.$1),
               ),
+            ExpansionTile(
+              leading: const Icon(Icons.shopping_cart),
+              title: const Text('VENTE'),
+              children: [
+                for (final item in const [
+                  ('Vendre', Icons.point_of_sale),
+                  ('Livraisons à effectuer', Icons.local_shipping),
+                  ('Ventes du jour', Icons.receipt_long),
+                ])
+                  ListTile(
+                    leading: Icon(item.$2),
+                    title: Text(item.$1),
+                    trailing: switch (item.$1) {
+                      'Livraisons à effectuer' when livraisonsEnAttente > 0 =>
+                        Badge(label: Text('$livraisonsEnAttente')),
+                      _ => null,
+                    },
+                    onTap: () => ouvrirMenuGestionnaire(item.$1),
+                  ),
+              ],
+            ),
+            ExpansionTile(
+              leading: const Icon(Icons.shopping_bag),
+              title: const Text('ACHAT'),
+              children: [
+                for (final item in const [
+                  ('Commandes en attente', Icons.pending_actions),
+                ])
+                  ListTile(
+                    leading: Icon(item.$2),
+                    title: Text(item.$1),
+                    trailing: switch (item.$1) {
+                      'Commandes en attente'
+                          when commandesFournisseursEnAttente > 0 =>
+                        Badge(label: Text('$commandesFournisseursEnAttente')),
+                      _ => null,
+                    },
+                    onTap: () => ouvrirMenuGestionnaire(item.$1),
+                  ),
+              ],
+            ),
+            ExpansionTile(
+              leading: const Icon(Icons.inventory),
+              title: const Text('STOCK'),
+              children: [
+                for (final item in const [
+                  ('Articles & stock', Icons.category),
+                  ('Approvisionner le stock', Icons.inventory_2),
+                ])
+                  ListTile(
+                    leading: Icon(item.$2),
+                    title: Text(item.$1),
+                    onTap: () => ouvrirMenuGestionnaire(item.$1),
+                  ),
+              ],
+            ),
+            ListTile(
+              leading: const Icon(Icons.local_printshop),
+              title: const Text('Réimprimer étiquette'),
+              onTap: () => ouvrirMenuGestionnaire('Réimprimer étiquette'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.payments),
+              title: const Text('Dépenses du jour'),
+              onTap: () => ouvrirMenuGestionnaire('Dépenses du jour'),
+            ),
           ],
         ),
       ),
