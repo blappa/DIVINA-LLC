@@ -1046,7 +1046,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           if (mounted) setState(() {});
         });
         return;
-      case 'Dimensions d\'impression des etiquettes':
+      case 'Dimensions Etiquettes':
         await Navigator.push(
           context,
           MaterialPageRoute<void>(
@@ -1654,12 +1654,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ),
                 ),
                 const PopupMenuItem(
-                  value: 'Dimensions d\'impression des etiquettes',
+                  value: 'Dimensions Etiquettes',
                   child: Row(
                     children: [
                       Icon(Icons.straighten),
                       SizedBox(width: 8),
-                      Text('Dimensions d\'impression des etiquettes'),
+                      Text('Dimensions Etiquettes'),
                     ],
                   ),
                 ),
