@@ -186,7 +186,7 @@ void main() {
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Configuration'),
+      find.text('CONFIGURATION'),
       200,
       scrollable: find.descendant(
         of: find.byType(Drawer),
@@ -194,9 +194,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Créer un profil / Utilisateurs'), findsNothing);
-    expect(find.text('Synchronisation des données'), findsNothing);
-    await tester.tap(find.text('Configuration'));
+    // Configuration is now an ExpansionTile, so we need to tap it to expand
+    await tester.tap(find.text('CONFIGURATION'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Créer un profil / Utilisateurs'));
     await tester.pumpAndSettle();

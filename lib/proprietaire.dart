@@ -17,7 +17,6 @@ import 'approvisionnement.dart';
 import 'supabase_service.dart';
 import 'commandes_fournisseur.dart';
 import 'commandes_vente.dart';
-import 'configuration_proprietaire.dart';
 import 'simulation_objectif.dart';
 import 'notifications_employes.dart';
 import 'ventes_jour.dart';
@@ -1031,17 +1030,27 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ),
         );
         return;
-      case 'Configuration':
+      case 'Créer un profil / Utilisateurs':
+        employe(null);
+        return;
+      case 'Validation des ventes':
         await Navigator.push(
           context,
           MaterialPageRoute<void>(
-            builder: (_) => ConfigurationProprietairePage(
-              onSynchroniser: sync,
-              onCreerProfil: () => employe(null),
-              onPrixActualises: () {
-                if (mounted) setState(() {});
-              },
-            ),
+            builder: (_) => const VentesDirectesPage(),
+          ),
+        );
+        return;
+      case 'Taux USD et coefficient de vente':
+        await actualiserPrixArticles(context, onMiseAJour: () {
+          if (mounted) setState(() {});
+        });
+        return;
+      case 'Dimensions d\'impression des etiquettes':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => const DimensionsEtiquettesPageSimple(),
           ),
         );
         return;
@@ -1477,35 +1486,108 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             ),
             for (final entree in const [
               ('Tableau de bord', Icons.dashboard),
-              ('Vendre', Icons.point_of_sale),
-              ('Approvisionner le stock', Icons.inventory),
-              ('Commandes fournisseurs', Icons.pending_actions),
-              ('Commandes de vente', Icons.local_shipping),
-              ('Simulation d’objectif', Icons.track_changes),
-              ('Fournisseurs', Icons.local_shipping),
-              ('Articles & stock', Icons.category),
-              ('Réimprimer étiquette', Icons.local_printshop),
-              ('Historique des livraisons', Icons.history),
-              ('Ventes du jour', Icons.receipt_long),
-              ('Dépenses du jour', Icons.payments),
               ('Statistiques', Icons.bar_chart),
               ('Promotions', Icons.local_offer),
-              ('Configuration', Icons.settings),
             ])
               ListTile(
                 leading: Icon(entree.$2),
                 title: Text(entree.$1),
-                trailing: switch (entree.$1) {
-                  'Commandes fournisseurs'
-                      when commandesFournisseursEnAttente > 0 =>
-                    Badge(label: Text('$commandesFournisseursEnAttente')),
-                  'Commandes de vente' when livraisonsEnAttente > 0 => Badge(
-                    label: Text('$livraisonsEnAttente'),
-                  ),
-                  _ => null,
-                },
                 onTap: () => ouvrirMenuAdmin(entree.$1),
               ),
+            ExpansionTile(
+              leading: const Icon(Icons.shopping_cart),
+              title: const Text('VENTE'),
+              children: [
+                for (final item in const [
+                  ('Vendre', Icons.point_of_sale),
+                  ('Commandes de vente', Icons.local_shipping),
+                  ('Ventes du jour', Icons.receipt_long),
+                ])
+                  ListTile(
+                    leading: Icon(item.$2),
+                    title: Text(item.$1),
+                    trailing: switch (item.$1) {
+                      'Commandes de vente' when livraisonsEnAttente > 0 =>
+                        Badge(label: Text('$livraisonsEnAttente')),
+                      _ => null,
+                    },
+                    onTap: () => ouvrirMenuAdmin(item.$1),
+                  ),
+              ],
+            ),
+            ExpansionTile(
+              leading: const Icon(Icons.shopping_bag),
+              title: const Text('ACHAT'),
+              children: [
+                for (final item in const [
+                  ('Commandes fournisseurs', Icons.pending_actions),
+                  ('Fournisseurs', Icons.location_city),
+                ])
+                  ListTile(
+                    leading: Icon(item.$2),
+                    title: Text(item.$1),
+                    trailing: switch (item.$1) {
+                      'Commandes fournisseurs'
+                          when commandesFournisseursEnAttente > 0 =>
+                        Badge(label: Text('$commandesFournisseursEnAttente')),
+                      _ => null,
+                    },
+                    onTap: () => ouvrirMenuAdmin(item.$1),
+                  ),
+              ],
+            ),
+            ExpansionTile(
+              leading: const Icon(Icons.inventory),
+              title: const Text('STOCK'),
+              children: [
+                for (final item in const [
+                  ('Articles & stock', Icons.category),
+                  ('Approvisionner le stock', Icons.inventory_2),
+                ])
+                  ListTile(
+                    leading: Icon(item.$2),
+                    title: Text(item.$1),
+                    onTap: () => ouvrirMenuAdmin(item.$1),
+                  ),
+              ],
+            ),
+            ExpansionTile(
+              leading: const Icon(Icons.settings),
+              title: const Text('CONFIGURATION'),
+              children: [
+                for (final item in const [
+                  ('Créer un profil / Utilisateurs', Icons.person_add),
+                  ('Validation des ventes', Icons.verified_user_outlined),
+                  ('Taux USD et coefficient de vente', Icons.currency_exchange),
+                  ('Dimensions d\'impression des etiquettes', Icons.straighten),
+                ])
+                  ListTile(
+                    leading: Icon(item.$2),
+                    title: Text(item.$1),
+                    onTap: () => ouvrirMenuAdmin(item.$1),
+                  ),
+              ],
+            ),
+            ListTile(
+              leading: const Icon(Icons.local_printshop),
+              title: const Text('Réimprimer étiquette'),
+              onTap: () => ouvrirMenuAdmin('Réimprimer étiquette'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.history),
+              title: const Text('Historique des livraisons'),
+              onTap: () => ouvrirMenuAdmin('Historique des livraisons'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.payments),
+              title: const Text('Dépenses du jour'),
+              onTap: () => ouvrirMenuAdmin('Dépenses du jour'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.track_changes),
+              title: const Text('Simulation d\'objectif'),
+              onTap: () => ouvrirMenuAdmin('Simulation d\'objectif'),
+            ),
           ],
         ),
       ),
