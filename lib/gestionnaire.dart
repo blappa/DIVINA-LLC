@@ -384,15 +384,11 @@ class _GestionnairePageState extends State<GestionnairePage> {
                 ),
               ),
             ),
-            for (final entree in const [
-              ('Tableau de bord', Icons.dashboard),
-              ('Promotions', Icons.local_offer),
-            ])
-              ListTile(
-                leading: Icon(entree.$2),
-                title: Text(entree.$1),
-                onTap: () => ouvrirMenuGestionnaire(entree.$1),
-              ),
+            ListTile(
+              leading: const Icon(Icons.dashboard),
+              title: const Text('Tableau de bord'),
+              onTap: () => ouvrirMenuGestionnaire('Tableau de bord'),
+            ),
             ExpansionTile(
               leading: const Icon(Icons.shopping_cart),
               title: const Text('Vente'),
@@ -459,6 +455,15 @@ class _GestionnairePageState extends State<GestionnairePage> {
               title: const Text('Dépenses du jour'),
               onTap: () => ouvrirMenuGestionnaire('Dépenses du jour'),
             ),
+            Divider(),
+            for (final entree in const [
+              ('Promotions', Icons.local_offer),
+            ])
+              ListTile(
+                leading: Icon(entree.$2),
+                title: Text(entree.$1),
+                onTap: () => ouvrirMenuGestionnaire(entree.$1),
+              ),
           ],
         ),
       ),

@@ -1484,16 +1484,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 ),
               ),
             ),
-            for (final entree in const [
-              ('Tableau de bord', Icons.dashboard),
-              ('Statistiques', Icons.bar_chart),
-              ('Promotions', Icons.local_offer),
-            ])
-              ListTile(
-                leading: Icon(entree.$2),
-                title: Text(entree.$1),
-                onTap: () => ouvrirMenuAdmin(entree.$1),
-              ),
+            ListTile(
+              leading: const Icon(Icons.dashboard),
+              title: const Text('Tableau de bord'),
+              onTap: () => ouvrirMenuAdmin('Tableau de bord'),
+            ),
             ExpansionTile(
               leading: const Icon(Icons.shopping_cart),
               title: const Text('Vente'),
@@ -1551,23 +1546,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ),
               ],
             ),
-            ExpansionTile(
-              leading: const Icon(Icons.settings),
-              title: const Text('Configuration'),
-              children: [
-                for (final item in const [
-                  ('Créer un profil / Utilisateurs', Icons.person_add),
-                  ('Validation des ventes', Icons.verified_user_outlined),
-                  ('Taux USD et coefficient de vente', Icons.currency_exchange),
-                  ('Dimensions d\'impression des etiquettes', Icons.straighten),
-                ])
-                  ListTile(
-                    leading: Icon(item.$2),
-                    title: Text(item.$1),
-                    onTap: () => ouvrirMenuAdmin(item.$1),
-                  ),
-              ],
-            ),
             ListTile(
               leading: const Icon(Icons.local_printshop),
               title: const Text('Réimprimer étiquette'),
@@ -1587,6 +1565,33 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               leading: const Icon(Icons.track_changes),
               title: const Text('Simulation d\'objectif'),
               onTap: () => ouvrirMenuAdmin('Simulation d\'objectif'),
+            ),
+            Divider(),
+            for (final entree in const [
+              ('Statistiques', Icons.bar_chart),
+              ('Promotions', Icons.local_offer),
+            ])
+              ListTile(
+                leading: Icon(entree.$2),
+                title: Text(entree.$1),
+                onTap: () => ouvrirMenuAdmin(entree.$1),
+              ),
+            ExpansionTile(
+              leading: const Icon(Icons.settings),
+              title: const Text('Configuration'),
+              children: [
+                for (final item in const [
+                  ('Créer un profil / Utilisateurs', Icons.person_add),
+                  ('Validation des ventes', Icons.verified_user_outlined),
+                  ('Taux USD et coefficient de vente', Icons.currency_exchange),
+                  ('Dimensions d\'impression des etiquettes', Icons.straighten),
+                ])
+                  ListTile(
+                    leading: Icon(item.$2),
+                    title: Text(item.$1),
+                    onTap: () => ouvrirMenuAdmin(item.$1),
+                  ),
+              ],
             ),
           ],
         ),
