@@ -1489,6 +1489,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               title: const Text('Tableau de bord'),
               onTap: () => ouvrirMenuAdmin('Tableau de bord'),
             ),
+            Divider(),
             ExpansionTile(
               leading: const Icon(Icons.shopping_cart),
               title: const Text('Vente'),
