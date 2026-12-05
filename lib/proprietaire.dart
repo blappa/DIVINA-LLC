@@ -28,6 +28,7 @@ import 'montants.dart';
 import 'prix_achat.dart';
 import 'reimpression_etiquettes.dart';
 import 'livreur.dart';
+import 'configuration_page.dart';
 import 'promotions.dart';
 import 'xlsx_import.dart';
 
@@ -926,6 +927,15 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     code.text = _nouveauCodeBarres();
   }
 
+  Future<void> _ouvrirConfiguration() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const ConfigurationPage(),
+      ),
+    );
+  }
+
   Future<void> ouvrirMenuAdmin(String entree) async {
     Navigator.pop(context);
     switch (entree) {
@@ -1621,24 +1631,19 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 onTap: () => ouvrirMenuAdmin(entree.$1),
               ),
             ListTile(
+              leading: const Icon(Icons.settings),
+              title: const Text('Paramètres'),
+              trailing: const Icon(Icons.arrow_right),
+            ),
+            ListTile(
               leading: const Icon(Icons.person_add),
               title: const Text('Créer un profil / Utilisateurs'),
               onTap: () => ouvrirMenuAdmin('Créer un profil / Utilisateurs'),
             ),
             ListTile(
-              leading: const Icon(Icons.verified_user_outlined),
-              title: const Text('Validation des ventes'),
-              onTap: () => ouvrirMenuAdmin('Validation des ventes'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.currency_exchange),
-              title: const Text('Taux USD et coefficient de vente'),
-              onTap: () => ouvrirMenuAdmin('Taux USD et coefficient de vente'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.straighten),
-              title: const Text('Dimensions Etiquettes'),
-              onTap: () => ouvrirMenuAdmin('Dimensions Etiquettes'),
+              leading: const Icon(Icons.tune),
+              title: const Text('Configuration'),
+              onTap: () => _ouvrirConfiguration(),
             ),
           ],
         ),
