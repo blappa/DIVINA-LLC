@@ -49,6 +49,14 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     }
   }
 
+  String _formatMontant(int montant) {
+    if (montant == 0) {
+      return '0 FCFA';
+    }
+    // Formater avec séparateur de milliers
+    return '${montant.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]} ')} FCFA';
+  }
+
   List<Map<String, dynamic>> _ventesDeLaSemaine() {
     final maintenant = DateTime.now();
     final debut = maintenant.subtract(Duration(days: maintenant.weekday - 1));
@@ -180,7 +188,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
-                                      '${soldesComptes['ESPECE'] ?? 0} F',
+                                      _formatMontant(soldesComptes['ESPECE'] ?? 0),
                                       style: const TextStyle(
                                         fontSize: 20,
                                         fontWeight: FontWeight.w900,
@@ -212,7 +220,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
-                                      '${soldesComptes['MOMO'] ?? 0} F',
+                                      _formatMontant(soldesComptes['MOMO'] ?? 0),
                                       style: const TextStyle(
                                         fontSize: 20,
                                         fontWeight: FontWeight.w900,

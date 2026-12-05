@@ -970,6 +970,12 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       return;
     }
 
+    // Afficher la confirmation du prix d'achat
+    if (_proprietaire) {
+      final confirme = await _afficherConfirmationPrixAchat();
+      if (!confirme) return; // L'utilisateur a annulé
+    }
+
     setState(() => _enregistrement = true);
     try {
       final photos = await _preparerPhotosCatalogue();
@@ -1014,6 +1020,93 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     } finally {
       if (mounted) setState(() => _enregistrement = false);
     }
+  }
+
+  Future<bool> _afficherConfirmationPrixAchat() async {
+    final produitsChoisis = Donnees.produits
+        .where((produit) => _quantites.containsKey(produit.code))
+        .toList();
+
+    return await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (BuildContext context) => AlertDialog(
+        title: const Text('Vérifier les prix d\'achat'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Vérifiez que les prix d\'achat sont corrects avant de valider la commande :',
+                style: TextStyle(fontStyle: FontStyle.italic),
+              ),
+              const SizedBox(height: 16),
+              ...produitsChoisis.map((produit) {
+                final prixAchat = produit.prixAchat;
+                final quantite = _quantites[produit.code] ?? 0;
+                final coutTotal = prixAchat * quantite;
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      border: Border.all(color: Colors.grey.shade300),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          produit.nom,
+                          style: const TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Prix d\'achat : $prixAchat FCFA × $quantite = $coutTotal FCFA',
+                          style: const TextStyle(fontSize: 14),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }).toList(),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade100,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.orange.shade300),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.info, color: Colors.orange),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: const Text(
+                        'Si les prix d\'achat sont incorrects, vous pouvez les modifier dans la fiche article avant de confirmer.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Modifier les prix'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Confirmer et créer'),
+          ),
+        ],
+      ),
+    ) ?? false;
   }
 
   @override
@@ -1184,6 +1277,32 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                       Text(
                                         'Quantité : ${_quantites[produit.code]}',
                                       ),
+                                      if (_proprietaire)
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 6),
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 4,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.blue.shade50,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                              border: Border.all(
+                                                color: Colors.blue.shade200,
+                                              ),
+                                            ),
+                                            child: Text(
+                                              'Prix achat : ${produit.prixAchat} FCFA',
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.blue.shade800,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
                                       if (widget.brouillon != null) ...[
                                         TextButton.icon(
                                           onPressed: _enregistrement
