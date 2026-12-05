@@ -1970,4 +1970,64 @@ class Supa {
       rethrow;
     }
   }
+
+  // ===== CONFIGURATION ET COEFFICIENT =====
+  static Future<String?> getCoefficientVente() async {
+    try {
+      final result = await client.rpc('get_coefficient_vente');
+      return result?.toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> definirCoefficientVente(String coefficient) async {
+    await client.rpc(
+      'definir_coefficient_vente',
+      params: {'p_coefficient': coefficient},
+    );
+  }
+
+  // ===== STATISTIQUES PAR PÉRIODE =====
+  static Future<List<Map<String, dynamic>>> getCAParPeriode(
+    String type, {
+    DateTime? debut,
+    DateTime? fin,
+  }) async {
+    try {
+      final result = await client.rpc(
+        'get_ca_par_periode',
+        params: {
+          'p_type': type,
+          'p_debut': debut?.toIso8601String().split('T')[0],
+          'p_fin': fin?.toIso8601String().split('T')[0],
+        },
+      );
+      return List<Map<String, dynamic>>.from(result as List);
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // ===== REINITIALISER STATISTIQUES =====
+  static Future<void> reinitialiserStatistiques() async {
+    await client.rpc('reinitialiser_statistiques');
+  }
+
+  // ===== COMMANDE DE VENTE DE PUBLICITÉ =====
+  static Future<Map<String, dynamic>> creerCommandeVenteDePublicite({
+    required String publiciteId,
+    required List<Map<String, dynamic>> lignes,
+    String remarque = '',
+  }) async {
+    final result = await client.rpc(
+      'creer_commande_vente_de_publicite',
+      params: {
+        'p_publicite_id': publiciteId,
+        'p_lignes': lignes,
+        'p_remarque': remarque,
+      },
+    );
+    return Map<String, dynamic>.from(result[0] as Map);
+  }
 }

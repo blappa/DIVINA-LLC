@@ -42,6 +42,12 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       erreur = texteErreur(error);
     }
     try {
+      final coeff = await Supa.getCoefficientVente();
+      if (mounted && coeff != null) _coefficientVenteCtrl.text = coeff;
+    } catch (error) {
+      erreur ??= texteErreur(error);
+    }
+    try {
       final format = await chargerFormatEtiquettes();
       if (mounted) _formatEtiquette = format;
     } catch (error) {
@@ -89,10 +95,13 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       if (taux != null) {
         if (coefficient != null) {
           await Supa.actualiserPrixArticles(taux, coefficient);
+          await Supa.definirCoefficientVente(coefficient);
           Donnees.produits = await Supa.getArticles();
         } else {
           await Supa.definirTauxChangeUsd(taux);
         }
+      } else if (coefficient != null) {
+        await Supa.definirCoefficientVente(coefficient);
       }
       final ancien = _formatEtiquette;
       if (format?.width != ancien?.width || format?.height != ancien?.height) {
@@ -180,26 +189,57 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                       ),
                       const SizedBox(height: 24),
                       _sectionFormulaire(
-                        titre: 'Taux USD et coefficient de vente',
+                        titre: 'Actualiser les prix',
                         icone: Icons.currency_exchange,
                         enfants: [
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.shade100,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: Colors.grey.shade300),
+                            ),
+                            child: const Text(
+                              'Pour les fournisseurs étrangers, l\'achat en FCFA est recalculé depuis le prix USD. Pour les autres, le prix FCFA est conservé. La vente est recalculée avec le coefficient. Les articles étrangers sans prix USD sont ignorés.',
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Colors.black87,
+                                height: 1.5,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'Coefficient de vente',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
                           TextFormField(
-                            controller: _tauxUsdCtrl,
+                            controller: _coefficientVenteCtrl,
                             decoration: const InputDecoration(
-                              labelText: 'Taux USD',
-                              hintText: 'Ex: 655.5',
+                              hintText: 'Ex: 3',
                               border: OutlineInputBorder(),
                             ),
                             keyboardType: const TextInputType.numberWithOptions(
                               decimal: true,
                             ),
                           ),
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 16),
+                          const Text(
+                            'Taux : 1 USD en FCFA',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 14,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
                           TextFormField(
-                            controller: _coefficientVenteCtrl,
+                            controller: _tauxUsdCtrl,
                             decoration: const InputDecoration(
-                              labelText: 'Coefficient de vente',
-                              hintText: 'Ex: 3 (recalcule les prix de vente)',
+                              hintText: 'Ex: 655.5',
                               border: OutlineInputBorder(),
                             ),
                             keyboardType: const TextInputType.numberWithOptions(
