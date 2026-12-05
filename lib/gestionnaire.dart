@@ -505,7 +505,10 @@ class _GestionnairePageState extends State<GestionnairePage> {
                 onTap: () => ouvrirMenuGestionnaire('Dépenses du jour'),
               ),
               Divider(),
-              for (final entree in const [('Promotions', Icons.local_offer)])
+              for (final entree in const [
+                ('Promotions', Icons.local_offer),
+                ('Publicité', Icons.campaign),
+              ])
                 ListTile(
                   leading: Icon(entree.$2),
                   title: Text(entree.$1),
