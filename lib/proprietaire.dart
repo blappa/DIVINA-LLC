@@ -1630,21 +1630,41 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 title: Text(entree.$1),
                 onTap: () => ouvrirMenuAdmin(entree.$1),
               ),
-            ExpansionTile(
-              leading: const Icon(Icons.settings),
-              title: const Text('Paramètres'),
-              children: [
-                ListTile(
-                  leading: const Icon(Icons.person_add),
-                  title: const Text('Créer un profil / Utilisateurs'),
-                  onTap: () => ouvrirMenuAdmin('Créer un profil / Utilisateurs'),
+            PopupMenuButton(
+              onSelected: (value) {
+                if (value == 'Configuration') {
+                  _ouvrirConfiguration();
+                } else {
+                  ouvrirMenuAdmin(value);
+                }
+              },
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Créer un profil / Utilisateurs',
+                  child: Row(
+                    children: [
+                      Icon(Icons.person_add),
+                      SizedBox(width: 8),
+                      Text('Créer un profil / Utilisateurs'),
+                    ],
+                  ),
                 ),
-                ListTile(
-                  leading: const Icon(Icons.tune),
-                  title: const Text('Configuration'),
-                  onTap: () => _ouvrirConfiguration(),
+                const PopupMenuItem(
+                  value: 'Configuration',
+                  child: Row(
+                    children: [
+                      Icon(Icons.tune),
+                      SizedBox(width: 8),
+                      Text('Configuration'),
+                    ],
+                  ),
                 ),
               ],
+              child: ListTile(
+                leading: const Icon(Icons.settings),
+                title: const Text('Paramètres'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
             ),
           ],
         ),
