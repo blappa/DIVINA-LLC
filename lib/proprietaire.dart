@@ -1053,6 +1053,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ),
         );
         return;
+      case 'Publicité':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const PublicitesPage()),
+        );
+        return;
       case 'Créer un profil / Utilisateurs':
         employe(null);
         return;
@@ -1645,6 +1651,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               for (final entree in const [
                 ('Statistiques', Icons.bar_chart),
                 ('Promotions', Icons.local_offer),
+                ('Publicité', Icons.campaign),
               ])
                 ListTile(
                   leading: Icon(entree.$2),
