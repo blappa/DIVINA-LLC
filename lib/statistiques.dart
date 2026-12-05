@@ -15,10 +15,18 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
   List<Map<String, dynamic>> historiqueMouvements = [];
   bool chargementSoldes = false;
   bool chargementHistorique = false;
+  
+  // Calendrier et sélecteur de dates
+  late DateTime dateDebut;
+  late DateTime dateFin;
+  String affichageCalendrier = 'Mois'; // Mois, Semaine personnalisée
 
   @override
   void initState() {
     super.initState();
+    final aujourd = DateTime.now();
+    dateFin = aujourd;
+    dateDebut = aujourd.subtract(const Duration(days: 30));
     _chargerDonneesTresorerie();
   }
 
@@ -55,6 +63,30 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     }
     // Formater avec séparateur de milliers
     return '${montant.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]} ')} FCFA';
+  }
+
+  Map<DateTime, int> _caParJourDansPeriode(DateTime debut, DateTime fin) {
+    final resultats = <DateTime, int>{};
+    var dateActuelle = DateTime(debut.year, debut.month, debut.day);
+    final dateLimite = DateTime(fin.year, fin.month, fin.day).add(const Duration(days: 1));
+    
+    while (dateActuelle.isBefore(dateLimite)) {
+      resultats[dateActuelle] = 0;
+      dateActuelle = dateActuelle.add(const Duration(days: 1));
+    }
+    
+    for (final vente in Donnees.ventesJour) {
+      if (vente['is_delivery_fee'] == true) continue;
+      final date = DateTime.tryParse(vente['created_at']?.toString() ?? '');
+      if (date == null) continue;
+      final dateJour = DateTime(date.year, date.month, date.day);
+      if (dateJour.isAfter(DateTime(debut.year, debut.month, debut.day).subtract(const Duration(days: 1))) &&
+          dateJour.isBefore(DateTime(fin.year, fin.month, fin.day).add(const Duration(days: 1)))) {
+        resultats[dateJour] = (resultats[dateJour] ?? 0) + (vente['total'] as int? ?? 0);
+      }
+    }
+    
+    return resultats;
   }
 
   List<Map<String, dynamic>> _ventesDeLaSemaine() {
@@ -105,14 +137,46 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
               .reduce((a, b) => a > b ? a : b);
 
     Map<String, int> parProduit = {};
+    Map<String, int> parProduitQte = {};
+    Map<String, String> codeParProduit = {};
+    
     for (var v in ventesProduitsDuJour(Donnees.ventesJour)) {
       final produit = v['produit']?.toString() ?? 'Article';
+      final code = v['article_code']?.toString() ?? '';
       parProduit[produit] =
           (parProduit[produit] ?? 0) + ((v['total'] as num?)?.toInt() ?? 0);
+      parProduitQte[produit] = (parProduitQte[produit] ?? 0) + (v['qte'] as int? ?? 0);
+      codeParProduit[produit] = code;
     }
+    
     var top3 = parProduit.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     top3 = top3.take(3).toList();
+
+    // Produit le plus vendu
+    final topProduitEntry = top3.isNotEmpty ? top3.first : null;
+    final topProduitNom = topProduitEntry?.key ?? 'Aucun';
+    final topProduitCode = topProduitEntry != null ? codeParProduit[topProduitEntry.key] ?? '' : '';
+    final topProduitQte = topProduitEntry != null ? parProduitQte[topProduitEntry.key] ?? 0 : 0;
+    final topProduitArticle = topProduitCode.isNotEmpty
+        ? Donnees.produits.firstWhere(
+            (p) => p.code == topProduitCode,
+            orElse: () => Donnees.produits.first,
+          )
+        : null;
+
+    // Client le plus fidèle
+    Map<String, int> parClient = {}, parClientQte = {};
+    for (var v in ventesProduitsDuJour(Donnees.ventesJour)) {
+      final client = v['client']?.toString() ?? 'Client';
+      parClient[client] = (parClient[client] ?? 0) + ((v['total'] as num?)?.toInt() ?? 0);
+      parClientQte[client] = (parClientQte[client] ?? 0) + 1;
+    }
+    var topClientEntry = parClient.entries.fold<MapEntry<String, int>?>(null, 
+      (prev, curr) => prev == null || curr.value > prev.value ? curr : prev);
+    final topClientNom = topClientEntry?.key ?? 'Aucun client';
+    final topClientAchats = topClientEntry != null ? parClientQte[topClientEntry.key] ?? 0 : 0;
+    final topClientTotal = topClientEntry?.value ?? 0;
 
     int totalPeriode = 0;
     if (periode == 'Semaine')
@@ -459,6 +523,227 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   ),
                 ),
                 const SizedBox(height: 16),
+                // ===== SECTION TOPS =====
+                Text(
+                  '🏆 TOPS',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+                ),
+                const SizedBox(height: 12),
+                // Produit le plus vendu avec galerie photos
+                if (topProduitArticle != null)
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const CircleAvatar(
+                                backgroundColor: dore,
+                                child: Icon(Icons.star, color: Colors.white),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Produit le plus vendu',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey,
+                                      ),
+                                    ),
+                                    Text(
+                                      topProduitNom,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 16,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          // Galerie de photos
+                          if (topProduitArticle != null && (topProduitArticle!.imageUrl?.isNotEmpty ?? false))
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.network(
+                                topProduitArticle!.imageUrl ?? '',
+                                height: 150,
+                                width: double.infinity,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) =>
+                                    Container(
+                                      height: 150,
+                                      color: Colors.grey.shade200,
+                                      child: const Center(
+                                        child: Icon(Icons.image_not_supported),
+                                      ),
+                                    ),
+                              ),
+                            ),
+                          const SizedBox(height: 12),
+                          // Infos: prix achat, prix vente, quantité
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.blue.shade50,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: Colors.blue.shade200,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      const Text(
+                                        'Prix achat',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${topProduitArticle!.prixAchat} F',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.green.shade50,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: Colors.green.shade200,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      const Text(
+                                        'Prix vente',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
+                                      Text(
+                                        '${topProduitArticle!.prixVente} F',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.orange.shade50,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                      color: Colors.orange.shade200,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      const Text(
+                                        'Quantité',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
+                                      Text(
+                                        '$topProduitQte',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          fontSize: 14,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(16),
+                      child: Center(
+                        child: Text('Aucune vente de produit'),
+                      ),
+                    ),
+                  ),
+                const SizedBox(height: 12),
+                // Client le plus fidèle
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Row(
+                      children: [
+                        const CircleAvatar(
+                          backgroundColor: bleuC,
+                          child: Icon(Icons.person, color: Colors.white),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Client le plus fidèle',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey,
+                                ),
+                              ),
+                              Text(
+                                topClientNom,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  fontSize: 16,
+                                ),
+                              ),
+                              Text(
+                                '$topClientAchats achats · $topClientTotal FCFA',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 20),
                 const Text(
                   '🏆 Top 3 Produits du mois',
                   textAlign: TextAlign.center,
@@ -504,12 +789,272 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                       ],
                     ),
                   ),
+                const SizedBox(height: 20),
+                // ===== SECTION CALENDRIER =====
+                Text(
+                  '📅 Calendrier CA',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                ),
+                const SizedBox(height: 12),
+                // Sélecteur de dates
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () async {
+                                final date = await showDatePicker(
+                                  context: context,
+                                  initialDate: dateDebut,
+                                  firstDate: DateTime(2020),
+                                  lastDate: DateTime.now(),
+                                );
+                                if (date != null) {
+                                  setState(() => dateDebut = date);
+                                }
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.blue.shade50,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.blue.shade200),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'De',
+                                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                                    ),
+                                    Text(
+                                      '${dateDebut.day}/${dateDebut.month}/${dateDebut.year}',
+                                      style: const TextStyle(fontWeight: FontWeight.bold),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 10),
+                            child: Text('→', style: TextStyle(fontSize: 20)),
+                          ),
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () async {
+                                final date = await showDatePicker(
+                                  context: context,
+                                  initialDate: dateFin,
+                                  firstDate: dateDebut,
+                                  lastDate: DateTime.now(),
+                                );
+                                if (date != null) {
+                                  setState(() => dateFin = date);
+                                }
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.green.shade50,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: Colors.green.shade200),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'À',
+                                      style: TextStyle(fontSize: 11, color: Colors.grey),
+                                    ),
+                                    Text(
+                                      '${dateFin.day}/${dateFin.month}/${dateFin.year}',
+                                      style: const TextStyle(fontWeight: FontWeight.bold),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // Calendrier
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: Builder(
+                    builder: (context) {
+                      final caParJour = _caParJourDansPeriode(dateDebut, dateFin);
+                      return _buildCalendrierMensuel(caParJour);
+                    },
+                  ),
+                ),
                 const SizedBox(height: 10),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildCalendrierMensuel(Map<DateTime, int> caParJour) {
+    final premierJour = dateDebut;
+    final dernierJour = dateFin;
+    
+    if (premierJour.month != dernierJour.month || premierJour.year != dernierJour.year) {
+      // Si la période couvre plusieurs mois, afficher simplement une liste
+      return _buildListePeriode(caParJour);
+    }
+    
+    // Calendrier pour un seul mois
+    final annee = premierJour.year;
+    final mois = premierJour.month;
+    final premierDuMois = DateTime(annee, mois, 1);
+    final dernierDuMois = DateTime(annee, mois + 1, 0);
+    
+    final nbreJours = dernierDuMois.day;
+    final joursAvant = premierDuMois.weekday - 1; // 0 = lundi
+    
+    return Column(
+      children: [
+        // En-têtes des jours
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'].map((j) {
+              return Expanded(
+                child: Text(
+                  j,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        // Grille des jours
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 7,
+            childAspectRatio: 1.2,
+          ),
+          itemCount: joursAvant + nbreJours,
+          itemBuilder: (context, index) {
+            if (index < joursAvant) {
+              return Container();
+            }
+            
+            final jour = index - joursAvant + 1;
+            final dateCell = DateTime(annee, mois, jour);
+            final ca = caParJour[dateCell] ?? 0;
+            final estAujourdhui = dateCell.year == DateTime.now().year &&
+                dateCell.month == DateTime.now().month &&
+                dateCell.day == DateTime.now().day;
+            
+            return Container(
+              margin: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: ca > 0 ? bleuNuit.withOpacity(0.1) : Colors.grey.shade100,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: estAujourdhui ? dore : Colors.grey.shade300,
+                  width: estAujourdhui ? 2 : 1,
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      '$jour',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        color: estAujourdhui ? dore : Colors.black,
+                      ),
+                    ),
+                    if (ca > 0)
+                      Text(
+                        '${(ca / 1000).toStringAsFixed(1)}k',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                          color: bleuNuit,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildListePeriode(Map<DateTime, int> caParJour) {
+    return ListView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      itemCount: caParJour.length,
+      itemBuilder: (context, index) {
+        final entries = caParJour.entries.toList();
+        final jour = entries[index].key;
+        final ca = entries[index].value;
+        
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: ca > 0 ? Colors.blue.shade50 : Colors.grey.shade50,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: Colors.grey.shade200),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  '${jour.day}/${jour.month}/${jour.year}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  '$ca FCFA',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w900,
+                    color: ca > 0 ? bleuNuit : Colors.grey,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -2013,28 +2013,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     },
                   ),
                 const SizedBox(height: 20),
-                titre('TOPS'), const SizedBox(height: 10),
-                Card(
-                  child: ListTile(
-                    leading: const CircleAvatar(
-                      backgroundColor: Colors.amber,
-                      child: Icon(Icons.star, color: Colors.white),
-                    ),
-                    title: const Text('Produit le plus vendu'),
-                    subtitle: Text(topProduit),
-                  ),
-                ),
-                Card(
-                  child: ListTile(
-                    leading: const CircleAvatar(
-                      backgroundColor: bleuC,
-                      child: Icon(Icons.person, color: Colors.white),
-                    ),
-                    title: const Text('Client le plus fidele'),
-                    subtitle: Text(topClient),
-                  ),
-                ),
-                const SizedBox(height: 20),
                 titre('CHIFFRE D AFFAIRES DU MOIS'), const SizedBox(height: 10),
                 Row(
                   children: [
