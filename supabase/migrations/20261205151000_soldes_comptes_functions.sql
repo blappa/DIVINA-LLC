@@ -1,16 +1,16 @@
 -- Fonctions pour gérer les soldes de trésorerie
 
 create or replace function public.get_soldes_comptes()
-returns table (type text, solde bigint)
+returns table ("type" text, solde bigint)
 language sql
 security definer
 set search_path = public
 as $$
-  select type, coalesce(solde, 0)::bigint
+  select types."type", coalesce(tc.solde, 0)::bigint
   from (
     values ('ESPECE'), ('MOMO')
-  ) as types(type)
-  left join tresorerie_comptes tc on types.type = tc.type;
+  ) as types("type")
+  left join tresorerie_comptes tc on types."type" = tc."type";
 $$;
 
 create or replace function public.initialiser_comptes_tresorerie()
