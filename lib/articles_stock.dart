@@ -32,20 +32,22 @@ Future<void> actualiserPrixArticles(
   VoidCallback? onMiseAJour,
 }) async {
   String? tauxActuel;
+  String? coefficientActuel;
   try {
     tauxActuel = await Supa.getTauxChangeUsd();
+    coefficientActuel = await Supa.getCoefficientVente();
   } catch (error) {
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Impossible de charger le taux : ${texteErreur(error)}'),
+        content: Text('Impossible de charger les valeurs : ${texteErreur(error)}'),
       ),
     );
     return;
   }
   if (!context.mounted) return;
   final controller = TextEditingController(text: tauxActuel ?? '');
-  final coefficient = TextEditingController(text: '3');
+  final coefficient = TextEditingController(text: coefficientActuel ?? '3');
   final formulaire = GlobalKey<FormState>();
   final route = DialogRoute<({String taux, String coefficient})>(
     context: context,

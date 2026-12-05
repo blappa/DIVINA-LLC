@@ -17,7 +17,7 @@ where date_trunc('day', created_at at time zone 'Africa/Kinshasa')::date = '2026
 
 -- Recalculer les mouvements de trésorerie associés (qui seraient orphelins)
 delete from tresorerie_mouvements
-where vente_id not in (select id from ventes);
+where reference_vente_id not in (select id from commandes_vente);
 
 -- Recalculer les soldes des comptes
 update tresorerie_comptes
