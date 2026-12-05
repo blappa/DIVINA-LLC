@@ -1,5 +1,5 @@
-headers = []
-redirects = []
+headersOrigin = "config"
+redirectsOrigin = "config"
 
 [functions]
 
@@ -12,8 +12,10 @@ package = "@netlify/plugin-lighthouse"
 [plugins.inputs]
 
 [build]
-publish = "C:\\Users\\bertr\\project\\DIVINA-LLC"
-publishOrigin = "default"
+publish = "C:\\Users\\bertr\\project\\DIVINA-LLC\\build\\web"
+publishOrigin = "config"
+commandOrigin = "config"
+command = "flutter build web"
 
 [build.environment]
 
@@ -28,3 +30,29 @@ publishOrigin = "default"
 [build.processing.js]
 
 [build.services]
+
+[[headers]]
+for = "/*.apk"
+
+[headers.values]
+Content-Type = "application/vnd.android.package-archive"
+Content-Disposition = "attachment; filename=divina.apk"
+Cache-Control = "public, max-age=31536000"
+
+[[headers]]
+for = "/*"
+
+[headers.values]
+Access-Control-Allow-Origin = "*"
+
+[[redirects]]
+from = "/*"
+to = "/index.html"
+status = 200.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
