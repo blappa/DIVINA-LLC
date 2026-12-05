@@ -159,6 +159,39 @@ class _PublicitesPageState extends State<PublicitesPage> {
     if (modifie == true) await _charger();
   }
 
+  Future<void> _creerBonCommande(Map<String, dynamic> publicite) async {
+    try {
+      final catalogue = await _catalogue();
+      final codes = _codes(publicite);
+      final produits = [
+        for (final code in codes)
+          ...catalogue.where((p) => p.code == code),
+      ];
+      if (produits.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Aucun article valide.')),
+        );
+        return;
+      }
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => _PageBonCommande(
+            publicite: publicite,
+            produits: produits,
+            onCommande: _charger,
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erreur: ${texteErreur(error)}')),
+      );
+    }
+  }
+
   Future<void> _reexporter(Map<String, dynamic> publicite) async {
     setState(() => _occupe = true);
     try {
@@ -258,7 +291,15 @@ class _PublicitesPageState extends State<PublicitesPage> {
                     ),
                     onTap: () => _ouvrirEditeur(publicite),
                     trailing: Wrap(
+                      spacing: 0,
                       children: [
+                        IconButton(
+                          tooltip: 'Créer bon de commande',
+                          icon: const Icon(Icons.shopping_cart),
+                          onPressed: _occupe
+                              ? null
+                              : () => _creerBonCommande(publicite),
+                        ),
                         IconButton(
                           tooltip: 'Exporter à nouveau',
                           icon: const Icon(Icons.ios_share),
@@ -508,6 +549,177 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                 ),
               ],
             ),
+    );
+  }
+}
+
+class _PageBonCommande extends StatefulWidget {
+  final Map<String, dynamic> publicite;
+  final List<Produit> produits;
+  final VoidCallback onCommande;
+
+  const _PageBonCommande({
+    required this.publicite,
+    required this.produits,
+    required this.onCommande,
+  });
+
+  @override
+  State<_PageBonCommande> createState() => _PageBonCommandeState();
+}
+
+class _PageBonCommandeState extends State<_PageBonCommande> {
+  late Map<String, int> _quantites;
+  bool _occupe = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _quantites = {for (final p in widget.produits) p.code: 1};
+  }
+
+  Future<void> _creerCommande() async {
+    final lignes = [
+      for (final produit in widget.produits)
+        {
+          'article_code': produit.code,
+          'quantite': _quantites[produit.code] ?? 1,
+          'prix_unitaire': produit.prixVente,
+        }
+    ];
+    
+    setState(() => _occupe = true);
+    try {
+      await Supa.creerCommandeVenteDePublicite(
+        publiciteId: widget.publicite['id'].toString(),
+        lignes: lignes,
+        remarque:
+            'De publicité: ${widget.publicite['nom'] ?? 'Sans nom'}',
+      );
+      if (!mounted) return;
+      widget.onCommande();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Bon de commande créé')),
+      );
+      Navigator.pop(context);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Erreur: ${texteErreur(error)}')),
+      );
+    } finally {
+      if (mounted) setState(() => _occupe = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final total = widget.produits.fold<int>(
+      0,
+      (sum, p) => sum + (p.prixVente * (_quantites[p.code] ?? 1)),
+    );
+
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Bon de commande'),
+        backgroundColor: rougeC,
+        foregroundColor: Colors.white,
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text(
+                  widget.publicite['nom'] ?? 'Publicité',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 18,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                for (final produit in widget.produits)
+                  Card(
+                    child: ListTile(
+                      title: Text(produit.nom),
+                      subtitle: Text(
+                        '${produit.prixVente} F × ${_quantites[produit.code] ?? 1}',
+                      ),
+                      trailing: SizedBox(
+                        width: 60,
+                        child: TextField(
+                          textAlign: TextAlign.center,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          onChanged: (v) => setState(
+                            () =>
+                                _quantites[produit.code] = int.tryParse(v) ?? 1,
+                          ),
+                          controller: TextEditingController(
+                            text: '${_quantites[produit.code]}',
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade100,
+              border: Border(top: BorderSide(color: Colors.grey.shade300)),
+            ),
+            child: SafeArea(
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Total:',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      Text(
+                        '$total F',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 18,
+                          color: rougeC,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: _occupe ? null : _creerCommande,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: bleuNuit,
+                      ),
+                      child: _occupe
+                          ? const SizedBox(
+                              height: 20,
+                              width: 20,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                              ),
+                            )
+                          : const Text('CRÉER COMMANDE'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

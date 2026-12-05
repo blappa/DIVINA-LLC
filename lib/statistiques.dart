@@ -521,6 +521,7 @@ class _FormulaireMovementTresorierieState
   String typeMouvement = 'TRANSFERT'; // TRANSFERT, RETRAIT
   int montant = 0;
   final ctrlMontant = TextEditingController();
+  final ctrlDescription = TextEditingController();
   String compteSource = 'ESPECE';
   String compteDest = 'MOMO';
   bool enCours = false;
@@ -528,6 +529,7 @@ class _FormulaireMovementTresorierieState
   @override
   void dispose() {
     ctrlMontant.dispose();
+    ctrlDescription.dispose();
     super.dispose();
   }
 
@@ -541,9 +543,12 @@ class _FormulaireMovementTresorierieState
 
     setState(() => enCours = true);
     try {
-      final desc = typeMouvement == 'TRANSFERT'
-          ? 'Transfert $compteSource → $compteDest'
-          : 'Retrait de $compteSource';
+      final motif = ctrlDescription.text.trim();
+      final desc = motif.isNotEmpty
+          ? motif
+          : (typeMouvement == 'TRANSFERT'
+              ? 'Transfert $compteSource → $compteDest'
+              : 'Retrait de $compteSource');
 
       await Supa.enregistrerMouvementTresorerie(
         type: typeMouvement,
@@ -557,6 +562,7 @@ class _FormulaireMovementTresorierieState
       );
 
       ctrlMontant.clear();
+      ctrlDescription.clear();
       if (mounted) {
         ScaffoldMessenger.of(
           context,
@@ -626,6 +632,19 @@ class _FormulaireMovementTresorierieState
             ),
             keyboardType: TextInputType.number,
             onChanged: (v) => setState(() => montant = int.tryParse(v) ?? 0),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctrlDescription,
+            decoration: InputDecoration(
+              labelText: 'Motif / Description (optionnel)',
+              hintText: 'Exemple: Paiement fournisseur, Dépôt banque',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              suffixIcon: const Icon(Icons.description),
+            ),
+            maxLines: 2,
           ),
           const SizedBox(height: 12),
           if (typeMouvement == 'TRANSFERT')
