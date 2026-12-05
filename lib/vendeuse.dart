@@ -10,6 +10,7 @@ import 'cadre_liste_vide.dart';
 import 'commandes_vente.dart';
 import 'suivi_ventes_jour.dart';
 import 'notifications_employes.dart';
+import 'reimpression_etiquettes.dart';
 import 'supabase_service.dart';
 import 'ventes_jour.dart';
 
@@ -1089,6 +1090,20 @@ class _VendeusePageState extends State<VendeusePage> {
                 title: 'Étiquettes à imprimer',
                 onTap: _ouvrirEtiquettes,
                 badge: etiquettesEnAttente,
+                compact: true,
+              ),
+              const SizedBox(height: 12),
+              _buildMenuCard(
+                icon: Icons.print_outlined,
+                title: 'Réimprimer étiquette',
+                subtitle: 'Demander une impression et imprimer les validées',
+                onTap: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        const ReimpressionEtiquettesPage(role: 'VENDEUR'),
+                  ),
+                ),
                 compact: true,
               ),
               const SizedBox(height: 20),

@@ -367,139 +367,140 @@ class _GestionnairePageState extends State<GestionnairePage> {
         ],
       ),
       drawer: Drawer(
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            const DrawerHeader(
-              decoration: BoxDecoration(color: vertC),
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                child: Text(
-                  'DIVINA LLC\nGESTIONNAIRE',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
+        child: SafeArea(
+          top: false,
+          child: ListView(
+            padding: EdgeInsets.zero,
+            children: [
+              const DrawerHeader(
+                decoration: BoxDecoration(color: vertC),
+                child: Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Text(
+                    'DIVINA LLC\nGESTIONNAIRE',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ),
               ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.dashboard),
-              title: const Text('Tableau de bord'),
-              onTap: () => ouvrirMenuGestionnaire('Tableau de bord'),
-            ),
-            Divider(),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuGestionnaire(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Vendre',
-                  child: Row(
-                    children: [
-                      Icon(Icons.point_of_sale),
-                      SizedBox(width: 8),
-                      Text('Vendre'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Livraisons à effectuer',
-                  child: Row(
-                    children: [
-                      Icon(Icons.local_shipping),
-                      SizedBox(width: 8),
-                      Text('Livraisons à effectuer'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Ventes du jour',
-                  child: Row(
-                    children: [
-                      Icon(Icons.receipt_long),
-                      SizedBox(width: 8),
-                      Text('Ventes du jour'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.shopping_cart),
-                title: const Text('Vente'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
-            ),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuGestionnaire(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Commandes en attente',
-                  child: Row(
-                    children: [
-                      Icon(Icons.pending_actions),
-                      SizedBox(width: 8),
-                      Text('Commandes en attente'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.shopping_bag),
-                title: const Text('Achat'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
-            ),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuGestionnaire(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Articles & stock',
-                  child: Row(
-                    children: [
-                      Icon(Icons.category),
-                      SizedBox(width: 8),
-                      Text('Articles & stock'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Approvisionner le stock',
-                  child: Row(
-                    children: [
-                      Icon(Icons.inventory_2),
-                      SizedBox(width: 8),
-                      Text('Approvisionner le stock'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.inventory),
-                title: const Text('Stock'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.local_printshop),
-              title: const Text('Réimprimer étiquette'),
-              onTap: () => ouvrirMenuGestionnaire('Réimprimer étiquette'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.payments),
-              title: const Text('Dépenses du jour'),
-              onTap: () => ouvrirMenuGestionnaire('Dépenses du jour'),
-            ),
-            Divider(),
-            for (final entree in const [
-              ('Promotions', Icons.local_offer),
-            ])
               ListTile(
-                leading: Icon(entree.$2),
-                title: Text(entree.$1),
-                onTap: () => ouvrirMenuGestionnaire(entree.$1),
+                leading: const Icon(Icons.dashboard),
+                title: const Text('Tableau de bord'),
+                onTap: () => ouvrirMenuGestionnaire('Tableau de bord'),
               ),
-          ],
+              Divider(),
+              PopupMenuButton(
+                onSelected: (value) => ouvrirMenuGestionnaire(value),
+                itemBuilder: (BuildContext context) => [
+                  const PopupMenuItem(
+                    value: 'Vendre',
+                    child: Row(
+                      children: [
+                        Icon(Icons.point_of_sale),
+                        SizedBox(width: 8),
+                        Text('Vendre'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'Livraisons à effectuer',
+                    child: Row(
+                      children: [
+                        Icon(Icons.local_shipping),
+                        SizedBox(width: 8),
+                        Text('Livraisons à effectuer'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'Ventes du jour',
+                    child: Row(
+                      children: [
+                        Icon(Icons.receipt_long),
+                        SizedBox(width: 8),
+                        Text('Ventes du jour'),
+                      ],
+                    ),
+                  ),
+                ],
+                child: ListTile(
+                  leading: const Icon(Icons.shopping_cart),
+                  title: const Text('Vente'),
+                  trailing: const Icon(Icons.arrow_right),
+                ),
+              ),
+              PopupMenuButton(
+                onSelected: (value) => ouvrirMenuGestionnaire(value),
+                itemBuilder: (BuildContext context) => [
+                  const PopupMenuItem(
+                    value: 'Commandes en attente',
+                    child: Row(
+                      children: [
+                        Icon(Icons.pending_actions),
+                        SizedBox(width: 8),
+                        Text('Commandes en attente'),
+                      ],
+                    ),
+                  ),
+                ],
+                child: ListTile(
+                  leading: const Icon(Icons.shopping_bag),
+                  title: const Text('Achat'),
+                  trailing: const Icon(Icons.arrow_right),
+                ),
+              ),
+              PopupMenuButton(
+                onSelected: (value) => ouvrirMenuGestionnaire(value),
+                itemBuilder: (BuildContext context) => [
+                  const PopupMenuItem(
+                    value: 'Articles & stock',
+                    child: Row(
+                      children: [
+                        Icon(Icons.category),
+                        SizedBox(width: 8),
+                        Text('Articles & stock'),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'Approvisionner le stock',
+                    child: Row(
+                      children: [
+                        Icon(Icons.inventory_2),
+                        SizedBox(width: 8),
+                        Text('Approvisionner le stock'),
+                      ],
+                    ),
+                  ),
+                ],
+                child: ListTile(
+                  leading: const Icon(Icons.inventory),
+                  title: const Text('Stock'),
+                  trailing: const Icon(Icons.arrow_right),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.local_printshop),
+                title: const Text('Réimprimer étiquette'),
+                onTap: () => ouvrirMenuGestionnaire('Réimprimer étiquette'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.payments),
+                title: const Text('Dépenses du jour'),
+                onTap: () => ouvrirMenuGestionnaire('Dépenses du jour'),
+              ),
+              Divider(),
+              for (final entree in const [('Promotions', Icons.local_offer)])
+                ListTile(
+                  leading: Icon(entree.$2),
+                  title: Text(entree.$1),
+                  onTap: () => ouvrirMenuGestionnaire(entree.$1),
+                ),
+            ],
+          ),
         ),
       ),
       // ===== CENTRÉ ICI =====
