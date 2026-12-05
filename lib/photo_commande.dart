@@ -112,8 +112,6 @@ Float32List preparerImageReconnaissance(Uint8List photo) {
   return entree;
 }
 
-/// Photo de l'article avec un petit code-barres Code 128 dans le coin
-/// inférieur droit, sans bande ajoutée : la photo reste l'élément principal.
 Uint8List photoPubliciteAvecCodeBarres(Uint8List photo, String code) {
   if (code.isEmpty) throw const FormatException('Code-barres vide.');
   final barcode = Barcode.code128();
@@ -128,16 +126,18 @@ Uint8List photoPubliciteAvecCodeBarres(Uint8List photo, String code) {
     width: math.max(1, (image.width * facteur).round()),
     height: math.max(1, (image.height * facteur).round()),
   );
-  final modules = (code.length + 5) * 11;
-  final largeurCode = math
-      .max(modules * 2, (resultat.width * 0.22).round())
-      .clamp(1, math.max(1, (resultat.width * 0.5).round()));
-  final hauteurCode = math.max(16, (resultat.height * 0.05).round());
+  final modulesPerCode = (code.length + 5) * 11;
+  final largeurCode =
+      math
+              .max(modulesPerCode * 2, (resultat.width * 0.22).round())
+              .clamp(1, math.max(1, (resultat.width * 0.5).round()))
+          as int;
+  final hauteurCode = math.max(16, (resultat.height * 0.05).round()) as int;
   const marge = 6;
-  final largeurFond = largeurCode + marge * 2;
-  final hauteurFond = hauteurCode + marge * 2 + 12;
-  final x0 = math.max(0, resultat.width - largeurFond - 8);
-  final y0 = math.max(0, resultat.height - hauteurFond - 8);
+  final largeurFond = (largeurCode + marge * 2) as int;
+  final hauteurFond = (hauteurCode + marge * 2 + 12) as int;
+  final x0 = math.max(0, resultat.width - largeurFond - 8) as int;
+  final y0 = math.max(0, resultat.height - hauteurFond - 8) as int;
   img.fillRect(
     resultat,
     x1: x0,
