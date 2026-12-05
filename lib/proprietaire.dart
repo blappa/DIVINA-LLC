@@ -1630,20 +1630,21 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 title: Text(entree.$1),
                 onTap: () => ouvrirMenuAdmin(entree.$1),
               ),
-            ListTile(
+            ExpansionTile(
               leading: const Icon(Icons.settings),
               title: const Text('Paramètres'),
-              trailing: const Icon(Icons.arrow_right),
-            ),
-            ListTile(
-              leading: const Icon(Icons.person_add),
-              title: const Text('Créer un profil / Utilisateurs'),
-              onTap: () => ouvrirMenuAdmin('Créer un profil / Utilisateurs'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.tune),
-              title: const Text('Configuration'),
-              onTap: () => _ouvrirConfiguration(),
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.person_add),
+                  title: const Text('Créer un profil / Utilisateurs'),
+                  onTap: () => ouvrirMenuAdmin('Créer un profil / Utilisateurs'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.tune),
+                  title: const Text('Configuration'),
+                  onTap: () => _ouvrirConfiguration(),
+                ),
+              ],
             ),
           ],
         ),

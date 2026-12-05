@@ -14,9 +14,42 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   bool _chargement = false;
   String? _erreur;
 
+  // Validation des ventes - contrôleurs
+  late TextEditingController _minValidationCtrl;
+  late TextEditingController _maxValidationCtrl;
+
+  // Taux USD - contrôleurs
+  late TextEditingController _tauxUsdCtrl;
+  late TextEditingController _coefficientVenteCtrl;
+
+  // Dimensions Etiquettes - contrôleurs
+  late TextEditingController _largeurCtrl;
+  late TextEditingController _hauteurCtrl;
+
   @override
   void initState() {
     super.initState();
+    _minValidationCtrl = TextEditingController();
+    _maxValidationCtrl = TextEditingController();
+    _tauxUsdCtrl = TextEditingController();
+    _coefficientVenteCtrl = TextEditingController();
+    _largeurCtrl = TextEditingController();
+    _hauteurCtrl = TextEditingController();
+    _chargerConfigurations();
+  }
+
+  Future<void> _chargerConfigurations() async {
+    try {
+      // Charger les configurations depuis la base de données
+      // Pour l'instant, on laisse les champs vides
+      // À adapter selon vos tables de configuration
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _erreur = texteErreur(error);
+        });
+      }
+    }
   }
 
   Future<void> _enregistrerConfigurations() async {
@@ -26,12 +59,21 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
     });
 
     try {
-      // Les configurations individuelles sont enregistrées directement
-      // via leurs pages respectives (ValidationDesVentes, etc.)
-      // Ici on peut ajouter une logique de synchronisation si nécessaire
+      // Valider les formulaires
+      if (_minValidationCtrl.text.isEmpty ||
+          _maxValidationCtrl.text.isEmpty ||
+          _tauxUsdCtrl.text.isEmpty ||
+          _coefficientVenteCtrl.text.isEmpty ||
+          _largeurCtrl.text.isEmpty ||
+          _hauteurCtrl.text.isEmpty) {
+        throw StateError('Tous les champs doivent être remplis');
+      }
+
+      // Enregistrer les configurations
+      // À adapter selon votre structure de base de données
       
       if (!mounted) return;
-      
+
       // Afficher le popup de confirmation
       await showDialog(
         context: context,
@@ -61,6 +103,17 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   }
 
   @override
+  void dispose() {
+    _minValidationCtrl.dispose();
+    _maxValidationCtrl.dispose();
+    _tauxUsdCtrl.dispose();
+    _coefficientVenteCtrl.dispose();
+    _largeurCtrl.dispose();
+    _hauteurCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
@@ -71,6 +124,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
         child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             if (_erreur != null)
               Container(
@@ -93,30 +147,90 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                   ],
                 ),
               ),
-            const SizedBox(height: 20),
+            if (_erreur != null) const SizedBox(height: 20),
             // Bloc 1: Validation des ventes
-            _blocConfiguration(
+            _sectionFormulaire(
               titre: 'Validation des ventes',
               icone: Icons.verified_user_outlined,
-              description: 'Configurez les paramètres de validation des ventes',
-              onTap: () => _ouvrirSousConfiguration('Validation des ventes'),
+              enfants: [
+                TextFormField(
+                  controller: _minValidationCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Montant minimum validation',
+                    hintText: 'Ex: 10000',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: TextInputType.number,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _maxValidationCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Montant maximum validation',
+                    hintText: 'Ex: 500000',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: TextInputType.number,
+                ),
+              ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
             // Bloc 2: Taux USD et coefficient
-            _blocConfiguration(
+            _sectionFormulaire(
               titre: 'Taux USD et coefficient de vente',
               icone: Icons.currency_exchange,
-              description: 'Configurez les taux de change et coefficients',
-              onTap: () =>
-                  _ouvrirSousConfiguration('Taux USD et coefficient de vente'),
+              enfants: [
+                TextFormField(
+                  controller: _tauxUsdCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Taux USD',
+                    hintText: 'Ex: 655.5',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _coefficientVenteCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Coefficient de vente',
+                    hintText: 'Ex: 1.2',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
+                ),
+              ],
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 24),
             // Bloc 3: Dimensions Etiquettes
-            _blocConfiguration(
+            _sectionFormulaire(
               titre: 'Dimensions Etiquettes',
               icone: Icons.straighten,
-              description: 'Configurez les dimensions des étiquettes d\'impression',
-              onTap: () => _ouvrirSousConfiguration('Dimensions Etiquettes'),
+              enfants: [
+                TextFormField(
+                  controller: _largeurCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Largeur (mm)',
+                    hintText: 'Ex: 100',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: TextInputType.number,
+                ),
+                const SizedBox(height: 12),
+                TextFormField(
+                  controller: _hauteurCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Hauteur (mm)',
+                    hintText: 'Ex: 50',
+                    border: OutlineInputBorder(),
+                  ),
+                  keyboardType: TextInputType.number,
+                ),
+              ],
             ),
             const SizedBox(height: 32),
             // Bouton Enregistrer
@@ -138,65 +252,44 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                 label: const Text('ENREGISTRER LES CONFIGURATIONS'),
               ),
             ),
+            const SizedBox(height: 20),
           ],
         ),
       ),
     );
   }
 
-  Widget _blocConfiguration({
+  Widget _sectionFormulaire({
     required String titre,
     required IconData icone,
-    required String description,
-    required VoidCallback onTap,
+    required List<Widget> enfants,
   }) {
     return Card(
       elevation: 2,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              Icon(icone, size: 32, color: rougeC),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      titre,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      description,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.grey.shade600,
-                      ),
-                    ),
-                  ],
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(icone, size: 24, color: rougeC),
+                const SizedBox(width: 12),
+                Text(
+                  titre,
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
-              ),
-              Icon(
-                Icons.arrow_forward,
-                color: Colors.grey.shade400,
-              ),
-            ],
-          ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            ...enfants,
+          ],
         ),
       ),
     );
   }
-
-  void _ouvrirSousConfiguration(String type) {
-    // Passer à la configuration spécifique via le menu admin
-    // Cette fonction sera appelée depuis proprietaire.dart
-    Navigator.pop(context);
-    Navigator.of(context).pushNamed('/admin', arguments: type);
-  }
 }
+
