@@ -1920,14 +1920,13 @@ class Supa {
   /// Obtient les soldes actuels des comptes de trésorerie (ESPECE, MOMO)
   static Future<Map<String, int>> getSoldesComptes() async {
     try {
-      final result = await supabase.rpc('obtenir_soldes_comptes');
+      final result = await client.rpc('obtenir_soldes_comptes');
       final soldes = <String, int>{};
       for (final row in result as List) {
         soldes[row['type'] as String] = row['solde'] as int;
       }
       return soldes;
     } catch (e) {
-      _logError('getSoldesComptes', e);
       rethrow;
     }
   }
@@ -1941,7 +1940,7 @@ class Supa {
     required String description,
   }) async {
     try {
-      final result = await supabase.rpc(
+      final result = await client.rpc(
         'enregistrer_mouvement_tresorerie',
         params: {
           'p_type': type,
@@ -1953,7 +1952,6 @@ class Supa {
       );
       return result as String;
     } catch (e) {
-      _logError('enregistrerMouvementTresorerie', e);
       rethrow;
     }
   }
@@ -1963,15 +1961,13 @@ class Supa {
     int limite = 50,
   }) async {
     try {
-      final result = await supabase.rpc(
+      final result = await client.rpc(
         'obtenir_historique_mouvements',
         params: {'p_limite': limite},
       );
       return List<Map<String, dynamic>>.from(result as List);
     } catch (e) {
-      _logError('getHistoriqueMouvements', e);
       rethrow;
     }
   }
 }
-
