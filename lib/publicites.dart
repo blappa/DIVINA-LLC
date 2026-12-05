@@ -96,11 +96,41 @@ class _PublicitesPageState extends State<PublicitesPage> {
   bool _occupe = false;
   String? _erreur;
   List<Map<String, dynamic>> _publicites = [];
+  String? _userId;
+  String? _userRole;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_charger());
+    _userId = Supa.client.auth.currentUser?.id;
+    unawaited(_chargerTout());
+  }
+
+  Future<void> _chargerTout() async {
+    await _getUserRole();
+    await _charger();
+  }
+
+  Future<String?> _getUserRole() async {
+    if (_userRole != null) return _userRole;
+    try {
+      final userId = Supa.client.auth.currentUser?.id;
+      if (userId == null) return null;
+      final employes = await Supa.getEmployes();
+      Employe? employe;
+      try {
+        employe = employes.firstWhere((e) => e.id == userId);
+      } catch (_) {
+        // employe not found
+      }
+      _userRole = employe?.role;
+      if (mounted) {
+        setState(() {});
+      }
+      return _userRole;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<void> _charger() async {
@@ -221,7 +251,9 @@ class _PublicitesPageState extends State<PublicitesPage> {
   }
 
   Future<void> _assigner(Map<String, dynamic> publicite) async {
-    final employes = GestionEmployes.liste
+    final employes = (GestionEmployes.liste.isNotEmpty
+            ? GestionEmployes.liste
+            : await Supa.getEmployes())
         .where((e) => e.role == 'GESTIONNAIRE' && e.actif)
         .toList();
     
@@ -369,7 +401,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
                           Padding(
                             padding: const EdgeInsets.only(top: 4),
                             child: Text(
-                              '📌 Assignée à ${publicite['assigned_to'] == GestionEmployes.idActuel ? 'vous' : '...'}',
+                              '📌 Assignée à ${publicite['assigned_to'] == _userId ? 'vous' : '...'}',
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontStyle: FontStyle.italic,
@@ -383,7 +415,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
                       spacing: 0,
                       children: [
                         // Bouton d'assignation (propriétaire seulement)
-                        if (GestionEmployes.role == 'PROPRIETAIRE')
+                        if (_userRole == 'PROPRIETAIRE')
                           IconButton(
                             tooltip: publicite['assigned_to'] == null
                                 ? 'Assigner à un gestionnaire'
