@@ -42,11 +42,11 @@ class LigneRapportSimulation {
     _ => '${produit.prixAchat} FCFA (localisation inconnue)',
   };
 
-  int get coutAchat => produit.prixAchat * quantite;
+  int get coutAchat => produit.prixAchat * aCommander;
   int get revenuPrevu => produit.prixVente * quantite;
 
   BigInt? get coutAchatUsdMicros => deviseAchat == 'USD' && prixAchatUsd != null
-      ? decimalEnMicros(formaterUsd(prixAchatUsd!)) * BigInt.from(quantite)
+      ? decimalEnMicros(formaterUsd(prixAchatUsd!)) * BigInt.from(aCommander)
       : null;
 
   String get coutAchatAffiche {
