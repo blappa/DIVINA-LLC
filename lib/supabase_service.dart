@@ -6,6 +6,18 @@ import 'package:divina_shopping/app.dart';
 class Supa {
   static final client = Supabase.instance.client;
 
+  /// Wrapper pour les RPC calls avec error handling uniforme
+  static Future<dynamic> _rpcSafe(
+    String functionName, {
+    Map<String, dynamic>? params,
+  }) async {
+    try {
+      return await client.rpc(functionName, params: params);
+    } catch (e) {
+      throw StateError('Erreur RPC $functionName: $e');
+    }
+  }
+
   static Future<void> connecter(String email, String motDePasse) async {
     await client.auth.signInWithPassword(
       email: email.trim(),
@@ -33,19 +45,34 @@ class Supa {
 
   static Future<void> deconnecter() => client.auth.signOut();
 
-  static Future<Map<String, dynamic>> getFormatEtiquettes() async =>
-      await client.from('format_etiquettes').select().eq('id', true).single();
+  static Future<Map<String, dynamic>> getFormatEtiquettes() async {
+    try {
+      final results = await client.from('format_etiquettes').select().eq('id', true);
+      if (results.isEmpty) {
+        throw StateError('Format étiquettes non trouvé');
+      }
+      return results.first as Map<String, dynamic>;
+    } catch (e) {
+      throw StateError('Erreur lors de la récupération du format: $e');
+    }
+  }
 
   static Future<void> enregistrerFormatEtiquettes({
     required double? largeurMm,
     required double? hauteurMm,
   }) async {
-    await client
-        .from('format_etiquettes')
-        .update({'largeur_mm': largeurMm, 'hauteur_mm': hauteurMm})
-        .eq('id', true)
-        .select()
-        .single();
+    try {
+      final results = await client
+          .from('format_etiquettes')
+          .update({'largeur_mm': largeurMm, 'hauteur_mm': hauteurMm})
+          .eq('id', true)
+          .select();
+      if (results.isEmpty) {
+        throw StateError('Impossible de mettre à jour le format étiquettes');
+      }
+    } catch (e) {
+      throw StateError('Erreur lors de l\'enregistrement du format: $e');
+    }
   }
 
   static bool get motDePasseInitialAConfigurer =>
@@ -372,12 +399,18 @@ class Supa {
   }
 
   static Future<bool> getVentesDirectesAutorisees() async {
-    final row = await client
-        .from('parametres_ventes_directes')
-        .select('autorisees')
-        .eq('id', true)
-        .single();
-    return row['autorisees'] as bool;
+    try {
+      final rows = await client
+          .from('parametres_ventes_directes')
+          .select('autorisees')
+          .eq('id', true);
+      if (rows.isEmpty) {
+        throw StateError('Paramètres ventes directes non trouvés');
+      }
+      return rows.first['autorisees'] as bool;
+    } catch (e) {
+      throw StateError('Erreur lors de la récupération des paramètres: $e');
+    }
   }
 
   static Future<Set<String>> getExclusionsVentesDirectes() async {
@@ -388,12 +421,18 @@ class Supa {
   }
 
   static Future<void> reglerVentesDirectes(bool autorisees) async {
-    await client
-        .from('parametres_ventes_directes')
-        .update({'autorisees': autorisees})
-        .eq('id', true)
-        .select('id')
-        .single();
+    try {
+      final results = await client
+          .from('parametres_ventes_directes')
+          .update({'autorisees': autorisees})
+          .eq('id', true)
+          .select('id');
+      if (results.isEmpty) {
+        throw StateError('Impossible de mettre à jour les paramètres');
+      }
+    } catch (e) {
+      throw StateError('Erreur lors de la mise à jour: $e');
+    }
   }
 
   static Future<void> reglerExclusionVentesDirectes(
@@ -1167,13 +1206,19 @@ class Supa {
   }
 
   static Future<Map<String, dynamic>> getBrouillonVente(String id) async {
-    final result = await client
-        .from('brouillons_vente')
-        .select()
-        .eq('id', id)
-        .isFilter('commande_id', null)
-        .single();
-    return Map<String, dynamic>.from(result);
+    try {
+      final results = await client
+          .from('brouillons_vente')
+          .select()
+          .eq('id', id)
+          .isFilter('commande_id', null);
+      if (results.isEmpty) {
+        throw StateError('Brouillon vente non trouvé');
+      }
+      return Map<String, dynamic>.from(results.first);
+    } catch (e) {
+      throw StateError('Erreur lors de la récupération du brouillon: $e');
+    }
   }
 
   static Future<Map<String, dynamic>> sauverBrouillonVente({

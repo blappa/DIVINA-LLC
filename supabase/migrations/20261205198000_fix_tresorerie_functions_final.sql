@@ -2,6 +2,7 @@
 -- Migration: Corriger les fonctions trésorerie pour utiliser current_employe_role
 -- Date: 2026-12-05
 -- Description: Remplacer les vérifications auth.users par public.current_employe_role()
+--              et fixer les checks NULL pour les rôles
 -- ============================================================================
 
 -- Fonction: obtenir les soldes actuels des comptes (corrigée)
@@ -12,7 +13,7 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  IF public.current_employe_role() != 'PROPRIETAIRE' THEN
+  IF public.current_employe_role() IS DISTINCT FROM 'PROPRIETAIRE' THEN
     RAISE EXCEPTION 'Seul le propriétaire peut voir les soldes';
   END IF;
 
@@ -32,14 +33,14 @@ RETURNS TABLE (
   compte_source_type text,
   compte_dest_type text,
   description text,
-  created_at timestamp
+  created_at timestamptz
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  IF public.current_employe_role() != 'PROPRIETAIRE' THEN
+  IF public.current_employe_role() IS DISTINCT FROM 'PROPRIETAIRE' THEN
     RAISE EXCEPTION 'Seul le propriétaire peut voir l''historique';
   END IF;
 
@@ -73,7 +74,7 @@ AS $$
 DECLARE
   v_mouvement_id uuid;
 BEGIN
-  IF public.current_employe_role() != 'PROPRIETAIRE' THEN
+  IF public.current_employe_role() IS DISTINCT FROM 'PROPRIETAIRE' THEN
     RAISE EXCEPTION 'Seul le propriétaire peut enregistrer des mouvements';
   END IF;
 
@@ -130,10 +131,10 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 BEGIN
-  IF public.current_employe_role() != 'PROPRIETAIRE' THEN
+  IF public.current_employe_role() IS DISTINCT FROM 'PROPRIETAIRE' THEN
     RAISE EXCEPTION 'Seul le propriétaire peut initialiser';
   END IF;
   INSERT INTO tresorerie_comptes (type, solde) VALUES ('ESPECE', 0), ('MOMO', 0)
-  ON CONFLICT (type) DO NOTHING;
+  ON CONFLICT (type) DO UPDATE SET solde = EXCLUDED.solde;
 END;
 $$;
