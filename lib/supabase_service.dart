@@ -1500,6 +1500,44 @@ class Supa {
     );
   }
 
+  static Future<List<Map<String, dynamic>>> getPublicites() async {
+    final res = await client
+        .from('publicites')
+        .select(
+          'id, nom, created_at, derniere_exportation, publicite_articles(article_code, position)',
+        )
+        .order('created_at', ascending: false);
+    return (res as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  static Future<String> enregistrerPublicite({
+    String? id,
+    required String nom,
+    required List<String> codes,
+    bool exportee = false,
+  }) async {
+    final res = await client.rpc(
+      'enregistrer_publicite',
+      params: {
+        'p_id': id,
+        'p_nom': nom,
+        'p_codes': codes,
+        'p_exportee': exportee,
+      },
+    );
+    return res.toString();
+  }
+
+  static Future<void> marquerPubliciteExportee(String id) async {
+    await client.rpc('marquer_publicite_exportee', params: {'p_id': id});
+  }
+
+  static Future<void> supprimerPublicite(String id) async {
+    await client.from('publicites').delete().eq('id', id);
+  }
+
   static Future<void> proposerCommandeATousLivreurs(String commandeId) async {
     await client.rpc(
       'proposer_commande_a_tous_livreurs',

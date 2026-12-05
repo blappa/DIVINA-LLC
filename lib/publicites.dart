@@ -1,0 +1,513 @@
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
+
+import 'app.dart';
+import 'article_image.dart';
+import 'cadre_liste_vide.dart';
+import 'messages_erreur.dart';
+import 'photo_commande.dart';
+import 'recherche_article.dart';
+import 'supabase_service.dart';
+
+Future<List<Produit>> _catalogue() async =>
+    Donnees.produits.isEmpty ? Supa.getArticles() : Donnees.produits;
+
+Future<Uint8List?> _photoArticle(Produit produit) async {
+  final photos = await Supa.getPhotosArticle(produit.code);
+  final chemins = [
+    ...photos.where((photo) => photo.principale).map((photo) => photo.chemin),
+    ...photos.where((photo) => !photo.principale).map((photo) => photo.chemin),
+    if (produit.imageUrl != null && produit.imageUrl!.isNotEmpty)
+      produit.imageUrl!,
+  ];
+  for (final chemin in chemins) {
+    try {
+      return await Supa.telechargerImage(chemin);
+    } catch (_) {
+      continue;
+    }
+  }
+  return null;
+}
+
+/// Génère les photos avec leur code-barres puis ouvre le partage.
+/// Retourne true quand l'export a été effectué.
+Future<bool> exporterPublicite(
+  BuildContext context,
+  String nom,
+  List<Produit> produits,
+) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final fichiers = <XFile>[];
+  final noms = <String>[];
+  final sansPhoto = <String>[];
+  for (final produit in produits) {
+    try {
+      final photo = await _photoArticle(produit);
+      if (photo == null) {
+        sansPhoto.add(produit.nom);
+        continue;
+      }
+      final bytes = photoPubliciteAvecCodeBarres(photo, produit.code);
+      fichiers.add(XFile.fromData(bytes, mimeType: 'image/jpeg'));
+      noms.add('${produit.code}.jpg');
+    } catch (_) {
+      sansPhoto.add(produit.nom);
+    }
+  }
+  if (fichiers.isEmpty) {
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Aucune photo exportable pour cette sélection.'),
+      ),
+    );
+    return false;
+  }
+  final resultat = await SharePlus.instance.share(
+    ShareParams(
+      title: nom.isEmpty ? 'Publicité' : nom,
+      files: fichiers,
+      fileNameOverrides: noms,
+    ),
+  );
+  if (resultat.status == ShareResultStatus.dismissed) return false;
+  if (sansPhoto.isNotEmpty) {
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text('Sans photo, non exportés : ${sansPhoto.join(', ')}'),
+      ),
+    );
+  }
+  return true;
+}
+
+class PublicitesPage extends StatefulWidget {
+  const PublicitesPage({super.key});
+
+  @override
+  State<PublicitesPage> createState() => _PublicitesPageState();
+}
+
+class _PublicitesPageState extends State<PublicitesPage> {
+  bool _chargement = true;
+  bool _occupe = false;
+  String? _erreur;
+  List<Map<String, dynamic>> _publicites = [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_charger());
+  }
+
+  Future<void> _charger() async {
+    try {
+      final publicites = await Supa.getPublicites();
+      if (!mounted) return;
+      setState(() {
+        _publicites = publicites;
+        _erreur = null;
+        _chargement = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _erreur = texteErreur(error);
+        _chargement = false;
+      });
+    }
+  }
+
+  List<String> _codes(Map<String, dynamic> publicite) {
+    final lignes =
+        [
+          ...(publicite['publicite_articles'] as List? ?? const []),
+        ].map((e) => Map<String, dynamic>.from(e as Map)).toList()..sort(
+          (a, b) => ((a['position'] as num?) ?? 0).compareTo(
+            (b['position'] as num?) ?? 0,
+          ),
+        );
+    return lignes.map((e) => e['article_code'].toString()).toList();
+  }
+
+  String _titre(Map<String, dynamic> publicite) {
+    final nom = publicite['nom']?.toString() ?? '';
+    if (nom.trim().isNotEmpty) return nom;
+    final date = DateTime.tryParse(publicite['created_at']?.toString() ?? '');
+    return date == null ? 'Publicité' : 'Publicité du ${_date(date.toLocal())}';
+  }
+
+  String _date(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+
+  Future<void> _ouvrirEditeur([Map<String, dynamic>? publicite]) async {
+    final modifie = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PubliciteEditeurPage(
+          id: publicite?['id']?.toString(),
+          nomInitial: publicite == null
+              ? ''
+              : publicite['nom']?.toString() ?? '',
+          codesInitiaux: publicite == null ? const [] : _codes(publicite),
+        ),
+      ),
+    );
+    if (modifie == true) await _charger();
+  }
+
+  Future<void> _reexporter(Map<String, dynamic> publicite) async {
+    setState(() => _occupe = true);
+    try {
+      final catalogue = await _catalogue();
+      final produits = [
+        for (final code in _codes(publicite))
+          ...catalogue.where((produit) => produit.code == code),
+      ];
+      if (!mounted) return;
+      final fait = await exporterPublicite(
+        context,
+        _titre(publicite),
+        produits,
+      );
+      if (fait) {
+        await Supa.marquerPubliciteExportee(publicite['id'].toString());
+        await _charger();
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Export impossible : ${texteErreur(error)}')),
+      );
+    } finally {
+      if (mounted) setState(() => _occupe = false);
+    }
+  }
+
+  Future<void> _supprimer(Map<String, dynamic> publicite) async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer la publicité ?'),
+        content: Text(_titre(publicite)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('SUPPRIMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true) return;
+    try {
+      await Supa.supprimerPublicite(publicite['id'].toString());
+      await _charger();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Suppression impossible : ${texteErreur(error)}'),
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Publicité'),
+      backgroundColor: rougeC,
+      foregroundColor: Colors.white,
+    ),
+    floatingActionButton: FloatingActionButton.extended(
+      onPressed: _occupe ? null : _ouvrirEditeur,
+      icon: const Icon(Icons.add),
+      label: const Text('Créer une publicité'),
+    ),
+    body: _chargement
+        ? const Center(child: CircularProgressIndicator())
+        : _erreur != null
+        ? Center(child: Text('Impossible de charger : $_erreur'))
+        : _publicites.isEmpty
+        ? const Padding(
+            padding: EdgeInsets.all(16),
+            child: CadreListeVide('Aucune publicité. Créez-en une.'),
+          )
+        : ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
+            children: [
+              const Text(
+                'HISTORIQUE',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              for (final publicite in _publicites)
+                Card(
+                  child: ListTile(
+                    leading: const Icon(Icons.campaign, color: rougeC),
+                    title: Text(_titre(publicite)),
+                    subtitle: Text(
+                      '${_codes(publicite).length} article(s) · '
+                      '${publicite['derniere_exportation'] == null ? 'jamais exportée' : 'exportée le ${_date(DateTime.parse(publicite['derniere_exportation'].toString()).toLocal())}'}',
+                    ),
+                    onTap: () => _ouvrirEditeur(publicite),
+                    trailing: Wrap(
+                      children: [
+                        IconButton(
+                          tooltip: 'Exporter à nouveau',
+                          icon: const Icon(Icons.ios_share),
+                          onPressed: _occupe
+                              ? null
+                              : () => _reexporter(publicite),
+                        ),
+                        IconButton(
+                          tooltip: 'Supprimer',
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: _occupe
+                              ? null
+                              : () => _supprimer(publicite),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+  );
+}
+
+class PubliciteEditeurPage extends StatefulWidget {
+  const PubliciteEditeurPage({
+    super.key,
+    this.id,
+    this.nomInitial = '',
+    this.codesInitiaux = const [],
+  });
+
+  final String? id;
+  final String nomInitial;
+  final List<String> codesInitiaux;
+
+  @override
+  State<PubliciteEditeurPage> createState() => _PubliciteEditeurPageState();
+}
+
+class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
+  final _nomCtrl = TextEditingController();
+  final _rechercheCtrl = TextEditingController();
+  final Set<String> _selection = {};
+  List<Produit> _catalogueComplet = [];
+  String _recherche = '';
+  bool _chargement = true;
+  bool _occupe = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _nomCtrl.text = widget.nomInitial;
+    _selection.addAll(widget.codesInitiaux);
+    unawaited(_charger());
+  }
+
+  @override
+  void dispose() {
+    _nomCtrl.dispose();
+    _rechercheCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _charger() async {
+    try {
+      final catalogue = await _catalogue();
+      if (!mounted) return;
+      setState(() {
+        _catalogueComplet = catalogue;
+        _chargement = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _chargement = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Catalogue indisponible : ${texteErreur(error)}'),
+        ),
+      );
+    }
+  }
+
+  void _ajouter(Produit? produit) {
+    if (produit == null || !mounted) return;
+    setState(() => _selection.add(produit.code));
+  }
+
+  List<Produit> get _produitsSelectionnes => [
+    for (final code in _selection)
+      ..._catalogueComplet.where((produit) => produit.code == code),
+  ];
+
+  Future<void> _enregistrer({required bool exporter}) async {
+    if (_selection.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sélectionnez au moins un article.')),
+      );
+      return;
+    }
+    setState(() => _occupe = true);
+    try {
+      final nom = _nomCtrl.text.trim();
+      final produits = _produitsSelectionnes;
+      var exportee = false;
+      if (exporter) {
+        exportee = await exporterPublicite(context, nom, produits);
+        if (!exportee) return;
+      }
+      await Supa.enregistrerPublicite(
+        id: widget.id,
+        nom: nom,
+        codes: produits.map((produit) => produit.code).toList(),
+        exportee: exportee,
+      );
+      if (!mounted) return;
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Action impossible : ${texteErreur(error)}')),
+      );
+    } finally {
+      if (mounted) setState(() => _occupe = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final produits = filtrerArticles(_catalogueComplet, _recherche);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.id == null ? 'Créer une publicité' : 'Modifier'),
+        backgroundColor: rougeC,
+        foregroundColor: Colors.white,
+      ),
+      body: _chargement
+          ? const Center(child: CircularProgressIndicator())
+          : Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: Column(
+                    children: [
+                      TextField(
+                        controller: _nomCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Nom de la publicité (optionnel)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _rechercheCtrl,
+                        decoration: InputDecoration(
+                          labelText: 'Rechercher un article',
+                          prefixIcon: const Icon(Icons.search),
+                          border: const OutlineInputBorder(),
+                          suffixIcon: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Scanner',
+                                icon: const Icon(Icons.qr_code_scanner),
+                                onPressed: () async => _ajouter(
+                                  await scannerArticleCatalogue(
+                                    context,
+                                    _catalogueComplet,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Rechercher par photo',
+                                icon: const Icon(Icons.photo_camera_outlined),
+                                onPressed: () async => _ajouter(
+                                  await rechercherArticleParPhoto(
+                                    context,
+                                    _catalogueComplet,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        onChanged: (valeur) =>
+                            setState(() => _recherche = valeur),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: produits.isEmpty
+                      ? const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: CadreListeVide('Aucun article trouvé.'),
+                        )
+                      : ListView.builder(
+                          itemCount: produits.length,
+                          itemBuilder: (context, index) {
+                            final produit = produits[index];
+                            return CheckboxListTile(
+                              value: _selection.contains(produit.code),
+                              secondary: ArticleImage(
+                                chemin: produit.imageUrl,
+                                taille: 44,
+                              ),
+                              title: Text(produit.nom),
+                              subtitle: Text(produit.code),
+                              onChanged: (valeur) => setState(() {
+                                if (valeur == true) {
+                                  _selection.add(produit.code);
+                                } else {
+                                  _selection.remove(produit.code);
+                                }
+                              }),
+                            );
+                          },
+                        ),
+                ),
+                SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      children: [
+                        if (widget.id != null) ...[
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: _occupe
+                                  ? null
+                                  : () => _enregistrer(exporter: false),
+                              child: const Text('ENREGISTRER'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: _occupe
+                                ? null
+                                : () => _enregistrer(exporter: true),
+                            icon: const Icon(Icons.ios_share),
+                            label: Text('EXPORTER (${_selection.length})'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}

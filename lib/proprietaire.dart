@@ -27,6 +27,7 @@ import 'import_fournisseur_dialog.dart';
 import 'montants.dart';
 import 'prix_achat.dart';
 import 'reimpression_etiquettes.dart';
+import 'publicites.dart';
 import 'livreur.dart';
 import 'configuration_page.dart';
 import 'promotions.dart';
@@ -977,6 +978,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ),
         );
         return;
+      case 'Publicité':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const PublicitesPage()),
+        );
+        return;
       case 'Historique des livraisons':
         await Navigator.push(
           context,
@@ -1613,6 +1620,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 leading: const Icon(Icons.local_printshop),
                 title: const Text('Réimprimer étiquette'),
                 onTap: () => ouvrirMenuAdmin('Réimprimer étiquette'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.campaign),
+                title: const Text('Publicité'),
+                onTap: () => ouvrirMenuAdmin('Publicité'),
               ),
               ListTile(
                 leading: const Icon(Icons.history),
