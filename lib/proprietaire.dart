@@ -17,7 +17,6 @@ import 'approvisionnement.dart';
 import 'supabase_service.dart';
 import 'commandes_fournisseur.dart';
 import 'commandes_vente.dart';
-import 'configuration_proprietaire.dart';
 import 'simulation_objectif.dart';
 import 'notifications_employes.dart';
 import 'ventes_jour.dart';
@@ -1031,17 +1030,27 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ),
         );
         return;
-      case 'Configuration':
+      case 'Créer un profil / Utilisateurs':
+        employe(null);
+        return;
+      case 'Validation des ventes':
         await Navigator.push(
           context,
           MaterialPageRoute<void>(
-            builder: (_) => ConfigurationProprietairePage(
-              onSynchroniser: sync,
-              onCreerProfil: () => employe(null),
-              onPrixActualises: () {
-                if (mounted) setState(() {});
-              },
-            ),
+            builder: (_) => const VentesDirectesPage(),
+          ),
+        );
+        return;
+      case 'Taux USD et coefficient de vente':
+        await actualiserPrixArticles(context, onMiseAJour: () {
+          if (mounted) setState(() {});
+        });
+        return;
+      case 'Dimensions Etiquettes':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => const DimensionsEtiquettesPageSimple(),
           ),
         );
         return;
@@ -1475,37 +1484,192 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 ),
               ),
             ),
+            ListTile(
+              leading: const Icon(Icons.dashboard),
+              title: const Text('Tableau de bord'),
+              onTap: () => ouvrirMenuAdmin('Tableau de bord'),
+            ),
+            Divider(),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuAdmin(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Vendre',
+                  child: Row(
+                    children: [
+                      Icon(Icons.point_of_sale),
+                      SizedBox(width: 8),
+                      Text('Vendre'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Commandes de vente',
+                  child: Row(
+                    children: [
+                      Icon(Icons.local_shipping),
+                      SizedBox(width: 8),
+                      Text('Commandes de vente'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Ventes du jour',
+                  child: Row(
+                    children: [
+                      Icon(Icons.receipt_long),
+                      SizedBox(width: 8),
+                      Text('Ventes du jour'),
+                    ],
+                  ),
+                ),
+              ],
+              child: ListTile(
+                leading: const Icon(Icons.shopping_cart),
+                title: const Text('Vente'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
+            ),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuAdmin(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Commandes fournisseurs',
+                  child: Row(
+                    children: [
+                      Icon(Icons.pending_actions),
+                      SizedBox(width: 8),
+                      Text('Commandes fournisseurs'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Fournisseurs',
+                  child: Row(
+                    children: [
+                      Icon(Icons.location_city),
+                      SizedBox(width: 8),
+                      Text('Fournisseurs'),
+                    ],
+                  ),
+                ),
+              ],
+              child: ListTile(
+                leading: const Icon(Icons.shopping_bag),
+                title: const Text('Achat'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
+            ),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuAdmin(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Articles & stock',
+                  child: Row(
+                    children: [
+                      Icon(Icons.category),
+                      SizedBox(width: 8),
+                      Text('Articles & stock'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Approvisionner le stock',
+                  child: Row(
+                    children: [
+                      Icon(Icons.inventory_2),
+                      SizedBox(width: 8),
+                      Text('Approvisionner le stock'),
+                    ],
+                  ),
+                ),
+              ],
+              child: ListTile(
+                leading: const Icon(Icons.inventory),
+                title: const Text('Stock'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.local_printshop),
+              title: const Text('Réimprimer étiquette'),
+              onTap: () => ouvrirMenuAdmin('Réimprimer étiquette'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.history),
+              title: const Text('Historique des livraisons'),
+              onTap: () => ouvrirMenuAdmin('Historique des livraisons'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.payments),
+              title: const Text('Dépenses du jour'),
+              onTap: () => ouvrirMenuAdmin('Dépenses du jour'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.track_changes),
+              title: const Text('Simulation d\'objectif'),
+              onTap: () => ouvrirMenuAdmin('Simulation d\'objectif'),
+            ),
+            Divider(),
             for (final entree in const [
-              ('Tableau de bord', Icons.dashboard),
-              ('Vendre', Icons.point_of_sale),
-              ('Approvisionner le stock', Icons.inventory),
-              ('Commandes fournisseurs', Icons.pending_actions),
-              ('Commandes de vente', Icons.local_shipping),
-              ('Simulation d’objectif', Icons.track_changes),
-              ('Fournisseurs', Icons.local_shipping),
-              ('Articles & stock', Icons.category),
-              ('Réimprimer étiquette', Icons.local_printshop),
-              ('Historique des livraisons', Icons.history),
-              ('Ventes du jour', Icons.receipt_long),
-              ('Dépenses du jour', Icons.payments),
               ('Statistiques', Icons.bar_chart),
               ('Promotions', Icons.local_offer),
-              ('Configuration', Icons.settings),
             ])
               ListTile(
                 leading: Icon(entree.$2),
                 title: Text(entree.$1),
-                trailing: switch (entree.$1) {
-                  'Commandes fournisseurs'
-                      when commandesFournisseursEnAttente > 0 =>
-                    Badge(label: Text('$commandesFournisseursEnAttente')),
-                  'Commandes de vente' when livraisonsEnAttente > 0 => Badge(
-                    label: Text('$livraisonsEnAttente'),
-                  ),
-                  _ => null,
-                },
                 onTap: () => ouvrirMenuAdmin(entree.$1),
               ),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuAdmin(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Créer un profil / Utilisateurs',
+                  child: Row(
+                    children: [
+                      Icon(Icons.person_add),
+                      SizedBox(width: 8),
+                      Text('Créer un profil / Utilisateurs'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Validation des ventes',
+                  child: Row(
+                    children: [
+                      Icon(Icons.verified_user_outlined),
+                      SizedBox(width: 8),
+                      Text('Validation des ventes'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Taux USD et coefficient de vente',
+                  child: Row(
+                    children: [
+                      Icon(Icons.currency_exchange),
+                      SizedBox(width: 8),
+                      Text('Taux USD et coefficient de vente'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Dimensions Etiquettes',
+                  child: Row(
+                    children: [
+                      Icon(Icons.straighten),
+                      SizedBox(width: 8),
+                      Text('Dimensions Etiquettes'),
+                    ],
+                  ),
+                ),
+              ],
+              child: ListTile(
+                leading: const Icon(Icons.settings),
+                title: const Text('Configuration'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
+            ),
           ],
         ),
       ),

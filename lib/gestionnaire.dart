@@ -247,6 +247,14 @@ class _GestionnairePageState extends State<GestionnairePage> {
     switch (entree) {
       case 'Tableau de bord':
         return;
+      case 'Vendre':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const VendeusePage(role: 'GESTIONNAIRE'),
+          ),
+        );
+        return;
       case 'Articles & stock':
         await Navigator.push(
           context,
@@ -260,14 +268,6 @@ class _GestionnairePageState extends State<GestionnairePage> {
         return;
       case 'Dépenses du jour':
         await ouvrirDepensesJour();
-        return;
-      case 'Vendre':
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => const VendeusePage(role: 'GESTIONNAIRE'),
-          ),
-        );
         return;
       case 'Approvisionner le stock':
         ouvrirApprovisionnement();
@@ -307,9 +307,6 @@ class _GestionnairePageState extends State<GestionnairePage> {
             builder: (_) => const PromotionsPage(role: 'GESTIONNAIRE'),
           ),
         );
-        return;
-      case 'Synchronisation des données':
-        synchroniser();
         return;
       default:
         ScaffoldMessenger.of(context).showSnackBar(
@@ -387,30 +384,119 @@ class _GestionnairePageState extends State<GestionnairePage> {
                 ),
               ),
             ),
+            ListTile(
+              leading: const Icon(Icons.dashboard),
+              title: const Text('Tableau de bord'),
+              onTap: () => ouvrirMenuGestionnaire('Tableau de bord'),
+            ),
+            Divider(),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuGestionnaire(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Vendre',
+                  child: Row(
+                    children: [
+                      Icon(Icons.point_of_sale),
+                      SizedBox(width: 8),
+                      Text('Vendre'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Livraisons à effectuer',
+                  child: Row(
+                    children: [
+                      Icon(Icons.local_shipping),
+                      SizedBox(width: 8),
+                      Text('Livraisons à effectuer'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Ventes du jour',
+                  child: Row(
+                    children: [
+                      Icon(Icons.receipt_long),
+                      SizedBox(width: 8),
+                      Text('Ventes du jour'),
+                    ],
+                  ),
+                ),
+              ],
+              child: ListTile(
+                leading: const Icon(Icons.shopping_cart),
+                title: const Text('Vente'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
+            ),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuGestionnaire(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Commandes en attente',
+                  child: Row(
+                    children: [
+                      Icon(Icons.pending_actions),
+                      SizedBox(width: 8),
+                      Text('Commandes en attente'),
+                    ],
+                  ),
+                ),
+              ],
+              child: ListTile(
+                leading: const Icon(Icons.shopping_bag),
+                title: const Text('Achat'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
+            ),
+            PopupMenuButton(
+              onSelected: (value) => ouvrirMenuGestionnaire(value),
+              itemBuilder: (BuildContext context) => [
+                const PopupMenuItem(
+                  value: 'Articles & stock',
+                  child: Row(
+                    children: [
+                      Icon(Icons.category),
+                      SizedBox(width: 8),
+                      Text('Articles & stock'),
+                    ],
+                  ),
+                ),
+                const PopupMenuItem(
+                  value: 'Approvisionner le stock',
+                  child: Row(
+                    children: [
+                      Icon(Icons.inventory_2),
+                      SizedBox(width: 8),
+                      Text('Approvisionner le stock'),
+                    ],
+                  ),
+                ),
+              ],
+              child: ListTile(
+                leading: const Icon(Icons.inventory),
+                title: const Text('Stock'),
+                trailing: const Icon(Icons.arrow_right),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.local_printshop),
+              title: const Text('Réimprimer étiquette'),
+              onTap: () => ouvrirMenuGestionnaire('Réimprimer étiquette'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.payments),
+              title: const Text('Dépenses du jour'),
+              onTap: () => ouvrirMenuGestionnaire('Dépenses du jour'),
+            ),
+            Divider(),
             for (final entree in const [
-              ('Tableau de bord', Icons.dashboard),
-              ('Vendre', Icons.point_of_sale),
-              ('Approvisionner le stock', Icons.inventory),
-              ('Réimprimer étiquette', Icons.local_printshop),
-              ('Livraisons à effectuer', Icons.local_shipping),
-              ('Commandes en attente', Icons.pending_actions),
-              ('Articles & stock', Icons.category),
-              ('Ventes du jour', Icons.receipt_long),
-              ('Dépenses du jour', Icons.payments),
               ('Promotions', Icons.local_offer),
-              ('Synchronisation des données', Icons.sync),
             ])
               ListTile(
                 leading: Icon(entree.$2),
                 title: Text(entree.$1),
-                trailing: switch (entree.$1) {
-                  'Livraisons à effectuer' when livraisonsEnAttente > 0 =>
-                    Badge(label: Text('$livraisonsEnAttente')),
-                  'Commandes en attente'
-                      when commandesFournisseursEnAttente > 0 =>
-                    Badge(label: Text('$commandesFournisseursEnAttente')),
-                  _ => null,
-                },
                 onTap: () => ouvrirMenuGestionnaire(entree.$1),
               ),
           ],
