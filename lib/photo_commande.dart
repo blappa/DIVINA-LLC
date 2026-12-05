@@ -112,6 +112,69 @@ Float32List preparerImageReconnaissance(Uint8List photo) {
   return entree;
 }
 
+/// Photo de l'article avec un petit code-barres Code 128 dans le coin
+/// inférieur droit, sans bande ajoutée : la photo reste l'élément principal.
+Uint8List photoPubliciteAvecCodeBarres(Uint8List photo, String code) {
+  if (code.isEmpty) throw const FormatException('Code-barres vide.');
+  final barcode = Barcode.code128();
+  barcode.verify(code);
+  final image = _decoderPhoto(photo);
+  final facteur = math.min(
+    1.0,
+    math.min(1600 / image.width, 1600 / image.height),
+  );
+  final resultat = img.copyResize(
+    image,
+    width: math.max(1, (image.width * facteur).round()),
+    height: math.max(1, (image.height * facteur).round()),
+  );
+  final modules = (code.length + 5) * 11;
+  final largeurCode = math
+      .max(modules * 2, (resultat.width * 0.22).round())
+      .clamp(1, math.max(1, (resultat.width * 0.5).round()));
+  final hauteurCode = math.max(16, (resultat.height * 0.05).round());
+  const marge = 6;
+  final largeurFond = largeurCode + marge * 2;
+  final hauteurFond = hauteurCode + marge * 2 + 12;
+  final x0 = math.max(0, resultat.width - largeurFond - 8);
+  final y0 = math.max(0, resultat.height - hauteurFond - 8);
+  img.fillRect(
+    resultat,
+    x1: x0,
+    y1: y0,
+    x2: math.min(resultat.width - 1, x0 + largeurFond - 1),
+    y2: math.min(resultat.height - 1, y0 + hauteurFond - 1),
+    color: img.ColorRgba8(255, 255, 255, 235),
+  );
+  for (final barre
+      in barcode
+          .make(
+            code,
+            width: largeurCode.toDouble(),
+            height: hauteurCode.toDouble(),
+          )
+          .whereType<BarcodeBar>()) {
+    if (!barre.black) continue;
+    img.fillRect(
+      resultat,
+      x1: x0 + marge + barre.left.round(),
+      y1: y0 + marge,
+      x2: x0 + marge + math.max(barre.right.round() - 1, barre.left.round()),
+      y2: y0 + marge + hauteurCode - 1,
+      color: img.ColorRgb8(0, 0, 0),
+    );
+  }
+  img.drawString(
+    resultat,
+    code,
+    font: img.arial14,
+    x: x0 + marge,
+    y: y0 + marge + hauteurCode + 1,
+    color: img.ColorRgb8(0, 0, 0),
+  );
+  return Uint8List.fromList(img.encodeJpg(resultat, quality: 92));
+}
+
 Uint8List photoAvecCodeBarres(Uint8List photo, String code) {
   if (code.isEmpty) throw const FormatException('Code-barres vide.');
   final barcode = Barcode.code128();

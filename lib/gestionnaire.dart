@@ -15,6 +15,7 @@ import 'notifications_employes.dart';
 import 'ventes_jour.dart';
 import 'articles_stock.dart';
 import 'reimpression_etiquettes.dart';
+import 'publicites.dart';
 import 'promotions.dart';
 
 class GestionnairePage extends StatefulWidget {
@@ -486,6 +487,11 @@ class _GestionnairePageState extends State<GestionnairePage> {
                 leading: const Icon(Icons.local_printshop),
                 title: const Text('Réimprimer étiquette'),
                 onTap: () => ouvrirMenuGestionnaire('Réimprimer étiquette'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.campaign),
+                title: const Text('Publicité'),
+                onTap: () => ouvrirMenuGestionnaire('Publicité'),
               ),
               ListTile(
                 leading: const Icon(Icons.payments),
