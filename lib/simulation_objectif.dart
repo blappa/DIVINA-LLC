@@ -2156,9 +2156,16 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                       textAlign: TextAlign.center,
                     ),
                   ),
-                const SizedBox(height: 8),
-                Text(
-                  'Objectif $_cible FCFA · du ${_dateTexte(_debut)} au ${_dateTexte(_fin)}',
+                const SizedBox(height: 12),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    _indicateur('Objectif', '$_cible FCFA'),
+                    _indicateur('Du', _dateTexte(_debut)),
+                    _indicateur('Au', _dateTexte(_fin)),
+                  ],
                 ),
                 Padding(
                   padding: const EdgeInsets.only(top: 8),

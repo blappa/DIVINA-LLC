@@ -4,6 +4,137 @@ import 'app.dart';
 import 'messages_erreur.dart';
 import 'supabase_service.dart';
 
+class FormulaireValidationVentes extends StatefulWidget {
+  const FormulaireValidationVentes({super.key});
+
+  @override
+  State<FormulaireValidationVentes> createState() =>
+      FormulaireValidationVentesState();
+}
+
+class FormulaireValidationVentesState
+    extends State<FormulaireValidationVentes> {
+  bool _chargement = true;
+  String? _erreur;
+  bool _autorisees = false;
+  bool _autoriseesInitial = false;
+  List<Employe> _employes = [];
+  Set<String> _exclusions = {};
+  Set<String> _exclusionsInitiales = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _charger();
+  }
+
+  Future<void> _charger() async {
+    setState(() {
+      _chargement = true;
+      _erreur = null;
+    });
+    try {
+      final autorisees = await Supa.getVentesDirectesAutorisees();
+      final exclusions = await Supa.getExclusionsVentesDirectes();
+      final employes = await Supa.getEmployes();
+      if (!mounted) return;
+      setState(() {
+        _autorisees = _autoriseesInitial = autorisees;
+        _exclusions = {...exclusions};
+        _exclusionsInitiales = {...exclusions};
+        _employes = employes
+            .where((e) => e.role == 'VENDEUR' || e.role == 'GESTIONNAIRE')
+            .toList();
+        _chargement = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _erreur = texteErreur(error);
+        _chargement = false;
+      });
+    }
+  }
+
+  /// Enregistre uniquement les réglages modifiés.
+  Future<void> enregistrer() async {
+    if (_chargement || _erreur != null) return;
+    if (_autorisees != _autoriseesInitial) {
+      await Supa.reglerVentesDirectes(_autorisees);
+      _autoriseesInitial = _autorisees;
+    }
+    final modifies = _exclusions
+        .difference(_exclusionsInitiales)
+        .map((id) => (id, true))
+        .followedBy(
+          _exclusionsInitiales.difference(_exclusions).map((id) => (id, false)),
+        );
+    for (final (id, exclu) in modifies) {
+      await Supa.reglerExclusionVentesDirectes(id, exclu);
+    }
+    _exclusionsInitiales = {..._exclusions};
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_chargement) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_erreur != null) {
+      return Column(
+        children: [
+          Text('Impossible de charger les réglages : $_erreur'),
+          TextButton(onPressed: _charger, child: const Text('RÉESSAYER')),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Autoriser les ventes sans validation'),
+          subtitle: const Text(
+            'Désactivé : votre validation est exigée pour toutes les ventes.',
+          ),
+          value: _autorisees,
+          onChanged: (value) => setState(() => _autorisees = value),
+        ),
+        const Divider(),
+        const Text(
+          'EXCEPTIONS PAR EMPLOYÉ',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const Text(
+          'Les employés bloqués doivent toujours obtenir votre validation.',
+        ),
+        for (final employe in _employes)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text('${employe.prenom} ${employe.nom}'),
+            subtitle: Text(
+              '${employe.role}${employe.actif ? '' : ' · inactif'}\n'
+              '${_exclusions.contains(employe.id) ? 'Validation obligatoire' : 'Autorisé si le réglage général est activé'}',
+            ),
+            value: !_exclusions.contains(employe.id),
+            onChanged: (value) => setState(() {
+              if (value) {
+                _exclusions.remove(employe.id);
+              } else {
+                _exclusions.add(employe.id);
+              }
+            }),
+          ),
+        if (_employes.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(8),
+            child: Text('Aucun vendeur ou gestionnaire.'),
+          ),
+      ],
+    );
+  }
+}
+
 class VentesDirectesPage extends StatefulWidget {
   const VentesDirectesPage({super.key});
 

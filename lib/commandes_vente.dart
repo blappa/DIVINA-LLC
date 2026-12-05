@@ -20,6 +20,7 @@ import 'etiquettes_pdf.dart';
 import 'photo_commande.dart';
 import 'police_pdf.dart';
 import 'reconnaissance_photo.dart';
+import 'recherche_article.dart';
 import 'retraits_livraison.dart';
 import 'supabase_service.dart';
 import 'vendeuse.dart' show ScannerPage;
@@ -276,6 +277,19 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                     },
                     icon: const Icon(Icons.qr_code_scanner),
                     label: const Text('SCANNER UN ARTICLE'),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      final produit = await rechercherArticleParPhoto(
+                        sheetContext,
+                        Donnees.produits,
+                      );
+                      if (produit != null && sheetContext.mounted) {
+                        Navigator.pop(sheetContext, produit);
+                      }
+                    },
+                    icon: const Icon(Icons.add_a_photo_outlined),
+                    label: const Text('RECHERCHER PAR PHOTO'),
                   ),
                   if (erreurScan != null)
                     Text(
@@ -2140,6 +2154,7 @@ class DetailCommandeVentePage extends StatefulWidget {
 class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   List<Map<String, dynamic>> _lignes = [];
   List<Employe> _employes = [];
+  List<Map<String, dynamic>> _livreurs = [];
   Map<String, dynamic>? _livraison;
   Map<String, dynamic>? _suivi;
   String? _monId;
@@ -2183,6 +2198,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       final employes = _proprietaire && (_attenteValidation || _ouverte)
           ? await Supa.getEmployes()
           : <Employe>[];
+      final livreurs = widget.role != 'LIVREUR' && _ouverte
+          ? await Supa.getLivreursActifs()
+          : <Map<String, dynamic>>[];
       final livraison = await Supa.getLivraisonCommandeVente(
         widget.commande['id'].toString(),
       );
@@ -2212,6 +2230,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
           }
         }
         _livraison = livraison;
+        _livreurs = livreurs;
         _livraisonDirectePermise = livraisonDirectePermise;
         _suivi = suivis[widget.commande['id'].toString()];
         _monId = moi?.id;
@@ -2423,6 +2442,50 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       if (mounted) setState(() => _actionEnCours = false);
     }
   }
+
+  bool get _peutGererEnvoiLivreur =>
+      widget.role != 'LIVREUR' &&
+      widget.commande['statut'] == 'EN_ATTENTE' &&
+      (_livraison == null || _livraison?['statut'] == 'A_ACCEPTER');
+
+  bool get _livreurAssigneNonAccepte =>
+      _livraison?['statut'] == 'A_ACCEPTER' &&
+      _livraison?['livreur_id'] != null;
+
+  Future<void> _envoyerAuLivreur() async {
+    if (_livreurs.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Aucun livreur actif disponible.')),
+      );
+      return;
+    }
+    final livreurId = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Envoyer la commande à'),
+        children: [
+          for (final livreur in _livreurs)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, livreur['id'].toString()),
+              child: Text('${livreur['prenom']} ${livreur['nom']}'),
+            ),
+        ],
+      ),
+    );
+    if (livreurId == null) return;
+    await _actionLivraison(
+      () => Supa.assignerLivreurCommandeVente(
+        widget.commande['id'].toString(),
+        livreurId,
+      ),
+      'Commande envoyée au livreur.',
+    );
+  }
+
+  Future<void> _retirerAuLivreur() => _actionLivraison(
+    () => Supa.retirerLivreurCommandeVente(widget.commande['id'].toString()),
+    'Commande retirée au livreur.',
+  );
 
   Future<void> _accepterLivraison() => _actionLivraison(
     () => Supa.accepterLivraisonCommandeVente(widget.commande['id'].toString()),
@@ -3241,6 +3304,24 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     icon: const Icon(Icons.cancel_outlined),
                     label: const Text('ANNULER LA COMMANDE'),
                   ),
+                ],
+                if (_peutGererEnvoiLivreur) ...[
+                  const SizedBox(height: 12),
+                  OutlinedButton.icon(
+                    onPressed: _actionEnCours ? null : _envoyerAuLivreur,
+                    icon: const Icon(Icons.send),
+                    label: Text(
+                      _livreurAssigneNonAccepte
+                          ? 'ENVOYER À UN AUTRE LIVREUR'
+                          : 'ENVOYER AU LIVREUR',
+                    ),
+                  ),
+                  if (_livreurAssigneNonAccepte)
+                    OutlinedButton.icon(
+                      onPressed: _actionEnCours ? null : _retirerAuLivreur,
+                      icon: const Icon(Icons.undo),
+                      label: const Text('RETIRER AU LIVREUR'),
+                    ),
                 ],
                 if (_peutAccepterLivraison) ...[
                   const SizedBox(height: 12),

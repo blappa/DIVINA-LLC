@@ -28,6 +28,7 @@ void main() {
 
   final demandes = <Map<String, dynamic>>[];
   final suppressions = <Map<String, dynamic>>[];
+  final validations = <Map<String, dynamic>>[];
   var echecSuppression = false;
   setUpAll(() async {
     await Supabase.initialize(
@@ -44,6 +45,9 @@ void main() {
             result = [];
           case '/rest/v1/format_etiquettes':
             result = {'largeur_mm': null, 'hauteur_mm': null};
+          case '/rest/v1/rpc/valider_demande_reimpression':
+            validations.add(jsonDecode(request.body) as Map<String, dynamic>);
+            result = null;
           case '/rest/v1/rpc/supprimer_demande_reimpression':
             final params = jsonDecode(request.body) as Map<String, dynamic>;
             suppressions.add(params);
@@ -73,6 +77,7 @@ void main() {
   setUp(() {
     demandes.clear();
     suppressions.clear();
+    validations.clear();
     echecSuppression = false;
   });
 
@@ -140,7 +145,7 @@ void main() {
   });
 
   testWidgets(
-    'le gestionnaire ne peut pas supprimer et ne voit pas les demandes imprimées',
+    'le gestionnaire imprime les demandes validées et supprime son historique',
     (tester) async {
       demandes.addAll([
         {
@@ -159,8 +164,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('Imprimer'), findsOneWidget);
       expect(find.byTooltip('Annuler la demande'), findsNothing);
-      expect(find.byTooltip('Supprimer la demande'), findsNothing);
-      expect(find.text('Terminée'), findsNothing);
+      expect(find.byTooltip('Supprimer la demande'), findsOneWidget);
+      expect(find.text('Terminée'), findsOneWidget);
       demandes.clear();
       await tester.tap(find.byTooltip('Imprimer'));
       await tester.pumpAndSettle();
@@ -170,6 +175,49 @@ void main() {
       );
     },
   );
+
+  testWidgets('le propriétaire valide une demande en conservant le demandeur', (
+    tester,
+  ) async {
+    demandes.add({
+      'id': '7',
+      'produit': 'Robe',
+      'code': '789',
+      'statut': 'A_VALIDER',
+      'demandeur_nom': 'Awa Diop',
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: ReimpressionEtiquettesPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Valider la demande'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Awa Diop (demandeur)'));
+    await tester.pumpAndSettle();
+    expect(validations.single, {
+      'p_demande_id': '7',
+      'p_destinataire_id': null,
+    });
+  });
+
+  testWidgets('le vendeur attend la validation et ne peut pas imprimer', (
+    tester,
+  ) async {
+    demandes.add({
+      'id': '8',
+      'produit': 'Robe',
+      'code': '789',
+      'statut': 'A_VALIDER',
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: ReimpressionEtiquettesPage(role: 'VENDEUR')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('EN ATTENTE DE VALIDATION'), findsOneWidget);
+    expect(find.byTooltip('Imprimer'), findsNothing);
+    expect(find.byTooltip('Valider la demande'), findsNothing);
+    expect(find.byTooltip('Annuler la demande'), findsOneWidget);
+  });
 
   test(
     'generates A4 pages for all articles, including the last partial page',
@@ -238,8 +286,6 @@ void main() {
               produits: produits,
               proprietaire: true,
               impressionEnCours: false,
-              formatEnregistre: null,
-              onEnregistrerFormat: (_) async {},
               onDemander: (_) {},
               onImprimer: (articles) => aImprimer = articles,
             ),
@@ -255,9 +301,8 @@ void main() {
     await tester.ensureVisible(find.text('IMPRIMER LA SÉLECTION (2)'));
     await tester.tap(find.text('IMPRIMER LA SÉLECTION (2)'));
     expect(aImprimer, [produits[0], produits[2]]);
-    await tester.tap(find.text('IMPRIMER TOUS LES CODES'));
-    expect(aImprimer, produits);
-    expect(find.byTooltip('Demander la réimpression'), findsNWidgets(3));
+    expect(find.text('IMPRIMER TOUS LES CODES'), findsNothing);
+    expect(find.byTooltip('Affecter l’impression'), findsNWidgets(3));
   });
 
   testWidgets('validates and saves the shared owner dimensions', (
@@ -270,17 +315,12 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: SingleChildScrollView(
-            child: CatalogueReimpressionEtiquettes(
-              produits: produits,
-              proprietaire: true,
-              impressionEnCours: false,
+            child: FormulaireFormatEtiquettes(
               formatEnregistre: null,
               onEnregistrerFormat: (pageFormat) async {
                 enregistrements++;
                 format = pageFormat;
               },
-              onDemander: (_) {},
-              onImprimer: (_) {},
             ),
           ),
         ),

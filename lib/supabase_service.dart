@@ -1483,6 +1483,30 @@ class Supa {
     return result == null ? null : Map<String, dynamic>.from(result as Map);
   }
 
+  static Future<List<Map<String, dynamic>>> getLivreursActifs() async {
+    final res = await client.rpc('get_livreurs_actifs');
+    return (res as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  static Future<void> assignerLivreurCommandeVente(
+    String commandeId,
+    String livreurId,
+  ) async {
+    await client.rpc(
+      'assigner_livreur_commande_vente',
+      params: {'p_commande_id': commandeId, 'p_livreur_id': livreurId},
+    );
+  }
+
+  static Future<void> retirerLivreurCommandeVente(String commandeId) async {
+    await client.rpc(
+      'retirer_livreur_commande_vente',
+      params: {'p_commande_id': commandeId},
+    );
+  }
+
   static Future<void> accepterLivraisonCommandeVente(String commandeId) async {
     await client.rpc(
       'accepter_livraison_commande_vente',
@@ -1818,6 +1842,16 @@ class Supa {
     await client.rpc(
       'marquer_notification_reimpression',
       params: {'p_demande_id': id},
+    );
+  }
+
+  static Future<void> validerDemandeReimpression(
+    String id, {
+    String? destinataireId,
+  }) async {
+    await client.rpc(
+      'valider_demande_reimpression',
+      params: {'p_demande_id': id, 'p_destinataire_id': destinataireId},
     );
   }
 
