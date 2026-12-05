@@ -50,3 +50,7 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+deploy_v1.5.5/
+DEPLOYMENT_SUMMARY.txt
+RELEASE_v1.5.5.md
