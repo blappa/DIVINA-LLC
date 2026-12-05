@@ -1010,7 +1010,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       case 'Commandes de vente':
         await ouvrirCommandesVente();
         return;
-      case 'Simulation d’objectif':
+      case 'Simulation d\'objectif':
         await Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const SimulationObjectifPage()),
@@ -1620,55 +1620,25 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 title: Text(entree.$1),
                 onTap: () => ouvrirMenuAdmin(entree.$1),
               ),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuAdmin(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Créer un profil / Utilisateurs',
-                  child: Row(
-                    children: [
-                      Icon(Icons.person_add),
-                      SizedBox(width: 8),
-                      Text('Créer un profil / Utilisateurs'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Validation des ventes',
-                  child: Row(
-                    children: [
-                      Icon(Icons.verified_user_outlined),
-                      SizedBox(width: 8),
-                      Text('Validation des ventes'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Taux USD et coefficient de vente',
-                  child: Row(
-                    children: [
-                      Icon(Icons.currency_exchange),
-                      SizedBox(width: 8),
-                      Text('Taux USD et coefficient de vente'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Dimensions Etiquettes',
-                  child: Row(
-                    children: [
-                      Icon(Icons.straighten),
-                      SizedBox(width: 8),
-                      Text('Dimensions Etiquettes'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.settings),
-                title: const Text('Configuration'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
+            ListTile(
+              leading: const Icon(Icons.person_add),
+              title: const Text('Créer un profil / Utilisateurs'),
+              onTap: () => ouvrirMenuAdmin('Créer un profil / Utilisateurs'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.verified_user_outlined),
+              title: const Text('Validation des ventes'),
+              onTap: () => ouvrirMenuAdmin('Validation des ventes'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.currency_exchange),
+              title: const Text('Taux USD et coefficient de vente'),
+              onTap: () => ouvrirMenuAdmin('Taux USD et coefficient de vente'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.straighten),
+              title: const Text('Dimensions Etiquettes'),
+              onTap: () => ouvrirMenuAdmin('Dimensions Etiquettes'),
             ),
           ],
         ),
