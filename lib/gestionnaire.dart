@@ -309,6 +309,12 @@ class _GestionnairePageState extends State<GestionnairePage> {
           ),
         );
         return;
+      case 'Publicité':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const PublicitesPage()),
+        );
+        return;
       default:
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
