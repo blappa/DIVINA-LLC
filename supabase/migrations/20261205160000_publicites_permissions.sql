@@ -5,9 +5,21 @@ alter table public.publicites
   add column if not exists assigned_to uuid references public.employes (id) on delete set null;
 
 -- Remplacer les policies pour gérer les permissions correctement
--- DROP old policies
+-- DROP old policies - vérifier et drop toutes les policies existantes
 drop policy if exists publicites_gestion on public.publicites;
 drop policy if exists publicite_articles_gestion on public.publicite_articles;
+drop policy if exists publicites_proprietaire_view on public.publicites;
+drop policy if exists publicites_gestionnaire_view on public.publicites;
+drop policy if exists publicites_proprietaire_create on public.publicites;
+drop policy if exists publicites_gestionnaire_create on public.publicites;
+drop policy if exists publicites_proprietaire_update on public.publicites;
+drop policy if exists publicites_gestionnaire_update on public.publicites;
+drop policy if exists publicites_proprietaire_delete on public.publicites;
+drop policy if exists publicites_gestionnaire_delete on public.publicites;
+drop policy if exists publicite_articles_proprietaire_view on public.publicite_articles;
+drop policy if exists publicite_articles_gestionnaire_view on public.publicite_articles;
+drop policy if exists publicite_articles_proprietaire_write on public.publicite_articles;
+drop policy if exists publicite_articles_gestionnaire_write on public.publicite_articles;
 
 -- NEW POLICIES FOR publicites
 
