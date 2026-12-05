@@ -2451,9 +2451,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
           _livraison?['statut'] == 'EXPIREE' ||
           _livraison?['statut'] == 'NON_LIVREE');
 
-  bool get _livreurAssigneNonAccepte =>
-      _livraison?['statut'] == 'A_ACCEPTER' &&
-      _livraison?['livreur_id'] != null;
+  bool get _livreurAssigneNonAccepte => _livraison?['statut'] == 'A_ACCEPTER';
 
   static const _tousLesLivreurs = '__tous__';
 
@@ -2492,7 +2490,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
 
   Future<void> _retirerAuLivreur() => _actionLivraison(
     () => Supa.retirerLivreurCommandeVente(widget.commande['id'].toString()),
-    'Commande retirée au livreur.',
+    'Commande retirée : aucun livreur ne peut plus l’accepter.',
   );
 
   Future<void> _accepterLivraison() => _actionLivraison(
@@ -3320,7 +3318,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     icon: const Icon(Icons.send),
                     label: Text(
                       _livreurAssigneNonAccepte
-                          ? 'ENVOYER À UN AUTRE LIVREUR'
+                          ? 'CHANGER L’ENVOI'
                           : 'ENVOYER AU LIVREUR',
                     ),
                   ),
