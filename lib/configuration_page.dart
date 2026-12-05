@@ -121,139 +121,144 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
         backgroundColor: rougeC,
         foregroundColor: Colors.white,
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (_erreur != null)
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.red.shade100,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.red),
+      body: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 600),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_erreur != null)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.red.shade100,
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.red),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.error, color: Colors.red),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            _erreur!,
+                            style: const TextStyle(color: Colors.red),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (_erreur != null) const SizedBox(height: 20),
+                // Bloc 1: Validation des ventes
+                _sectionFormulaire(
+                  titre: 'Validation des ventes',
+                  icone: Icons.verified_user_outlined,
+                  enfants: [
+                    TextFormField(
+                      controller: _minValidationCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Montant minimum validation',
+                        hintText: 'Ex: 10000',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.number,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _maxValidationCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Montant maximum validation',
+                        hintText: 'Ex: 500000',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.number,
+                    ),
+                  ],
                 ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.error, color: Colors.red),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _erreur!,
-                        style: const TextStyle(color: Colors.red),
+                const SizedBox(height: 24),
+                // Bloc 2: Taux USD et coefficient
+                _sectionFormulaire(
+                  titre: 'Taux USD et coefficient de vente',
+                  icone: Icons.currency_exchange,
+                  enfants: [
+                    TextFormField(
+                      controller: _tauxUsdCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Taux USD',
+                        hintText: 'Ex: 655.5',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _coefficientVenteCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Coefficient de vente',
+                        hintText: 'Ex: 1.2',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
                       ),
                     ),
                   ],
                 ),
-              ),
-            if (_erreur != null) const SizedBox(height: 20),
-            // Bloc 1: Validation des ventes
-            _sectionFormulaire(
-              titre: 'Validation des ventes',
-              icone: Icons.verified_user_outlined,
-              enfants: [
-                TextFormField(
-                  controller: _minValidationCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Montant minimum validation',
-                    hintText: 'Ex: 10000',
-                    border: OutlineInputBorder(),
-                  ),
-                  keyboardType: TextInputType.number,
+                const SizedBox(height: 24),
+                // Bloc 3: Dimensions Etiquettes
+                _sectionFormulaire(
+                  titre: 'Dimensions Etiquettes',
+                  icone: Icons.straighten,
+                  enfants: [
+                    TextFormField(
+                      controller: _largeurCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Largeur (mm)',
+                        hintText: 'Ex: 100',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.number,
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _hauteurCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Hauteur (mm)',
+                        hintText: 'Ex: 50',
+                        border: OutlineInputBorder(),
+                      ),
+                      keyboardType: TextInputType.number,
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _maxValidationCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Montant maximum validation',
-                    hintText: 'Ex: 500000',
-                    border: OutlineInputBorder(),
+                const SizedBox(height: 32),
+                // Bouton Enregistrer
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: _chargement ? null : _enregistrerConfigurations,
+                    icon: _chargement
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              valueColor:
+                                  AlwaysStoppedAnimation<Color>(Colors.white),
+                            ),
+                          )
+                        : const Icon(Icons.save),
+                    label: const Text('ENREGISTRER LES CONFIGURATIONS'),
                   ),
-                  keyboardType: TextInputType.number,
                 ),
+                const SizedBox(height: 20),
               ],
             ),
-            const SizedBox(height: 24),
-            // Bloc 2: Taux USD et coefficient
-            _sectionFormulaire(
-              titre: 'Taux USD et coefficient de vente',
-              icone: Icons.currency_exchange,
-              enfants: [
-                TextFormField(
-                  controller: _tauxUsdCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Taux USD',
-                    hintText: 'Ex: 655.5',
-                    border: OutlineInputBorder(),
-                  ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _coefficientVenteCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Coefficient de vente',
-                    hintText: 'Ex: 1.2',
-                    border: OutlineInputBorder(),
-                  ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 24),
-            // Bloc 3: Dimensions Etiquettes
-            _sectionFormulaire(
-              titre: 'Dimensions Etiquettes',
-              icone: Icons.straighten,
-              enfants: [
-                TextFormField(
-                  controller: _largeurCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Largeur (mm)',
-                    hintText: 'Ex: 100',
-                    border: OutlineInputBorder(),
-                  ),
-                  keyboardType: TextInputType.number,
-                ),
-                const SizedBox(height: 12),
-                TextFormField(
-                  controller: _hauteurCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Hauteur (mm)',
-                    hintText: 'Ex: 50',
-                    border: OutlineInputBorder(),
-                  ),
-                  keyboardType: TextInputType.number,
-                ),
-              ],
-            ),
-            const SizedBox(height: 32),
-            // Bouton Enregistrer
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _chargement ? null : _enregistrerConfigurations,
-                icon: _chargement
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor:
-                              AlwaysStoppedAnimation<Color>(Colors.white),
-                        ),
-                      )
-                    : const Icon(Icons.save),
-                label: const Text('ENREGISTRER LES CONFIGURATIONS'),
-              ),
-            ),
-            const SizedBox(height: 20),
-          ],
+          ),
         ),
       ),
     );
