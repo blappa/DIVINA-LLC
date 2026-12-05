@@ -2446,24 +2446,30 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   bool get _peutGererEnvoiLivreur =>
       widget.role != 'LIVREUR' &&
       widget.commande['statut'] == 'EN_ATTENTE' &&
-      (_livraison == null || _livraison?['statut'] == 'A_ACCEPTER');
+      (_livraison == null ||
+          _livraison?['statut'] == 'A_ACCEPTER' ||
+          _livraison?['statut'] == 'EXPIREE' ||
+          _livraison?['statut'] == 'NON_LIVREE');
 
   bool get _livreurAssigneNonAccepte =>
       _livraison?['statut'] == 'A_ACCEPTER' &&
       _livraison?['livreur_id'] != null;
 
+  static const _tousLesLivreurs = '__tous__';
+
   Future<void> _envoyerAuLivreur() async {
-    if (_livreurs.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Aucun livreur actif disponible.')),
-      );
-      return;
-    }
-    final livreurId = await showDialog<String>(
+    final choix = await showDialog<String>(
       context: context,
       builder: (context) => SimpleDialog(
         title: const Text('Envoyer la commande à'),
         children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(context, _tousLesLivreurs),
+            child: const Text(
+              'Tous les livreurs (offre ouverte)',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
+          ),
           for (final livreur in _livreurs)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(context, livreur['id'].toString()),
@@ -2472,13 +2478,15 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         ],
       ),
     );
-    if (livreurId == null) return;
+    if (choix == null) return;
+    final commandeId = widget.commande['id'].toString();
     await _actionLivraison(
-      () => Supa.assignerLivreurCommandeVente(
-        widget.commande['id'].toString(),
-        livreurId,
-      ),
-      'Commande envoyée au livreur.',
+      () => choix == _tousLesLivreurs
+          ? Supa.proposerCommandeATousLivreurs(commandeId)
+          : Supa.assignerLivreurCommandeVente(commandeId, choix),
+      choix == _tousLesLivreurs
+          ? 'Commande disponible pour tous les livreurs.'
+          : 'Commande envoyée au livreur.',
     );
   }
 

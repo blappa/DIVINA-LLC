@@ -1500,6 +1500,13 @@ class Supa {
     );
   }
 
+  static Future<void> proposerCommandeATousLivreurs(String commandeId) async {
+    await client.rpc(
+      'proposer_commande_a_tous_livreurs',
+      params: {'p_commande_id': commandeId},
+    );
+  }
+
   static Future<void> retirerLivreurCommandeVente(String commandeId) async {
     await client.rpc(
       'retirer_livreur_commande_vente',
