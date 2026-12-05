@@ -1916,4 +1916,62 @@ class Supa {
       params: {'p_demande_id': id, 'p_statut': statut},
     );
   }
+
+  /// Obtient les soldes actuels des comptes de trésorerie (ESPECE, MOMO)
+  static Future<Map<String, int>> getSoldesComptes() async {
+    try {
+      final result = await supabase.rpc('obtenir_soldes_comptes');
+      final soldes = <String, int>{};
+      for (final row in result as List) {
+        soldes[row['type'] as String] = row['solde'] as int;
+      }
+      return soldes;
+    } catch (e) {
+      _logError('getSoldesComptes', e);
+      rethrow;
+    }
+  }
+
+  /// Enregistre un mouvement de trésorerie
+  static Future<String> enregistrerMouvementTresorerie({
+    required String type, // VERSEMENT, RETRAIT, TRANSFERT
+    required int montant,
+    String? compteSourceType, // ESPECE ou MOMO
+    String? compteDestType, // ESPECE ou MOMO
+    required String description,
+  }) async {
+    try {
+      final result = await supabase.rpc(
+        'enregistrer_mouvement_tresorerie',
+        params: {
+          'p_type': type,
+          'p_montant': montant,
+          'p_compte_source_type': compteSourceType,
+          'p_compte_dest_type': compteDestType,
+          'p_description': description,
+        },
+      );
+      return result as String;
+    } catch (e) {
+      _logError('enregistrerMouvementTresorerie', e);
+      rethrow;
+    }
+  }
+
+  /// Obtient l'historique des mouvements de trésorerie
+  static Future<List<Map<String, dynamic>>> getHistoriqueMouvements({
+    int limite = 50,
+  }) async {
+    try {
+      final result = await supabase.rpc(
+        'obtenir_historique_mouvements',
+        params: {'p_limite': limite},
+      );
+      return List<Map<String, dynamic>>.from(result as List);
+    } catch (e) {
+      _logError('getHistoriqueMouvements', e);
+      rethrow;
+    }
+  }
 }
+
