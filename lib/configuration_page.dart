@@ -83,6 +83,8 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       if (coefficient != null && taux == null) {
         throw StateError('Renseignez le taux USD avec le coefficient.');
       }
+      
+      // Valider le format des étiquettes
       var formatValide = false;
       PdfPageFormat? format;
       formatValide =
@@ -92,6 +94,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
         throw StateError('Dimensions des étiquettes invalides.');
       }
       await _validationKey.currentState?.enregistrer();
+      
       if (taux != null) {
         if (coefficient != null) {
           await Supa.actualiserPrixArticles(taux, coefficient);
@@ -103,13 +106,15 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       } else if (coefficient != null) {
         await Supa.definirCoefficientVente(coefficient);
       }
+      
+      // Enregistrer le format des étiquettes
       final ancien = _formatEtiquette;
       if (format?.width != ancien?.width || format?.height != ancien?.height) {
         await enregistrerFormatEtiquettes(format);
         _formatEtiquette = format;
       }
+      
       if (!mounted) return;
-      _coefficientVenteCtrl.clear();
       setState(() => _enregistrement = false);
       await showDialog<void>(
         context: context,
@@ -124,6 +129,8 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
           ],
         ),
       );
+      // Recharger les configurations depuis Supabase pour sync
+      if (mounted) await _chargerConfigurations();
     } catch (error) {
       if (!mounted) return;
       setState(() => _erreur = texteErreur(error));
@@ -149,9 +156,9 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       ),
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
-          : Center(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
+          : SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 600),
                   child: Column(

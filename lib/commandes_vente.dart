@@ -970,12 +970,6 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       return;
     }
 
-    // Afficher la confirmation du prix d'achat
-    if (_proprietaire) {
-      final confirme = await _afficherConfirmationPrixAchat();
-      if (!confirme) return; // L'utilisateur a annulé
-    }
-
     setState(() => _enregistrement = true);
     try {
       final photos = await _preparerPhotosCatalogue();
@@ -1020,93 +1014,6 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     } finally {
       if (mounted) setState(() => _enregistrement = false);
     }
-  }
-
-  Future<bool> _afficherConfirmationPrixAchat() async {
-    final produitsChoisis = Donnees.produits
-        .where((produit) => _quantites.containsKey(produit.code))
-        .toList();
-
-    return await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext context) => AlertDialog(
-        title: const Text('Vérifier les prix d\'achat'),
-        content: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Text(
-                'Vérifiez que les prix d\'achat sont corrects avant de valider la commande :',
-                style: TextStyle(fontStyle: FontStyle.italic),
-              ),
-              const SizedBox(height: 16),
-              ...produitsChoisis.map((produit) {
-                final prixAchat = produit.prixAchat;
-                final quantite = _quantites[produit.code] ?? 0;
-                final coutTotal = prixAchat * quantite;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      border: Border.all(color: Colors.grey.shade300),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          produit.nom,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          'Prix d\'achat : $prixAchat FCFA × $quantite = $coutTotal FCFA',
-                          style: const TextStyle(fontSize: 14),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }).toList(),
-              const SizedBox(height: 16),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.orange.shade100,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: Colors.orange.shade300),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(Icons.info, color: Colors.orange),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: const Text(
-                        'Si les prix d\'achat sont incorrects, vous pouvez les modifier dans la fiche article avant de confirmer.',
-                        style: TextStyle(fontSize: 12),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Modifier les prix'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Confirmer et créer'),
-          ),
-        ],
-      ),
-    ) ?? false;
   }
 
   @override
@@ -1862,8 +1769,14 @@ class _CommandesVentePageState extends State<CommandesVentePage> {
                               ).map(Text.new),
                             ],
                           ),
-                          trailing: StatutCommandeVente(
-                            statut: statutAffiche(commande),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              // Afficher le statut UNIQUEMENT dans la liste
+                              StatutCommandeVente(
+                                statut: statutAffiche(commande),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -2859,6 +2772,53 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     }
   }
 
+  Future<void> _supprimerCommande() async {
+    final confirmation = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Supprimer le bon de vente ?'),
+        content: Text(
+          'Le bon ${widget.commande['reference']} sera supprimé définitivement. Cette action ne peut pas être annulée.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('SUPPRIMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirmation != true) return;
+
+    setState(() => _actionEnCours = true);
+    try {
+      await Supa.supprimerCommandeVente(widget.commande['id'].toString());
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Bon de vente supprimé.'),
+          backgroundColor: vertC,
+        ),
+      );
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de supprimer le bon : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _actionEnCours = false);
+    }
+  }
+
   Future<void> _demanderRetour() async {
     final motifCtrl = TextEditingController();
     final photos = <String, XFile>{};
@@ -3174,6 +3134,48 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         title: Text(commande['reference'].toString()),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
+        actions: [
+          PopupMenuButton(
+            itemBuilder: (BuildContext context) => [
+              // Bouton Retour - visible uniquement si "Livrée et confirmée" et propriétaire
+              if (commande['statut'] == 'Livrée et confirmée' &&
+                  widget.role == 'PROPRIETAIRE')
+                PopupMenuItem(
+                  child: const Text('Retour Commande'),
+                  onTap: () {
+                    if (!_actionEnCours) {
+                      _demanderRetour();
+                    }
+                  },
+                ),
+              // Bouton Modifier - visible pour propriétaire si pas "Livrée et confirmée"
+              if (commande['statut'] != 'Livrée et confirmée' &&
+                  commande['statut'] != 'ANNULEE' &&
+                  widget.role == 'PROPRIETAIRE')
+                PopupMenuItem(
+                  child: const Text('Modifier'),
+                  onTap: () {
+                    if (!_actionEnCours) {
+                      Navigator.pop(context);
+                    }
+                  },
+                ),
+              // Bouton Supprimer - visible pour propriétaire et gestionnaire si EN_ATTENTE/non livré
+              if (commande['statut'] != 'Livrée et confirmée' &&
+                  commande['statut'] != 'ANNULEE' &&
+                  (widget.role == 'PROPRIETAIRE' ||
+                      widget.role == 'GESTIONNAIRE'))
+                PopupMenuItem(
+                  child: const Text('Supprimer', style: TextStyle(color: Colors.red)),
+                  onTap: () {
+                    if (!_actionEnCours) {
+                      _supprimerCommande();
+                    }
+                  },
+                ),
+            ],
+          ),
+        ],
       ),
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
@@ -3429,6 +3431,12 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     icon: const Icon(Icons.cancel_outlined),
                     label: const Text('ANNULER LA COMMANDE'),
                   ),
+                  if (_proprietaire)
+                    OutlinedButton.icon(
+                      onPressed: _actionEnCours ? null : _supprimerCommande,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('SUPPRIMER LE BON'),
+                    ),
                 ],
                 if (_peutGererEnvoiLivreur) ...[
                   const SizedBox(height: 12),

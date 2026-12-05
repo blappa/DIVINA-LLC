@@ -308,6 +308,8 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
         if (motif == null) return;
         await Supa.refuserDepense(id, motif);
       }
+      // Recharger les dépenses pour mettre à jour Donnees.depenses
+      Donnees.depenses = await Supa.getDepenses();
       if (!await _charger()) return;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

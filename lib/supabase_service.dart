@@ -1626,6 +1626,13 @@ class Supa {
     );
   }
 
+  static Future<void> supprimerCommandeVente(String commandeId) async {
+    await client.rpc(
+      'supprimer_commande_vente',
+      params: {'p_commande_id': commandeId},
+    );
+  }
+
   static Future<List<Map<String, dynamic>>> getNotificationsLivraisons() async {
     final result = await client.rpc('get_notifications_livraisons');
     return List<Map<String, dynamic>>.from(result as List);
