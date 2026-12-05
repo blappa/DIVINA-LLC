@@ -1504,7 +1504,7 @@ class Supa {
     final res = await client
         .from('publicites')
         .select(
-          'id, nom, created_at, derniere_exportation, publicite_articles(article_code, position)',
+          'id, nom, created_at, derniere_exportation, cree_par, assigned_to, publicite_articles(article_code, position)',
         )
         .order('created_at', ascending: false);
     return (res as List)
@@ -1536,6 +1536,23 @@ class Supa {
 
   static Future<void> supprimerPublicite(String id) async {
     await client.from('publicites').delete().eq('id', id);
+  }
+
+  static Future<void> assignerPublicite(String publiciteId, String gestionnaireId) async {
+    await client.rpc(
+      'assigner_publicite',
+      params: {
+        'p_publicite_id': publiciteId,
+        'p_gestionnaire_id': gestionnaireId,
+      },
+    );
+  }
+
+  static Future<void> desassignerPublicite(String publiciteId) async {
+    await client.rpc(
+      'desassigner_publicite',
+      params: {'p_publicite_id': publiciteId},
+    );
   }
 
   static Future<void> proposerCommandeATousLivreurs(String commandeId) async {

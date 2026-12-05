@@ -220,6 +220,79 @@ class _PublicitesPageState extends State<PublicitesPage> {
     }
   }
 
+  Future<void> _assigner(Map<String, dynamic> publicite) async {
+    final employes = GestionEmployes.liste
+        .where((e) => e.role == 'GESTIONNAIRE' && e.actif)
+        .toList();
+    
+    if (employes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Aucun gestionnaire actif pour assigner.'),
+        ),
+      );
+      return;
+    }
+
+    final employe = await showDialog<Employe>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Assigner à un gestionnaire'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final e in employes)
+                ListTile(
+                  title: Text(e.nom),
+                  onTap: () => Navigator.pop(context, e),
+                )
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (employe == null) return;
+
+    try {
+      await Supa.assignerPublicite(
+        publicite['id'].toString(),
+        employe.id,
+      );
+      await _charger();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Assignée à ${employe.nom}')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erreur: ${texteErreur(error)}'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _desassigner(Map<String, dynamic> publicite) async {
+    try {
+      await Supa.desassignerPublicite(publicite['id'].toString());
+      await _charger();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Publicité désassignée')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Erreur: ${texteErreur(error)}'),
+        ),
+      );
+    }
+  }
+
   Future<void> _supprimer(Map<String, dynamic> publicite) async {
     final confirme = await showDialog<bool>(
       context: context,
@@ -285,14 +358,47 @@ class _PublicitesPageState extends State<PublicitesPage> {
                   child: ListTile(
                     leading: const Icon(Icons.campaign, color: rougeC),
                     title: Text(_titre(publicite)),
-                    subtitle: Text(
-                      '${_codes(publicite).length} article(s) · '
-                      '${publicite['derniere_exportation'] == null ? 'jamais exportée' : 'exportée le ${_date(DateTime.parse(publicite['derniere_exportation'].toString()).toLocal())}'}',
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${_codes(publicite).length} article(s) · '
+                          '${publicite['derniere_exportation'] == null ? 'jamais exportée' : 'exportée le ${_date(DateTime.parse(publicite['derniere_exportation'].toString()).toLocal())}'}',
+                        ),
+                        if (publicite['assigned_to'] != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              '📌 Assignée à ${publicite['assigned_to'] == GestionEmployes.idActuel ? 'vous' : '...'}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontStyle: FontStyle.italic,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                     onTap: () => _ouvrirEditeur(publicite),
                     trailing: Wrap(
                       spacing: 0,
                       children: [
+                        // Bouton d'assignation (propriétaire seulement)
+                        if (GestionEmployes.role == 'PROPRIETAIRE')
+                          IconButton(
+                            tooltip: publicite['assigned_to'] == null
+                                ? 'Assigner à un gestionnaire'
+                                : 'Desassigner',
+                            icon: Icon(
+                              publicite['assigned_to'] == null
+                                  ? Icons.person_add
+                                  : Icons.person_remove,
+                            ),
+                            onPressed: _occupe
+                                ? null
+                                : () => publicite['assigned_to'] == null
+                                ? _assigner(publicite)
+                                : _desassigner(publicite),
+                          ),
                         IconButton(
                           tooltip: 'Créer bon de commande',
                           icon: const Icon(Icons.shopping_cart),
