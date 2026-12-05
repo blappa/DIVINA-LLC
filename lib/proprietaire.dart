@@ -1010,7 +1010,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       case 'Commandes de vente':
         await ouvrirCommandesVente();
         return;
-      case 'Simulation d’objectif':
+      case 'Simulation d\'objectif':
         await Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const SimulationObjectifPage()),
@@ -1670,6 +1670,27 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 trailing: const Icon(Icons.arrow_right),
               ),
             ),
+            Divider(),
+            ListTile(
+              leading: const Icon(Icons.person_add),
+              title: const Text('Créer un profil / Utilisateurs'),
+              onTap: () => ouvrirMenuAdmin('Créer un profil / Utilisateurs'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.verified_user_outlined),
+              title: const Text('Validation des ventes'),
+              onTap: () => ouvrirMenuAdmin('Validation des ventes'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.currency_exchange),
+              title: const Text('Taux USD et coefficient de vente'),
+              onTap: () => ouvrirMenuAdmin('Taux USD et coefficient de vente'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.straighten),
+              title: const Text('Dimensions Etiquettes'),
+              onTap: () => ouvrirMenuAdmin('Dimensions Etiquettes'),
+            ),
           ],
         ),
       ),
@@ -1690,14 +1711,17 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         ],
       ),
       // ===== CENTRÉ ICI =====
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
-          child: SingleChildScrollView(
-            controller: _dashboardScrollController,
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
+      body: SafeArea(
+        bottom: false,
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: SingleChildScrollView(
+              controller: _dashboardScrollController,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 90),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 Container(
                   padding: const EdgeInsets.all(12),
