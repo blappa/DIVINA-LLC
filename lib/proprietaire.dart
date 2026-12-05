@@ -290,6 +290,24 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       Donnees.depenses = await Supa.getDepenses();
       Donnees.approvisionnements = await Supa.getApprovisionnements();
       GestionEmployes.liste = await Supa.getEmployes();
+      
+      // Recalculer le CA du mois depuis les ventes fraîchement chargées
+      final Map<String, int> caParMois = {};
+      for (final vente in Donnees.ventesJour) {
+        if (vente['is_delivery_fee'] == true) continue;
+        final createdAt = DateTime.tryParse(
+          vente['created_at']?.toString() ?? '',
+        )?.toLocal();
+        if (createdAt == null) continue;
+        final mois =
+            '${createdAt.year}-${createdAt.month.toString().padLeft(2, '0')}';
+        caParMois[mois] =
+            (caParMois[mois] ?? 0) + ((vente['total'] as num).toInt());
+      }
+      Donnees.caMois =
+          caParMois.entries.map((e) => {'mois': e.key, 'ca': e.value}).toList()
+            ..sort((a, b) => (a['mois'] as String).compareTo(b['mois'] as String));
+      
       await _actualiserNotifications();
       if (!mounted) return;
       setState(() {

@@ -108,27 +108,35 @@ class FormulaireValidationVentesState
         const Text(
           'Les employés bloqués doivent toujours obtenir votre validation.',
         ),
-        for (final employe in _employes)
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text('${employe.prenom} ${employe.nom}'),
-            subtitle: Text(
-              '${employe.role}${employe.actif ? '' : ' · inactif'}\n'
-              '${_exclusions.contains(employe.id) ? 'Validation obligatoire' : 'Autorisé si le réglage général est activé'}',
-            ),
-            value: !_exclusions.contains(employe.id),
-            onChanged: (value) => setState(() {
-              if (value) {
-                _exclusions.remove(employe.id);
-              } else {
-                _exclusions.add(employe.id);
-              }
-            }),
-          ),
         if (_employes.isEmpty)
           const Padding(
             padding: EdgeInsets.all(8),
             child: Text('Aucun vendeur ou gestionnaire.'),
+          )
+        else
+          Expanded(
+            child: ListView.builder(
+              itemCount: _employes.length,
+              itemBuilder: (context, index) {
+                final employe = _employes[index];
+                return SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${employe.prenom} ${employe.nom}'),
+                  subtitle: Text(
+                    '${employe.role}${employe.actif ? '' : ' · inactif'}\n'
+                    '${_exclusions.contains(employe.id) ? 'Validation obligatoire' : 'Autorisé si le réglage général est activé'}',
+                  ),
+                  value: !_exclusions.contains(employe.id),
+                  onChanged: (value) => setState(() {
+                    if (value) {
+                      _exclusions.remove(employe.id);
+                    } else {
+                      _exclusions.add(employe.id);
+                    }
+                  }),
+                );
+              },
+            ),
           ),
       ],
     );
