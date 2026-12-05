@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:divina_shopping/app.dart';
+import 'supabase_service.dart';
 import 'cadre_liste_vide.dart';
 
 class StatistiquesPage extends StatefulWidget {
@@ -10,6 +11,43 @@ class StatistiquesPage extends StatefulWidget {
 
 class _StatistiquesPageState extends State<StatistiquesPage> {
   String periode = 'Semaine'; // Semaine, Mois, Année
+  Map<String, int> soldesComptes = {};
+  List<Map<String, dynamic>> historiqueMouvements = [];
+  bool chargementSoldes = false;
+  bool chargementHistorique = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _chargerDonneesTresorerie();
+  }
+
+  Future<void> _chargerDonneesTresorerie() async {
+    try {
+      setState(() {
+        chargementSoldes = true;
+        chargementHistorique = true;
+      });
+      final soldes = await Supa.getSoldesComptes();
+      final historique = await Supa.getHistoriqueMouvements();
+      setState(() {
+        soldesComptes = soldes;
+        historiqueMouvements = historique;
+        chargementSoldes = false;
+        chargementHistorique = false;
+      });
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Erreur: $e')));
+        setState(() {
+          chargementSoldes = false;
+          chargementHistorique = false;
+        });
+      }
+    }
+  }
 
   List<Map<String, dynamic>> _ventesDeLaSemaine() {
     final maintenant = DateTime.now();
@@ -95,6 +133,114 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                // ===== SOLDES COMPTES =====
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey.shade200),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Soldes des comptes',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 16,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      if (chargementSoldes)
+                        const Center(child: CircularProgressIndicator())
+                      else if (soldesComptes.isEmpty)
+                        const CadreListeVide('Aucune donnée de solde.')
+                      else
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: bleuNuit.withOpacity(0.1),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Espèce',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '${soldesComptes['ESPECE'] ?? 0} F',
+                                      style: const TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w900,
+                                        color: bleuNuit,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: dore.withOpacity(0.1),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'MoMo',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      '${soldesComptes['MOMO'] ?? 0} F',
+                                      style: const TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w900,
+                                        color: dore,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                // ===== FORMULAIRE MOUVEMENT =====
+                _FormulaireMovementTresorerie(
+                  onMouvementComplete: _chargerDonneesTresorerie,
+                ),
+                const SizedBox(height: 16),
+                // ===== HISTORIQUE MOUVEMENTS =====
+                _HistoriqueMouvementsTresorerie(
+                  mouvements: historiqueMouvements,
+                  enChargement: chargementHistorique,
+                ),
+                const SizedBox(height: 16),
+                // ===== STATISTIQUES VENTES (EXISTANT) =====
                 Container(
                   padding: const EdgeInsets.all(4),
                   decoration: BoxDecoration(
@@ -355,6 +501,381 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _FormulaireMovementTresorerie extends StatefulWidget {
+  final VoidCallback onMouvementComplete;
+
+  const _FormulaireMovementTresorerie({required this.onMouvementComplete});
+
+  @override
+  State<_FormulaireMovementTresorerie> createState() =>
+      _FormulaireMovementTresorierieState();
+}
+
+class _FormulaireMovementTresorierieState
+    extends State<_FormulaireMovementTresorerie> {
+  String typeMouvement = 'TRANSFERT'; // TRANSFERT, RETRAIT
+  int montant = 0;
+  final ctrlMontant = TextEditingController();
+  String compteSource = 'ESPECE';
+  String compteDest = 'MOMO';
+  bool enCours = false;
+
+  @override
+  void dispose() {
+    ctrlMontant.dispose();
+    super.dispose();
+  }
+
+  Future<void> _enregistrerMouvement() async {
+    if (montant <= 0) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Montant invalide')));
+      return;
+    }
+
+    setState(() => enCours = true);
+    try {
+      final desc = typeMouvement == 'TRANSFERT'
+          ? 'Transfert $compteSource → $compteDest'
+          : 'Retrait de $compteSource';
+
+      await Supa.enregistrerMouvementTresorerie(
+        type: typeMouvement,
+        montant: montant,
+        compteSourceType:
+            typeMouvement == 'TRANSFERT' || typeMouvement == 'RETRAIT'
+            ? compteSource
+            : null,
+        compteDestType: typeMouvement == 'TRANSFERT' ? compteDest : null,
+        description: desc,
+      );
+
+      ctrlMontant.clear();
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Mouvement enregistré')));
+        widget.onMouvementComplete();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Erreur: $e')));
+      }
+    } finally {
+      if (mounted) setState(() => enCours = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Mouvement de trésorerie',
+            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: RadioListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Transfert'),
+                  value: 'TRANSFERT',
+                  groupValue: typeMouvement,
+                  onChanged: (v) => setState(() => typeMouvement = v ?? ''),
+                ),
+              ),
+              Expanded(
+                child: RadioListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Retrait'),
+                  value: 'RETRAIT',
+                  groupValue: typeMouvement,
+                  onChanged: (v) => setState(() => typeMouvement = v ?? ''),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: ctrlMontant,
+            decoration: InputDecoration(
+              labelText: 'Montant (F)',
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              suffixIcon: const Icon(Icons.attach_money),
+            ),
+            keyboardType: TextInputType.number,
+            onChanged: (v) => setState(() => montant = int.tryParse(v) ?? 0),
+          ),
+          const SizedBox(height: 12),
+          if (typeMouvement == 'TRANSFERT')
+            Column(
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField(
+                        value: compteSource,
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'ESPECE',
+                            child: Text('Espèce'),
+                          ),
+                          DropdownMenuItem(value: 'MOMO', child: Text('MoMo')),
+                        ],
+                        onChanged: (v) =>
+                            setState(() => compteSource = v ?? 'ESPECE'),
+                        decoration: InputDecoration(
+                          labelText: 'De',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField(
+                        value: compteDest,
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'ESPECE',
+                            child: Text('Espèce'),
+                          ),
+                          DropdownMenuItem(value: 'MOMO', child: Text('MoMo')),
+                        ],
+                        onChanged: (v) =>
+                            setState(() => compteDest = v ?? 'MOMO'),
+                        decoration: InputDecoration(
+                          labelText: 'Vers',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+            )
+          else
+            Column(
+              children: [
+                DropdownButtonFormField(
+                  value: compteSource,
+                  items: const [
+                    DropdownMenuItem(value: 'ESPECE', child: Text('Espèce')),
+                    DropdownMenuItem(value: 'MOMO', child: Text('MoMo')),
+                  ],
+                  onChanged: (v) =>
+                      setState(() => compteSource = v ?? 'ESPECE'),
+                  decoration: InputDecoration(
+                    labelText: 'Compte',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+            ),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: enCours ? null : _enregistrerMouvement,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: bleuNuit,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+              child: enCours
+                  ? const SizedBox(
+                      height: 20,
+                      width: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text(
+                      'ENREGISTRER',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color: Colors.white,
+                      ),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HistoriqueMouvementsTresorerie extends StatefulWidget {
+  final List<Map<String, dynamic>> mouvements;
+  final bool enChargement;
+
+  const _HistoriqueMouvementsTresorerie({
+    required this.mouvements,
+    required this.enChargement,
+  });
+
+  @override
+  State<_HistoriqueMouvementsTresorerie> createState() =>
+      _HistoriqueMouvementsTresorierieState();
+}
+
+class _HistoriqueMouvementsTresorierieState
+    extends State<_HistoriqueMouvementsTresorerie> {
+  String periodeFiltrage = 'Tout'; // Tout, Aujourd'hui, Cette semaine, Ce mois
+
+  List<Map<String, dynamic>> _filtrerParPeriode() {
+    if (periodeFiltrage == 'Tout') return widget.mouvements;
+
+    final maintenant = DateTime.now();
+    final mouvementsFiltres = <Map<String, dynamic>>[];
+
+    for (final mv in widget.mouvements) {
+      final dateStr = mv['created_at'] as String;
+      final date = DateTime.tryParse(dateStr)?.toLocal();
+      if (date == null) continue;
+
+      bool inclure = false;
+      if (periodeFiltrage == 'Aujourd\'hui') {
+        inclure =
+            date.year == maintenant.year &&
+            date.month == maintenant.month &&
+            date.day == maintenant.day;
+      } else if (periodeFiltrage == 'Cette semaine') {
+        final debut = maintenant.subtract(
+          Duration(days: maintenant.weekday - 1),
+        );
+        final fin = debut.add(const Duration(days: 6));
+        inclure =
+            date.isAfter(debut) && date.isBefore(fin.add(Duration(days: 1)));
+      } else if (periodeFiltrage == 'Ce mois') {
+        inclure =
+            date.year == maintenant.year && date.month == maintenant.month;
+      }
+
+      if (inclure) mouvementsFiltres.add(mv);
+    }
+
+    return mouvementsFiltres;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mouvementsFiltres = _filtrerParPeriode();
+    final trop = mouvementsFiltres.length > 10;
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.grey.shade200),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Historique des mouvements',
+            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+          ),
+          const SizedBox(height: 12),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: ['Tout', 'Aujourd\'hui', 'Cette semaine', 'Ce mois']
+                  .map(
+                    (p) => Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: FilterChip(
+                        label: Text(p),
+                        selected: p == periodeFiltrage,
+                        onSelected: (_) => setState(() => periodeFiltrage = p),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          if (widget.enChargement)
+            const Center(child: CircularProgressIndicator())
+          else if (mouvementsFiltres.isEmpty)
+            const CadreListeVide('Aucun mouvement pour cette période.')
+          else
+            SizedBox(
+              height: trop ? 400 : null,
+              child: Scrollbar(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  physics: trop
+                      ? const AlwaysScrollableScrollPhysics()
+                      : const NeverScrollableScrollPhysics(),
+                  itemCount: mouvementsFiltres.length,
+                  separatorBuilder: (_, __) => const Divider(),
+                  itemBuilder: (_, idx) {
+                    final mv = mouvementsFiltres[idx];
+                    final type = mv['type'] as String;
+                    final icone = type == 'VERSEMENT'
+                        ? Icons.arrow_downward
+                        : type == 'RETRAIT'
+                        ? Icons.arrow_upward
+                        : Icons.swap_horiz;
+                    final couleur = type == 'VERSEMENT'
+                        ? vertC
+                        : type == 'RETRAIT'
+                        ? rougeC
+                        : Colors.orange;
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(
+                        backgroundColor: couleur.withOpacity(0.2),
+                        child: Icon(icone, color: couleur),
+                      ),
+                      title: Text(
+                        mv['description'] as String? ?? type,
+                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      subtitle: Text(
+                        '${(mv['created_at'] as String).split('T')[0]}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      trailing: Text(
+                        '+${mv['montant']} F',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w900,
+                          color: couleur,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }
