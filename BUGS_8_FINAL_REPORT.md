@@ -1,6 +1,6 @@
 # ✅ TOUS LES 8 BUGS CORRIGÉS - DIVINA-LLC
-**Date**: 6 Décembre 2026 - 08:54 UTC  
-**APK Finale**: `build/app/outputs/flutter-apk/app-release.apk` (183.6 MB)  
+**Date**: 6 Décembre 2026 - 09:13 UTC  
+**APK Finale**: `releases_final/divina-v1.6.15-latest.apk` (175.1 MB)  
 **Status**: ✅ **PRODUCTION READY**
 
 ---
@@ -199,13 +199,13 @@ Widget _listeAvecDefilement({
 ### Installation APK
 ```bash
 # Option 1: Via ADB
-adb install -r build/app/outputs/flutter-apk/app-release.apk
+adb install -r releases_final/divina-v1.6.15-latest.apk
 
 # Option 2: Via Flutter
 flutter install
 
 # Option 3: Copier fichier APK directement
-# Envoyer app-release.apk à l'appareil et installer
+# Envoyer divina-v1.6.15-latest.apk à l'appareil et installer
 ```
 
 ### Plan de Test (Checklist)
@@ -293,8 +293,9 @@ flutter install
 
 ## 📈 Métriques Build
 
-- **Taille APK**: 183.6 MB
-- **Build Duration**: ~3-4 minutes
+- **Taille APK**: 175.1 MB
+- **Build Duration**: ~19 minutes (clean build)
+- **Version**: v1.6.15
 - **Warnings**: Kotlin deprecation (non-critical)
 - **Errors**: 0
 - **Status**: ✅ Production Ready
@@ -327,14 +328,11 @@ flutter install
 
 ## 📞 Support & Documentation
 
-**Documentation interne**: `TEST_SESSION_8_BUGS.md`  
+**Documentation interne**: `BUGS_8_FINAL_REPORT.md`  
 **Migration logs**: Supabase CLI  
 **Code commits**: Toutes modifications tracked  
 
-**Contacts**:
-- Backend/DB: Supabase dashboard
-- Frontend: `lib/statistiques.dart`, `lib/publicites.dart`, `lib/ventes_jour.dart`
-- Test: APK file at `build/app/outputs/flutter-apk/app-release.apk`
+**APK Location**: `releases_final/divina-v1.6.15-latest.apk` (175.1 MB)
 
 ---
 
