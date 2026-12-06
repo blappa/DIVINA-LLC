@@ -19,6 +19,7 @@ import 'cadre_liste_vide.dart';
 import 'etiquettes_pdf.dart';
 import 'photo_commande.dart';
 import 'police_pdf.dart';
+import 'prix_achat.dart';
 import 'reconnaissance_photo.dart';
 import 'recherche_article.dart';
 import 'retraits_livraison.dart';
@@ -2887,55 +2888,91 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   const SizedBox(height: 12),
                   for (final ligne in _lignes)
                     Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Row(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          if (apercus[ligne['id'].toString()] != null)
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Image.memory(
-                                apercus[ligne['id'].toString()]!,
-                                width: 56,
-                                height: 56,
-                                fit: BoxFit.cover,
+                          // Product info with original photo
+                          Row(
+                            children: [
+                              ArticleImage(
+                                chemin: ligne['image_produit_url']?.toString(),
+                                code: ligne['code']?.toString(),
+                                taille: 56,
+                                conserverPhotoHistorique: true,
                               ),
-                            )
-                          else
-                            ArticleImage(
-                              chemin: ligne['image_produit_url']?.toString(),
-                              code: ligne['code']?.toString(),
-                              taille: 56,
-                              conserverPhotoHistorique: true,
-                            ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '${ligne['produit']} × ${ligne['quantite']}',
-                            ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  '${ligne['produit']} × ${ligne['quantite']}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            tooltip: 'Prendre une photo du retour',
-                            onPressed: () async {
-                              final photo = await ImagePicker().pickImage(
-                                source: ImageSource.camera,
-                                imageQuality: 85,
-                                maxWidth: 1400,
-                              );
-                              if (photo == null) return;
-                              photos[ligne['id'].toString()] = photo;
-                              apercus[ligne['id'].toString()] = await photo
-                                  .readAsBytes();
-                              setDialogState(() => erreurPhoto = null);
-                            },
-                            icon: const Icon(Icons.camera_alt_outlined),
+                          const SizedBox(height: 8),
+                          // Return photos section
+                          if (apercus[ligne['id'].toString()] != null)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Photo de retour',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: Colors.grey,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.memory(
+                                      apercus[ligne['id'].toString()]!,
+                                      width: double.infinity,
+                                      height: 150,
+                                      fit: BoxFit.cover,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          // Button to add/change photo
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton.icon(
+                              onPressed: () async {
+                                final photo = await ImagePicker().pickImage(
+                                  source: ImageSource.gallery,
+                                  imageQuality: 85,
+                                  maxWidth: 1400,
+                                );
+                                if (photo == null) return;
+                                photos[ligne['id'].toString()] = photo;
+                                apercus[ligne['id'].toString()] =
+                                    await photo.readAsBytes();
+                                setDialogState(() => erreurPhoto = null);
+                              },
+                              icon: const Icon(Icons.image_outlined),
+                              label: Text(
+                                apercus[ligne['id'].toString()] != null
+                                    ? 'Changer la photo'
+                                    : 'Importer une photo',
+                              ),
+                            ),
                           ),
                         ],
                       ),
                     ),
                   if (erreurPhoto != null)
-                    Text(
-                      erreurPhoto!,
-                      style: const TextStyle(color: Colors.red),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        erreurPhoto!,
+                        style: const TextStyle(color: Colors.red),
+                      ),
                     ),
                 ],
               ),
@@ -2957,7 +2994,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                 if (photos.length != _lignes.length) {
                   setDialogState(
                     () => erreurPhoto =
-                        'Prenez une photo pour chaque produit retourné.',
+                        'Importez une photo pour chaque produit retourné.',
                   );
                   return;
                 }

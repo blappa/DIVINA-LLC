@@ -176,7 +176,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     Map<String, int> parProduitQte = {};
     Map<String, String> codeParProduit = {};
     
-    for (var v in ventesProduitsDuJour(Donnees.ventesJour)) {
+    // For TOPS, use last 30 days instead of just today
+    for (var v in ventesProduitsDernier30Jours(Donnees.ventesJour)) {
       final produit = v['produit']?.toString() ?? 'Article';
       final code = v['article_code']?.toString() ?? '';
       parProduit[produit] =
@@ -187,7 +188,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     
     var top3 = parProduit.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
-    top3 = top3.take(3).toList();
+    top3 = top3.take(5).toList(); // Show top 5 instead of top 3
 
     // Produit le plus vendu
     final topProduitEntry = top3.isNotEmpty ? top3.first : null;
@@ -1392,11 +1393,13 @@ class _FormulaireMovementTresorierieState
     setState(() => enCours = true);
     try {
       final motif = ctrlDescription.text.trim();
+      final templateDesc = typeMouvement == 'TRANSFERT'
+          ? 'Transfert $compteSource → $compteDest'
+          : 'Retrait de $compteSource';
+      
       final desc = motif.isNotEmpty
-          ? motif
-          : (typeMouvement == 'TRANSFERT'
-              ? 'Transfert $compteSource → $compteDest'
-              : 'Retrait de $compteSource');
+          ? '$templateDesc\n$motif'
+          : templateDesc;
 
       await Supa.enregistrerMouvementTresorerie(
         type: typeMouvement,
@@ -1790,7 +1793,6 @@ class _HistoriqueMouvementsTresorierieState
                         child: pw.Text(
                           mv['description'] as String? ?? 'N/A',
                           style: const pw.TextStyle(fontSize: 10),
-                          maxLines: 2,
                         ),
                       ),
                       pw.Padding(
@@ -1947,9 +1949,30 @@ class _HistoriqueMouvementsTresorierieState
                         backgroundColor: couleur.withOpacity(0.2),
                         child: Icon(icone, color: couleur),
                       ),
-                      title: Text(
-                        mv['description'] as String? ?? type,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
+                      title: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: () {
+                          final fullDesc = mv['description'] as String? ?? type;
+                          final lines = fullDesc.split('\n');
+                          return [
+                            Text(
+                              lines[0],
+                              style: const TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            if (lines.length > 1) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                lines.sublist(1).join('\n'),
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.grey,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                              ),
+                            ],
+                          ];
+                        }(),
                       ),
                       subtitle: Text(
                         () {

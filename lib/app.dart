@@ -1423,6 +1423,22 @@ List<Map<String, dynamic>> ventesProduitsDuJour(
     )
     .toList();
 
+List<Map<String, dynamic>> ventesProduitsDernier30Jours(
+  List<Map<String, dynamic>> ventes,
+) {
+  final maintenant = DateTime.now();
+  final il30JoursAgo = maintenant.subtract(const Duration(days: 30));
+  return ventes
+      .where(
+        (vente) {
+          if (vente['is_delivery_fee'] == true) return false;
+          final date = _dateLocale(vente['created_at']);
+          return date != null && date.isAfter(il30JoursAgo);
+        },
+      )
+      .toList();
+}
+
 List<Map<String, dynamic>> fraisLivraisonDuJour(
   List<Map<String, dynamic>> ventes,
 ) => ventes
