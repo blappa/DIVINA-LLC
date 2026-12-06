@@ -106,6 +106,7 @@ class Supa {
             imageUrl: e['image_url']?.toString(),
             prixAchatUsd: (e['prix_achat_usd'] as num?)?.toDouble(),
             localisationFournisseur: e['fournisseur_localisation']?.toString(),
+            fournisseur: e['fournisseur_nom']?.toString(),
           ),
         )
         .toList();
@@ -148,6 +149,7 @@ class Supa {
       imageUrl: article['image_url']?.toString(),
       prixAchatUsd: (article['prix_achat_usd'] as num?)?.toDouble(),
       localisationFournisseur: article['fournisseur_localisation']?.toString(),
+      fournisseur: article['fournisseur_nom']?.toString(),
     );
   }
 
@@ -242,6 +244,7 @@ class Supa {
       imageUrl: article['image_url']?.toString(),
       prixAchatUsd: (article['prix_achat_usd'] as num?)?.toDouble(),
       localisationFournisseur: article['fournisseur_localisation']?.toString(),
+      fournisseur: article['fournisseur_nom']?.toString(),
     );
   }
 
@@ -1021,6 +1024,7 @@ class Supa {
       imageUrl: article['image_url']?.toString(),
       prixAchatUsd: (article['prix_achat_usd'] as num).toDouble(),
       localisationFournisseur: article['fournisseur_localisation']?.toString(),
+      fournisseur: article['fournisseur_nom']?.toString(),
     );
   }
 

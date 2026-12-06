@@ -1201,7 +1201,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                               ),
                                             ),
                                             child: Text(
-                                              'Prix achat : ${produit.prixAchat} FCFA',
+                                              'Prix achat : ${prixAchatAffiche(produit)}',
                                               style: TextStyle(
                                                 fontSize: 12,
                                                 color: Colors.blue.shade800,

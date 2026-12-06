@@ -272,6 +272,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                           ),
                           subtitle: Text(
                             'Stock : ${produit.stock}  •  Code-barres : ${produit.code}'
+                            '${produit.fournisseur != null ? '\nFournisseur : ${produit.fournisseur}' : ''}'
                             '${proprietaire ? '\nAchat : ${prixAchatAffiche(produit)}\nVente : ${produit.prixVente} FCFA' : ''}',
                           ),
                           onTap: proprietaire && widget.onEditArticle != null

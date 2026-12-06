@@ -1357,6 +1357,7 @@ class Produit {
   double? prixAchatUsd;
   String? localisationFournisseur;
   String? imageUrl;
+  String? fournisseur;
   Produit(
     this.code,
     this.nom,
@@ -1367,6 +1368,7 @@ class Produit {
     this.imageUrl,
     this.prixAchatUsd,
     this.localisationFournisseur,
+    this.fournisseur,
   });
 }
 
@@ -1447,6 +1449,23 @@ List<Map<String, dynamic>> depensesValideesDuJour(
   final statut = depense['statut_validation']?.toString();
   return statut == null || statut == 'VALIDEE';
 }).toList();
+
+Map<String, List<Map<String, dynamic>>> depensesGroupeesParDate(
+  List<Map<String, dynamic>> depenses,
+) {
+  final grouped = <String, List<Map<String, dynamic>>>{};
+  for (final depense in depenses) {
+    final date = _dateLocale(depense['date_depense'] ?? depense['created_at']);
+    final key = date != null
+        ? '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}'
+        : 'Unknown';
+    if (!grouped.containsKey(key)) {
+      grouped[key] = [];
+    }
+    grouped[key]!.add(depense);
+  }
+  return grouped;
+}
 
 String libelleStatutDepense(Object? valeur) => switch (valeur?.toString()) {
   'EN_ATTENTE_GESTIONNAIRE' => 'En attente du gestionnaire',

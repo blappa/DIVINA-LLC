@@ -772,57 +772,113 @@ class _GestionnairePageState extends State<GestionnairePage> {
                 if (depensesAujourdhui.isEmpty)
                   const CadreListeVide('Aucune dépense aujourd’hui.')
                 else
-                  _listeAvecDefilement(
-                    nombre: depensesAujourdhui.length,
-                    hauteurElement: 72,
-                    construire: (context, index) {
-                      final depense = depensesAujourdhui[index];
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    depense['libelle']?.toString() ?? 'Dépense',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  Text(
-                                    libelleStatutDepense(
-                                      depense['statut_validation'],
-                                    ),
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              '-${depense['montant']} F',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w900,
-                                color: rougeC,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
+                  _listeDepensesGroupeesParDate(depensesAujourdhui),
                 const SizedBox(height: 20),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+
+  Widget _listeDepensesGroupeesParDate(
+    List<Map<String, dynamic>> depenses,
+  ) {
+    final groupees = depensesGroupeesParDate(depenses);
+    final dates = groupees.keys.toList()..sort((a, b) => b.compareTo(a));
+    
+    final widgets = <Widget>[];
+    for (final date in dates) {
+      final listeJour = groupees[date]!;
+      final totalJour = listeJour.fold<int>(
+        0,
+        (somme, dep) => somme + ((dep['montant'] as num?)?.toInt() ?? 0),
+      );
+      
+      // Afficher la date et le total pour ce jour
+      widgets.add(
+        Container(
+          margin: const EdgeInsets.only(top: 12, bottom: 8),
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
+          decoration: BoxDecoration(
+            color: Colors.grey.shade100,
+            borderRadius: BorderRadius.circular(8),
+            border: Border(
+              top: BorderSide(color: Colors.grey.shade300, width: 2),
+            ),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                date,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
+              Text(
+                'Total: $totalJour F',
+                style: const TextStyle(
+                  fontWeight: FontWeight.w900,
+                  color: rougeC,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+      
+      // Afficher les dépenses de ce jour
+      for (final depense in listeJour) {
+        widgets.add(
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        depense['libelle']?.toString() ?? 'Dépense',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      Text(
+                        libelleStatutDepense(
+                          depense['statut_validation'],
+                        ),
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                Text(
+                  '-${depense['montant']} F',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    color: rougeC,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      }
+    }
+    
+    return _listeAvecDefilement(
+      nombre: widgets.length,
+      hauteurElement: 72,
+      construire: (context, index) => widgets[index],
     );
   }
 
