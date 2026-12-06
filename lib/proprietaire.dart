@@ -1677,39 +1677,39 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   onTap: () => ouvrirMenuAdmin(entree.$1),
                 ),
               PopupMenuButton(
-                onSelected: (value) {
-                  if (value == 'Configuration') {
-                    _ouvrirConfiguration();
-                  } else {
-                    ouvrirMenuAdmin(value);
-                  }
-                },
                 itemBuilder: (BuildContext context) => [
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'Créer un profil / Utilisateurs',
-                    child: Row(
+                    child: const Row(
                       children: [
                         Icon(Icons.person_add),
                         SizedBox(width: 8),
                         Text('Créer un profil / Utilisateurs'),
                       ],
                     ),
+                    onTap: () {
+                      ouvrirMenuAdmin('Créer un profil / Utilisateurs');
+                    },
                   ),
-                  const PopupMenuItem(
+                  PopupMenuItem(
                     value: 'Configuration',
-                    child: Row(
+                    child: const Row(
                       children: [
                         Icon(Icons.tune),
                         SizedBox(width: 8),
                         Text('Configuration'),
                       ],
                     ),
+                    onTap: () {
+                      Navigator.pop(context);
+                      _ouvrirConfiguration();
+                    },
                   ),
                 ],
-                child: ListTile(
-                  leading: const Icon(Icons.settings),
-                  title: const Text('Paramètres'),
-                  trailing: const Icon(Icons.arrow_right),
+                child: const ListTile(
+                  leading: Icon(Icons.settings),
+                  title: Text('Paramètres'),
+                  trailing: Icon(Icons.arrow_right),
                 ),
               ),
             ],

@@ -3148,21 +3148,20 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     }
                   },
                 ),
-              // Bouton Modifier - visible pour propriétaire si pas "Livrée et confirmée"
-              if (commande['statut'] != 'Livrée et confirmée' &&
-                  commande['statut'] != 'ANNULEE' &&
+              // Bouton Modifier - visible pour propriétaire si commande EN_ATTENTE
+              if (commande['statut'] == 'EN_ATTENTE' &&
                   widget.role == 'PROPRIETAIRE')
                 PopupMenuItem(
                   child: const Text('Modifier'),
                   onTap: () {
                     if (!_actionEnCours) {
-                      Navigator.pop(context);
+                      _modifierFraisLivraison();
                     }
                   },
                 ),
-              // Bouton Supprimer - visible pour propriétaire et gestionnaire si EN_ATTENTE/non livré
-              if (commande['statut'] != 'Livrée et confirmée' &&
-                  commande['statut'] != 'ANNULEE' &&
+              // Bouton Supprimer - visible pour propriétaire si EN_ATTENTE
+              //                   visible pour gestionnaire si EN_ATTENTE
+              if (commande['statut'] == 'EN_ATTENTE' &&
                   (widget.role == 'PROPRIETAIRE' ||
                       widget.role == 'GESTIONNAIRE'))
                 PopupMenuItem(
