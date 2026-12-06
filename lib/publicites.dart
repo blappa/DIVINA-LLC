@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 import 'app.dart';
 import 'article_image.dart';
 import 'cadre_liste_vide.dart';
+import 'commandes_vente.dart';
 import 'messages_erreur.dart';
 import 'photo_commande.dart';
 import 'recherche_article.dart';
@@ -194,13 +195,12 @@ class _PublicitesPageState extends State<PublicitesPage> {
       final catalogue = await _catalogue();
       final codes = _codes(publicite);
       final produits = [
-        for (final code in codes)
-          ...catalogue.where((p) => p.code == code),
+        for (final code in codes) ...catalogue.where((p) => p.code == code),
       ];
       if (produits.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Aucun article valide.')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Aucun article valide.')));
         return;
       }
       if (!mounted) return;
@@ -216,9 +216,9 @@ class _PublicitesPageState extends State<PublicitesPage> {
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erreur: ${texteErreur(error)}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Erreur: ${texteErreur(error)}')));
     }
   }
 
@@ -251,12 +251,13 @@ class _PublicitesPageState extends State<PublicitesPage> {
   }
 
   Future<void> _assigner(Map<String, dynamic> publicite) async {
-    final employes = (GestionEmployes.liste.isNotEmpty
-            ? GestionEmployes.liste
-            : await Supa.getEmployes())
-        .where((e) => e.role == 'GESTIONNAIRE' && e.actif)
-        .toList();
-    
+    final employes =
+        (GestionEmployes.liste.isNotEmpty
+                ? GestionEmployes.liste
+                : await Supa.getEmployes())
+            .where((e) => e.role == 'GESTIONNAIRE' && e.actif)
+            .toList();
+
     if (employes.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -278,7 +279,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
                 ListTile(
                   title: Text(e.nom),
                   onTap: () => Navigator.pop(context, e),
-                )
+                ),
             ],
           ),
         ),
@@ -288,22 +289,17 @@ class _PublicitesPageState extends State<PublicitesPage> {
     if (employe == null) return;
 
     try {
-      await Supa.assignerPublicite(
-        publicite['id'].toString(),
-        employe.id,
-      );
+      await Supa.assignerPublicite(publicite['id'].toString(), employe.id);
       await _charger();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Assignée à ${employe.nom}')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Assignée à ${employe.nom}')));
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Erreur: ${texteErreur(error)}'),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Erreur: ${texteErreur(error)}')));
     }
   }
 
@@ -312,16 +308,14 @@ class _PublicitesPageState extends State<PublicitesPage> {
       await Supa.desassignerPublicite(publicite['id'].toString());
       await _charger();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Publicité désassignée')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Publicité désassignée')));
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Erreur: ${texteErreur(error)}'),
-        ),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Erreur: ${texteErreur(error)}')));
     }
   }
 
@@ -428,8 +422,8 @@ class _PublicitesPageState extends State<PublicitesPage> {
                             onPressed: _occupe
                                 ? null
                                 : () => publicite['assigned_to'] == null
-                                ? _assigner(publicite)
-                                : _desassigner(publicite),
+                                      ? _assigner(publicite)
+                                      : _desassigner(publicite),
                           ),
                         IconButton(
                           tooltip: 'Créer bon de commande',
@@ -716,42 +710,176 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
     _quantites = {for (final p in widget.produits) p.code: 1};
   }
 
-  Future<void> _creerCommande() async {
-    final lignes = [
-      for (final produit in widget.produits)
-        {
-          'article_code': produit.code,
-          'quantite': _quantites[produit.code] ?? 1,
-          'prix_unitaire': produit.prixVente,
-        }
-    ];
-    
-    setState(() => _occupe = true);
-    try {
-      await Supa.creerCommandeVenteDePublicite(
-        publiciteId: widget.publicite['id'].toString(),
-        lignes: lignes,
-        remarque:
-            'De publicité: ${widget.publicite['nom'] ?? 'Sans nom'}',
+  /// Get articles sorted by their position in the ad's article list
+  List<Produit> _getOrderedArticles() {
+    final codesEnOrdre = List<String>.from(
+      (widget.publicite['publicite_articles'] as List?)?.cast<String>() ?? [],
+    );
+
+    // Split articles into those in ad order and remaining
+    final enOrdre = <Produit>[];
+    final autres = <Produit>[];
+
+    for (final produit in widget.produits) {
+      if (codesEnOrdre.contains(produit.code)) {
+        enOrdre.add(produit);
+      } else {
+        autres.add(produit);
+      }
+    }
+
+    // Sort articles by their position in the ad
+    enOrdre.sort(
+      (a, b) =>
+          codesEnOrdre.indexOf(a.code).compareTo(codesEnOrdre.indexOf(b.code)),
+    );
+
+    return [...enOrdre, ...autres];
+  }
+
+  /// Calculate cart items (articles with quantity > 0)
+  List<({Produit produit, int quantite})> _getCartItems() {
+    final items = <({Produit produit, int quantite})>[];
+    for (final produit in widget.produits) {
+      final quantite = _quantites[produit.code] ?? 1;
+      if (quantite > 0) {
+        items.add((produit: produit, quantite: quantite));
+      }
+    }
+    return items;
+  }
+
+  Future<void> _showCartDialog() async {
+    final cartItems = _getCartItems();
+    final total = widget.produits.fold<int>(
+      0,
+      (sum, p) =>
+          sum +
+          (p.prixVente *
+              ((_quantites[p.code] ?? 1).clamp(0, double.infinity).toInt())),
+    );
+
+    if (!mounted) return;
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          'PANIER (${cartItems.length} article${cartItems.length != 1 ? 's' : ''})',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ...cartItems.map(
+                (item) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.produit.nom,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${item.quantite}x',
+                        style: const TextStyle(fontWeight: FontWeight.w500),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${item.produit.prixVente * item.quantite} F',
+                        style: const TextStyle(fontWeight: FontWeight.w500),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(height: 16),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Total:',
+                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                  ),
+                  Text(
+                    '$total F',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                      color: rougeC,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('CONTINUER SHOPPING'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: bleuNuit),
+            onPressed: () {
+              Navigator.pop(context);
+              _ouvrirFormulairePrincipale();
+            },
+            child: const Text('CRÉER COMMANDE'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _ouvrirFormulairePrincipale() async {
+    final cartItems = _getCartItems();
+    if (cartItems.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sélectionnez au moins un article.')),
       );
-      if (!mounted) return;
+      return;
+    }
+
+    // Build quantities map for pre-filling
+    final quantitesInitiales = <String, int>{
+      for (final item in cartItems) item.produit.code: item.quantite,
+    };
+
+    if (!mounted) return;
+    final resultat = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => NouvelleCommandeVentePage(
+          role: 'GESTIONNAIRE',
+          quantitesInitiales: quantitesInitiales,
+        ),
+      ),
+    );
+
+    if (resultat == true && mounted) {
       widget.onCommande();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Bon de commande créé')),
+        const SnackBar(content: Text('Commande créée avec succès')),
       );
       Navigator.pop(context);
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erreur: ${texteErreur(error)}')),
-      );
-    } finally {
-      if (mounted) setState(() => _occupe = false);
     }
+  }
+
+  Future<void> _creerCommande() async {
+    // This method now opens the form instead of creating directly
+    await _ouvrirFormulairePrincipale();
   }
 
   @override
   Widget build(BuildContext context) {
+    final orderedArticles = _getOrderedArticles();
+    final cartItems = _getCartItems();
     final total = widget.produits.fold<int>(
       0,
       (sum, p) => sum + (p.prixVente * (_quantites[p.code] ?? 1)),
@@ -777,7 +905,7 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                for (final produit in widget.produits)
+                for (final produit in orderedArticles)
                   Card(
                     child: ListTile(
                       title: Text(produit.nom),
@@ -834,23 +962,36 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
                     ],
                   ),
                   const SizedBox(height: 12),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton(
-                      onPressed: _occupe ? null : _creerCommande,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: bleuNuit,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: _occupe ? null : _showCartDialog,
+                          child: Text(
+                            'PANIER (${cartItems.length})',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                        ),
                       ),
-                      child: _occupe
-                          ? const SizedBox(
-                              height: 20,
-                              width: 20,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                              ),
-                            )
-                          : const Text('CRÉER COMMANDE'),
-                    ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: _occupe ? null : _creerCommande,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: bleuNuit,
+                          ),
+                          child: _occupe
+                              ? const SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Text('CRÉER COMMANDE'),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
