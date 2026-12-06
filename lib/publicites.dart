@@ -481,6 +481,7 @@ class PubliciteEditeurPage extends StatefulWidget {
 
 class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   final _nomCtrl = TextEditingController();
+  final _nomClientCtrl = TextEditingController();
   final _rechercheCtrl = TextEditingController();
   final Set<String> _selection = {};
   List<Produit> _catalogueComplet = [];
@@ -499,6 +500,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   @override
   void dispose() {
     _nomCtrl.dispose();
+    _nomClientCtrl.dispose();
     _rechercheCtrl.dispose();
     super.dispose();
   }
@@ -542,6 +544,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
     setState(() => _occupe = true);
     try {
       final nom = _nomCtrl.text.trim();
+      final nomClient = _nomClientCtrl.text.trim();
       final produits = _produitsSelectionnes;
       var exportee = false;
       if (exporter) {
@@ -553,6 +556,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
         nom: nom,
         codes: produits.map((produit) => produit.code).toList(),
         exportee: exportee,
+        nomClient: nomClient.isEmpty ? null : nomClient,
       );
       if (!mounted) return;
       Navigator.pop(context, true);
@@ -587,6 +591,14 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                         controller: _nomCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Nom de la publicité (optionnel)',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: _nomClientCtrl,
+                        decoration: const InputDecoration(
+                          labelText: 'Nom du client cible (optionnel)',
                           border: OutlineInputBorder(),
                         ),
                       ),
@@ -902,6 +914,9 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
         builder: (_) => NouvelleCommandeVentePage(
           role: 'GESTIONNAIRE',
           quantitesInitiales: quantitesInitiales,
+          clientInitial: (widget.publicite['nom_client']?.toString().trim().isNotEmpty ?? false)
+              ? widget.publicite['nom_client'].toString()
+              : null,
         ),
       ),
     );

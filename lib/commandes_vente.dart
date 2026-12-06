@@ -2334,6 +2334,98 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     );
   }
 
+  Future<void> _ajouterArticleACommande() async {
+    final articles = Donnees.produits;
+    if (!mounted || articles.isEmpty) return;
+
+    final produit = await scannerArticleCatalogue(context, articles);
+    if (produit == null || !mounted) return;
+
+    setState(() {
+      final id = DateTime.now().microsecondsSinceEpoch.toString();
+      final devise = produit.localisationFournisseur == 'ETRANGER' ? 'USD' : 'FCFA';
+      _lignes.add({
+        'id': id,
+        'code': produit.code,
+        'produit': produit.nom,
+        'quantite': 1,
+        'prix_unitaire': produit.prixVente,
+        'prix_achat': produit.prixAchat,
+        'devise_achat': devise,
+        'fournisseur': produit.fournisseur,
+        'image_produit_url': produit.imageUrl,
+      });
+      _prixControllers[id] = TextEditingController(
+        text: produit.prixVente.toString(),
+      );
+    });
+  }
+
+  Future<void> _rejeterCommande() async {
+    final motifCtrl = TextEditingController();
+    final rejet = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Rejeter la commande'),
+        content: TextField(
+          controller: motifCtrl,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'Raison du rejet *',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: motifCtrl.text.trim().isEmpty
+                ? null
+                : () => Navigator.pop(dialogContext, true),
+            child: const Text('REJETER'),
+          ),
+        ],
+      ),
+    );
+    
+    if (rejet != true || !mounted) {
+      motifCtrl.dispose();
+      return;
+    }
+    
+    final motif = motifCtrl.text.trim();
+    motifCtrl.dispose();
+    
+    setState(() => _actionEnCours = true);
+    try {
+      await Supa.rejeterCommandeVenteAValider(
+        commandeId: widget.commande['id'].toString(),
+        motifRejet: motif,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Commande rejetée.'),
+          backgroundColor: rougeC,
+        ),
+      );
+      Navigator.pop(context, true);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de rejeter la commande : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _actionEnCours = false);
+    }
+  }
+
   Future<void> _validerCommande() async {
     final frais = int.tryParse(
       (_fraisModifies ?? widget.commande['frais_livraison'])?.toString() ?? '0',
@@ -2365,6 +2457,13 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     }
     setState(() => _actionEnCours = true);
     try {
+      // First, sync any line modifications
+      await Supa.modifierLignesCommandeAValider(
+        commandeId: widget.commande['id'].toString(),
+        lignes: _lignes,
+      );
+      
+      // Then validate the order
       await Supa.validerCommandeVente(
         commandeId: widget.commande['id'].toString(),
         fraisLivraison: frais,
@@ -3439,6 +3538,17 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                   ],
                                 ),
                               ),
+                              if (_attenteValidation && _proprietaire)
+                                IconButton(
+                                  icon: const Icon(Icons.delete_outlined),
+                                  color: rougeC,
+                                  onPressed: _actionEnCours ? null : () {
+                                    setState(() {
+                                      _lignes.removeWhere((l) => l['id'] == ligne['id']);
+                                      _prixControllers.remove(ligne['id'].toString());
+                                    });
+                                  },
+                                ),
                             ],
                           ),
                           if (_brouillonsActifs) ...[
@@ -3480,6 +3590,12 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   ),
                 if (_attenteValidation && _proprietaire) ...[
                   const SizedBox(height: 12),
+                  FilledButton.icon(
+                    onPressed: _actionEnCours ? null : _ajouterArticleACommande,
+                    icon: const Icon(Icons.add),
+                    label: const Text('AJOUTER UN ARTICLE'),
+                  ),
+                  const SizedBox(height: 12),
                   const Text(
                     'Attribuer le suivi de la commande à',
                     style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
@@ -3518,6 +3634,16 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                           ? 'VALIDATION...'
                           : 'VALIDER ET ENVOYER POUR LIVRAISON',
                     ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: _actionEnCours ? null : _rejeterCommande,
+                    child: const Text('REJETER LA COMMANDE'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: _actionEnCours ? null : _rejeterCommande,
+                    child: const Text('REJETER LA COMMANDE'),
                   ),
                 ],
                 if (_retourDemande && _proprietaire) ...[

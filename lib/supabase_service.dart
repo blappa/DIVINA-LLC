@@ -1364,6 +1364,32 @@ class Supa {
     return Map<String, dynamic>.from(result as Map);
   }
 
+  static Future<void> rejeterCommandeVenteAValider({
+    required String commandeId,
+    required String motifRejet,
+  }) async {
+    await client.rpc(
+      'rejeter_commande_vente_a_valider',
+      params: {
+        'p_commande_id': commandeId,
+        'p_motif_rejet': motifRejet,
+      },
+    );
+  }
+
+  static Future<void> modifierLignesCommandeAValider({
+    required String commandeId,
+    required List<Map<String, dynamic>> lignes,
+  }) async {
+    await client.rpc(
+      'modifier_lignes_commande_a_valider',
+      params: {
+        'p_commande_id': commandeId,
+        'p_lignes': lignes,
+      },
+    );
+  }
+
   static Future<Map<String, dynamic>> validerCommandeVente({
     required String commandeId,
     required int fraisLivraison,
@@ -1584,7 +1610,7 @@ class Supa {
     final res = await client
         .from('publicites')
         .select(
-          'id, nom, created_at, derniere_exportation, cree_par, assigned_to, publicite_articles(article_code, selection_order), employes!cree_par(prenom, nom)',
+          'id, nom, nom_client, created_at, derniere_exportation, cree_par, assigned_to, publicite_articles(article_code, selection_order), employes!cree_par(prenom, nom)',
         )
         .order('created_at', ascending: false);
     
@@ -1608,6 +1634,7 @@ class Supa {
     required String nom,
     required List<String> codes,
     bool exportee = false,
+    String? nomClient,
   }) async {
     final res = await client.rpc(
       'enregistrer_publicite',
@@ -1616,6 +1643,7 @@ class Supa {
         'p_nom': nom,
         'p_codes': codes,
         'p_exportee': exportee,
+        'p_nom_client': nomClient,
       },
     );
     return res.toString();
