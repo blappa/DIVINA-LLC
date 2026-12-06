@@ -387,6 +387,14 @@ class _PublicitesPageState extends State<PublicitesPage> {
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
+                        if ((publicite['nom_createur'] ?? '').toString().isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text(
+                              'Créée par ${publicite['nom_createur']}',
+                              style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
+                            ),
+                          ),
                         Text(
                           '${_codes(publicite).length} article(s) · '
                           '${publicite['derniere_exportation'] == null ? 'jamais exportée' : 'exportée le ${_date(DateTime.parse(publicite['derniere_exportation'].toString()).toLocal())}'}',
@@ -785,14 +793,39 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
             children: [
               ...cartItems.map(
                 (item) => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
+                      // Product image
+                      SizedBox(
+                        width: 50,
+                        height: 50,
+                        child: item.produit.imageUrl != null && item.produit.imageUrl!.isNotEmpty
+                            ? Image.network(
+                                item.produit.imageUrl!,
+                                fit: BoxFit.cover,
+                                errorBuilder: (_, __, ___) => Container(
+                                  color: Colors.grey.shade200,
+                                  child: const Center(
+                                    child: Icon(Icons.image_not_supported, size: 20),
+                                  ),
+                                ),
+                              )
+                            : Container(
+                                color: Colors.grey.shade200,
+                                child: const Center(
+                                  child: Icon(Icons.image_not_supported, size: 20),
+                                ),
+                              ),
+                      ),
+                      const SizedBox(width: 8),
                       Expanded(
                         child: Text(
                           item.produit.nom,
                           overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.w500),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -887,6 +920,29 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
     await _ouvrirFormulairePrincipale();
   }
 
+  void _showImageDialog(Produit produit) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(produit.nom),
+        content: produit.imageUrl != null && produit.imageUrl!.isNotEmpty
+            ? Image.network(
+                produit.imageUrl!,
+                errorBuilder: (_, __, ___) => const Center(
+                  child: Text('Image indisponible'),
+                ),
+              )
+            : const Center(child: Text('Pas de photo')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('FERMER'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final orderedArticles = _getOrderedArticles();
@@ -918,28 +974,55 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
                 const SizedBox(height: 16),
                 for (final produit in orderedArticles)
                   Card(
-                    child: ListTile(
-                      title: Text(produit.nom),
-                      subtitle: Text(
-                        '${produit.prixVente} F × ${_quantites[produit.code] ?? 1}',
-                      ),
-                      trailing: SizedBox(
-                        width: 60,
-                        child: TextField(
-                          textAlign: TextAlign.center,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            border: OutlineInputBorder(),
-                            isDense: true,
+                    child: Padding(
+                      padding: const EdgeInsets.all(10),
+                      child: Row(
+                        children: [
+                          // Product image - clickable
+                          GestureDetector(
+                            onTap: () => _showImageDialog(produit),
+                            child: ArticleImage(
+                              chemin: produit.imageUrl,
+                              code: produit.code,
+                              taille: 60,
+                              conserverPhotoHistorique: true,
+                            ),
                           ),
-                          onChanged: (v) => setState(
-                            () =>
-                                _quantites[produit.code] = int.tryParse(v) ?? 1,
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  produit.nom,
+                                  style: const TextStyle(fontWeight: FontWeight.bold),
+                                ),
+                                Text(
+                                  '${produit.prixVente} F',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                              ],
+                            ),
                           ),
-                          controller: TextEditingController(
-                            text: '${_quantites[produit.code]}',
+                          SizedBox(
+                            width: 70,
+                            child: TextField(
+                              textAlign: TextAlign.center,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                              onChanged: (v) => setState(
+                                () =>
+                                    _quantites[produit.code] = int.tryParse(v) ?? 1,
+                              ),
+                              controller: TextEditingController(
+                                text: '${_quantites[produit.code]}',
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ),
                   ),

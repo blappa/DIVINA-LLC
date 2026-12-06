@@ -46,12 +46,14 @@ class NouvelleCommandeVentePage extends StatefulWidget {
     this.quantitesInitiales = const {},
     this.brouillon,
     this.reconnaissancePhoto,
+    this.clientInitial,
   });
 
   final String role;
   final Map<String, int> quantitesInitiales;
   final Map<String, dynamic>? brouillon;
   final ReconnaissancePhoto? reconnaissancePhoto;
+  final String? clientInitial;
 
   @override
   State<NouvelleCommandeVentePage> createState() =>
@@ -111,6 +113,10 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       }
     } else {
       _quantites.addAll(widget.quantitesInitiales);
+      // Pre-fill client name if provided from advertisement
+      if (widget.clientInitial != null && widget.clientInitial!.isNotEmpty) {
+        _clientCtrl.text = widget.clientInitial!;
+      }
     }
     for (final produit in Donnees.produits) {
       if (_quantites.containsKey(produit.code)) {
@@ -3238,6 +3244,25 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   @override
   Widget build(BuildContext context) {
     final commande = widget.commande;
+    final livraisonConfirmee = commande['statut'] == 'LIVREE' || 
+        (_livraison?['statut'] == 'LIVREE_CONFIRMEE');
+    
+    // Check if return button should be enabled (within 2 days of delivery)
+    bool peutDemanderRetour = false;
+    if (commande['statut'] == 'LIVREE' && widget.role == 'PROPRIETAIRE') {
+      final deliveryDate = _suivi?['livree_le'];
+      if (deliveryDate != null) {
+        final delivery = DateTime.tryParse(deliveryDate.toString());
+        if (delivery != null) {
+          final now = DateTime.now();
+          final daysDiff = now.difference(delivery).inDays;
+          peutDemanderRetour = daysDiff < 2; // Can request return within 2 days
+        }
+      } else {
+        peutDemanderRetour = true; // If no delivery date, allow
+      }
+    }
+
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -3245,46 +3270,49 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
         actions: [
-          PopupMenuButton(
-            itemBuilder: (BuildContext context) => [
-              // Bouton Modifier - visible pour propriétaire si commande EN_ATTENTE
-              if (commande['statut'] == 'EN_ATTENTE' &&
-                  widget.role == 'PROPRIETAIRE')
-                PopupMenuItem(
-                  child: const Text('Modifier'),
-                  onTap: () {
-                    if (!_actionEnCours) {
-                      _modifierCommande();
-                    }
-                  },
-                ),
-              // Bouton Retour (Annulation) - visible si LIVREE et propriétaire
-              if (commande['statut'] == 'LIVREE' &&
-                  widget.role == 'PROPRIETAIRE')
-                PopupMenuItem(
-                  child: const Text('Retour'),
-                  onTap: () {
-                    if (!_actionEnCours) {
-                      _demanderRetour();
-                    }
-                  },
-                ),
-              // Bouton Supprimer - visible pour propriétaire si EN_ATTENTE ou NON_LIVRE
-              //                     visible pour gestionnaire si EN_ATTENTE ou NON_LIVRE
-              if ((commande['statut'] == 'EN_ATTENTE' ||
-                      (_livraison?['statut'] == 'NON_LIVREE')) &&
-                  (widget.role == 'PROPRIETAIRE' ||
-                      widget.role == 'GESTIONNAIRE'))
-                PopupMenuItem(
-                  child: const Text('Supprimer', style: TextStyle(color: Colors.red)),
-                  onTap: () {
-                    if (!_actionEnCours) {
-                      _supprimerCommande();
-                    }
-                  },
-                ),
-            ],
-          ),
+          // Hide menu entirely if confirmed delivery and not proprietaire
+          if (!(livraisonConfirmee && widget.role != 'PROPRIETAIRE'))
+            PopupMenuButton(
+              itemBuilder: (BuildContext context) => [
+                // Bouton Modifier - visible pour propriétaire si commande EN_ATTENTE
+                if (commande['statut'] == 'EN_ATTENTE' &&
+                    widget.role == 'PROPRIETAIRE')
+                  PopupMenuItem(
+                    child: const Text('Modifier'),
+                    onTap: () {
+                      if (!_actionEnCours) {
+                        _modifierCommande();
+                      }
+                    },
+                  ),
+                // Bouton Retour - visible si LIVREE et propriétaire, within 2 days
+                if (commande['statut'] == 'LIVREE' &&
+                    widget.role == 'PROPRIETAIRE' &&
+                    peutDemanderRetour)
+                  PopupMenuItem(
+                    child: const Text('Demander le retour'),
+                    onTap: () {
+                      if (!_actionEnCours) {
+                        _demanderRetour();
+                      }
+                    },
+                  ),
+                // Bouton Supprimer - visible pour propriétaire si EN_ATTENTE ou NON_LIVRE
+                //                     visible pour gestionnaire si EN_ATTENTE ou NON_LIVRE
+                if ((commande['statut'] == 'EN_ATTENTE' ||
+                        (_livraison?['statut'] == 'NON_LIVREE')) &&
+                    (widget.role == 'PROPRIETAIRE' ||
+                        widget.role == 'GESTIONNAIRE'))
+                  PopupMenuItem(
+                    child: const Text('Supprimer', style: TextStyle(color: Colors.red)),
+                    onTap: () {
+                      if (!_actionEnCours) {
+                        _supprimerCommande();
+                      }
+                    },
+                  ),
+              ],
+            ),
         ],
       ),
       body: _chargement

@@ -1584,11 +1584,22 @@ class Supa {
     final res = await client
         .from('publicites')
         .select(
-          'id, nom, created_at, derniere_exportation, cree_par, assigned_to, publicite_articles(article_code, selection_order)',
+          'id, nom, created_at, derniere_exportation, cree_par, assigned_to, publicite_articles(article_code, selection_order), employes!cree_par(prenom, nom)',
         )
         .order('created_at', ascending: false);
+    
+    // Transform response to include nom_createur
     return (res as List)
         .map((e) => Map<String, dynamic>.from(e as Map))
+        .map((map) {
+          final employe = map['employes'] as Map?;
+          if (employe != null) {
+            final prenom = employe['prenom']?.toString() ?? '';
+            final nom = employe['nom']?.toString() ?? '';
+            map['nom_createur'] = '$prenom $nom'.trim();
+          }
+          return map;
+        })
         .toList();
   }
 

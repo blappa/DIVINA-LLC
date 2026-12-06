@@ -515,11 +515,23 @@ class _ReimpressionEtiquettesPageState
                                 ? const CircularProgressIndicator()
                                 : const Icon(Icons.print),
                           )
+                        : statut == 'TERMINEE'
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Checkbox(
+                                value: true,
+                                onChanged: null, // Disabled - cannot uncheck
+                                checkColor: Colors.white,
+                                activeColor: Colors.green,
+                              ),
+                              iconeSuppression,
+                            ],
+                          )
                         : Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              if (!aValider)
-                                Text(enAttente ? 'En attente' : 'Imprimée'),
+                              Text(enAttente ? 'En attente' : 'État inconnu'),
                               iconeSuppression,
                             ],
                           ),
