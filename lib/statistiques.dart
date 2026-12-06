@@ -590,8 +590,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                           const SizedBox(height: 12),
                           // Galerie de photos
                           if (topProduitArticle != null && (topProduitArticle!.imageUrl?.isNotEmpty ?? false))
-                            FutureBuilder<String?>(
-                              future: _chargerUrlImageArticle(topProduitCode),
+                            FutureBuilder<List<String>>(
+                              future: _chargerToutesUrlsImageArticle(topProduitCode),
                               builder: (context, snapshot) {
                                 if (snapshot.connectionState == ConnectionState.waiting) {
                                   return Container(
@@ -603,144 +603,9 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                   );
                                 }
                                 
-                                if (snapshot.hasData && snapshot.data != null) {
-                                  final imageUrl = snapshot.data!;
-                                  return Column(
-                                    children: [
-                                      // Image principale
-                                      GestureDetector(
-                                        onTap: () {
-                                          showDialog(
-                                            context: context,
-                                            builder: (context) => Dialog(
-                                              backgroundColor: Colors.black,
-                                              insetPadding: const EdgeInsets.all(0),
-                                              child: Stack(
-                                                children: [
-                                                  InteractiveViewer(
-                                                    boundaryMargin: const EdgeInsets.all(100),
-                                                    minScale: 0.5,
-                                                    maxScale: 4,
-                                                    child: Image.network(
-                                                      imageUrl,
-                                                      fit: BoxFit.contain,
-                                                      errorBuilder: (_, __, ___) => const Center(
-                                                        child: Icon(
-                                                          Icons.image_not_supported,
-                                                          color: Colors.white,
-                                                          size: 48,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  Positioned(
-                                                    top: 16,
-                                                    right: 16,
-                                                    child: IconButton(
-                                                      icon: const Icon(
-                                                        Icons.close,
-                                                        color: Colors.white,
-                                                        size: 28,
-                                                      ),
-                                                      onPressed: () => Navigator.pop(context),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          );
-                                        },
-                                        child: ClipRRect(
-                                          borderRadius: BorderRadius.circular(8),
-                                          child: Stack(
-                                            children: [
-                                              Image.network(
-                                                imageUrl,
-                                                height: 200,
-                                                width: double.infinity,
-                                                fit: BoxFit.cover,
-                                                errorBuilder: (_, __, ___) => Container(
-                                                  height: 200,
-                                                  color: Colors.grey.shade200,
-                                                  child: const Center(
-                                                    child: Icon(Icons.image_not_supported),
-                                                  ),
-                                                ),
-                                              ),
-                                              Positioned(
-                                                bottom: 8,
-                                                right: 8,
-                                                child: Container(
-                                                  padding: const EdgeInsets.all(8),
-                                                  decoration: BoxDecoration(
-                                                    color: Colors.black54,
-                                                    borderRadius: BorderRadius.circular(20),
-                                                  ),
-                                                  child: const Icon(
-                                                    Icons.zoom_in,
-                                                    color: Colors.white,
-                                                    size: 20,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                      // Galerie miniatures (placeholder pour futur multi-images)
-                                      const SizedBox(height: 8),
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.start,
-                                        children: [
-                                          ClipRRect(
-                                            borderRadius: BorderRadius.circular(6),
-                                            child: GestureDetector(
-                                              onTap: () {
-                                                showDialog(
-                                                  context: context,
-                                                  builder: (context) => Dialog(
-                                                    backgroundColor: Colors.black,
-                                                    insetPadding: const EdgeInsets.all(0),
-                                                    child: Stack(
-                                                      children: [
-                                                        InteractiveViewer(
-                                                          boundaryMargin: const EdgeInsets.all(100),
-                                                          minScale: 0.5,
-                                                          maxScale: 4,
-                                                          child: Image.network(
-                                                            imageUrl,
-                                                            fit: BoxFit.contain,
-                                                          ),
-                                                        ),
-                                                        Positioned(
-                                                          top: 16,
-                                                          right: 16,
-                                                          child: IconButton(
-                                                            icon: const Icon(
-                                                              Icons.close,
-                                                              color: Colors.white,
-                                                              size: 28,
-                                                            ),
-                                                            onPressed: () => Navigator.pop(context),
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                );
-                                              },
-                                              child: Image.network(
-                                                imageUrl,
-                                                width: 60,
-                                                height: 60,
-                                                fit: BoxFit.cover,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  );
+                                if (snapshot.hasData && snapshot.data!.isNotEmpty) {
+                                  final imageUrls = snapshot.data!;
+                                  return _buildGaleriePhotos(imageUrls);
                                 }
                                 
                                 return Container(
@@ -1148,6 +1013,26 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       return await Supa.urlImage(photoPrincipale.chemin);
     } catch (e) {
       return null;
+    }
+  }
+
+  Future<List<String>> _chargerToutesUrlsImageArticle(String codeArticle) async {
+    try {
+      final photos = await Supa.getPhotosArticle(codeArticle);
+      if (photos.isEmpty) return [];
+      
+      final urls = <String>[];
+      for (final photo in photos) {
+        try {
+          final url = await Supa.urlImage(photo.chemin);
+          if (url != null) urls.add(url);
+        } catch (e) {
+          // Ignorer les photos défectueuses
+        }
+      }
+      return urls;
+    } catch (e) {
+      return [];
     }
   }
 
