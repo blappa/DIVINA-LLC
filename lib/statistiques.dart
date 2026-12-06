@@ -197,19 +197,6 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
           )
         : null;
 
-    // Client le plus fidèle
-    Map<String, int> parClient = {}, parClientQte = {};
-    for (var v in ventesProduitsDuJour(Donnees.ventesJour)) {
-      final client = v['client']?.toString() ?? 'Client';
-      parClient[client] = (parClient[client] ?? 0) + ((v['total'] as num?)?.toInt() ?? 0);
-      parClientQte[client] = (parClientQte[client] ?? 0) + 1;
-    }
-    var topClientEntry = parClient.entries.fold<MapEntry<String, int>?>(null, 
-      (prev, curr) => prev == null || curr.value > prev.value ? curr : prev);
-    final topClientNom = topClientEntry?.key ?? 'Aucun client';
-    final topClientAchats = topClientEntry != null ? parClientQte[topClientEntry.key] ?? 0 : 0;
-    final topClientTotal = topClientEntry?.value ?? 0;
-
     int totalPeriode = 0;
     if (periode == 'Semaine')
       totalPeriode = ventesSemaine.fold(0, (s, e) => s + (e['total'] as int));
@@ -608,7 +595,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                               builder: (context, snapshot) {
                                 if (snapshot.connectionState == ConnectionState.waiting) {
                                   return Container(
-                                    height: 150,
+                                    height: 200,
                                     color: Colors.grey.shade200,
                                     child: const Center(
                                       child: CircularProgressIndicator(),
@@ -617,80 +604,147 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                 }
                                 
                                 if (snapshot.hasData && snapshot.data != null) {
-                                  return GestureDetector(
-                                    onTap: () {
-                                      showDialog(
-                                        context: context,
-                                        builder: (context) => Dialog(
-                                          backgroundColor: Colors.black,
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
+                                  final imageUrl = snapshot.data!;
+                                  return Column(
+                                    children: [
+                                      // Image principale
+                                      GestureDetector(
+                                        onTap: () {
+                                          showDialog(
+                                            context: context,
+                                            builder: (context) => Dialog(
+                                              backgroundColor: Colors.black,
+                                              insetPadding: const EdgeInsets.all(0),
+                                              child: Stack(
+                                                children: [
+                                                  InteractiveViewer(
+                                                    boundaryMargin: const EdgeInsets.all(100),
+                                                    minScale: 0.5,
+                                                    maxScale: 4,
+                                                    child: Image.network(
+                                                      imageUrl,
+                                                      fit: BoxFit.contain,
+                                                      errorBuilder: (_, __, ___) => const Center(
+                                                        child: Icon(
+                                                          Icons.image_not_supported,
+                                                          color: Colors.white,
+                                                          size: 48,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  Positioned(
+                                                    top: 16,
+                                                    right: 16,
+                                                    child: IconButton(
+                                                      icon: const Icon(
+                                                        Icons.close,
+                                                        color: Colors.white,
+                                                        size: 28,
+                                                      ),
+                                                      onPressed: () => Navigator.pop(context),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          );
+                                        },
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(8),
+                                          child: Stack(
                                             children: [
-                                              AppBar(
-                                                backgroundColor: Colors.black,
-                                                leading: IconButton(
-                                                  icon: const Icon(Icons.close, color: Colors.white),
-                                                  onPressed: () => Navigator.pop(context),
+                                              Image.network(
+                                                imageUrl,
+                                                height: 200,
+                                                width: double.infinity,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) => Container(
+                                                  height: 200,
+                                                  color: Colors.grey.shade200,
+                                                  child: const Center(
+                                                    child: Icon(Icons.image_not_supported),
+                                                  ),
                                                 ),
                                               ),
-                                              Expanded(
-                                                child: InteractiveViewer(
-                                                  boundaryMargin: const EdgeInsets.all(100),
-                                                  minScale: 0.5,
-                                                  maxScale: 4,
-                                                  child: Image.network(
-                                                    snapshot.data!,
-                                                    fit: BoxFit.contain,
+                                              Positioned(
+                                                bottom: 8,
+                                                right: 8,
+                                                child: Container(
+                                                  padding: const EdgeInsets.all(8),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.black54,
+                                                    borderRadius: BorderRadius.circular(20),
+                                                  ),
+                                                  child: const Icon(
+                                                    Icons.zoom_in,
+                                                    color: Colors.white,
+                                                    size: 20,
                                                   ),
                                                 ),
                                               ),
                                             ],
                                           ),
                                         ),
-                                      );
-                                    },
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(8),
-                                      child: Stack(
+                                      ),
+                                      // Galerie miniatures (placeholder pour futur multi-images)
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        mainAxisAlignment: MainAxisAlignment.start,
                                         children: [
-                                          Image.network(
-                                            snapshot.data!,
-                                            height: 150,
-                                            width: double.infinity,
-                                            fit: BoxFit.cover,
-                                            errorBuilder: (_, __, ___) =>
-                                                Container(
-                                                  height: 150,
-                                                  color: Colors.grey.shade200,
-                                                  child: const Center(
-                                                    child: Icon(Icons.image_not_supported),
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(6),
+                                            child: GestureDetector(
+                                              onTap: () {
+                                                showDialog(
+                                                  context: context,
+                                                  builder: (context) => Dialog(
+                                                    backgroundColor: Colors.black,
+                                                    insetPadding: const EdgeInsets.all(0),
+                                                    child: Stack(
+                                                      children: [
+                                                        InteractiveViewer(
+                                                          boundaryMargin: const EdgeInsets.all(100),
+                                                          minScale: 0.5,
+                                                          maxScale: 4,
+                                                          child: Image.network(
+                                                            imageUrl,
+                                                            fit: BoxFit.contain,
+                                                          ),
+                                                        ),
+                                                        Positioned(
+                                                          top: 16,
+                                                          right: 16,
+                                                          child: IconButton(
+                                                            icon: const Icon(
+                                                              Icons.close,
+                                                              color: Colors.white,
+                                                              size: 28,
+                                                            ),
+                                                            onPressed: () => Navigator.pop(context),
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
                                                   ),
-                                                ),
-                                          ),
-                                          Positioned(
-                                            bottom: 8,
-                                            right: 8,
-                                            child: Container(
-                                              padding: const EdgeInsets.all(6),
-                                              decoration: BoxDecoration(
-                                                color: Colors.black54,
-                                                borderRadius: BorderRadius.circular(20),
-                                              ),
-                                              child: const Icon(
-                                                Icons.zoom_in,
-                                                color: Colors.white,
-                                                size: 20,
+                                                );
+                                              },
+                                              child: Image.network(
+                                                imageUrl,
+                                                width: 60,
+                                                height: 60,
+                                                fit: BoxFit.cover,
                                               ),
                                             ),
                                           ),
                                         ],
                                       ),
-                                    ),
+                                    ],
                                   );
                                 }
                                 
                                 return Container(
-                                  height: 150,
+                                  height: 200,
                                   color: Colors.grey.shade200,
                                   child: const Center(
                                     child: Icon(Icons.image_not_supported),
@@ -810,50 +864,6 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                     ),
                   ),
                 const SizedBox(height: 12),
-                // Client le plus fidèle
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Row(
-                      children: [
-                        const CircleAvatar(
-                          backgroundColor: bleuC,
-                          child: Icon(Icons.person, color: Colors.white),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Client le plus fidèle',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                              Text(
-                                topClientNom,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w900,
-                                  fontSize: 16,
-                                ),
-                              ),
-                              Text(
-                                '$topClientAchats achats · $topClientTotal FCFA',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
                 // ===== SECTION CALENDRIER =====
                 Text(
                   '📅 Calendrier CA',

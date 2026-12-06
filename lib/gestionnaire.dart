@@ -4,7 +4,6 @@ import 'messages_erreur.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:divina_shopping/app.dart';
-import 'dernieres_ventes_dashboard.dart';
 import 'cadre_liste_vide.dart';
 import 'vendeuse.dart';
 import 'supabase_service.dart';
@@ -813,24 +812,6 @@ class _GestionnairePageState extends State<GestionnairePage> {
                         ),
                       );
                     },
-                  ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Dernieres ventes du jour',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: bleuNuit,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (ventesAujourdhui.isEmpty)
-                  const CadreListeVide('Aucune vente aujourd’hui.')
-                else
-                  DernieresVentesDashboard(
-                    ventes: ventesAujourdhui,
-                    produits: Donnees.produits,
                   ),
                 const SizedBox(height: 20),
               ],

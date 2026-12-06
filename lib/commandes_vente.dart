@@ -2355,30 +2355,65 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     }
   }
 
-  Future<void> _modifierFraisLivraison() async {
-    final controller = TextEditingController(
-      text: '${_fraisModifies ?? widget.commande['frais_livraison']}',
+  Map<String, dynamic> _creerBrouillonDepuisCommande() {
+    return {
+      'donnees': {
+        'client': widget.commande['client'] ?? '',
+        'telephone': widget.commande['client_telephone'] ?? '',
+        'adresse': widget.commande['adresse_livraison'] ?? '',
+        'frais_livraison': widget.commande['frais_livraison'] ?? 0,
+        'lignes': _lignes.map((ligne) {
+          return {
+            'code': ligne['code'],
+            'quantite': ligne['quantite'],
+            'prix_unitaire': ligne['prix_unitaire'] ?? ligne['prix'],
+          };
+        }).toList(),
+        'assignees': _assignees.toList(),
+      },
+    };
+  }
+
+  Future<void> _modifierCommande() async {
+    final brouillon = _creerBrouillonDepuisCommande();
+    final commandeId = widget.commande['id'].toString();
+    
+    if (!mounted) return;
+    final resultat = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (context) => NouvelleCommandeVentePage(
+          role: widget.role,
+          brouillon: brouillon,
+        ),
+      ),
     );
-    final formulaire = GlobalKey<FormState>();
-    final route = DialogRoute<int>(
+    
+    if (resultat == true && mounted) {
+      await Supa.supprimerCommandeVente(commandeId);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Commande modifiée et l\'ancienne supprimée.'),
+          backgroundColor: vertC,
+        ),
+      );
+      Navigator.pop(context, true);
+    }
+  }
+
+  Future<void> _modifierFraisLivraison() async {
+    final fraisActuels = _fraisModifies ?? widget.commande['frais_livraison'] ?? 0;
+    final fraisCtrl = TextEditingController(text: fraisActuels.toString());
+    
+    final nouveauxFrais = await showDialog<int>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Modifier le coût de livraison'),
-        content: Form(
-          key: formulaire,
-          child: TextFormField(
-            controller: controller,
-            autofocus: true,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
-              labelText: 'Coût de livraison (FCFA)',
-            ),
-            validator: (value) {
-              final frais = int.tryParse(value?.trim() ?? '');
-              return frais == null || frais < 0 || frais > 2147483647
-                  ? 'Entrez un montant entier positif ou nul.'
-                  : null;
-            },
+        title: const Text('Modifier les frais de livraison'),
+        content: TextField(
+          controller: fraisCtrl,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Frais de livraison (FCFA)',
+            hintText: '0',
           ),
         ),
         actions: [
@@ -2388,43 +2423,50 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
           ),
           FilledButton(
             onPressed: () {
-              if (formulaire.currentState!.validate()) {
-                Navigator.pop(context, int.parse(controller.text.trim()));
+              final frais = int.tryParse(fraisCtrl.text.trim());
+              if (frais == null || frais < 0) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Entrez un montant valide.'),
+                  ),
+                );
+                return;
               }
+              Navigator.pop(context, frais);
             },
-            child: const Text('ENREGISTRER'),
+            child: const Text('MODIFIER'),
           ),
         ],
       ),
     );
-    final frais = await Navigator.of(context, rootNavigator: true).push(route);
-    await route.completed;
-    controller.dispose();
-    if (frais == null || !mounted) return;
+    
+    fraisCtrl.dispose();
+    if (nouveauxFrais == null) return;
+    
     setState(() => _actionEnCours = true);
     try {
-      final result = await Supa.modifierFraisLivraisonCommandeVente(
+      await Supa.modifierFraisLivraisonCommandeVente(
         widget.commande['id'].toString(),
-        frais,
+        nouveauxFrais,
       );
-      final nouveauFrais = result['frais_livraison'];
-      final nouveauTotal = result['total'];
-      if (nouveauFrais is! int || nouveauTotal is! int) {
-        throw const FormatException('Réponse de modification invalide');
-      }
       if (!mounted) return;
       setState(() {
-        _fraisModifies = nouveauFrais;
-        _totalModifie = nouveauTotal;
+        _fraisModifies = nouveauxFrais;
+        _totalModifie = widget.commande['montant_marchandise'] + nouveauxFrais;
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Coût de livraison modifié.')),
+        const SnackBar(
+          content: Text('Frais de livraison modifiés.'),
+          backgroundColor: vertC,
+        ),
       );
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Modification non confirmée : ${texteErreur(error)}'),
+          content: Text(
+            'Impossible de modifier les frais : ${texteErreur(error)}',
+          ),
         ),
       );
     } finally {
@@ -3137,17 +3179,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         actions: [
           PopupMenuButton(
             itemBuilder: (BuildContext context) => [
-              // Bouton Retour - visible uniquement si "Livrée et confirmée" et propriétaire
-              if (commande['statut'] == 'Livrée et confirmée' &&
-                  widget.role == 'PROPRIETAIRE')
-                PopupMenuItem(
-                  child: const Text('Retour Commande'),
-                  onTap: () {
-                    if (!_actionEnCours) {
-                      _demanderRetour();
-                    }
-                  },
-                ),
               // Bouton Modifier - visible pour propriétaire si commande EN_ATTENTE
               if (commande['statut'] == 'EN_ATTENTE' &&
                   widget.role == 'PROPRIETAIRE')
@@ -3155,13 +3186,25 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   child: const Text('Modifier'),
                   onTap: () {
                     if (!_actionEnCours) {
-                      _modifierFraisLivraison();
+                      _modifierCommande();
                     }
                   },
                 ),
-              // Bouton Supprimer - visible pour propriétaire si EN_ATTENTE
-              //                   visible pour gestionnaire si EN_ATTENTE
-              if (commande['statut'] == 'EN_ATTENTE' &&
+              // Bouton Retour (Annulation) - visible si LIVREE et propriétaire
+              if (commande['statut'] == 'LIVREE' &&
+                  widget.role == 'PROPRIETAIRE')
+                PopupMenuItem(
+                  child: const Text('Retour'),
+                  onTap: () {
+                    if (!_actionEnCours) {
+                      _demanderRetour();
+                    }
+                  },
+                ),
+              // Bouton Supprimer - visible pour propriétaire si EN_ATTENTE ou NON_LIVRE
+              //                     visible pour gestionnaire si EN_ATTENTE ou NON_LIVRE
+              if ((commande['statut'] == 'EN_ATTENTE' ||
+                      (_livraison?['statut'] == 'NON_LIVREE')) &&
                   (widget.role == 'PROPRIETAIRE' ||
                       widget.role == 'GESTIONNAIRE'))
                 PopupMenuItem(

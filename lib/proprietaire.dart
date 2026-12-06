@@ -1989,32 +1989,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     },
                   ),
                 const SizedBox(height: 20),
-                titre('DERNIERES VENTES DU JOUR'), const SizedBox(height: 10),
-                if (ventesAujourdhui.isEmpty)
-                  const CadreListeVide('Aucune vente aujourd’hui.')
-                else
-                  _listeAvecDefilement(
-                    nombre: ventesAujourdhui.length,
-                    hauteurElement: 62,
-                    construire: (context, index) {
-                      final vente = ventesAujourdhui[index];
-                      return Card(
-                        child: ListTile(
-                          title: Text(
-                            vente['produit']?.toString() ?? 'Article',
-                          ),
-                          subtitle: Text(
-                            '${vente['qte'] ?? 0} article(s) - ${vente['client'] ?? 'Client'}',
-                          ),
-                          trailing: Text(
-                            '${_entier(vente['total'])} FCFA',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                const SizedBox(height: 20),
                 titre('CHIFFRE D AFFAIRES DU MOIS'), const SizedBox(height: 10),
                 Row(
                   children: [

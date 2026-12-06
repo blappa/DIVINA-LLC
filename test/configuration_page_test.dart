@@ -20,6 +20,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   var format = <String, dynamic>{};
   final taux = <Map<String, dynamic>>[];
+  var employes = <Map<String, dynamic>>[];
 
   setUpAll(() async {
     await Supabase.initialize(
@@ -43,8 +44,9 @@ void main() {
           case '/rest/v1/parametres_ventes_directes':
             response = {'autorisees': false};
           case '/rest/v1/ventes_directes_exclusions':
-          case '/rest/v1/employes':
             response = [];
+          case '/rest/v1/employes':
+            response = employes;
           default:
             return http.Response('Unexpected request', 500, request: request);
         }
@@ -61,6 +63,7 @@ void main() {
   setUp(() {
     format = {'largeur_mm': 30, 'hauteur_mm': 50};
     taux.clear();
+    employes = [];
   });
 
   testWidgets('affiche les valeurs enregistrées et ouvre la validation', (
@@ -87,6 +90,26 @@ void main() {
     expect(find.text('Montant minimum validation'), findsNothing);
     expect(find.text('Autoriser les ventes sans validation'), findsOneWidget);
     expect(find.text('ENREGISTRER'), findsOneWidget);
+  });
+
+  testWidgets('affiche les exceptions employés dans la configuration', (
+    tester,
+  ) async {
+    employes = [
+      {
+        'id': '1',
+        'prenom': 'Alice',
+        'nom': 'Test',
+        'role': 'VENDEUR',
+        'actif': true,
+      },
+    ];
+
+    await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Alice Test'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('enregistre le taux sans exiger les autres champs', (
