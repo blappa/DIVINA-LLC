@@ -1036,6 +1036,278 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     }
   }
 
+  Widget _buildGaleriePhotos(List<String> imageUrls) {
+    if (imageUrls.isEmpty) {
+      return Container(
+        height: 200,
+        color: Colors.grey.shade200,
+        child: const Center(child: Icon(Icons.image_not_supported)),
+      );
+    }
+
+    final indexNotifier = ValueNotifier<int>(0);
+
+    return ValueListenableBuilder<int>(
+      valueListenable: indexNotifier,
+      builder: (context, currentIndex, _) {
+        final imageUrl = imageUrls[currentIndex];
+        
+        return Column(
+          children: [
+            // Image principale avec navigation
+            Stack(
+              children: [
+                GestureDetector(
+                  onTap: () {
+                    showDialog(
+                      context: context,
+                      builder: (context) => _buildFullScreenGallery(imageUrls, currentIndex, indexNotifier),
+                    );
+                  },
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Stack(
+                      children: [
+                        Image.network(
+                          imageUrl,
+                          height: 200,
+                          width: double.infinity,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(
+                            height: 200,
+                            color: Colors.grey.shade200,
+                            child: const Center(
+                              child: Icon(Icons.image_not_supported),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          bottom: 8,
+                          right: 8,
+                          child: Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: BoxDecoration(
+                              color: Colors.black54,
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: const Icon(
+                              Icons.zoom_in,
+                              color: Colors.white,
+                              size: 20,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                // Flèche gauche
+                if (imageUrls.length > 1)
+                  Positioned(
+                    left: 8,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: GestureDetector(
+                        onTap: () {
+                          indexNotifier.value = (currentIndex - 1) % imageUrls.length;
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.arrow_back,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                // Flèche droite
+                if (imageUrls.length > 1)
+                  Positioned(
+                    right: 8,
+                    top: 0,
+                    bottom: 0,
+                    child: Center(
+                      child: GestureDetector(
+                        onTap: () {
+                          indexNotifier.value = (currentIndex + 1) % imageUrls.length;
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.arrow_forward,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            // Strip de miniatures
+            if (imageUrls.length > 1) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                height: 70,
+                child: ListView.builder(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: imageUrls.length,
+                  itemBuilder: (context, index) {
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: GestureDetector(
+                        onTap: () {
+                          indexNotifier.value = index;
+                        },
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: index == currentIndex ? Colors.blue : Colors.grey.shade300,
+                                width: index == currentIndex ? 2 : 1,
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Image.network(
+                              imageUrls[index],
+                              width: 60,
+                              height: 60,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                width: 60,
+                                height: 60,
+                                color: Colors.grey.shade200,
+                                child: const Icon(Icons.image_not_supported, size: 20),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildFullScreenGallery(List<String> imageUrls, int initialIndex, ValueNotifier<int> indexNotifier) {
+    return Dialog(
+      backgroundColor: Colors.black,
+      insetPadding: const EdgeInsets.all(0),
+      child: ValueListenableBuilder<int>(
+        valueListenable: indexNotifier,
+        builder: (context, currentIndex, _) {
+          return Stack(
+            children: [
+              InteractiveViewer(
+                boundaryMargin: const EdgeInsets.all(100),
+                minScale: 0.5,
+                maxScale: 4,
+                child: Image.network(
+                  imageUrls[currentIndex],
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Center(
+                    child: Icon(
+                      Icons.image_not_supported,
+                      color: Colors.white,
+                      size: 48,
+                    ),
+                  ),
+                ),
+              ),
+              // Flèche gauche
+              if (imageUrls.length > 1)
+                Positioned(
+                  left: 16,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: IconButton(
+                      icon: const Icon(
+                        Icons.arrow_back,
+                        color: Colors.white,
+                        size: 32,
+                      ),
+                      onPressed: () {
+                        indexNotifier.value = (currentIndex - 1) % imageUrls.length;
+                      },
+                    ),
+                  ),
+                ),
+              // Flèche droite
+              if (imageUrls.length > 1)
+                Positioned(
+                  right: 16,
+                  top: 0,
+                  bottom: 0,
+                  child: Center(
+                    child: IconButton(
+                      icon: const Icon(
+                        Icons.arrow_forward,
+                        color: Colors.white,
+                        size: 32,
+                      ),
+                      onPressed: () {
+                        indexNotifier.value = (currentIndex + 1) % imageUrls.length;
+                      },
+                    ),
+                  ),
+                ),
+              // Compteur images
+              Positioned(
+                top: 16,
+                left: 16,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black54,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '${currentIndex + 1}/${imageUrls.length}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+              // Bouton fermer
+              Positioned(
+                top: 16,
+                right: 16,
+                child: IconButton(
+                  icon: const Icon(
+                    Icons.close,
+                    color: Colors.white,
+                    size: 28,
+                  ),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   Widget _buildListePeriode(Map<DateTime, int> caParJour) {
     return ListView.builder(
       shrinkWrap: true,
@@ -1451,7 +1723,14 @@ class _HistoriqueMouvementsTresorierieState
                         style: const TextStyle(fontWeight: FontWeight.bold),
                       ),
                       subtitle: Text(
-                        '${(mv['created_at'] as String).split('T')[0]}',
+                        () {
+                          final dateTimeStr = mv['created_at'] as String;
+                          final parts = dateTimeStr.split('T');
+                          final date = parts[0];
+                          final time = parts.length > 1 ? parts[1].split('.')[0] : '00:00:00';
+                          final timeFormatted = time.substring(0, 5);
+                          return '$date $timeFormatted';
+                        }(),
                         style: const TextStyle(fontSize: 11),
                       ),
                       trailing: Text(
