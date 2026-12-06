@@ -1700,9 +1700,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         Text('Configuration'),
                       ],
                     ),
-                    onTap: () {
-                      Navigator.pop(context);
-                      _ouvrirConfiguration();
+                    onTap: () async {
+                      // Laisser le PopupMenuButton se fermer naturellement
+                      Future.delayed(Duration.zero, () {
+                        _ouvrirConfiguration();
+                      });
                     },
                   ),
                 ],
