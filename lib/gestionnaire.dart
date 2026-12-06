@@ -333,6 +333,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
   Widget build(BuildContext context) {
     final ventesAujourdhui = ventesProduitsDuJour(Donnees.ventesJour);
     final depensesAujourdhui = depensesDuJour(Donnees.depenses);
+    final toutesLesDepenses = Donnees.depenses; // Show all expenses, not just today
     Map<String, int> parVendeur = {};
     for (var v in ventesAujourdhui) {
       String nom = v['vendeuse'];
@@ -770,9 +771,9 @@ class _GestionnairePageState extends State<GestionnairePage> {
                   ],
                 ),
                 if (depensesAujourdhui.isEmpty)
-                  const CadreListeVide('Aucune dépense aujourd’hui.')
+                  const CadreListeVide('Aucune dépense.')
                 else
-                  _listeDepensesGroupeesParDate(depensesAujourdhui),
+                  _listeDepensesGroupeesParDate(toutesLesDepenses),
                 const SizedBox(height: 20),
               ],
             ),

@@ -1188,27 +1188,58 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                       if (_proprietaire)
                                         Padding(
                                           padding: const EdgeInsets.only(top: 6),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 4,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: Colors.blue.shade50,
-                                              borderRadius:
-                                                  BorderRadius.circular(4),
-                                              border: Border.all(
-                                                color: Colors.blue.shade200,
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              if (produit.fournisseur?.isNotEmpty ?? false)
+                                                Padding(
+                                                  padding: const EdgeInsets.only(bottom: 6),
+                                                  child: Container(
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 4,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: Colors.purple.shade50,
+                                                      borderRadius:
+                                                          BorderRadius.circular(4),
+                                                      border: Border.all(
+                                                        color: Colors.purple.shade200,
+                                                      ),
+                                                    ),
+                                                    child: Text(
+                                                      'Fournisseur : ${produit.fournisseur}',
+                                                      style: TextStyle(
+                                                        fontSize: 12,
+                                                        color: Colors.purple.shade800,
+                                                        fontWeight: FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              Container(
+                                                padding: const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 4,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: Colors.blue.shade50,
+                                                  borderRadius:
+                                                      BorderRadius.circular(4),
+                                                  border: Border.all(
+                                                    color: Colors.blue.shade200,
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  'Prix achat : ${prixAchatAffiche(produit)}',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: Colors.blue.shade800,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
                                               ),
-                                            ),
-                                            child: Text(
-                                              'Prix achat : ${prixAchatAffiche(produit)}',
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                color: Colors.blue.shade800,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
+                                            ],
                                           ),
                                         ),
                                       if (widget.brouillon != null) ...[
