@@ -549,180 +549,140 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 const SizedBox(height: 16),
                 // ===== SECTION TOPS =====
                 Text(
-                  '🏆 TOPS',
+                  '🏆 5 Tops (30 derniers jours)',
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
                 ),
                 const SizedBox(height: 12),
-                // Produit le plus vendu avec galerie photos
-                if (topProduitArticle != null)
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
+                // Liste des 5 produits les plus vendus
+                if (top3.isNotEmpty)
+                  Column(
+                    children: top3.asMap().entries.map((entry) {
+                      final idx = entry.key;
+                      final produitEntry = entry.value;
+                      final produitNom = produitEntry.key;
+                      final produitTotal = produitEntry.value;
+                      final produitCode = codeParProduit[produitNom] ?? '';
+                      final produitQte = parProduitQte[produitNom] ?? 0;
+                      final produitArticle = produitCode.isNotEmpty
+                          ? Donnees.produits.firstWhere(
+                              (p) => p.code == produitCode,
+                              orElse: () => Donnees.produits.first,
+                            )
+                          : null;
+                      
+                      return Card(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        child: Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
                             children: [
-                              const CircleAvatar(
-                                backgroundColor: dore,
-                                child: Icon(Icons.star, color: Colors.white),
+                              // Numéro du top
+                              CircleAvatar(
+                                backgroundColor: idx == 0
+                                    ? dore
+                                    : idx == 1
+                                    ? Colors.grey.shade400
+                                    : idx == 2
+                                    ? Colors.orange.shade400
+                                    : Colors.blue.shade200,
+                                child: Text(
+                                  '${idx + 1}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
                               ),
                               const SizedBox(width: 10),
+                              // Photo du produit
+                              if (produitArticle != null && (produitArticle.imageUrl?.isNotEmpty ?? false))
+                                ClipRRect(
+                                  borderRadius: BorderRadius.circular(8),
+                                  child: Image.network(
+                                    produitArticle.imageUrl ?? '',
+                                    width: 60,
+                                    height: 60,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => Container(
+                                      width: 60,
+                                      height: 60,
+                                      color: Colors.grey.shade200,
+                                      child: const Icon(Icons.image),
+                                    ),
+                                  ),
+                                )
+                              else
+                                Container(
+                                  width: 60,
+                                  height: 60,
+                                  decoration: BoxDecoration(
+                                    color: Colors.grey.shade200,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Icon(Icons.image_not_supported),
+                                ),
+                              const SizedBox(width: 10),
+                              // Infos du produit
                               Expanded(
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text(
-                                      'Produit le plus vendu',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.grey,
-                                      ),
-                                    ),
                                     Text(
-                                      topProduitNom,
+                                      produitNom,
                                       style: const TextStyle(
-                                        fontWeight: FontWeight.w900,
-                                        fontSize: 16,
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 13,
                                       ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                     ),
+                                    const SizedBox(height: 2),
+                                    Row(
+                                      children: [
+                                        Text(
+                                          'Qté: $produitQte',
+                                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Text(
+                                          'Total: $produitTotal F',
+                                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                        ),
+                                      ],
+                                    ),
+                                    if (produitArticle != null) ...[
+                                      const SizedBox(height: 4),
+                                      Row(
+                                        children: [
+                                          Text(
+                                            'Achat: ${produitArticle.prixAchat} F',
+                                            style: const TextStyle(
+                                              fontSize: 10,
+                                              color: Colors.blue,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Text(
+                                            'Vente: ${produitArticle.prixVente} F',
+                                            style: const TextStyle(
+                                              fontSize: 10,
+                                              color: Colors.green,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
                             ],
                           ),
-                          const SizedBox(height: 12),
-                          // Galerie de photos
-                          if (topProduitArticle != null && (topProduitArticle!.imageUrl?.isNotEmpty ?? false))
-                            FutureBuilder<List<String>>(
-                              future: _chargerToutesUrlsImageArticle(topProduitCode),
-                              builder: (context, snapshot) {
-                                if (snapshot.connectionState == ConnectionState.waiting) {
-                                  return Container(
-                                    height: 200,
-                                    color: Colors.grey.shade200,
-                                    child: const Center(
-                                      child: CircularProgressIndicator(),
-                                    ),
-                                  );
-                                }
-                                
-                                if (snapshot.hasData && snapshot.data!.isNotEmpty) {
-                                  final imageUrls = snapshot.data!;
-                                  return _buildGaleriePhotos(imageUrls);
-                                }
-                                
-                                return Container(
-                                  height: 200,
-                                  color: Colors.grey.shade200,
-                                  child: const Center(
-                                    child: Icon(Icons.image_not_supported),
-                                  ),
-                                );
-                              },
-                            ),
-                          const SizedBox(height: 12),
-                          // Infos: prix achat, prix vente, quantité
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: Colors.blue.shade50,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: Colors.blue.shade200,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      const Text(
-                                        'Prix achat',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.grey,
-                                        ),
-                                      ),
-                                      Text(
-                                        '${topProduitArticle!.prixAchat} F',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: Colors.green.shade50,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: Colors.green.shade200,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      const Text(
-                                        'Prix vente',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.grey,
-                                        ),
-                                      ),
-                                      Text(
-                                        '${topProduitArticle!.prixVente} F',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: Colors.orange.shade50,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(
-                                      color: Colors.orange.shade200,
-                                    ),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      const Text(
-                                        'Quantité',
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          color: Colors.grey,
-                                        ),
-                                      ),
-                                      Text(
-                                        '$topProduitQte',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
+                        ),
+                      );
+                    }).toList(),
                   )
                 else
                   const Card(
