@@ -712,9 +712,20 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
 
   /// Get articles sorted by their position in the ad's article list
   List<Produit> _getOrderedArticles() {
-    final codesEnOrdre = List<String>.from(
-      (widget.publicite['publicite_articles'] as List?)?.cast<String>() ?? [],
-    );
+    // Extract codes from publicite_articles and sort by selection_order
+    final articlesData = (widget.publicite['publicite_articles'] as List?) ?? [];
+    
+    // Sort by selection_order, then extract codes
+    final sortedArticles = List<Map<String, dynamic>>.from(articlesData.cast<Map<String, dynamic>>());
+    sortedArticles.sort((a, b) {
+      final orderA = (a['selection_order'] as num?)?.toInt() ?? 999;
+      final orderB = (b['selection_order'] as num?)?.toInt() ?? 999;
+      return orderA.compareTo(orderB);
+    });
+    
+    final codesEnOrdre = sortedArticles
+        .map((item) => item['article_code'].toString())
+        .toList();
 
     // Split articles into those in ad order and remaining
     final enOrdre = <Produit>[];

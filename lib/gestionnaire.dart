@@ -127,7 +127,11 @@ class _GestionnairePageState extends State<GestionnairePage> {
     final saisie = await saisirNouvelleDepense(context);
     if (saisie == null) return;
     try {
-      await Supa.ajouterDepense(saisie.libelle, saisie.montant);
+      await Supa.ajouterDepense(
+        saisie.libelle,
+        saisie.montant,
+        saisie.modeRetrait,
+      );
       final depenses = await Supa.getDepenses();
       if (!mounted) return;
       setState(() => Donnees.depenses = depenses);

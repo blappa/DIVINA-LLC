@@ -122,65 +122,91 @@ class _VentesJourPageState extends State<VentesJourPage> {
 }
 
 class DepenseSaisie {
-  const DepenseSaisie({required this.libelle, required this.montant});
+  const DepenseSaisie({
+    required this.libelle,
+    required this.montant,
+    required this.modeRetrait,
+  });
 
   final String libelle;
   final int montant;
+  final String modeRetrait; // ESPECE, MOMO
 }
 
 Future<DepenseSaisie?> saisirNouvelleDepense(BuildContext context) async {
   final formulaire = GlobalKey<FormState>();
   final libelle = TextEditingController();
   final montant = TextEditingController();
+  String modeRetrait = 'ESPECE'; // défaut
+  
   final saisie = await showDialog<DepenseSaisie>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
-      title: const Text('Nouvelle dépense'),
-      content: Form(
-        key: formulaire,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextFormField(
-              controller: libelle,
-              decoration: const InputDecoration(labelText: 'Libellé'),
-              validator: (value) => value == null || value.trim().isEmpty
-                  ? 'Indiquez le motif de la dépense.'
-                  : null,
-            ),
-            TextFormField(
-              controller: montant,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'Montant FCFA'),
-              validator: (value) {
-                final parsed = int.tryParse(value?.trim() ?? '');
-                return parsed == null || parsed <= 0
-                    ? 'Saisissez un montant supérieur à zéro.'
-                    : null;
-              },
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
-          child: const Text('ANNULER'),
-        ),
-        ElevatedButton(
-          onPressed: () {
-            if (!formulaire.currentState!.validate()) return;
-            Navigator.pop(
-              dialogContext,
-              DepenseSaisie(
-                libelle: libelle.text.trim(),
-                montant: int.parse(montant.text.trim()),
+    builder: (dialogContext) => StatefulBuilder(
+      builder: (dialogContext, setDialogState) => AlertDialog(
+        title: const Text('Nouvelle dépense'),
+        content: Form(
+          key: formulaire,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                controller: libelle,
+                decoration: const InputDecoration(labelText: 'Libellé'),
+                validator: (value) => value == null || value.trim().isEmpty
+                    ? 'Indiquez le motif de la dépense.'
+                    : null,
               ),
-            );
-          },
-          child: const Text('ENREGISTRER'),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: montant,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Montant FCFA'),
+                validator: (value) {
+                  final parsed = int.tryParse(value?.trim() ?? '');
+                  return parsed == null || parsed <= 0
+                      ? 'Saisissez un montant supérieur à zéro.'
+                      : null;
+                },
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: modeRetrait,
+                decoration: const InputDecoration(labelText: 'Mode de retrait'),
+                items: const [
+                  DropdownMenuItem(value: 'ESPECE', child: Text('Espèces')),
+                  DropdownMenuItem(value: 'MOMO', child: Text('Mobile Money')),
+                ]
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) {
+                    setDialogState(() => modeRetrait = value);
+                  }
+                },
+              ),
+            ],
+          ),
         ),
-      ],
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('ANNULER'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (!formulaire.currentState!.validate()) return;
+              Navigator.pop(
+                dialogContext,
+                DepenseSaisie(
+                  libelle: libelle.text.trim(),
+                  montant: int.parse(montant.text.trim()),
+                  modeRetrait: modeRetrait,
+                ),
+              );
+            },
+            child: const Text('ENREGISTRER'),
+          ),
+        ],
+      ),
     ),
   );
   libelle.dispose();
@@ -234,7 +260,11 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
     final saisie = await saisirNouvelleDepense(context);
     if (saisie == null) return;
     try {
-      await Supa.ajouterDepense(saisie.libelle, saisie.montant);
+      await Supa.ajouterDepense(
+        saisie.libelle,
+        saisie.montant,
+        saisie.modeRetrait,
+      );
       if (!await _charger()) return;
       if (!mounted) return;
       final message = switch (widget.role) {

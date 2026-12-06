@@ -342,7 +342,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     final saisie = await saisirNouvelleDepense(context);
     if (saisie == null) return;
     try {
-      await Supa.ajouterDepense(saisie.libelle, saisie.montant);
+      await Supa.ajouterDepense(
+        saisie.libelle,
+        saisie.montant,
+        saisie.modeRetrait,
+      );
       Donnees.depenses = await Supa.getDepenses();
       if (!mounted) return;
       setState(() {});

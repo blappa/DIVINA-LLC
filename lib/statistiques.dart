@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:divina_shopping/app.dart';
 import 'supabase_service.dart';
 import 'cadre_liste_vide.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'package:intl/intl.dart';
 
 class StatistiquesPage extends StatefulWidget {
   const StatistiquesPage({super.key});
@@ -1645,6 +1649,217 @@ class _HistoriqueMouvementsTresorierieState
     return mouvementsFiltres;
   }
 
+  Future<void> _exporterPDF() async {
+    final mouvementsFiltres = _filtrerParPeriode();
+    
+    // Calculer les totaux par type
+    int totalVersements = 0;
+    int totalRetraits = 0;
+    for (final mv in mouvementsFiltres) {
+      final montant = (mv['montant'] as num?)?.toInt() ?? 0;
+      if (mv['type'] == 'VERSEMENT') {
+        totalVersements += montant;
+      } else if (mv['type'] == 'RETRAIT') {
+        totalRetraits += montant;
+      }
+    }
+    
+    final pdf = pw.Document();
+    final formatter = DateFormat('dd/MM/yyyy');
+    final now = DateTime.now();
+    
+    // Déterminer la période affichée
+    String periodeTexte = 'Toute période';
+    if (periodeFiltrage == 'Aujourd\'hui') {
+      periodeTexte = 'Aujourd\'hui (${formatter.format(now)})';
+    } else if (periodeFiltrage == 'Cette semaine') {
+      final debut = now.subtract(Duration(days: now.weekday - 1));
+      final fin = debut.add(const Duration(days: 6));
+      periodeTexte = 'Semaine du ${formatter.format(debut)} au ${formatter.format(fin)}';
+    } else if (periodeFiltrage == 'Ce mois') {
+      periodeTexte = 'Mois de ${DateFormat('MMMM yyyy', 'fr_FR').format(now)}';
+    }
+    
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(20),
+        build: (pw.Context context) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text(
+              'Historique des mouvements de trésorerie',
+              style: pw.TextStyle(
+                fontSize: 20,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+            pw.SizedBox(height: 8),
+            pw.Text(
+              'Période: $periodeTexte',
+              style: const pw.TextStyle(fontSize: 12),
+            ),
+            pw.Text(
+              'Généré le ${formatter.format(now)} à ${DateFormat('HH:mm:ss').format(now)}',
+              style: const pw.TextStyle(fontSize: 10),
+            ),
+            pw.SizedBox(height: 16),
+            pw.Table(
+              border: pw.TableBorder.all(),
+              columnWidths: {
+                0: const pw.FlexColumnWidth(2),
+                1: const pw.FlexColumnWidth(3),
+                2: const pw.FlexColumnWidth(1.5),
+                3: const pw.FlexColumnWidth(1.5),
+                4: const pw.FlexColumnWidth(2),
+              },
+              children: [
+                pw.TableRow(
+                  decoration: pw.BoxDecoration(
+                    color: PdfColor(0.2, 0.2, 0.2),
+                  ),
+                  children: [
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.all(8),
+                      child: pw.Text(
+                        'Date',
+                        style: pw.TextStyle(
+                          color: PdfColor(1, 1, 1),
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.all(8),
+                      child: pw.Text(
+                        'Description',
+                        style: pw.TextStyle(
+                          color: PdfColor(1, 1, 1),
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.all(8),
+                      child: pw.Text(
+                        'Type',
+                        style: pw.TextStyle(
+                          color: PdfColor(1, 1, 1),
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.all(8),
+                      child: pw.Text(
+                        'Montant (F)',
+                        style: pw.TextStyle(
+                          color: PdfColor(1, 1, 1),
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                        textAlign: pw.TextAlign.right,
+                      ),
+                    ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.all(8),
+                      child: pw.Text(
+                        'N° Commande',
+                        style: pw.TextStyle(
+                          color: PdfColor(1, 1, 1),
+                          fontWeight: pw.FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                ...mouvementsFiltres.map((mv) {
+                  final dateStr = mv['created_at'] as String;
+                  final date = DateTime.tryParse(dateStr)?.toLocal();
+                  final dateFormatted = date != null ? formatter.format(date) : '';
+                  final montant = (mv['montant'] as num?)?.toInt() ?? 0;
+                  final numeroCommande = mv['numero_commande'] as String? ?? '-';
+                  
+                  return pw.TableRow(
+                    children: [
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.all(8),
+                        child: pw.Text(dateFormatted, style: const pw.TextStyle(fontSize: 10)),
+                      ),
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.all(8),
+                        child: pw.Text(
+                          mv['description'] as String? ?? 'N/A',
+                          style: const pw.TextStyle(fontSize: 10),
+                          maxLines: 2,
+                        ),
+                      ),
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.all(8),
+                        child: pw.Text(
+                          mv['type'] as String,
+                          style: const pw.TextStyle(fontSize: 10),
+                        ),
+                      ),
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.all(8),
+                        child: pw.Text(
+                          '$montant',
+                          style: const pw.TextStyle(fontSize: 10),
+                          textAlign: pw.TextAlign.right,
+                        ),
+                      ),
+                      pw.Padding(
+                        padding: const pw.EdgeInsets.all(8),
+                        child: pw.Text(
+                          numeroCommande,
+                          style: const pw.TextStyle(fontSize: 9),
+                        ),
+                      ),
+                    ],
+                  );
+                }),
+              ],
+            ),
+            pw.SizedBox(height: 16),
+            pw.Text(
+              'RÉSUMÉ',
+              style: pw.TextStyle(
+                fontSize: 14,
+                fontWeight: pw.FontWeight.bold,
+              ),
+            ),
+            pw.SizedBox(height: 8),
+            pw.Row(
+              children: [
+                pw.Expanded(
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text('Total VERSEMENTS: $totalVersements F',
+                          style: const pw.TextStyle(fontSize: 11)),
+                      pw.Text('Total RETRAITS: $totalRetraits F',
+                          style: const pw.TextStyle(fontSize: 11)),
+                      pw.Text('SOLDE NET: ${totalVersements - totalRetraits} F',
+                          style: pw.TextStyle(
+                            fontSize: 11,
+                            fontWeight: pw.FontWeight.bold,
+                          )),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+    
+    await Printing.sharePdf(
+      bytes: await pdf.save(),
+      filename: 'historique_mouvements_${DateTime.now().toIso8601String()}.pdf',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final mouvementsFiltres = _filtrerParPeriode();
@@ -1661,9 +1876,23 @@ class _HistoriqueMouvementsTresorierieState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Historique des mouvements',
-            style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Historique des mouvements',
+                style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+              ),
+              FilledButton.icon(
+                onPressed: _exporterPDF,
+                icon: const Icon(Icons.picture_as_pdf, size: 18),
+                label: const Text('EXPORTER PDF'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.deepOrange,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           SingleChildScrollView(

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:divina_shopping/app.dart';
 
@@ -725,7 +726,11 @@ class Supa {
     return List<Map<String, dynamic>>.from(res);
   }
 
-  static Future<bool> ajouterDepense(String libelle, int montant) async {
+  static Future<bool> ajouterDepense(
+    String libelle,
+    int montant,
+    String modeRetrait, // ESPECE ou MOMO
+  ) async {
     final employe = await getEmployeConnecte();
     if (employe == null) {
       throw StateError('Aucun employé connecté pour enregistrer la dépense.');
@@ -740,17 +745,43 @@ class Supa {
         'Le rôle ${employe.role} ne peut pas créer de dépense.',
       ),
     };
+    
     final depense = <String, dynamic>{
       'libelle': libelle,
       'montant': montant,
       'cree_par': employe.id,
       'statut_validation': statut,
+      'mode_retrait': modeRetrait,
+      'description': libelle,
     };
+    
     if (employe.role == 'PROPRIETAIRE') {
       depense['validee_par_proprietaire'] = employe.id;
       depense['validee_le_proprietaire'] = maintenant;
     }
-    await client.from('depenses').insert(depense);
+    
+    final result = await client
+        .from('depenses')
+        .insert(depense)
+        .select('id')
+        .single();
+    
+    // Si la dépense est validée (propriétaire), enregistrer le mouvement de trésorerie
+    if (statut == 'VALIDEE') {
+      try {
+        await client.rpc(
+          'enregistrer_depense_mouvement',
+          params: {
+            'p_montant': montant,
+            'p_mode_retrait': modeRetrait,
+            'p_description': 'Dépense: $libelle',
+          },
+        );
+      } catch (e) {
+        debugPrint('Erreur enregistrement mouvement dépense: $e');
+      }
+    }
+    
     return statut != 'VALIDEE';
   }
 
@@ -1549,7 +1580,7 @@ class Supa {
     final res = await client
         .from('publicites')
         .select(
-          'id, nom, created_at, derniere_exportation, cree_par, assigned_to, publicite_articles(article_code, position)',
+          'id, nom, created_at, derniere_exportation, cree_par, assigned_to, publicite_articles(article_code, selection_order)',
         )
         .order('created_at', ascending: false);
     return (res as List)
