@@ -2002,6 +2002,41 @@ class Supa {
     );
   }
 
+  /// Récupère les commandes ventes associées à une publicité
+  static Future<List<Map<String, dynamic>>> getCommandesVenteByPublicite(
+    String publiciteId, {
+    int limit = 10,
+    int offset = 0,
+  }) async {
+    try {
+      final result = await client.rpc(
+        'get_commandes_vente_by_publicite',
+        params: {
+          'p_publicite_id': publiciteId,
+          'p_limit': limit,
+          'p_offset': offset,
+        },
+      );
+      return List<Map<String, dynamic>>.from(result as List);
+    } catch (e) {
+      throw StateError('Erreur lors de la récupération des commandes: $e');
+    }
+  }
+
+  /// Compte le nombre de commandes associées à une publicité
+  static Future<int> countCommandesVenteByPublicite(String publiciteId) async {
+    try {
+      final result = await client.rpc(
+        'count_commandes_vente_by_publicite',
+        params: {'p_publicite_id': publiciteId},
+      );
+      return result as int;
+    } catch (e) {
+      throw StateError('Erreur lors du comptage des commandes: $e');
+    }
+  }
+
+
   static Future<void> supprimerSimulationObjectif(String id) async {
     await client.rpc(
       'supprimer_simulation_objectif',

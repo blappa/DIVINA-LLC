@@ -3,7 +3,9 @@
 -- ============================================================================
 
 -- Update get_articles_localisation function to return fournisseur_nom
-CREATE OR REPLACE FUNCTION public.get_articles_localisation()
+DROP FUNCTION IF EXISTS public.get_articles_localisation();
+
+CREATE FUNCTION public.get_articles_localisation()
 RETURNS TABLE (
   code TEXT,
   nom TEXT,
@@ -32,7 +34,7 @@ SELECT
   a.image_url,
   CASE
     WHEN f.id IS NULL THEN NULL
-    WHEN f.localization = 'LOCAL' THEN 'CAMEROUN'
+    WHEN f.localisation = 'CAMEROUN' THEN 'CAMEROUN'
     ELSE 'ETRANGER'
   END::TEXT as fournisseur_localisation,
   f.nom as fournisseur_nom

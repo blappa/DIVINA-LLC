@@ -380,88 +380,345 @@ class _PublicitesPageState extends State<PublicitesPage> {
                 style: TextStyle(fontWeight: FontWeight.bold),
               ),
               for (final publicite in _publicites)
-                Card(
-                  child: ListTile(
-                    leading: const Icon(Icons.campaign, color: rougeC),
-                    title: Text(_titre(publicite)),
-                    subtitle: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if ((publicite['nom_createur'] ?? '').toString().isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              'Créée par ${publicite['nom_createur']}',
-                              style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
-                            ),
-                          ),
-                        Text(
-                          '${_codes(publicite).length} article(s) · '
-                          '${publicite['derniere_exportation'] == null ? 'jamais exportée' : 'exportée le ${_date(DateTime.parse(publicite['derniere_exportation'].toString()).toLocal())}'}',
-                        ),
-                        if (publicite['assigned_to'] != null)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 4),
-                            child: Text(
-                              '📌 Assignée à ${publicite['assigned_to'] == _userId ? 'vous' : '...'}',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontStyle: FontStyle.italic,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    onTap: () => _ouvrirEditeur(publicite),
-                    trailing: Wrap(
-                      spacing: 0,
-                      children: [
-                        // Bouton d'assignation (propriétaire seulement)
-                        if (_userRole == 'PROPRIETAIRE')
-                          IconButton(
-                            tooltip: publicite['assigned_to'] == null
-                                ? 'Assigner à un gestionnaire'
-                                : 'Desassigner',
-                            icon: Icon(
-                              publicite['assigned_to'] == null
-                                  ? Icons.person_add
-                                  : Icons.person_remove,
-                            ),
-                            onPressed: _occupe
-                                ? null
-                                : () => publicite['assigned_to'] == null
-                                      ? _assigner(publicite)
-                                      : _desassigner(publicite),
-                          ),
-                        IconButton(
-                          tooltip: 'Créer bon de commande',
-                          icon: const Icon(Icons.shopping_cart),
-                          onPressed: _occupe
-                              ? null
-                              : () => _creerBonCommande(publicite),
-                        ),
-                        IconButton(
-                          tooltip: 'Exporter à nouveau',
-                          icon: const Icon(Icons.ios_share),
-                          onPressed: _occupe
-                              ? null
-                              : () => _reexporter(publicite),
-                        ),
-                        IconButton(
-                          tooltip: 'Supprimer',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: _occupe
-                              ? null
-                              : () => _supprimer(publicite),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                _PubliciteHistoriqueCard(publicite: publicite, userRole: _userRole, userId: _userId, occupe: _occupe, onAssigner: _assigner, onDesassigner: _desassigner, onCreerBonCommande: _creerBonCommande, onReexporter: _reexporter, onSupprimer: _supprimer, onOuvrirEditeur: _ouvrirEditeur),
             ],
           ),
   );
 }
+
+class _PubliciteHistoriqueCard extends StatefulWidget {
+  final Map<String, dynamic> publicite;
+  final String? userRole;
+  final String? userId;
+  final bool occupe;
+  final Function(Map<String, dynamic>) onAssigner;
+  final Function(Map<String, dynamic>) onDesassigner;
+  final Function(Map<String, dynamic>) onCreerBonCommande;
+  final Function(Map<String, dynamic>) onReexporter;
+  final Function(Map<String, dynamic>) onSupprimer;
+  final Function(Map<String, dynamic>) onOuvrirEditeur;
+
+  const _PubliciteHistoriqueCard({
+    required this.publicite,
+    required this.userRole,
+    required this.userId,
+    required this.occupe,
+    required this.onAssigner,
+    required this.onDesassigner,
+    required this.onCreerBonCommande,
+    required this.onReexporter,
+    required this.onSupprimer,
+    required this.onOuvrirEditeur,
+  });
+
+  @override
+  State<_PubliciteHistoriqueCard> createState() => _PubliciteHistoriqueCardState();
+}
+
+class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
+  bool _expandedCommandes = false;
+  List<Map<String, dynamic>>? _commandes;
+  int? _totalCommandes;
+  bool _chargementCommandes = false;
+
+  Future<void> _chargerCommandes() async {
+    if (_commandes != null) return;
+    
+    setState(() => _chargementCommandes = true);
+    try {
+      final publiciteId = widget.publicite['id'].toString();
+      final commandes = await Supa.getCommandesVenteByPublicite(publiciteId, limit: 5);
+      final total = await Supa.countCommandesVenteByPublicite(publiciteId);
+      
+      if (mounted) {
+        setState(() {
+          _commandes = commandes;
+          _totalCommandes = total;
+          _chargementCommandes = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _chargementCommandes = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Erreur: ${texteErreur(e)}')),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final publicite = widget.publicite;
+    final codesLength = (publicite['publicite_articles'] as List?)?.length ?? 0;
+    
+    return Card(
+      child: Column(
+        children: [
+          ListTile(
+            leading: const Icon(Icons.campaign, color: rougeC),
+            title: Text(_titre(publicite)),
+            subtitle: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if ((publicite['nom_createur'] ?? '').toString().isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(
+                      'Créée par ${publicite['nom_createur']}',
+                      style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
+                    ),
+                  ),
+                Text(
+                  '$codesLength article(s) · '
+                  '${publicite['derniere_exportation'] == null ? 'jamais exportée' : 'exportée le ${_date(DateTime.parse(publicite['derniere_exportation'].toString()).toLocal())}'}',
+                ),
+                if (publicite['assigned_to'] != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '📌 Assignée à ${publicite['assigned_to'] == widget.userId ? 'vous' : '...'}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            onTap: () => widget.onOuvrirEditeur(publicite),
+            trailing: Wrap(
+              spacing: 0,
+              children: [
+                if (widget.userRole == 'PROPRIETAIRE')
+                  IconButton(
+                    tooltip: publicite['assigned_to'] == null
+                        ? 'Assigner à un gestionnaire'
+                        : 'Desassigner',
+                    icon: Icon(
+                      publicite['assigned_to'] == null
+                          ? Icons.person_add
+                          : Icons.person_remove,
+                    ),
+                    onPressed: widget.occupe
+                        ? null
+                        : () => publicite['assigned_to'] == null
+                              ? widget.onAssigner(publicite)
+                              : widget.onDesassigner(publicite),
+                  ),
+                IconButton(
+                  tooltip: 'Créer bon de commande',
+                  icon: const Icon(Icons.shopping_cart),
+                  onPressed: widget.occupe
+                      ? null
+                      : () => widget.onCreerBonCommande(publicite),
+                ),
+                IconButton(
+                  tooltip: 'Exporter à nouveau',
+                  icon: const Icon(Icons.ios_share),
+                  onPressed: widget.occupe
+                      ? null
+                      : () => widget.onReexporter(publicite),
+                ),
+                IconButton(
+                  tooltip: 'Supprimer',
+                  icon: const Icon(Icons.delete_outline),
+                  onPressed: widget.occupe
+                      ? null
+                      : () => widget.onSupprimer(publicite),
+                ),
+              ],
+            ),
+          ),
+          // Bouton pour déplier/replier les commandes
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: GestureDetector(
+                onTap: () {
+                  if (_expandedCommandes && _commandes == null) {
+                    _chargerCommandes();
+                  }
+                  setState(() => _expandedCommandes = !_expandedCommandes);
+                },
+                child: Row(
+                  children: [
+                    Icon(
+                      _expandedCommandes ? Icons.expand_less : Icons.expand_more,
+                      size: 20,
+                      color: Colors.grey,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Commandes associées',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                        color: Colors.grey,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // Section des commandes (expandable)
+          if (_expandedCommandes)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: _chargementCommandes
+                  ? const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : _commandes == null || _commandes!.isEmpty
+                      ? Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Text(
+                            'Aucune commande associée',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontStyle: FontStyle.italic,
+                              color: Colors.grey.shade600,
+                            ),
+                          ),
+                        )
+                      : Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final commande in _commandes!)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Container(
+                                  padding: const EdgeInsets.all(10),
+                                  decoration: BoxDecoration(
+                                    border: Border.all(color: Colors.grey.shade300),
+                                    borderRadius: BorderRadius.circular(4),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              commande['reference'] ?? '?',
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                            if (commande['client_nom'] != null)
+                                              Padding(
+                                                padding: const EdgeInsets.only(top: 2),
+                                                child: Text(
+                                                  commande['client_nom'],
+                                                  style: const TextStyle(fontSize: 11),
+                                                  overflow: TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                            Padding(
+                                              padding: const EdgeInsets.only(top: 4),
+                                              child: Text(
+                                                _date(DateTime.parse(commande['cree_le'].toString())),
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  color: Colors.grey.shade600,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Column(
+                                        crossAxisAlignment: CrossAxisAlignment.end,
+                                        children: [
+                                          Text(
+                                            '${commande['total'] ?? 0} F',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w600,
+                                              fontSize: 12,
+                                              color: rougeC,
+                                            ),
+                                          ),
+                                          Padding(
+                                            padding: const EdgeInsets.only(top: 4),
+                                            child: Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: _getStatusColor(commande['statut']).withOpacity(0.1),
+                                                borderRadius: BorderRadius.circular(3),
+                                              ),
+                                              child: Text(
+                                                commande['statut'] ?? '?',
+                                                style: TextStyle(
+                                                  fontSize: 9,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: _getStatusColor(commande['statut']),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            if (_totalCommandes != null && _totalCommandes! > 5)
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Text(
+                                  '+${_totalCommandes! - 5} autres commandes',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontStyle: FontStyle.italic,
+                                    color: Colors.grey.shade600,
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _titre(Map<String, dynamic> publicite) {
+    final nom = publicite['nom']?.toString().trim();
+    return nom?.isEmpty ?? true ? '(Publicité sans titre)' : nom!;
+  }
+
+  String _date(DateTime dt) {
+    final today = DateTime.now();
+    final yesterday = today.subtract(const Duration(days: 1));
+    final isToday = dt.year == today.year && dt.month == today.month && dt.day == today.day;
+    final isYesterday = dt.year == yesterday.year && dt.month == yesterday.month && dt.day == yesterday.day;
+    
+    if (isToday) return 'Aujourd\'hui';
+    if (isYesterday) return 'Hier';
+    return '${dt.day}/${dt.month}/${dt.year}';
+  }
+
+  Color _getStatusColor(String? statut) {
+    return switch (statut) {
+      'EN_ATTENTE' => Colors.orange,
+      'LIVREE' => Colors.green,
+      'ANNULEE' => Colors.red,
+      'NON_LIVREE' => Colors.amber,
+      _ => Colors.grey,
+    };
+  }
+}
+
 
 class PubliciteEditeurPage extends StatefulWidget {
   const PubliciteEditeurPage({
@@ -488,6 +745,8 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   String _recherche = '';
   bool _chargement = true;
   bool _occupe = false;
+  List<Map<String, dynamic>>? _commandes;
+  bool _chargementCommandes = false;
 
   @override
   void initState() {
@@ -495,6 +754,9 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
     _nomCtrl.text = widget.nomInitial;
     _selection.addAll(widget.codesInitiaux);
     unawaited(_charger());
+    if (widget.id != null) {
+      unawaited(_chargerCommandes());
+    }
   }
 
   @override
@@ -521,6 +783,25 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
           content: Text('Catalogue indisponible : ${texteErreur(error)}'),
         ),
       );
+    }
+  }
+
+  Future<void> _chargerCommandes() async {
+    setState(() => _chargementCommandes = true);
+    try {
+      final publiciteId = widget.id!;
+      final commandes = await Supa.getCommandesVenteByPublicite(publiciteId, limit: 5);
+      
+      if (mounted) {
+        setState(() {
+          _commandes = commandes;
+          _chargementCommandes = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _chargementCommandes = false);
+      }
     }
   }
 
@@ -638,6 +919,84 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                         onChanged: (valeur) =>
                             setState(() => _recherche = valeur),
                       ),
+                      // Affichage des commandes associées
+                      if (widget.id != null && !_chargementCommandes && _commandes != null && _commandes!.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: Colors.blue.shade50,
+                              border: Border.all(color: Colors.blue.shade200),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Commandes créées depuis cette publicité:',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                for (final commande in _commandes!)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 6),
+                                    child: Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '${commande['reference']} • ${commande['client_nom'] ?? '?'} • ${commande['articles_count'] ?? 0} art.',
+                                            style: const TextStyle(fontSize: 10),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          '${commande['total'] ?? 0} F',
+                                          style: const TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            color: rougeC,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: _getStatusColor(commande['statut']).withOpacity(0.1),
+                                            borderRadius: BorderRadius.circular(2),
+                                          ),
+                                          child: Text(
+                                            commande['statut'] ?? '?',
+                                            style: TextStyle(
+                                              fontSize: 8,
+                                              fontWeight: FontWeight.w500,
+                                              color: _getStatusColor(commande['statut']),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          _dateFormatted(DateTime.parse(commande['cree_le'].toString())),
+                                          style: TextStyle(
+                                            fontSize: 8,
+                                            color: Colors.grey.shade600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -702,6 +1061,27 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
               ],
             ),
     );
+  }
+
+  String _dateFormatted(DateTime dt) {
+    final today = DateTime.now();
+    final yesterday = today.subtract(const Duration(days: 1));
+    final isToday = dt.year == today.year && dt.month == today.month && dt.day == today.day;
+    final isYesterday = dt.year == yesterday.year && dt.month == yesterday.month && dt.day == yesterday.day;
+    
+    if (isToday) return 'Auj.';
+    if (isYesterday) return 'Hier';
+    return '${dt.day}/${dt.month}';
+  }
+
+  Color _getStatusColor(String? statut) {
+    return switch (statut) {
+      'EN_ATTENTE' => Colors.orange,
+      'LIVREE' => Colors.green,
+      'ANNULEE' => Colors.red,
+      'NON_LIVREE' => Colors.amber,
+      _ => Colors.grey,
+    };
   }
 }
 
@@ -917,6 +1297,7 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
           clientInitial: (widget.publicite['nom_client']?.toString().trim().isNotEmpty ?? false)
               ? widget.publicite['nom_client'].toString()
               : null,
+          publiciteId: widget.publicite['id'].toString(),
         ),
       ),
     );

@@ -47,6 +47,7 @@ class NouvelleCommandeVentePage extends StatefulWidget {
     this.brouillon,
     this.reconnaissancePhoto,
     this.clientInitial,
+    this.publiciteId,
   });
 
   final String role;
@@ -54,6 +55,7 @@ class NouvelleCommandeVentePage extends StatefulWidget {
   final Map<String, dynamic>? brouillon;
   final ReconnaissancePhoto? reconnaissancePhoto;
   final String? clientInitial;
+  final String? publiciteId;
 
   @override
   State<NouvelleCommandeVentePage> createState() =>
@@ -83,6 +85,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   String? _erreur;
   String? _erreurPhoto;
   String? _progressionPhoto;
+  String? _modePaiementBrouillon;
   late final ReconnaissancePhoto _reconnaissance =
       widget.reconnaissancePhoto ?? ReconnaissancePhoto();
 
@@ -146,6 +149,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         donnees['frais_livraison'] is! int ||
         (donnees.containsKey('selection_client_confirmee') &&
             donnees['selection_client_confirmee'] is! bool) ||
+        (donnees.containsKey('mode_paiement') &&
+            donnees['mode_paiement'] is! String) ||
         donnees['lignes'] is! List ||
         donnees['assignees'] is! List) {
       throw const FormatException('Les données du brouillon sont invalides.');
@@ -154,6 +159,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     _telephoneCtrl.text = donnees['telephone'] as String;
     _adresseCtrl.text = donnees['adresse'] as String;
     _livraisonCtrl.text = '${donnees['frais_livraison']}';
+    _modePaiementBrouillon = donnees['mode_paiement'] as String?;
     _brouillonId = brouillon['id'] as String;
     _versionBrouillon = brouillon['version'] as int;
     _selectionClientConfirmee = donnees['selection_client_confirmee'] == true;
@@ -718,6 +724,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         'telephone': _telephoneCtrl.text.trim(),
         'adresse': _adresseCtrl.text.trim(),
         'frais_livraison': _fraisLivraison,
+        'mode_paiement': _modePaiementBrouillon,
+        'publicite_id': widget.publiciteId,
         'assignees': _creationProprietaire ? _assignees.toList() : <String>[],
         'lignes': _quantites.entries
             .map(
@@ -820,6 +828,12 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     if (_creationProprietaire && _assignees.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Affectez le suivi à un employé.')),
+      );
+      return;
+    }
+    if (_modePaiementBrouillon == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sélectionnez un mode de paiement.')),
       );
       return;
     }
@@ -1092,6 +1106,35 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                         validator: (value) =>
                             value == null || value.trim().isEmpty
                             ? 'L’adresse de livraison est obligatoire'
+                            : null,
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: _modePaiementBrouillon,
+                        decoration: const InputDecoration(
+                          labelText: 'Mode de paiement *',
+                          border: OutlineInputBorder(),
+                        ),
+                        hint: const Text('Choisir le mode de paiement'),
+                        items: const [
+                          DropdownMenuItem(
+                            value: 'ESPECES',
+                            child: Text('Espèces'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'MOMO',
+                            child: Text('Mobile Money'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'ORANGE_MONEY',
+                            child: Text('Orange Money'),
+                          ),
+                        ],
+                        onChanged: (value) =>
+                            setState(() => _modePaiementBrouillon = value),
+                        validator: (value) =>
+                            value == null || value.isEmpty
+                            ? 'Le mode de paiement est obligatoire'
                             : null,
                       ),
                       const SizedBox(height: 20),
@@ -3396,10 +3439,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                       }
                     },
                   ),
-                // Bouton Supprimer - visible pour propriétaire si EN_ATTENTE ou NON_LIVRE
-                //                     visible pour gestionnaire si EN_ATTENTE ou NON_LIVRE
-                if ((commande['statut'] == 'EN_ATTENTE' ||
-                        (_livraison?['statut'] == 'NON_LIVREE')) &&
+                // Bouton Supprimer - visible pour propriétaire si EN_ATTENTE
+                //                     visible pour gestionnaire si EN_ATTENTE uniquement
+                if (commande['statut'] == 'EN_ATTENTE' &&
                     (widget.role == 'PROPRIETAIRE' ||
                         widget.role == 'GESTIONNAIRE'))
                   PopupMenuItem(
@@ -3640,11 +3682,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     onPressed: _actionEnCours ? null : _rejeterCommande,
                     child: const Text('REJETER LA COMMANDE'),
                   ),
-                  const SizedBox(height: 8),
-                  OutlinedButton(
-                    onPressed: _actionEnCours ? null : _rejeterCommande,
-                    child: const Text('REJETER LA COMMANDE'),
-                  ),
                 ],
                 if (_retourDemande && _proprietaire) ...[
                   const SizedBox(height: 12),
@@ -3794,10 +3831,15 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                         _livraison?['statut'] == 'LIVREE' ||
                         _livraisonDirectePermise)) ...[
                   const SizedBox(height: 12),
+                  const Text(
+                    'Mode de paiement *',
+                    style: TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 8),
                   DropdownButtonFormField<String>(
                     initialValue: _paiement,
                     decoration: const InputDecoration(
-                      labelText: 'Paiement encaissé',
+                      labelText: 'Choisir le mode',
                       border: OutlineInputBorder(),
                     ),
                     hint: const Text('Choisir le mode de paiement'),
