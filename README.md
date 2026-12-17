@@ -76,6 +76,11 @@ Supplier-order filters, including archives and group, are grouped under **Filtre
 
 ## Supplier order families and payments
 
+A parent order receives a sequential `CF-000000-0000001`-style reference;
+suborders append `/001`, `/002`, and so on. When existing orders are first
+renumbered, active orders come first in creation order, followed by archived,
+deleted and cancelled orders. All assigned numbers remain reserved.
+
 A parent supplier order shows its suborders and family article counts; each
 suborder opens its own photo-enabled detail view. Owners record payments
 against individual article lines and can review the family payment history

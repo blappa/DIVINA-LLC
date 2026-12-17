@@ -20,6 +20,12 @@ declare
   v_attendue text;
   v_bloque boolean := false;
 begin
+  if exists (
+    select 1 from public.commandes_fournisseurs
+    where bon_principal_id is null
+      and reference !~ '^CF-[0-9]{6}-[0-9]{7}$'
+  ) then raise exception 'Format des références de bons incorrect'; end if;
+
   select auth_user_id into v_auth from public.employes
   where role = 'PROPRIETAIRE' and actif and auth_user_id is not null limit 1;
   if v_auth is null then raise exception 'Propriétaire indisponible'; end if;

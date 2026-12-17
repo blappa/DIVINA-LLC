@@ -5,8 +5,6 @@ lock table public.commandes_fournisseurs in share row exclusive mode;
 do $controle$
 begin
   if exists (
-    select 1 from public.commandes_fournisseurs where reference like 'CF-%'
-  ) or exists (
     select 1 from public.commandes_fournisseurs enfant
     left join public.commandes_fournisseurs parent on parent.id = enfant.bon_principal_id
     where enfant.bon_principal_id is not null
@@ -48,7 +46,10 @@ select id, reference,
   'CF-' || lpad((numero / 10000000)::text, 6, '0')
     || '-' || lpad((numero % 10000000)::text, 7, '0')
 from (
-  select id, reference, row_number() over (order by created_at, id) as numero
+  select id, reference, row_number() over (
+    order by (archive_le is not null or supprime_le is not null or statut = 'ANNULEE'),
+      created_at, id
+  ) as numero
   from public.commandes_fournisseurs
   where bon_principal_id is null
 ) parents;
@@ -75,9 +76,16 @@ group by bon_principal_id;
 alter table public.commandes_fournisseurs disable trigger proteger_bon_fournisseur_archive;
 alter table public.commandes_fournisseurs disable trigger proteger_sous_bon_paye;
 update public.commandes_fournisseurs bon
+set reference = '__migration_cf_' || bon.id::text
+from nouvelles_references_bons reference
+where bon.id = reference.id
+  and reference.ancienne_reference <> reference.nouvelle_reference;
+
+update public.commandes_fournisseurs bon
 set reference = reference.nouvelle_reference
 from nouvelles_references_bons reference
-where bon.id = reference.id;
+where bon.id = reference.id
+  and reference.ancienne_reference <> reference.nouvelle_reference;
 alter table public.commandes_fournisseurs enable trigger proteger_sous_bon_paye;
 alter table public.commandes_fournisseurs enable trigger proteger_bon_fournisseur_archive;
 
