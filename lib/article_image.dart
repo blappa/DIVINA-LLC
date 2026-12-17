@@ -1,3 +1,5 @@
+import 'dart:ui' show ImageFilter;
+
 import 'package:flutter/material.dart';
 
 import 'galerie_articles.dart';
@@ -10,12 +12,16 @@ class ArticleImage extends StatefulWidget {
     this.code,
     this.taille = 56,
     this.conserverPhotoHistorique = false,
+    this.nombrePhotos,
+    this.onTap,
   });
 
   final String? chemin;
   final String? code;
   final double taille;
   final bool conserverPhotoHistorique;
+  final int? nombrePhotos;
+  final VoidCallback? onTap;
 
   @override
   State<ArticleImage> createState() => _ArticleImageState();
@@ -91,20 +97,71 @@ class _ArticleImageState extends State<ArticleImage> {
         (widget.code == null || widget.code!.isEmpty)) {
       return contenu;
     }
+    final nombrePhotos = widget.nombrePhotos;
     return Semantics(
       button: true,
       label: 'Voir les photos de l’article',
       child: InkWell(
-        onTap: () => Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => GalerieArticlePage(
-              code: widget.code,
-              photoInitiale: widget.chemin,
-              conserverPhotoHistorique: widget.conserverPhotoHistorique,
+        onTap:
+            widget.onTap ??
+            () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => GalerieArticlePage(
+                  code: widget.code,
+                  photoInitiale: widget.chemin,
+                  conserverPhotoHistorique: widget.conserverPhotoHistorique,
+                ),
+              ),
             ),
-          ),
+        child: Stack(
+          children: [
+            contenu,
+            if (nombrePhotos != null && nombrePhotos > 0)
+              Positioned(
+                left: 2,
+                right: 2,
+                bottom: 2,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(9999),
+                    child: BackdropFilter(
+                      filter: ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 4,
+                          vertical: 2,
+                        ),
+                        color: const Color(0xA6000000),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(
+                                Icons.photo_library_outlined,
+                                size: 10,
+                                color: Colors.white,
+                              ),
+                              const SizedBox(width: 3),
+                              Text(
+                                '$nombrePhotos ${nombrePhotos == 1 ? 'photo' : 'photos'}',
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
-        child: contenu,
       ),
     );
   }

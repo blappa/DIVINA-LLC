@@ -3,11 +3,17 @@ import 'messages_erreur.dart';
 
 import 'package:flutter/material.dart';
 
+import 'app.dart';
+import 'details_article.dart';
+import 'heure_cameroun.dart';
+import 'article_image.dart';
+import 'prix_achat.dart';
+import 'recherche_article.dart';
 import 'supabase_service.dart';
 
 DateTime? _datePromotion(Object? value) {
   if (value == null) return null;
-  return DateTime.tryParse(value.toString())?.toLocal();
+  return lireHeureCameroun(value);
 }
 
 DateTime _dateSansHeure(DateTime value) =>
@@ -31,6 +37,7 @@ class PromotionsPage extends StatefulWidget {
 class _PromotionsPageState extends State<PromotionsPage> {
   List<Map<String, dynamic>> _promotions = [];
   List<Map<String, dynamic>> _articles = [];
+  List<Produit> _catalogue = [];
   Object? _erreur;
   bool _chargement = true;
 
@@ -52,10 +59,12 @@ class _PromotionsPageState extends State<PromotionsPage> {
     try {
       final promotions = await Supa.getPromotions();
       final articles = await Supa.getArticlesPourPromotion();
+      final catalogue = await Supa.getArticles();
       if (!mounted) return;
       setState(() {
         _promotions = promotions;
         _articles = articles;
+        _catalogue = catalogue;
         _erreur = null;
         _chargement = false;
       });
@@ -70,6 +79,10 @@ class _PromotionsPageState extends State<PromotionsPage> {
 
   String _articlePromotion(Map<String, dynamic> promotion) {
     if (promotion['article_id'] == null) return 'Tous les articles';
+    final articles = promotion['promotion_articles'] as List?;
+    if (articles != null && articles.length > 1) {
+      return '${articles.length} articles';
+    }
     final article = promotion['article'];
     if (article is Map) {
       final nom = article['nom']?.toString();
@@ -81,24 +94,79 @@ class _PromotionsPageState extends State<PromotionsPage> {
   String _etatPromotion(Map<String, dynamic> promotion) {
     if (promotion['actif'] != true) return 'Désactivée';
     final maintenant = DateTime.now();
-    final debut = _datePromotion(promotion['debut']);
-    final fin = _datePromotion(promotion['fin']);
+    final debut = DateTime.tryParse(promotion['debut']?.toString() ?? '');
+    final fin = DateTime.tryParse(promotion['fin']?.toString() ?? '');
     if (debut != null && maintenant.isBefore(debut)) return 'À venir';
     if (fin != null && !maintenant.isBefore(fin)) return 'Terminée';
     return 'En cours';
   }
 
+  void _ouvrirArticlesPromotion(Map<String, dynamic> promotion) {
+    final associations = promotion['promotion_articles'] as List? ?? const [];
+    final ids = {
+      for (final association in associations)
+        if (association is Map && association['article_id'] != null)
+          association['article_id'].toString(),
+    };
+    if (ids.isEmpty && promotion['article_id'] != null) {
+      ids.add(promotion['article_id'].toString());
+    }
+    final globale = promotion['article_id'] == null && ids.isEmpty;
+    final articles = _articles
+        .where(
+          (article) => globale
+              ? article['actif'] != false
+              : ids.contains(article['id'].toString()),
+        )
+        .toList();
+    final idsTrouves = articles
+        .map((article) => article['id'].toString())
+        .toSet();
+    for (final association in associations) {
+      if (association is! Map || association['article_id'] == null) continue;
+      final id = association['article_id'].toString();
+      if (!idsTrouves.add(id)) continue;
+      final article = association['article'];
+      articles.add({'id': id, 'nom': article is Map ? article['nom'] : null});
+    }
+    if (!globale && articles.isEmpty) {
+      final article = promotion['article'];
+      articles.add({'nom': article is Map ? article['nom'] : null});
+    }
+    final codes = articles
+        .map((article) => article['code']?.toString())
+        .toSet();
+    final catalogue = _catalogue
+        .where((produit) => codes.contains(produit.code))
+        .toList();
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (_) => _ArticlesPromotionDialog(
+          titre: promotion['titre']?.toString() ?? 'Promotion',
+          articles: articles,
+          catalogue: catalogue,
+          role: widget.role,
+        ),
+      ),
+    );
+  }
+
   Future<void> _ouvrirFormulaire([Map<String, dynamic>? promotion]) async {
     final brouillon = await showDialog<_BrouillonPromotion>(
       context: context,
-      builder: (_) =>
-          _FormulairePromotionDialog(articles: _articles, promotion: promotion),
+      builder: (_) => _FormulairePromotionDialog(
+        articles: _articles,
+        catalogue: _catalogue,
+        promotion: promotion,
+        role: widget.role,
+      ),
     );
     if (brouillon == null) return;
     try {
       await Supa.enregistrerPromotion(
         id: promotion?['id']?.toString(),
-        articleId: brouillon.articleId,
+        articleIds: brouillon.articleIds,
         titre: brouillon.titre,
         description: brouillon.description,
         remisePourcentage: brouillon.remisePourcentage,
@@ -232,9 +300,10 @@ class _PromotionsPageState extends State<PromotionsPage> {
               spacing: 8,
               runSpacing: 4,
               children: [
-                Chip(
+                ActionChip(
                   avatar: const Icon(Icons.inventory_2_outlined, size: 18),
                   label: Text(_articlePromotion(promotion)),
+                  onPressed: () => _ouvrirArticlesPromotion(promotion),
                 ),
                 Chip(
                   avatar: const Icon(Icons.local_offer_outlined, size: 18),
@@ -342,9 +411,160 @@ class _PromotionsPageState extends State<PromotionsPage> {
   }
 }
 
+class _ArticlesPromotionDialog extends StatefulWidget {
+  const _ArticlesPromotionDialog({
+    required this.titre,
+    required this.articles,
+    required this.catalogue,
+    required this.role,
+  });
+
+  final String titre;
+  final List<Map<String, dynamic>> articles;
+  final List<Produit> catalogue;
+  final String role;
+
+  @override
+  State<_ArticlesPromotionDialog> createState() =>
+      _ArticlesPromotionDialogState();
+}
+
+class _ArticlesPromotionDialogState extends State<_ArticlesPromotionDialog> {
+  final _recherche = TextEditingController();
+  String? _codeExact;
+
+  @override
+  void dispose() {
+    _recherche.dispose();
+    super.dispose();
+  }
+
+  void _appliquerProduit(Produit? produit) {
+    if (!mounted || produit == null) return;
+    setState(() {
+      _recherche.text = produit.code;
+      _codeExact = produit.code;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final produits = {
+      for (final produit in widget.catalogue) produit.code: produit,
+    };
+    final articles = widget.articles.where((article) {
+      final code = article['code']?.toString() ?? '';
+      if (_codeExact != null) return code == _codeExact;
+      return correspondRechercheArticle(
+        '${article['nom'] ?? ''} $code',
+        _recherche.text,
+      );
+    }).toList();
+    return Dialog(
+      child: SizedBox(
+        width: 520,
+        height: MediaQuery.sizeOf(context).height * 0.7,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Articles en promotion · ${widget.titre}',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              TextField(
+                controller: _recherche,
+                onChanged: (_) => setState(() => _codeExact = null),
+                decoration: InputDecoration(
+                  labelText: 'Rechercher par nom ou code',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: Wrap(
+                    children: [
+                      IconButton(
+                        tooltip: 'Scanner un code-barres',
+                        icon: const Icon(Icons.qr_code_scanner),
+                        onPressed: () async => _appliquerProduit(
+                          await scannerArticleCatalogue(
+                            context,
+                            widget.catalogue,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Rechercher par photo',
+                        icon: const Icon(Icons.add_a_photo_outlined),
+                        onPressed: () async => _appliquerProduit(
+                          await rechercherArticleParPhoto(
+                            context,
+                            widget.catalogue,
+                            role: widget.role,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Expanded(
+                child: articles.isEmpty
+                    ? const Center(child: Text('Aucun article trouvé.'))
+                    : ListView.builder(
+                        itemCount: articles.length,
+                        itemBuilder: (context, index) {
+                          final article = articles[index];
+                          final code = article['code']?.toString() ?? '';
+                          final produit = produits[code];
+                          return ListTile(
+                            leading: produit == null
+                                ? const Icon(Icons.inventory_2_outlined)
+                                : ArticleImage(
+                                    chemin: produit.imageUrl,
+                                    code: produit.code,
+                                  ),
+                            title: Text(
+                              article['nom']?.toString() ??
+                                  'Article indisponible',
+                            ),
+                            subtitle: produit == null
+                                ? Text(
+                                    '${code.isEmpty ? '' : 'Code : $code\n'}'
+                                    'Article inactif ou indisponible',
+                                  )
+                                : Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text('Code : $code'),
+                                      DetailsArticle(
+                                        produit: produit,
+                                        role: widget.role,
+                                      ),
+                                    ],
+                                  ),
+                          );
+                        },
+                      ),
+              ),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('FERMER'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _BrouillonPromotion {
   const _BrouillonPromotion({
-    required this.articleId,
+    required this.articleIds,
     required this.titre,
     required this.description,
     required this.remisePourcentage,
@@ -353,7 +573,7 @@ class _BrouillonPromotion {
     required this.actif,
   });
 
-  final String? articleId;
+  final List<String> articleIds;
   final String titre;
   final String? description;
   final double remisePourcentage;
@@ -365,11 +585,15 @@ class _BrouillonPromotion {
 class _FormulairePromotionDialog extends StatefulWidget {
   const _FormulairePromotionDialog({
     required this.articles,
+    required this.catalogue,
     required this.promotion,
+    required this.role,
   });
 
   final List<Map<String, dynamic>> articles;
+  final List<Produit> catalogue;
   final Map<String, dynamic>? promotion;
+  final String role;
 
   @override
   State<_FormulairePromotionDialog> createState() =>
@@ -379,10 +603,13 @@ class _FormulairePromotionDialog extends StatefulWidget {
 class _FormulairePromotionDialogState
     extends State<_FormulairePromotionDialog> {
   final _formKey = GlobalKey<FormState>();
+  final _rechercheKey = GlobalKey();
   late final TextEditingController _titreCtrl;
   late final TextEditingController _descriptionCtrl;
   late final TextEditingController _remiseCtrl;
-  String _articleId = '';
+  final Set<String> _articleIds = {};
+  bool _tousArticles = true;
+  String _recherche = '';
   DateTime? _debut;
   DateTime? _fin;
   bool _actif = false;
@@ -392,7 +619,7 @@ class _FormulairePromotionDialogState
   void initState() {
     super.initState();
     final promotion = widget.promotion;
-    final maintenant = _dateSansHeure(DateTime.now());
+    final maintenant = _dateSansHeure(heureCameroun(DateTime.now()));
     _titreCtrl = TextEditingController(
       text: promotion?['titre']?.toString() ?? '',
     );
@@ -402,7 +629,16 @@ class _FormulairePromotionDialogState
     _remiseCtrl = TextEditingController(
       text: promotion?['remise_pourcentage']?.toString() ?? '10',
     );
-    _articleId = promotion?['article_id']?.toString() ?? '';
+    _tousArticles = promotion?['article_id'] == null;
+    final associations = promotion?['promotion_articles'] as List?;
+    if (associations != null) {
+      _articleIds.addAll(
+        associations.map((article) => article['article_id'].toString()),
+      );
+    }
+    if (_articleIds.isEmpty && promotion?['article_id'] != null) {
+      _articleIds.add(promotion!['article_id'].toString());
+    }
     _debut = _datePromotion(promotion?['debut']) ?? maintenant;
     _fin =
         _datePromotion(promotion?['fin']) ??
@@ -420,7 +656,7 @@ class _FormulairePromotionDialogState
 
   Future<void> _choisirDate({required bool debut}) async {
     final valeur = debut ? _debut : _fin;
-    final maintenant = _dateSansHeure(DateTime.now());
+    final maintenant = _dateSansHeure(heureCameroun(DateTime.now()));
     final date = await showDatePicker(
       context: context,
       initialDate: valeur ?? maintenant,
@@ -440,6 +676,12 @@ class _FormulairePromotionDialogState
 
   void _enregistrer() {
     if (!_formKey.currentState!.validate()) return;
+    if (!_tousArticles && _articleIds.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sélectionnez au moins un article.')),
+      );
+      return;
+    }
     if (_debut != null &&
         _fin != null &&
         _dateSansHeure(_fin!).isBefore(_dateSansHeure(_debut!))) {
@@ -449,17 +691,19 @@ class _FormulairePromotionDialogState
     final remise = double.parse(_remiseCtrl.text.trim().replaceAll(',', '.'));
     final finIncluse = _fin == null
         ? null
-        : DateTime(_fin!.year, _fin!.month, _fin!.day, 23, 59, 59);
+        : debutDateCameroun(
+            _fin!,
+          ).add(const Duration(days: 1) - const Duration(seconds: 1));
     Navigator.pop(
       context,
       _BrouillonPromotion(
-        articleId: _articleId.isEmpty ? null : _articleId,
+        articleIds: _tousArticles ? const [] : _articleIds.toList(),
         titre: _titreCtrl.text.trim(),
         description: _descriptionCtrl.text.trim().isEmpty
             ? null
             : _descriptionCtrl.text.trim(),
         remisePourcentage: remise,
-        debut: _debut,
+        debut: _debut == null ? null : debutDateCameroun(_debut!),
         fin: finIncluse,
         actif: _actif,
       ),
@@ -497,6 +741,158 @@ class _FormulairePromotionDialogState
     );
   }
 
+  void _ajouterProduit(Produit? produit) {
+    if (produit == null || !mounted) return;
+    final article = widget.articles
+        .where((a) => a['code'] == produit.code)
+        .firstOrNull;
+    if (article == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Article indisponible pour cette promotion.'),
+        ),
+      );
+      return;
+    }
+    setState(() {
+      _tousArticles = false;
+      _articleIds.add(article['id'].toString());
+    });
+  }
+
+  Widget _articlesConcernes() {
+    final produits = filtrerArticles(widget.catalogue, _recherche);
+    final idsParCode = {
+      for (final article in widget.articles)
+        article['code'].toString(): article['id'].toString(),
+    };
+    final codesCatalogue = widget.catalogue.map((p) => p.code).toSet();
+    final indisponibles = widget.articles
+        .where(
+          (article) =>
+              _articleIds.contains(article['id'].toString()) &&
+              !codesCatalogue.contains(article['code']),
+        )
+        .toList();
+    final disponibles = produits
+        .where((produit) => idsParCode.containsKey(produit.code))
+        .toList();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Articles concernés',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Tous les articles'),
+          value: _tousArticles,
+          onChanged: (value) {
+            setState(() => _tousArticles = value);
+            if (!value) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                final rechercheContext = _rechercheKey.currentContext;
+                if (mounted && rechercheContext != null) {
+                  Scrollable.ensureVisible(
+                    rechercheContext,
+                    alignment: 0,
+                    duration: const Duration(milliseconds: 200),
+                  );
+                }
+              });
+            }
+          },
+        ),
+        if (!_tousArticles) ...[
+          Text('${_articleIds.length} article(s) sélectionné(s)'),
+          TextField(
+            key: _rechercheKey,
+            onChanged: (value) => setState(() => _recherche = value),
+            decoration: InputDecoration(
+              labelText: 'Rechercher par nom ou code',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: Wrap(
+                children: [
+                  IconButton(
+                    tooltip: 'Scanner un code-barres',
+                    icon: const Icon(Icons.qr_code_scanner),
+                    onPressed: () async => _ajouterProduit(
+                      await scannerArticleCatalogue(context, widget.catalogue),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Rechercher par photo',
+                    icon: const Icon(Icons.add_a_photo_outlined),
+                    onPressed: () async => _ajouterProduit(
+                      await rechercherArticleParPhoto(
+                        context,
+                        widget.catalogue,
+                        role: widget.role,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SizedBox(
+            height: 240,
+            child: indisponibles.isEmpty && disponibles.isEmpty
+                ? const Center(child: Text('Aucun article trouvé.'))
+                : ListView.builder(
+                    itemCount: indisponibles.length + disponibles.length,
+                    itemBuilder: (context, index) {
+                      if (index < indisponibles.length) {
+                        final article = indisponibles[index];
+                        return CheckboxListTile(
+                          value: true,
+                          title: Text(article['nom'].toString()),
+                          subtitle: const Text(
+                            'Article inactif ou indisponible',
+                          ),
+                          onChanged: (_) => setState(
+                            () => _articleIds.remove(article['id'].toString()),
+                          ),
+                        );
+                      }
+                      final produit = disponibles[index - indisponibles.length];
+                      final id = idsParCode[produit.code]!;
+                      return Row(
+                        children: [
+                          ArticleImage(
+                            chemin: produit.imageUrl,
+                            code: produit.code,
+                            taille: 52,
+                          ),
+                          Expanded(
+                            child: CheckboxListTile(
+                              value: _articleIds.contains(id),
+                              onChanged: (value) => setState(() {
+                                if (value == true) {
+                                  _articleIds.add(id);
+                                } else {
+                                  _articleIds.remove(id);
+                                }
+                              }),
+                              title: Text(produit.nom),
+                              subtitle: Text(
+                                'Code : ${produit.code}\n'
+                                'Achat : ${prixAchatAffiche(produit)} · Vente : ${produit.prixVente} FCFA\n'
+                                'Disponible : ${produit.stock}',
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
@@ -531,29 +927,7 @@ class _FormulairePromotionDialogState
                 ),
               ),
               const SizedBox(height: 10),
-              DropdownButtonFormField<String>(
-                initialValue: _articleId,
-                decoration: const InputDecoration(
-                  labelText: 'Article concerné',
-                ),
-                items: [
-                  const DropdownMenuItem(
-                    value: '',
-                    child: Text('Tous les articles'),
-                  ),
-                  ...widget.articles.map(
-                    (article) => DropdownMenuItem(
-                      value: article['id'].toString(),
-                      child: Text(
-                        '${article['nom']}'
-                        '${article['actif'] == true ? '' : ' (inactif)'}',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ],
-                onChanged: (value) => setState(() => _articleId = value ?? ''),
-              ),
+              _articlesConcernes(),
               const SizedBox(height: 10),
               TextFormField(
                 controller: _remiseCtrl,

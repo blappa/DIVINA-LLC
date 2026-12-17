@@ -32,4 +32,36 @@ void main() {
 
     expect(validees.map((depense) => depense['montant']), [1200, 200]);
   });
+
+  test(
+    'additionne les compensations réelles des dépenses validées du jour',
+    () {
+      final aujourdHui = DateTime.now().toUtc().toIso8601String();
+      final depenses = <Map<String, dynamic>>[
+        {
+          'date_depense': aujourdHui,
+          'montant': 100,
+          'recompensee': true,
+          'montant_recompense': 75,
+          'statut_validation': 'VALIDEE',
+        },
+        {
+          'date_depense': aujourdHui,
+          'montant': 80,
+          'recompensee': false,
+          'statut_validation': 'VALIDEE',
+        },
+        {
+          'date_depense': aujourdHui,
+          'montant': 50,
+          'recompensee': true,
+          'montant_recompense': 50,
+          'statut_validation': 'REFUSEE',
+        },
+      ];
+      expect(recompensesValideesDuJour(depenses), 75);
+      depenses.first.remove('montant_recompense');
+      expect(() => recompensesValideesDuJour(depenses), throwsStateError);
+    },
+  );
 }

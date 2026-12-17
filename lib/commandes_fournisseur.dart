@@ -1,31 +1,1196 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'messages_erreur.dart';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:flutter/material.dart';
-import 'package:image_picker/image_picker.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 
 import 'app.dart';
+import 'groupes.dart';
+import 'heure_cameroun.dart';
+import 'justificatif_paiement.dart';
 import 'article_image.dart';
 import 'cadre_liste_vide.dart';
+import 'choix_ligne_scan.dart';
+import 'details_article.dart';
 import 'etiquettes_pdf.dart';
+import 'galerie_articles.dart';
 import 'montants.dart';
 import 'prix_achat.dart';
 import 'photo_commande.dart';
 import 'police_pdf.dart';
+import 'recherche_article.dart';
 import 'reconnaissance_photo.dart';
+import 'selection_fournisseur.dart';
 import 'simulation_objectif.dart';
 import 'supabase_service.dart';
+import 'whatsapp.dart';
 import 'vendeuse.dart';
 import 'xlsx_export.dart';
 
 const _devisesBon = {'FCFA', 'USD'};
+
+String _referenceFichierBon(String reference) => reference.replaceAll('/', '-');
+
+bool _bonPayePourReception(Map<String, dynamic> bon) =>
+    bon.containsKey('paye_localement')
+    ? bon['paye_localement'] == true
+    : bon['payee'] == true;
+
+bool _bonPayeEtLivre(Map<String, dynamic> bon) =>
+    _bonPayePourReception(bon) && bon['livre'] == true;
+
+bool _famillePretePourReception(Map<String, dynamic> bon) =>
+    _bonPayeEtLivre(bon) ||
+    bon['ligne_livree'] == true ||
+    bon['sous_bon_livre'] == true;
+
+bool _bonPretPourReception(Map<String, dynamic> bon) =>
+    _bonPayeEtLivre(bon) || bon['ligne_livree'] == true;
+
+bool _familleEntierementPayee(Map<String, dynamic> bon) =>
+    bon['statut_paiement'] == 'PAYE' ||
+    (bon['statut_paiement'] == null && bon['payee'] == true);
+
+class _BadgePaiementSousBon extends StatelessWidget {
+  const _BadgePaiementSousBon({required this.bon});
+
+  final Map<String, dynamic> bon;
+
+  @override
+  Widget build(BuildContext context) {
+    final paye = _bonPayePourReception(bon) || bon['statut_paiement'] == 'PAYE';
+    final partiel = bon['statut_paiement'] == 'PARTIEL';
+    if (!paye && !partiel) return const SizedBox.shrink();
+    return Chip(
+      label: Text(
+        _bonPayeEtLivre(bon)
+            ? 'PAYÉ ET LIVRÉ'
+            : paye
+            ? 'PAYÉ'
+            : 'PAIEMENT PARTIEL',
+      ),
+      backgroundColor: paye ? Colors.green.shade100 : Colors.amber.shade100,
+      labelStyle: TextStyle(
+        color: paye ? Colors.green.shade900 : Colors.amber.shade900,
+        fontWeight: FontWeight.w700,
+      ),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+class _ListeArticlesFamille<T> extends StatefulWidget {
+  const _ListeArticlesFamille({
+    required this.articles,
+    required this.texteRecherche,
+    required this.construire,
+    required this.sousBons,
+    required this.ouvrirSousBon,
+  });
+
+  final Iterable<T> articles;
+  final String Function(T) texteRecherche;
+  final Widget Function(BuildContext, T) construire;
+  final List<Map<String, dynamic>> sousBons;
+  final Future<void> Function(Map<String, dynamic>)? ouvrirSousBon;
+
+  @override
+  State<_ListeArticlesFamille<T>> createState() =>
+      _ListeArticlesFamilleState<T>();
+}
+
+class _ListeArticlesFamilleState<T> extends State<_ListeArticlesFamille<T>> {
+  Map<String, List<Map<String, dynamic>>> _lignesSousBons = {};
+  String? _erreur;
+  bool _chargement = false;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_charger());
+  }
+
+  @override
+  void didUpdateWidget(covariant _ListeArticlesFamille<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final anciens = oldWidget.sousBons
+        .map((bon) => (bon['id'], bon['updated_at']))
+        .toList();
+    final actuels = widget.sousBons
+        .map((bon) => (bon['id'], bon['updated_at']))
+        .toList();
+    if (!listEquals(anciens, actuels)) unawaited(_charger());
+  }
+
+  Future<void> _charger() async {
+    final generation = ++_generation;
+    if (widget.sousBons.isEmpty) {
+      setState(() {
+        _lignesSousBons = {};
+        _erreur = null;
+        _chargement = false;
+      });
+      return;
+    }
+    setState(() {
+      _chargement = true;
+      _erreur = null;
+    });
+    try {
+      final resultats = await Future.wait(
+        widget.sousBons.map((bon) async {
+          final id = bon['id']?.toString();
+          if (id == null || id.isEmpty) {
+            throw StateError('Identifiant du sous-bon indisponible.');
+          }
+          return MapEntry(id, await Supa.getLignesCommandeFournisseur(id));
+        }),
+      );
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _lignesSousBons = Map.fromEntries(resultats);
+        _chargement = false;
+      });
+    } catch (error) {
+      if (!mounted || generation != _generation) return;
+      setState(() {
+        _erreur = texteErreur(error);
+        _chargement = false;
+      });
+    }
+  }
+
+  List<Widget> _resultats(BuildContext context, String recherche) {
+    if (recherche.trim().isEmpty) return const [];
+    if (_chargement) {
+      return [const Text('Recherche dans les sous-bons en cours…')];
+    }
+    if (_erreur != null) {
+      return [
+        ListTile(
+          title: Text('Recherche dans les sous-bons indisponible : $_erreur'),
+          trailing: IconButton(
+            tooltip: 'Réessayer la recherche dans les sous-bons',
+            onPressed: _charger,
+            icon: const Icon(Icons.refresh),
+          ),
+        ),
+      ];
+    }
+    return [
+      for (final bon in widget.sousBons)
+        if ((_lignesSousBons[bon['id']?.toString()] ?? []).any(
+          (ligne) => correspondRechercheArticle(
+            '${ligne['produit']} ${ligne['code']}',
+            recherche,
+          ),
+        ))
+          Card(
+            child: ListTile(
+              title: Text(bon['reference']?.toString() ?? 'Sous-bon'),
+              subtitle: Text(
+                (_lignesSousBons[bon['id']?.toString()] ?? [])
+                    .where(
+                      (ligne) => correspondRechercheArticle(
+                        '${ligne['produit']} ${ligne['code']}',
+                        recherche,
+                      ),
+                    )
+                    .map((ligne) => '${ligne['produit']} · ${ligne['code']}')
+                    .join('\n'),
+              ),
+              trailing: _BadgePaiementSousBon(bon: bon),
+              onTap: widget.ouvrirSousBon == null
+                  ? null
+                  : () async {
+                      await widget.ouvrirSousBon!(bon);
+                      if (mounted) await _charger();
+                    },
+            ),
+          ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) => ListeArticlesFiltrable<T>(
+    articles: widget.articles,
+    texteRecherche: widget.texteRecherche,
+    construire: widget.construire,
+    resultatsSupplementaires: _resultats,
+  );
+}
+
+String _cleReglementEnAttente(String bonId) {
+  final utilisateur = Supa.client.auth.currentUser?.id;
+  if (utilisateur == null) {
+    throw StateError('Session utilisateur indisponible.');
+  }
+  return 'divina.reglement.en_attente.$utilisateur.$bonId';
+}
+
+String _cleSousBonEnAttente(String bonId) {
+  final utilisateur = Supa.client.auth.currentUser?.id;
+  if (utilisateur == null) {
+    throw StateError('Session utilisateur indisponible.');
+  }
+  return 'divina.sous_bon.en_attente.$utilisateur.$bonId';
+}
+
+class _CreationSousBon extends StatefulWidget {
+  const _CreationSousBon({
+    required this.bonId,
+    required this.devise,
+    required this.lignes,
+    this.repriseSeulement = false,
+  });
+
+  final String bonId;
+  final String devise;
+  final List<Map<String, dynamic>> lignes;
+  final bool repriseSeulement;
+
+  @override
+  State<_CreationSousBon> createState() => _CreationSousBonState();
+}
+
+class _CreationSousBonState extends State<_CreationSousBon> {
+  final _stockage = const FlutterSecureStorage();
+  final Map<String, TextEditingController> _quantites = {};
+  final Map<String, String> _photosLignes = {};
+  bool _enCours = false;
+  bool _restauration = true;
+  bool _operationIncertaine = false;
+  String? _cleStockage;
+  String? _erreurStockage;
+  Map<String, dynamic>? _operationEnAttente;
+  String? _erreur;
+
+  BigInt? get _montantTransfert {
+    var total = BigInt.zero;
+    for (final ligne in widget.lignes) {
+      final quantite = int.tryParse(
+        _quantites[ligne['id'].toString()]?.text ?? '',
+      );
+      if (quantite == null || quantite <= 0) continue;
+      final prix = ligne['prix_devise'] as num?;
+      if (prix == null) return null;
+      total += decimalEnMicros(prix.toString()) * BigInt.from(quantite);
+    }
+    return total;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    for (final ligne in widget.lignes) {
+      _quantites[ligne['id'].toString()] = TextEditingController(text: '0');
+    }
+    unawaited(_restaurer());
+  }
+
+  Future<void> _restaurer() async {
+    try {
+      _cleStockage = _cleSousBonEnAttente(widget.bonId);
+      final valeur = await _stockage.read(key: _cleStockage!);
+      if (valeur != null) {
+        final operation = jsonDecode(valeur);
+        if (operation is! Map<String, dynamic> ||
+            operation['cle'] is! String ||
+            operation['bon_id'] != widget.bonId ||
+            operation['lignes'] is! List ||
+            (operation['lignes'] as List).isEmpty ||
+            (operation['lignes'] as List).any(
+              (ligne) =>
+                  ligne is! Map ||
+                  ligne['ligne_id'] is! String ||
+                  ligne['quantite'] is! int ||
+                  (ligne['quantite'] as int) <= 0,
+            ) ||
+            (operation['photos'] != null &&
+                (operation['photos'] is! List ||
+                    (operation['photos'] as List).any(
+                      (photo) =>
+                          photo is! Map ||
+                          photo['ligne_id'] is! String ||
+                          photo['photo_url'] is! String,
+                    )))) {
+          throw const FormatException('Sous-bon en attente invalide.');
+        }
+        _operationEnAttente = operation;
+        _operationIncertaine = true;
+      }
+    } catch (error) {
+      _erreurStockage = texteErreur(error);
+    } finally {
+      if (mounted) setState(() => _restauration = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final controleur in _quantites.values) {
+      controleur.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _creer() async {
+    if (_enCours || _restauration || _erreurStockage != null) return;
+    final lignes = <Map<String, dynamic>>[];
+    for (final ligne
+        in _operationEnAttente == null
+            ? widget.lignes
+            : <Map<String, dynamic>>[]) {
+      final id = ligne['id'].toString();
+      final quantite = int.tryParse(_quantites[id]!.text);
+      final commandee = (ligne['qte_commandee'] as num).toInt();
+      final recue = ((ligne['qte_recue'] as num?) ?? 0).toInt();
+      if (quantite == null || quantite < 0 || quantite > commandee - recue) {
+        setState(() => _erreur = 'Vérifiez les quantités à transférer.');
+        return;
+      }
+      if (quantite > 0) {
+        lignes.add({
+          'ligne_id': id,
+          'quantite': quantite,
+          if (_photosLignes[id] != null) 'photo_url': _photosLignes[id],
+        });
+      }
+    }
+    if (_operationEnAttente == null && lignes.isEmpty) {
+      setState(() => _erreur = 'Sélectionnez au moins un article.');
+      return;
+    }
+    setState(() {
+      _enCours = true;
+      _erreur = null;
+    });
+    try {
+      final operation =
+          _operationEnAttente ??
+          {'cle': const Uuid().v4(), 'bon_id': widget.bonId, 'lignes': lignes};
+      if (_operationEnAttente == null) {
+        await _stockage.write(key: _cleStockage!, value: jsonEncode(operation));
+        _operationEnAttente = operation;
+      }
+      final photos = operation['photos'];
+      if (photos is List && photos.isNotEmpty) {
+        throw StateError(
+          'Ce sous-bon en attente utilise une ancienne méthode de sélection '
+          'de photo. Vérifiez le bon avant de reprendre cette opération.',
+        );
+      }
+      await Supa.creerSousBonFournisseur(
+        bonId: operation['bon_id'] as String,
+        cleOperation: operation['cle'] as String,
+        lignes: (operation['lignes'] as List)
+            .map((ligne) => Map<String, dynamic>.from(ligne as Map))
+            .toList(),
+      );
+      await _stockage.delete(key: _cleStockage!);
+      _operationEnAttente = null;
+      if (mounted) Navigator.pop(context, true);
+    } on PostgrestException catch (error) {
+      if (!_operationIncertaine &&
+          const {
+            '22023',
+            '22003',
+            '42501',
+            'P0002',
+            '55000',
+          }.contains(error.code)) {
+        try {
+          await _stockage.delete(key: _cleStockage!);
+          _operationEnAttente = null;
+        } catch (stockageError) {
+          _erreurStockage = texteErreur(stockageError);
+        }
+      } else {
+        _operationIncertaine = true;
+      }
+      if (!mounted) return;
+      setState(() {
+        _enCours = false;
+        _erreur = texteErreur(error);
+      });
+    } catch (error) {
+      if (_operationEnAttente != null) _operationIncertaine = true;
+      if (!mounted) return;
+      setState(() {
+        _enCours = false;
+        _erreur = texteErreur(error);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_enCours,
+    child: AlertDialog(
+      title: const Text('Créer un sous-bon de commande'),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_restauration) const CircularProgressIndicator(),
+              if (_erreurStockage != null)
+                Text(
+                  'Stockage indisponible : $_erreurStockage',
+                  style: const TextStyle(color: Colors.red),
+                ),
+              if (!_restauration && _operationEnAttente != null)
+                const Text(
+                  'Un sous-bon est en attente. Reprenez cette opération avant d’en créer un autre.',
+                ),
+              if (!_restauration &&
+                  _erreurStockage == null &&
+                  _operationEnAttente == null &&
+                  widget.repriseSeulement)
+                const Text('Aucun sous-bon en attente sur cet appareil.'),
+              if (!_restauration &&
+                  _erreurStockage == null &&
+                  _operationEnAttente == null &&
+                  !widget.repriseSeulement)
+                const Text('Indiquez les quantités à transférer.'),
+              if (!_restauration &&
+                  _erreurStockage == null &&
+                  _operationEnAttente == null &&
+                  !widget.repriseSeulement)
+                for (final ligne in widget.lignes)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Row(
+                      children: [
+                        Tooltip(
+                          message: 'Choisir la photo du sous-bon',
+                          child: ArticleImage(
+                            chemin: _photoLigne(ligne),
+                            code: ligne['code']?.toString(),
+                            taille: 48,
+                            conserverPhotoHistorique:
+                                ligne['photo_commande_url'] != null,
+                            onTap: _enCours
+                                ? null
+                                : () => _choisirPhotoLigne(ligne),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: _quantites[ligne['id'].toString()],
+                            enabled: !_enCours,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setState(() {}),
+                            decoration: InputDecoration(
+                              labelText: ligne['produit'].toString(),
+                              helperText:
+                                  'Commandé : ${ligne['qte_commandee']} · Reçu : ${ligne['qte_recue'] ?? 0}',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              if (!_restauration &&
+                  _erreurStockage == null &&
+                  _operationEnAttente == null &&
+                  !widget.repriseSeulement)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: Text(
+                    'Montant du sous-bon : '
+                    '${_montantTransfert == null ? 'indisponible' : formaterMicros(_montantTransfert!)} '
+                    '${widget.devise}',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+              if (_erreur != null)
+                Text(_erreur!, style: const TextStyle(color: Colors.red)),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _enCours ? null : () => Navigator.pop(context, false),
+          child: const Text('ANNULER'),
+        ),
+        FilledButton(
+          onPressed:
+              _enCours ||
+                  _restauration ||
+                  _erreurStockage != null ||
+                  (widget.repriseSeulement && _operationEnAttente == null)
+              ? null
+              : _creer,
+          child: Text(
+            _operationEnAttente == null
+                ? 'CRÉER LE SOUS-BON'
+                : 'REPRENDRE LE SOUS-BON',
+          ),
+        ),
+      ],
+    ),
+  );
+
+  String? _photoLigne(Map<String, dynamic> ligne) {
+    final id = ligne['id'].toString();
+    return _photosLignes[id] ??
+        ligne['photo_commande_url']?.toString() ??
+        Donnees.produits
+            .where((produit) => produit.code == ligne['code']?.toString())
+            .firstOrNull
+            ?.imageUrl;
+  }
+
+  Future<void> _choisirPhotoLigne(Map<String, dynamic> ligne) async {
+    if (_enCours) return;
+    final id = ligne['id'].toString();
+    final chemin = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => GalerieArticlePage(
+          code: ligne['code']?.toString(),
+          photoInitiale: _photoLigne(ligne),
+          selectionCommande: true,
+          utiliserPhotoAffichee: true,
+        ),
+      ),
+    );
+    if (!mounted || chemin == null) return;
+    setState(() => _photosLignes[id] = chemin);
+  }
+}
+
+class _ReglementFournisseur extends StatefulWidget {
+  const _ReglementFournisseur({
+    required this.bonId,
+    required this.devise,
+    required this.lignes,
+    required this.remboursement,
+    this.remboursementDe,
+    this.repriseSeulement = false,
+  });
+
+  final String bonId;
+  final String devise;
+  final List<Map<String, dynamic>> lignes;
+  final bool remboursement;
+  final String? remboursementDe;
+  final bool repriseSeulement;
+
+  @override
+  State<_ReglementFournisseur> createState() => _ReglementFournisseurState();
+}
+
+class _ReglementFournisseurState extends State<_ReglementFournisseur> {
+  final _stockage = const FlutterSecureStorage();
+  final _mode = TextEditingController(text: 'VIREMENT');
+  final Map<String, TextEditingController> _quantites = {};
+  final Map<String, TextEditingController> _montants = {};
+  String _origine = 'EXTERNE';
+  String _compte = 'ESPECE';
+  bool _enCours = false;
+  bool _restauration = true;
+  bool _operationIncertaine = false;
+  bool _chargementSolde = false;
+  String? _cleStockage;
+  String? _erreurStockage;
+  String? _erreurSolde;
+  int? _soldeCompte;
+  Map<String, dynamic>? _operationEnAttente;
+  String? _erreur;
+
+  @override
+  void initState() {
+    super.initState();
+    for (final ligne in widget.lignes) {
+      final id = ligne['id'].toString();
+      _quantites[id] = TextEditingController(
+        text: widget.remboursementDe == null
+            ? ''
+            : ligne['quantite']?.toString() ?? '',
+      );
+      _montants[id] = TextEditingController(
+        text: widget.remboursementDe == null
+            ? ''
+            : ligne['montant_remboursable']?.toString() ?? '',
+      );
+    }
+    unawaited(_restaurer());
+  }
+
+  Future<void> _restaurer() async {
+    try {
+      _cleStockage = _cleReglementEnAttente(widget.bonId);
+      final valeur = await _stockage.read(key: _cleStockage!);
+      if (valeur != null) {
+        final operation = jsonDecode(valeur);
+        if (operation is! Map<String, dynamic> ||
+            operation['cle'] is! String ||
+            operation['bon_id'] != widget.bonId ||
+            !const {'PAIEMENT', 'REMBOURSEMENT'}.contains(operation['type']) ||
+            operation['montant'] is! String ||
+            !const {'INTERNE', 'EXTERNE'}.contains(operation['origine']) ||
+            (operation['compte'] != null && operation['compte'] is! String) ||
+            operation['mode'] is! String ||
+            operation['lignes'] is! List ||
+            (operation['lignes'] as List).isEmpty ||
+            (operation['remboursement_de'] != null &&
+                operation['remboursement_de'] is! String) ||
+            (operation['lignes'] as List).any(
+              (ligne) =>
+                  ligne is! Map ||
+                  ligne['ligne_id'] is! String ||
+                  ligne['quantite'] is! int ||
+                  ligne['montant'] is! String,
+            )) {
+          throw const FormatException('Règlement en attente invalide.');
+        }
+        _operationEnAttente = operation;
+        _operationIncertaine = true;
+      }
+    } catch (error) {
+      _erreurStockage = texteErreur(error);
+    } finally {
+      if (mounted) setState(() => _restauration = false);
+    }
+  }
+
+  Future<void> _chargerSoldeCompte() async {
+    setState(() {
+      _chargementSolde = true;
+      _erreurSolde = null;
+    });
+    try {
+      final soldes = await Supa.getSoldesComptes();
+      final solde = soldes[_compte];
+      if (solde == null) {
+        throw StateError('Le solde du compte $_compte est indisponible.');
+      }
+      if (!mounted) return;
+      setState(() {
+        _soldeCompte = solde;
+        _chargementSolde = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _chargementSolde = false;
+        _erreurSolde = texteErreur(error);
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _mode.dispose();
+    for (final controleur in [..._quantites.values, ..._montants.values]) {
+      controleur.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _enregistrer() async {
+    if (_enCours || _restauration || _erreurStockage != null) return;
+    final lignes = <Map<String, dynamic>>[];
+    var total = BigInt.zero;
+    for (final ligne
+        in _operationEnAttente == null
+            ? widget.lignes
+            : <Map<String, dynamic>>[]) {
+      final id = ligne['id'].toString();
+      final texteQuantite = _quantites[id]!.text.trim();
+      final texteMontant = _montants[id]!.text.trim();
+      if (texteQuantite.isEmpty && texteMontant.isEmpty) continue;
+      final quantite = int.tryParse(texteQuantite);
+      final montant = normaliserDecimal(texteMontant, positif: true);
+      if (quantite == null ||
+          quantite <= 0 ||
+          quantite > (ligne['qte_commandee'] as num).toInt() ||
+          montant == null ||
+          (widget.devise == 'FCFA' && montant.contains('.'))) {
+        setState(() => _erreur = 'Vérifiez les quantités et les montants.');
+        return;
+      }
+      total += decimalEnMicros(montant);
+      lignes.add({'ligne_id': id, 'quantite': quantite, 'montant': montant});
+    }
+    if (_operationEnAttente == null &&
+        (lignes.isEmpty || _mode.text.trim().isEmpty)) {
+      setState(() => _erreur = 'Renseignez le mode et au moins un article.');
+      return;
+    }
+    setState(() {
+      _enCours = true;
+      _erreur = null;
+    });
+    try {
+      final operation =
+          _operationEnAttente ??
+          {
+            'cle': const Uuid().v4(),
+            'bon_id': widget.bonId,
+            'type': widget.remboursement ? 'REMBOURSEMENT' : 'PAIEMENT',
+            'montant': formaterMicros(total),
+            'origine': _origine,
+            'compte': _origine == 'INTERNE' ? _compte : null,
+            'mode': _mode.text.trim(),
+            'lignes': lignes,
+            'remboursement_de': widget.remboursementDe,
+          };
+      if (_operationEnAttente == null) {
+        await _stockage.write(key: _cleStockage!, value: jsonEncode(operation));
+        _operationEnAttente = operation;
+      }
+      await Supa.enregistrerReglementFournisseur(
+        bonId: operation['bon_id'] as String,
+        cleOperation: operation['cle'] as String,
+        type: operation['type'] as String,
+        montant: operation['montant'] as String,
+        origine: operation['origine'] as String,
+        compte: operation['compte'] as String?,
+        mode: operation['mode'] as String,
+        remboursementDeId: operation['remboursement_de'] as String?,
+        lignes: (operation['lignes'] as List)
+            .map((ligne) => Map<String, dynamic>.from(ligne as Map))
+            .toList(),
+      );
+      await _stockage.delete(key: _cleStockage!);
+      _operationEnAttente = null;
+      if (mounted) {
+        setState(() => _enCours = false);
+        Navigator.pop(context, true);
+      }
+    } on PostgrestException catch (error) {
+      if (!_operationIncertaine &&
+          const {
+            '22023',
+            '22003',
+            '42501',
+            'P0002',
+            '55000',
+          }.contains(error.code)) {
+        try {
+          await _stockage.delete(key: _cleStockage!);
+          _operationEnAttente = null;
+        } catch (stockageError) {
+          _erreurStockage = texteErreur(stockageError);
+        }
+      } else {
+        _operationIncertaine = true;
+      }
+      if (!mounted) return;
+      setState(() {
+        _enCours = false;
+        _erreur = texteErreur(error);
+      });
+    } catch (error) {
+      if (_operationEnAttente != null) _operationIncertaine = true;
+      if (!mounted) return;
+      setState(() {
+        _enCours = false;
+        _erreur = texteErreur(error);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_enCours,
+    child: AlertDialog(
+      title: Text(
+        widget.remboursement
+            ? 'Enregistrer un remboursement'
+            : 'Enregistrer un paiement',
+      ),
+      content: SizedBox(
+        width: 440,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (_restauration) const CircularProgressIndicator(),
+              if (_erreurStockage != null)
+                Text(
+                  'Stockage indisponible : $_erreurStockage',
+                  style: const TextStyle(color: Colors.red),
+                ),
+              if (!_restauration && _operationEnAttente != null)
+                Text(
+                  'Règlement en attente : ${_operationEnAttente!['type']} '
+                  '${_operationEnAttente!['montant']} ${widget.devise}. '
+                  'Reprenez cette opération avant d’en créer une autre.',
+                ),
+              if (!_restauration &&
+                  _erreurStockage == null &&
+                  _operationEnAttente == null &&
+                  widget.repriseSeulement)
+                const Text('Aucun règlement en attente sur cet appareil.'),
+              if (!_restauration &&
+                  _erreurStockage == null &&
+                  _operationEnAttente == null &&
+                  !widget.repriseSeulement) ...[
+                for (final ligne in widget.lignes) ...[
+                  Text(
+                    '${ligne['produit']} · Quantité : ${ligne['qte_commandee']} · Déjà réglé : ${ligne['montant_regle'] ?? 'indisponible'} ${widget.devise}',
+                  ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _quantites[ligne['id'].toString()],
+                          enabled: !_enCours,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Quantité',
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: _montants[ligne['id'].toString()],
+                          enabled: !_enCours,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText: 'Montant ${widget.devise}',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                DropdownButtonFormField<String>(
+                  initialValue: _origine,
+                  decoration: const InputDecoration(
+                    labelText: 'Origine des fonds',
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'EXTERNE', child: Text('Externe')),
+                    DropdownMenuItem(
+                      value: 'INTERNE',
+                      child: Text('Trésorerie interne'),
+                    ),
+                  ],
+                  onChanged: _enCours
+                      ? null
+                      : (value) {
+                          setState(() => _origine = value!);
+                          if (value == 'INTERNE') {
+                            unawaited(_chargerSoldeCompte());
+                          }
+                        },
+                ),
+                if (_origine == 'INTERNE')
+                  DropdownButtonFormField<String>(
+                    initialValue: _compte,
+                    decoration: const InputDecoration(
+                      labelText: 'Compte de trésorerie',
+                    ),
+                    items: const [
+                      DropdownMenuItem(value: 'ESPECE', child: Text('Espèces')),
+                      DropdownMenuItem(value: 'MOMO', child: Text('MoMo')),
+                    ],
+                    onChanged: _enCours
+                        ? null
+                        : (value) {
+                            setState(() => _compte = value!);
+                            unawaited(_chargerSoldeCompte());
+                          },
+                  ),
+                if (_origine == 'INTERNE')
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: _chargementSolde
+                        ? const LinearProgressIndicator()
+                        : _erreurSolde != null
+                        ? Text(
+                            'Solde indisponible : $_erreurSolde',
+                            style: const TextStyle(color: Colors.red),
+                          )
+                        : Text(
+                            'Solde disponible : '
+                            '${_soldeCompte == null ? 'indisponible' : formaterMicros(BigInt.from(_soldeCompte!) * BigInt.from(1000000))} FCFA',
+                          ),
+                  ),
+                TextField(
+                  controller: _mode,
+                  enabled: !_enCours,
+                  decoration: const InputDecoration(
+                    labelText: 'Mode de règlement',
+                  ),
+                ),
+              ],
+              if (_erreur != null)
+                Text(_erreur!, style: const TextStyle(color: Colors.red)),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _enCours ? null : () => Navigator.pop(context, false),
+          child: const Text('ANNULER'),
+        ),
+        FilledButton(
+          onPressed:
+              _enCours ||
+                  _restauration ||
+                  _erreurStockage != null ||
+                  (widget.repriseSeulement && _operationEnAttente == null)
+              ? null
+              : _enregistrer,
+          child: Text(
+            _operationEnAttente == null ? 'ENREGISTRER' : 'REPRENDRE',
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
+typedef _Justificatif = ({
+  Uint8List contenu,
+  String extension,
+  String typeContenu,
+});
+
+Future<void> _televerserJustificatif(
+  String commandeId,
+  _Justificatif fichier,
+) async {
+  await Supa.televerserRecuFournisseur(
+    commandeId: commandeId,
+    extension: fichier.extension,
+    typeContenu: fichier.typeContenu,
+    contenu: fichier.contenu,
+  );
+}
+
+class _JustificatifsBon extends StatefulWidget {
+  const _JustificatifsBon({required this.commandeId, this.modifiable = false});
+
+  final String commandeId;
+  final bool modifiable;
+
+  @override
+  State<_JustificatifsBon> createState() => _JustificatifsBonState();
+}
+
+class _JustificatifsBonState extends State<_JustificatifsBon> {
+  List<String> _recus = [];
+  bool _chargement = true;
+  bool _occupe = false;
+  String? _erreur;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_charger());
+  }
+
+  Future<void> _charger() async {
+    try {
+      final recus = await Supa.getRecusFournisseur(widget.commandeId);
+      if (!mounted) return;
+      setState(() {
+        _recus = recus;
+        _erreur = null;
+        _chargement = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _erreur = texteErreur(error);
+        _chargement = false;
+      });
+    }
+  }
+
+  void _message(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _importer({String? remplacer}) async {
+    if (_occupe) return;
+    setState(() => _occupe = true);
+    try {
+      final fichier = await choisirJustificatifPaiement();
+      if (fichier == null || !mounted) return;
+      await _televerserJustificatif(widget.commandeId, fichier);
+      if (remplacer != null) {
+        try {
+          await Supa.supprimerRecuFournisseur(remplacer);
+        } catch (error) {
+          if (!mounted) return;
+          _message(
+            'Nouveau justificatif importé, mais l’ancien reste présent : '
+            '${texteErreur(error)}',
+          );
+          await _charger();
+          return;
+        }
+      }
+      if (!mounted) return;
+      await _charger();
+      if (mounted) _message('Justificatif enregistré.');
+    } catch (error) {
+      if (mounted) _message('Import impossible : ${texteErreur(error)}');
+    } finally {
+      if (mounted) setState(() => _occupe = false);
+    }
+  }
+
+  Future<void> _supprimer(String chemin) async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer ce justificatif ?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('SUPPRIMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted || _occupe) return;
+    setState(() => _occupe = true);
+    try {
+      await Supa.supprimerRecuFournisseur(chemin);
+      if (!mounted) return;
+      await _charger();
+      if (mounted) _message('Justificatif supprimé.');
+    } catch (error) {
+      if (mounted) _message('Suppression impossible : ${texteErreur(error)}');
+    } finally {
+      if (mounted) setState(() => _occupe = false);
+    }
+  }
+
+  Future<void> _ouvrir(String chemin) async {
+    try {
+      final url = await Supa.urlRecuFournisseur(chemin);
+      if (!await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      )) {
+        throw StateError('Le justificatif ne peut pas être ouvert.');
+      }
+    } catch (error) {
+      if (mounted) _message('Ouverture impossible : ${texteErreur(error)}');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const SizedBox(height: 16),
+      const Text(
+        'REÇUS ET PREUVES DE PAIEMENT',
+        style: TextStyle(fontWeight: FontWeight.w900),
+      ),
+      if (widget.modifiable)
+        OutlinedButton.icon(
+          onPressed: _occupe ? null : () => _importer(),
+          icon: const Icon(Icons.upload_file),
+          label: const Text('IMPORTER UN REÇU OU UNE PREUVE DE PAIEMENT'),
+        ),
+      if (_chargement)
+        const Center(child: CircularProgressIndicator())
+      else if (_erreur != null)
+        Row(
+          children: [
+            Expanded(child: Text('Chargement impossible : $_erreur')),
+            TextButton(onPressed: _charger, child: const Text('RÉESSAYER')),
+          ],
+        )
+      else if (_recus.isEmpty)
+        const Text('Aucun justificatif importé.')
+      else
+        for (final (index, chemin) in _recus.indexed)
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  title: Text('Justificatif ${index + 1}'),
+                  onTap: () => _ouvrir(chemin),
+                ),
+                Wrap(
+                  alignment: WrapAlignment.end,
+                  children: [
+                    IconButton(
+                      tooltip: 'Ouvrir le justificatif',
+                      onPressed: () => _ouvrir(chemin),
+                      icon: const Icon(Icons.open_in_new),
+                    ),
+                    if (widget.modifiable) ...[
+                      IconButton(
+                        tooltip: 'Remplacer le justificatif',
+                        onPressed: _occupe
+                            ? null
+                            : () => _importer(remplacer: chemin),
+                        icon: const Icon(Icons.change_circle_outlined),
+                      ),
+                      IconButton(
+                        tooltip: 'Supprimer le justificatif',
+                        onPressed: _occupe ? null : () => _supprimer(chemin),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ],
+                  ],
+                ),
+                if (!chemin.toLowerCase().endsWith('.pdf'))
+                  FutureBuilder<String>(
+                    future: Supa.urlRecuFournisseur(chemin),
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return Text(
+                          'Aperçu indisponible : ${texteErreur(snapshot.error!)}',
+                        );
+                      }
+                      if (!snapshot.hasData) {
+                        return const CircularProgressIndicator();
+                      }
+                      return Image.network(
+                        snapshot.data!,
+                        height: 200,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, error, _) =>
+                            Text('Aperçu indisponible : ${texteErreur(error)}'),
+                      );
+                    },
+                  ),
+              ],
+            ),
+          ),
+    ],
+  );
+}
 
 String _deviseBon(Map<String, dynamic> commande) {
   final devise = commande['devise']?.toString();
@@ -44,6 +1209,92 @@ Map<String, dynamic> _fournisseurDuBon(
   return {'nom': 'Fournisseur inconnu', 'contact': ''};
 }
 
+typedef _JustificatifExport = ({
+  String chemin,
+  Uint8List contenu,
+  String extension,
+  String referenceBon,
+});
+
+String? _photoLigneCommande(Map<String, dynamic> ligne) {
+  final photoCommande = ligne['photo_commande_url']?.toString().trim();
+  if (photoCommande != null && photoCommande.isNotEmpty) return photoCommande;
+  final code = ligne['code'].toString();
+  final photoArticle = Donnees.produits
+      .where((produit) => produit.code == code)
+      .firstOrNull
+      ?.imageUrl
+      ?.trim();
+  return photoArticle == null || photoArticle.isEmpty ? null : photoArticle;
+}
+
+Future<Map<int, pw.MemoryImage>> _chargerPhotosCommandePdf(
+  List<Map<String, dynamic>> lignes,
+) async {
+  final photos = <int, pw.MemoryImage>{};
+  for (var index = 0; index < lignes.length; index++) {
+    final chemin = _photoLigneCommande(lignes[index]);
+    if (chemin == null) continue;
+    photos[index] = await chargerPhotoPourPdf(
+      chemin,
+      lignes[index]['produit'].toString(),
+    );
+  }
+  return photos;
+}
+
+Future<List<_JustificatifExport>> _chargerJustificatifsExport(
+  List<Map<String, dynamic>> bons,
+) async {
+  final justificatifs = <_JustificatifExport>[];
+  for (final bon in bons) {
+    final recus = await Supa.getRecusFournisseur(bon['id'].toString());
+    for (final chemin in recus) {
+      final extension = chemin.split('.').last.toLowerCase();
+      if (!const {'pdf', 'jpg', 'jpeg', 'png'}.contains(extension)) {
+        throw FormatException(
+          'Format de justificatif non pris en charge : $chemin',
+        );
+      }
+      final contenu = await Supa.telechargerRecuFournisseur(chemin);
+      if (contenu.isEmpty) {
+        throw StateError('Le justificatif $chemin est vide.');
+      }
+      justificatifs.add((
+        chemin: chemin,
+        contenu: contenu,
+        extension: extension,
+        referenceBon: bon['reference'].toString(),
+      ));
+    }
+  }
+  return justificatifs;
+}
+
+pw.Page _pageJustificatifPdf(String nom, pw.ImageProvider image) => pw.Page(
+  pageFormat: PdfPageFormat.a4,
+  margin: const pw.EdgeInsets.all(8 * PdfPageFormat.mm),
+  build: (_) => pw.Column(
+    children: [
+      pw.Text(
+        nom,
+        style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold),
+      ),
+      pw.SizedBox(height: 4 * PdfPageFormat.mm),
+      pw.Expanded(child: pw.Image(image, fit: pw.BoxFit.contain)),
+    ],
+  ),
+);
+
+pw.Widget _cellPhotoPdf(pw.MemoryImage? photo) => pw.Container(
+  height: 48,
+  alignment: pw.Alignment.center,
+  padding: const pw.EdgeInsets.all(2),
+  child: photo == null
+      ? pw.SizedBox()
+      : pw.Image(photo, fit: pw.BoxFit.contain),
+);
+
 Future<Uint8List> _genererPdfCommande({
   required String reference,
   required String fournisseur,
@@ -53,8 +1304,23 @@ Future<Uint8List> _genererPdfCommande({
   required String total,
   required String devise,
   required bool afficherPrix,
+  bool afficherFournisseur = true,
+  required Map<int, pw.MemoryImage> photos,
+  required List<_JustificatifExport> justificatifs,
 }) async {
   final document = pw.Document();
+  final entetes = [
+    'Photo',
+    'Article',
+    'Code-barres',
+    'Qté',
+    if (afficherPrix) 'Prix achat',
+    if (afficherPrix) 'Total',
+    if (afficherPrix) 'Statut',
+  ];
+  final lignesAffichees = afficherPrix
+      ? articles
+      : articles.map((ligne) => ligne.take(3).toList()).toList();
   document.addPage(
     pw.MultiPage(
       build: (_) => [
@@ -64,21 +1330,57 @@ Future<Uint8List> _genererPdfCommande({
         ),
         pw.SizedBox(height: 8),
         pw.Text('BON DE COMMANDE $reference'),
-        pw.Text('Fournisseur : $fournisseur'),
-        if (contact.isNotEmpty) pw.Text('WhatsApp fournisseur : $contact'),
+        if (afficherFournisseur) pw.Text('Fournisseur : $fournisseur'),
+        if (afficherFournisseur && contact.isNotEmpty)
+          pw.Text('WhatsApp fournisseur : $contact'),
+        pw.Text('Devise : $devise'),
         pw.Text('Livraison prévue : $datePrevue'),
         pw.SizedBox(height: 18),
-        pw.TableHelper.fromTextArray(
-          headers: [
-            'Article',
-            'Code-barres',
-            'Qté',
-            if (afficherPrix) 'Prix achat',
-            if (afficherPrix) 'Total',
+        pw.Table(
+          border: pw.TableBorder.all(color: PdfColors.grey400, width: 0.4),
+          columnWidths: {
+            0: const pw.FixedColumnWidth(42),
+            1: const pw.FlexColumnWidth(3),
+            2: const pw.FlexColumnWidth(2),
+            3: const pw.FixedColumnWidth(30),
+            if (afficherPrix) 4: const pw.FlexColumnWidth(2),
+            if (afficherPrix) 5: const pw.FlexColumnWidth(2),
+            if (afficherPrix) 6: const pw.FixedColumnWidth(46),
+          },
+          children: [
+            pw.TableRow(
+              decoration: const pw.BoxDecoration(color: PdfColors.grey200),
+              children: [
+                for (final entete in entetes)
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.all(4),
+                    child: pw.Text(
+                      entete,
+                      textAlign: pw.TextAlign.center,
+                      style: pw.TextStyle(
+                        fontSize: 8,
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            for (var index = 0; index < lignesAffichees.length; index++)
+              pw.TableRow(
+                verticalAlignment: pw.TableCellVerticalAlignment.middle,
+                children: [
+                  _cellPhotoPdf(photos[index]),
+                  for (final valeur in lignesAffichees[index])
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.all(4),
+                      child: pw.Text(
+                        valeur,
+                        style: const pw.TextStyle(fontSize: 8),
+                      ),
+                    ),
+                ],
+              ),
           ],
-          data: afficherPrix
-              ? articles
-              : articles.map((ligne) => ligne.take(3).toList()).toList(),
         ),
         if (afficherPrix) ...[
           pw.SizedBox(height: 16),
@@ -97,7 +1399,70 @@ Future<Uint8List> _genererPdfCommande({
       ],
     ),
   );
+  if (justificatifs.isNotEmpty) {
+    document.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        build: (_) => pw.Center(
+          child: pw.Text(
+            'DOCUMENTS ASSOCIÉS',
+            style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),
+          ),
+        ),
+      ),
+    );
+    for (final justificatif in justificatifs) {
+      final nom =
+          '${justificatif.referenceBon} - ${justificatif.chemin.split('/').last}';
+      if (justificatif.extension == 'pdf') {
+        var nombrePages = 0;
+        await for (final page in Printing.raster(
+          justificatif.contenu,
+          dpi: 120,
+        )) {
+          document.addPage(
+            _pageJustificatifPdf(nom, pw.MemoryImage(await page.toPng())),
+          );
+          nombrePages++;
+        }
+        if (nombrePages == 0) {
+          throw StateError('Le justificatif PDF $nom ne contient aucune page.');
+        }
+      } else {
+        document.addPage(
+          _pageJustificatifPdf(nom, pw.MemoryImage(justificatif.contenu)),
+        );
+      }
+    }
+  }
   return document.save();
+}
+
+/// Indique si une ligne est déjà réglée intégralement (PAYÉ), partiellement
+/// (PARTIEL) ou pas du tout (null), d'après son prix et son montant réglé.
+String? _statutPaiementLigne(Map<String, dynamic> ligne) {
+  final prix = ligne['prix_devise'] as num?;
+  final regle = ligne['montant_regle'] as num?;
+  if (prix == null || regle == null) return null;
+  final quantite = (ligne['qte_commandee'] as num).toInt();
+  final total = decimalEnMicros(prix.toString()) * BigInt.from(quantite);
+  final paye = decimalEnMicros(regle.toString());
+  if (paye <= BigInt.zero) return null;
+  return paye >= total ? 'PAYÉ' : 'PARTIEL';
+}
+
+/// Somme des montants (prix × quantité) des lignes fournies, ou null si le
+/// prix d'au moins une ligne est indisponible (ex. masqué au gestionnaire).
+String? _totalLignes(List<Map<String, dynamic>> lignes) {
+  var total = BigInt.zero;
+  for (final ligne in lignes) {
+    final prix = ligne['prix_devise'] as num?;
+    if (prix == null) return null;
+    total +=
+        decimalEnMicros(prix.toString()) *
+        BigInt.from((ligne['qte_commandee'] as num).toInt());
+  }
+  return formaterMicros(total);
 }
 
 List<List<String>> _lignesPdf(
@@ -115,6 +1480,7 @@ List<List<String>> _lignesPdf(
     micros == null
         ? '—'
         : '${formaterMicros(micros * BigInt.from(quantite))} $devise',
+    _statutPaiementLigne(ligne) ?? '—',
   ];
 }).toList();
 
@@ -140,59 +1506,6 @@ Future<bool?> _choisirAffichagePrix(BuildContext context) => showDialog<bool>(
   ),
 );
 
-enum _ChoixPetiteQuantite { modifier, verrouiller }
-
-Future<_ChoixPetiteQuantite?> _proposerPetiteQuantite(
-  BuildContext context, {
-  required int quantite,
-  required bool modification,
-}) => showDialog<_ChoixPetiteQuantite>(
-  context: context,
-  builder: (dialogContext) => AlertDialog(
-    title: const Text('Petite quantité à commander'),
-    content: Text(
-      'Ce bon contient $quantite unités, soit moins de 100. '
-      'Vous pouvez verrouiller la simulation avec une nouvelle date de début, '
-      '${modification ? 'ou modifier les quantités du bon' : 'ou augmenter l’objectif'} '
-      'pour viser environ 200 unités.',
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(dialogContext),
-        child: const Text('ANNULER'),
-      ),
-      OutlinedButton(
-        onPressed: () =>
-            Navigator.pop(dialogContext, _ChoixPetiteQuantite.modifier),
-        child: Text(
-          modification ? 'CONTINUER À MODIFIER' : 'AUGMENTER L’OBJECTIF',
-        ),
-      ),
-      FilledButton(
-        onPressed: () =>
-            Navigator.pop(dialogContext, _ChoixPetiteQuantite.verrouiller),
-        child: const Text('CHOISIR LA DATE ET VERROUILLER'),
-      ),
-    ],
-  ),
-);
-
-Future<DateTime?> _choisirDebutSimulation(BuildContext context) {
-  final maintenant = DateTime.now();
-  final aujourdhui = DateTime(
-    maintenant.year,
-    maintenant.month,
-    maintenant.day,
-  );
-  return showDatePicker(
-    context: context,
-    initialDate: aujourdhui,
-    firstDate: aujourdhui,
-    lastDate: aujourdhui.add(const Duration(days: 730)),
-    helpText: 'Nouvelle date de début de la simulation',
-  );
-}
-
 String _extensionImage(Uint8List bytes) {
   if (bytes.length >= 8 &&
       bytes[0] == 0x89 &&
@@ -216,6 +1529,7 @@ Future<Uint8List> _genererPdfEtiquettesCommande({
   required String reference,
   required List<Map<String, dynamic>> lignes,
   PdfPageFormat? formatEtiquette,
+  Map<String, pw.MemoryImage> photos = const {},
 }) async {
   final etiquettes = <Map<String, String>>[];
   for (final ligne in lignes) {
@@ -246,6 +1560,7 @@ Future<Uint8List> _genererPdfEtiquettesCommande({
           etiquette['produit']!,
           etiquette['code']!,
           formatEtiquette,
+          photo: photos[etiquette['code']],
         ),
       );
     }
@@ -272,31 +1587,40 @@ Future<Uint8List> _genererPdfEtiquettesCommande({
                       pw.Container(
                         height: 35 * PdfPageFormat.mm,
                         padding: const pw.EdgeInsets.all(2 * PdfPageFormat.mm),
-                        child: pw.Column(
-                          mainAxisAlignment: pw.MainAxisAlignment.center,
-                          children: [
-                            pw.Text(
-                              etiquettes[debut + colonne]['produit']!,
-                              maxLines: 1,
-                              textAlign: pw.TextAlign.center,
-                              style: pw.TextStyle(
-                                fontSize: 8,
-                                fontWeight: pw.FontWeight.bold,
+                        child:
+                            photos[etiquettes[debut + colonne]['code']] != null
+                            ? contenuCodeBarresAvecPhoto(
+                                etiquettes[debut + colonne]['produit']!,
+                                etiquettes[debut + colonne]['code']!,
+                                photos[etiquettes[debut + colonne]['code']]!,
+                                largeur: 60 * PdfPageFormat.mm,
+                                hauteur: 31 * PdfPageFormat.mm,
+                              )
+                            : pw.Column(
+                                mainAxisAlignment: pw.MainAxisAlignment.center,
+                                children: [
+                                  pw.Text(
+                                    etiquettes[debut + colonne]['produit']!,
+                                    maxLines: 1,
+                                    textAlign: pw.TextAlign.center,
+                                    style: pw.TextStyle(
+                                      fontSize: 8,
+                                      fontWeight: pw.FontWeight.bold,
+                                    ),
+                                  ),
+                                  pw.SizedBox(height: 2 * PdfPageFormat.mm),
+                                  pw.BarcodeWidget(
+                                    barcode: pw.Barcode.code128(),
+                                    data: etiquettes[debut + colonne]['code']!,
+                                    width: 52 * PdfPageFormat.mm,
+                                    height: 15 * PdfPageFormat.mm,
+                                  ),
+                                  pw.Text(
+                                    etiquettes[debut + colonne]['code']!,
+                                    style: const pw.TextStyle(fontSize: 7),
+                                  ),
+                                ],
                               ),
-                            ),
-                            pw.SizedBox(height: 2 * PdfPageFormat.mm),
-                            pw.BarcodeWidget(
-                              barcode: pw.Barcode.code128(),
-                              data: etiquettes[debut + colonne]['code']!,
-                              width: 52 * PdfPageFormat.mm,
-                              height: 15 * PdfPageFormat.mm,
-                            ),
-                            pw.Text(
-                              etiquettes[debut + colonne]['code']!,
-                              style: const pw.TextStyle(fontSize: 7),
-                            ),
-                          ],
-                        ),
                       )
                     else
                       pw.SizedBox(height: 35 * PdfPageFormat.mm),
@@ -315,13 +1639,22 @@ Future<void> _imprimerEtiquettesCommande(
   List<Map<String, dynamic>> lignes,
 ) async {
   final format = await chargerFormatEtiquettes();
+  final codes = {
+    for (final ligne in lignes)
+      if ((ligne['qte_commandee'] as num) > (ligne['qte_recue'] as num))
+        ligne['code'].toString(),
+  };
+  final photos = await chargerPhotosEtiquettes(
+    Donnees.produits.where((produit) => codes.contains(produit.code)),
+  );
   final pdf = await _genererPdfEtiquettesCommande(
     reference: reference,
     lignes: lignes,
     formatEtiquette: format,
+    photos: photos,
   );
   await Printing.layoutPdf(
-    name: 'etiquettes-$reference.pdf',
+    name: 'etiquettes-${_referenceFichierBon(reference)}.pdf',
     format: format ?? PdfPageFormat.a4,
     forceCustomPrintPaper: format != null,
     onLayout: (_) async => pdf,
@@ -329,9 +1662,14 @@ Future<void> _imprimerEtiquettesCommande(
 }
 
 class CommandesFournisseurPage extends StatefulWidget {
-  const CommandesFournisseurPage({super.key, required this.role});
+  const CommandesFournisseurPage({
+    super.key,
+    required this.role,
+    this.suivreReception,
+  });
 
   final String role;
+  final Stream<void> Function(String)? suivreReception;
 
   @override
   State<CommandesFournisseurPage> createState() =>
@@ -411,7 +1749,9 @@ class _CommandesFournisseursEnAttenteBanniereState
           trailing: FilledButton(
             onPressed: _ouvrirReception,
             style: FilledButton.styleFrom(backgroundColor: Colors.deepOrange),
-            child: const Text('RÉCEPTIONNER'),
+            child: Text(
+              widget.role == 'GESTIONNAIRE' ? 'VOIR LES BONS' : 'RÉCEPTIONNER',
+            ),
           ),
         ),
       );
@@ -420,16 +1760,55 @@ class _CommandesFournisseursEnAttenteBanniereState
 }
 
 class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
+  final _listeController = ScrollController();
   List<Map<String, dynamic>> commandes = [];
   List<Map<String, dynamic>> fournisseurs = [];
+  Map<String, String> _groupesBons = {};
+  Map<String, String> _libellesGroupes = {};
   bool chargement = true;
   String? erreur;
   String statutFiltre = 'TOUS';
+  String? _groupeFiltre;
+  bool afficherArchives = false;
+  final Set<String> _autorisationsEnCours = {};
+  Timer? _actualisationGestionnaire;
+  bool _actualisationGestionnaireEnCours = false;
+  String? _erreurActualisation;
 
   @override
   void initState() {
     super.initState();
     unawaited(charger());
+    if (widget.role == 'GESTIONNAIRE') {
+      _actualisationGestionnaire = Timer.periodic(
+        const Duration(seconds: 5),
+        (_) => unawaited(_actualiserCommandesGestionnaire()),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _actualisationGestionnaire?.cancel();
+    _listeController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _actualiserCommandesGestionnaire() async {
+    if (chargement || _actualisationGestionnaireEnCours) return;
+    _actualisationGestionnaireEnCours = true;
+    try {
+      final nouvellesCommandes = await Supa.getCommandesFournisseurs();
+      if (mounted)
+        setState(() {
+          commandes = nouvellesCommandes;
+          _erreurActualisation = null;
+        });
+    } catch (error) {
+      if (mounted) setState(() => _erreurActualisation = texteErreur(error));
+    } finally {
+      _actualisationGestionnaireEnCours = false;
+    }
   }
 
   Future<void> charger() async {
@@ -442,8 +1821,19 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
           ? await Supa.getFournisseursDetails()
           : <Map<String, dynamic>>[];
       final donneesCommandes = await Supa.getCommandesFournisseurs();
+      Map<String, String> groupesBons = {};
+      Map<String, String> libelles = {};
+      if (widget.role == 'PROPRIETAIRE') {
+        groupesBons = await Supa.getGroupesBonsFournisseurs();
+        libelles = {
+          for (final g in await Supa.getGroupes())
+            g['id'].toString(): g['label'].toString(),
+        };
+      }
       if (!mounted) return;
       setState(() {
+        _groupesBons = groupesBons;
+        _libellesGroupes = libelles;
         fournisseurs = donneesFournisseurs;
         commandes = donneesCommandes;
         chargement = false;
@@ -466,26 +1856,595 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   }
 
   Future<void> modifierBon(Map<String, dynamic> commande) async {
-    final modifie = await Navigator.push<bool>(
+    await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => ModifierBonCommandePage(commande: commande),
+        builder: (_) => ModifierBonCommandePage(
+          commande: commande,
+          reglerBon:
+              widget.role == 'PROPRIETAIRE' &&
+                  commande['statut'] != 'ANNULEE' &&
+                  commande['payee'] != true
+              ? marquerPaye
+              : null,
+          reglerLigne:
+              widget.role == 'PROPRIETAIRE' &&
+                  commande['statut_paiement'] != null &&
+                  commande['statut'] != 'ANNULEE'
+              ? (ligneId) => enregistrerReglement(
+                  commande,
+                  remboursement: false,
+                  ligneId: ligneId,
+                )
+              : null,
+          rembourserReglement:
+              widget.role == 'PROPRIETAIRE' &&
+                  commande['bon_principal_id'] == null
+              ? (reglement) => enregistrerReglement(
+                  commande,
+                  remboursement: true,
+                  remboursementDe: reglement,
+                )
+              : null,
+          retournerReglement:
+              widget.role == 'PROPRIETAIRE' &&
+                  commande['bon_principal_id'] == null
+              ? retournerReglement
+              : null,
+          ouvrirCibleReglement: _ouvrirCibleReglement,
+          creerSousBon:
+              widget.role == 'PROPRIETAIRE' &&
+                  commande['bon_principal_id'] == null &&
+                  commande['payee'] != true &&
+                  commande['statut'] != 'ANNULEE' &&
+                  commande['statut'] != 'RECUE' &&
+                  commande['archive'] != true
+              ? () => creerSousBon(commande)
+              : null,
+          sousBons: commandes
+              .where(
+                (bon) =>
+                    bon['bon_principal_id']?.toString() ==
+                    commande['id'].toString(),
+              )
+              .toList(),
+          annulerSousBon: widget.role == 'PROPRIETAIRE'
+              ? annulerBonFournisseur
+              : null,
+          ouvrirSousBon: ouvrirSousBonDepuisPage,
+          receptionnerSousBon: (bon) => ouvrirReception(bon),
+          marquerLivre: marquerLivre,
+          modifierSousBon: widget.role == 'PROPRIETAIRE'
+              ? modifierSousBonDepuisPage
+              : null,
+          actualiserBons: _actualiserCommandes,
+          justificatifsSeuls:
+              commande['archive'] == true ||
+              commande['statut'] == 'ANNULEE' ||
+              commande['statut'] == 'RECUE' ||
+              commande['updated_at'] == null,
+        ),
       ),
     );
-    if (modifie == true && mounted) await charger();
+    if (mounted) await charger();
+  }
+
+  Future<List<Map<String, dynamic>>> _actualiserCommandes() async {
+    final actualisees = await Supa.getCommandesFournisseurs();
+    if (mounted) setState(() => commandes = actualisees);
+    return actualisees;
+  }
+
+  Future<void> ouvrirSousBonDepuisPage(Map<String, dynamic> sousBon) async {
+    await ouvrirReception(sousBon, lectureSeule: true, consultation: true);
+  }
+
+  Future<void> ouvrirSousBonPourReception(Map<String, dynamic> sousBon) async {
+    if (_bonPayeEtLivre(sousBon)) {
+      await ouvrirReception(sousBon);
+    } else {
+      await ouvrirSousBonDepuisPage(sousBon);
+    }
+  }
+
+  Future<void> modifierSousBonDepuisPage(Map<String, dynamic> sousBon) async {
+    final modifiable =
+        widget.role == 'PROPRIETAIRE' &&
+        sousBon['archive'] != true &&
+        sousBon['statut'] != 'ANNULEE' &&
+        sousBon['statut'] != 'RECUE' &&
+        !_bonPayePourReception(sousBon);
+    if (modifiable) {
+      await modifierBon(sousBon);
+    } else {
+      await ouvrirReception(sousBon, lectureSeule: true, consultation: true);
+    }
+  }
+
+  Future<bool> creerSousBon(Map<String, dynamic> commande) async {
+    try {
+      final id = commande['id'].toString();
+      final lignes = await Supa.getLignesCommandeFournisseur(id);
+      if (!mounted) return false;
+      final cree = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _CreationSousBon(
+          bonId: id,
+          devise: _deviseBon(commande),
+          lignes: lignes,
+        ),
+      );
+      if (cree == true && mounted) await charger();
+      return cree == true;
+    } catch (error) {
+      if (!mounted) return false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de créer le sous-bon : ${texteErreur(error)}',
+          ),
+        ),
+      );
+      return false;
+    }
+  }
+
+  Future<void> enregistrerReglement(
+    Map<String, dynamic> commande, {
+    required bool remboursement,
+    Map<String, dynamic>? remboursementDe,
+    String? ligneId,
+    bool repriseSeulement = false,
+  }) async {
+    try {
+      final bonReglement = remboursementDe == null
+          ? commande
+          : commandes
+                .where(
+                  (bon) =>
+                      bon['id']?.toString() ==
+                      remboursementDe['bon_id']?.toString(),
+                )
+                .firstOrNull;
+      if (bonReglement == null) {
+        throw StateError('Le bon du règlement initial est introuvable.');
+      }
+      final id = bonReglement['id'].toString();
+      final lignes = remboursementDe == null
+          ? (await Supa.getLignesCommandeFournisseur(id))
+                .where(
+                  (ligne) =>
+                      ligneId == null || ligne['id'].toString() == ligneId,
+                )
+                .toList()
+          : (remboursementDe['lignes'] as List? ?? const [])
+                .whereType<Map>()
+                .map((ligne) => Map<String, dynamic>.from(ligne))
+                .where(
+                  (ligne) =>
+                      normaliserDecimal(
+                        ligne['montant_remboursable']?.toString() ?? '',
+                        positif: true,
+                      ) !=
+                      null,
+                )
+                .map((ligne) {
+                  final quantite = int.tryParse(
+                    ligne['quantite']?.toString() ?? '',
+                  );
+                  final idLigne = ligne['ligne_id']?.toString();
+                  if (quantite == null || idLigne == null) {
+                    throw const FormatException(
+                      'Détail du règlement initial invalide.',
+                    );
+                  }
+                  return {
+                    ...ligne,
+                    'id': idLigne,
+                    'qte_commandee': quantite,
+                    'montant_regle': ligne['montant'],
+                  };
+                })
+                .toList();
+      if (remboursementDe != null &&
+          (remboursementDe['type'] != 'PAIEMENT' ||
+              remboursementDe['id'] == null ||
+              lignes.isEmpty)) {
+        throw StateError(
+          'Ce règlement ne contient aucun montant encore remboursable.',
+        );
+      }
+      if (!mounted) return;
+      final enregistre = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => _ReglementFournisseur(
+          bonId: id,
+          devise: _deviseBon(bonReglement),
+          lignes: lignes,
+          remboursement: remboursement,
+          remboursementDe: remboursementDe?['id']?.toString(),
+          repriseSeulement: repriseSeulement,
+        ),
+      );
+      if (enregistre == true && mounted) await charger();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de charger le règlement : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> retournerReglement(Map<String, dynamic> reglement) async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Retourner intégralement ce règlement ?'),
+        content: Text(
+          'Le solde restant de ${reglement['montant']} ${reglement['devise']} '
+          'sera remboursé. Le règlement initial sera conservé dans l’audit.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('CONFIRMER LE RETOUR'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return;
+    try {
+      await Supa.retournerReglementFournisseur(
+        reglement['id'].toString(),
+        const Uuid().v4(),
+      );
+      if (!mounted) return;
+      await charger();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Règlement retourné intégralement.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de retourner le règlement : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _ouvrirArticlesReglement(
+    BuildContext context,
+    Map<String, dynamic> reglement,
+    Map<String, dynamic>? ligneSelectionnee,
+  ) async {
+    final lignes =
+        (reglement['lignes'] as List?)
+            ?.map((ligne) => Map<String, dynamic>.from(ligne as Map))
+            .where(
+              (ligne) =>
+                  ligneSelectionnee == null ||
+                  ligne['ligne_id']?.toString() ==
+                      ligneSelectionnee['ligne_id']?.toString(),
+            )
+            .toList() ??
+        const <Map<String, dynamic>>[];
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Articles concernés'),
+        content: SizedBox(
+          width: 400,
+          child: lignes.isEmpty
+              ? const Text('Aucun article associé à ce règlement.')
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final ligne in lignes)
+                        ListTile(
+                          leading: ArticleImage(
+                            chemin: ligne['photo_commande_url']?.toString(),
+                            code: ligne['code']?.toString(),
+                          ),
+                          title: Text(
+                            ligne['produit']?.toString() ?? 'Article',
+                          ),
+                          subtitle: Text(
+                            'Code ${ligne['code']}'
+                            '${ligne['quantite'] == null ? '' : ' · Qté ${ligne['quantite']}'}',
+                          ),
+                          trailing: Text(
+                            '${ligne['montant']} ${reglement['devise']}',
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('FERMER'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _ouvrirCibleReglement(
+    Map<String, dynamic> reglement,
+    Map<String, dynamic>? ligne,
+  ) async {
+    final bonId = reglement['bon_id']?.toString();
+    final bon = commandes
+        .where((commande) => commande['id']?.toString() == bonId)
+        .firstOrNull;
+    if (bon != null && bon['bon_principal_id'] != null) {
+      await ouvrirReception(bon, lectureSeule: true, consultation: true);
+      return;
+    }
+    await _ouvrirArticlesReglement(context, reglement, ligne);
+  }
+
+  Future<void> afficherReglements(Map<String, dynamic> commande) async {
+    try {
+      final historique = await Supa.getReglementsFournisseur(
+        commande['id'].toString(),
+      );
+      if (!mounted) return;
+      String? filtreReference;
+      String? filtreArticle;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, actualiser) {
+            final references = <String>{
+              for (final r in historique)
+                if (r['reference'] != null) r['reference'].toString(),
+            }.toList()..sort();
+            final articles = <String>{
+              for (final r in historique)
+                for (final l in (r['lignes'] as List? ?? const []))
+                  if (l is Map && l['code'] != null) l['code'].toString(),
+            }.toList()..sort();
+            final filtre = historique.where((r) {
+              if (filtreReference != null &&
+                  r['reference']?.toString() != filtreReference) {
+                return false;
+              }
+              if (filtreArticle != null &&
+                  !(r['lignes'] as List? ?? const []).any(
+                    (l) => l is Map && l['code']?.toString() == filtreArticle,
+                  )) {
+                return false;
+              }
+              return true;
+            }).toList();
+            return AlertDialog(
+              title: const Text('Historique des règlements'),
+              content: SizedBox(
+                width: 440,
+                child: historique.isEmpty
+                    ? const Text('Aucun règlement enregistré.')
+                    : SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (references.length > 1 || articles.isNotEmpty)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    if (references.length > 1)
+                                      DropdownButton<String?>(
+                                        key: const ValueKey(
+                                          'filtre-historique-reference',
+                                        ),
+                                        value: filtreReference,
+                                        hint: const Text('Bon ou sous-bon'),
+                                        items: [
+                                          const DropdownMenuItem(
+                                            value: null,
+                                            child: Text('Tous les bons'),
+                                          ),
+                                          for (final reference in references)
+                                            DropdownMenuItem(
+                                              value: reference,
+                                              child: Text(reference),
+                                            ),
+                                        ],
+                                        onChanged: (valeur) => actualiser(
+                                          () => filtreReference = valeur,
+                                        ),
+                                      ),
+                                    if (articles.isNotEmpty)
+                                      DropdownButton<String?>(
+                                        key: const ValueKey(
+                                          'filtre-historique-article',
+                                        ),
+                                        value: filtreArticle,
+                                        hint: const Text('Article'),
+                                        items: [
+                                          const DropdownMenuItem(
+                                            value: null,
+                                            child: Text('Tous les articles'),
+                                          ),
+                                          for (final code in articles)
+                                            DropdownMenuItem(
+                                              value: code,
+                                              child: Text(code),
+                                            ),
+                                        ],
+                                        onChanged: (valeur) => actualiser(
+                                          () => filtreArticle = valeur,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            if (filtre.isEmpty)
+                              const Text('Aucun règlement pour ce filtre.'),
+                            for (final reglement in filtre)
+                              Builder(
+                                builder: (context) {
+                                  final lignes =
+                                      (reglement['lignes'] as List?) ??
+                                      const [];
+                                  final peutRetourner = lignes
+                                      .whereType<Map>()
+                                      .any(
+                                        (ligne) =>
+                                            normaliserDecimal(
+                                              ligne['montant_remboursable']
+                                                      ?.toString() ??
+                                                  '',
+                                              positif: true,
+                                            ) !=
+                                            null,
+                                      );
+                                  final premiere = lignes.isEmpty
+                                      ? null
+                                      : Map<String, dynamic>.from(
+                                          lignes.first as Map,
+                                        );
+                                  return ListTile(
+                                    leading: ArticleImage(
+                                      chemin: premiere?['photo_commande_url']
+                                          ?.toString(),
+                                      code: premiere?['code']?.toString(),
+                                      nombrePhotos: lignes.length > 1
+                                          ? lignes.length
+                                          : null,
+                                    ),
+                                    title: Text(
+                                      '${reglement['type'] == 'HISTORIQUE'
+                                          ? 'Paiement historique'
+                                          : reglement['type'] == 'REMBOURSEMENT'
+                                          ? 'Remboursement'
+                                          : 'Paiement'} · ${reglement['montant']} ${reglement['devise']}',
+                                    ),
+                                    subtitle: Text(
+                                      '${reglement['reference']}'
+                                      '${reglement['created_at'] == null ? ' · date et origine non renseignées' : '\n${reglement['created_at']} · ${reglement['origine']} ${reglement['compte'] ?? ''} · ${reglement['mode']} · ${reglement['auteur']}'}'
+                                      '${reglement['remboursement_de'] == null ? '' : '\nRemboursement du règlement ${reglement['remboursement_de']}'}',
+                                    ),
+                                    trailing:
+                                        peutRetourner &&
+                                            !_familleEntierementPayee(commande)
+                                        ? PopupMenuButton<String>(
+                                            tooltip: 'Retourner ce règlement',
+                                            onSelected: (action) async {
+                                              if (action == 'partiel') {
+                                                await enregistrerReglement(
+                                                  commande,
+                                                  remboursement: true,
+                                                  remboursementDe: reglement,
+                                                );
+                                              } else {
+                                                await retournerReglement(
+                                                  reglement,
+                                                );
+                                              }
+                                            },
+                                            itemBuilder: (_) => const [
+                                              PopupMenuItem(
+                                                value: 'partiel',
+                                                child: Text(
+                                                  'Remboursement partiel',
+                                                ),
+                                              ),
+                                              PopupMenuItem(
+                                                value: 'complet',
+                                                child: Text('Retour intégral'),
+                                              ),
+                                            ],
+                                            child: const Icon(Icons.undo),
+                                          )
+                                        : null,
+                                    onTap: lignes.isEmpty
+                                        ? null
+                                        : () => _ouvrirArticlesReglement(
+                                            context,
+                                            reglement,
+                                            null,
+                                          ),
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('FERMER'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de charger l’historique : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> marquerPaye(Map<String, dynamic> commande) async {
+    String? cleReglementEnAttente;
+    if (commande['statut_paiement'] != null) {
+      try {
+        final cle = _cleReglementEnAttente(commande['id'].toString());
+        final attente = await const FlutterSecureStorage().read(key: cle);
+        if (!mounted) return;
+        if (attente != null) cleReglementEnAttente = cle;
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Stockage indisponible : ${texteErreur(error)}'),
+          ),
+        );
+        return;
+      }
+    }
     final confirme = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Marquer ce bon payé ?'),
         content: Text(
-          commande['simulation_id'] == null
+          commande['statut_paiement'] != null
+              ? commande['bon_principal_id'] == null
+                    ? 'Le solde de tous les articles de ce bon et de ses sous-bons sera enregistré comme paiement externe. '
+                          'La simulation associée sera verrouillée après le paiement.'
+                    : 'Le solde de ce sous-bon sera enregistré comme paiement externe. '
+                          'La simulation sera verrouillée lorsque le bon parent et tous ses sous-bons seront entièrement payés.'
+              : commande['simulation_id'] == null
               ? 'Confirmez que ce bon a été payé.'
               : 'Confirmez que ce bon a été payé. La simulation associée '
-                    'sera verrouillée, mais les modifications du bon continueront '
-                    'de mettre à jour le rapport.',
+                    'restera modifiable jusqu’au paiement intégral du bon, puis sera verrouillée.',
         ),
         actions: [
           TextButton(
@@ -502,8 +2461,23 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     if (confirme != true || !mounted) return;
     try {
       await Supa.marquerBonFournisseurPaye(commande['id'].toString());
-      await charger();
+      await _actualiserCommandes();
       if (!mounted) return;
+      if (cleReglementEnAttente != null) {
+        try {
+          await const FlutterSecureStorage().delete(key: cleReglementEnAttente);
+        } catch (error) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Bon marqué payé, mais le règlement en attente n’a pas pu être effacé : ${texteErreur(error)}',
+              ),
+            ),
+          );
+          return;
+        }
+      }
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Bon marqué payé.')));
@@ -519,15 +2493,259 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     }
   }
 
-  Future<void> ouvrirReception(Map<String, dynamic> commande) async {
+  Future<void> marquerLivre(Map<String, dynamic> bon) async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Confirmer la livraison ?'),
+        content: Text('Marquer ${bon['reference']} comme livré ?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('CONFIRMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return;
+    try {
+      await Supa.marquerBonFournisseurLivre(bon['id'].toString());
+      await _actualiserCommandes();
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Livraison confirmée.')));
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible de confirmer la livraison : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> ouvrirReception(
+    Map<String, dynamic> commande, {
+    bool lectureSeule = false,
+    bool consultation = false,
+  }) async {
+    final id = commande['id'].toString();
+    final consultationForcee =
+        !lectureSeule && !_famillePretePourReception(commande);
     final actualisee = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            ReceptionCommandePage(commande: commande, role: widget.role),
+        builder: (_) => ReceptionCommandePage(
+          commande: commande,
+          role: widget.role,
+          lectureSeule: lectureSeule || consultationForcee,
+          consultation: consultation || consultationForcee,
+          sousBons: commandes
+              .where((bon) => bon['bon_principal_id']?.toString() == id)
+              .toList(),
+          ouvrirSousBon: ouvrirSousBonPourReception,
+          ouvrirCibleReglement: _ouvrirCibleReglement,
+          exporterPdf: widget.role == 'PROPRIETAIRE' && consultation
+              ? () => ouvrirPdf(commande)
+              : null,
+          exporterExcel: widget.role == 'PROPRIETAIRE' && consultation
+              ? () => exporterExcel(commande)
+              : null,
+          suivreReception: widget.suivreReception,
+        ),
       ),
     );
     if (actualisee == true && mounted) await charger();
+  }
+
+  Future<void> archiverBon(Map<String, dynamic> commande) async {
+    if (commande['statut'] != 'RECUE') {
+      final confirme = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Archiver ce bon de commande ?'),
+          content: Text(
+            'Le bon ${commande['reference']} restera inchangé. '
+            'Sa réception sera suspendue jusqu’à sa restauration.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('RETOUR'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('ARCHIVER'),
+            ),
+          ],
+        ),
+      );
+      if (confirme != true || !mounted) return;
+    }
+
+    try {
+      await Supa.archiverBonFournisseur(commande['id'].toString());
+      if (!mounted) return;
+      await charger();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Bon déplacé dans les archives.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Archivage impossible : ${texteErreur(error)}'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<bool> annulerBonFournisseur(Map<String, dynamic> commande) async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Annuler ce sous-bon ?'),
+        content: const Text(
+          'Les quantités non réceptionnées seront réintégrées au bon parent. '
+          'Remboursez d’abord intégralement les règlements du sous-bon.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('CONFIRMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return false;
+    try {
+      await Supa.annulerBonFournisseur(commande['id'].toString());
+      if (!mounted) return false;
+      await charger();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sous-bon annulé et quantités réintégrées.'),
+        ),
+      );
+      return true;
+    } catch (error) {
+      if (!mounted) return false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible d’annuler le sous-bon : ${texteErreur(error)}',
+          ),
+        ),
+      );
+      return false;
+    }
+  }
+
+  Future<void> restaurerBon(Map<String, dynamic> commande) async {
+    try {
+      await Supa.restaurerBonFournisseur(commande['id'].toString());
+      if (!mounted) return;
+      await charger();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Bon restauré dans la liste principale.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Restauration impossible : ${texteErreur(error)}'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> supprimerBonArchive(Map<String, dynamic> commande) async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer définitivement ce bon ?'),
+        content: Text(
+          'Le bon ${commande['reference']} disparaîtra des archives. '
+          'Une trace technique sera conservée pour l’historique.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('SUPPRIMER DÉFINITIVEMENT'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return;
+    try {
+      await Supa.supprimerBonFournisseurArchive(commande['id'].toString());
+      if (!mounted) return;
+      await charger();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Bon supprimé des archives.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Suppression impossible : ${texteErreur(error)}'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> definirAccesReception(
+    Map<String, dynamic> commande,
+    bool valeur,
+  ) async {
+    final id = commande['id'].toString();
+    if (_autorisationsEnCours.contains(id)) return;
+    setState(() => _autorisationsEnCours.add(id));
+    try {
+      await Supa.definirAccesReceptionFournisseur(id, valeur);
+      if (mounted)
+        setState(() => commande['reception_gestionnaire_autorisee'] = valeur);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible de modifier l’autorisation : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _autorisationsEnCours.remove(id));
+    }
   }
 
   String nomFournisseur(Object? id) {
@@ -540,26 +2758,61 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     return 'Fournisseur';
   }
 
+  /// Lignes d'un bon fournisseur à exporter : pour un bon principal, les
+  /// lignes de la famille entière (lui-même et tous ses sous-bons), pour un
+  /// sous-bon, seulement les siennes.
+  List<Map<String, dynamic>> _bonsFamilleBon(Map<String, dynamic> commande) {
+    if (commande['bon_principal_id'] != null) return [commande];
+    return [
+      commande,
+      ...commandes.where(
+        (bon) =>
+            bon['bon_principal_id']?.toString() == commande['id'].toString() &&
+            bon['statut'] != 'ANNULEE',
+      ),
+    ];
+  }
+
+  Future<List<Map<String, dynamic>>> _lignesFamilleBon(
+    Map<String, dynamic> commande,
+  ) async {
+    final toutes = <Map<String, dynamic>>[];
+    for (final bon in _bonsFamilleBon(commande)) {
+      toutes.addAll(
+        await Supa.getLignesCommandeFournisseur(bon['id'].toString()),
+      );
+    }
+    return toutes;
+  }
+
   Future<void> ouvrirPdf(Map<String, dynamic> commande) async {
     try {
-      final lignes = await Supa.getLignesCommandeFournisseur(
-        commande['id'].toString(),
-      );
+      final proprietaire = widget.role == 'PROPRIETAIRE';
+      final lignes = await _lignesFamilleBon(commande);
       if (!mounted) return;
       final fournisseur = _fournisseurDuBon(fournisseurs, commande);
       final devise = _deviseBon(commande);
+      final photos = await _chargerPhotosCommandePdf(lignes);
+      final justificatifs = proprietaire
+          ? await _chargerJustificatifsExport(_bonsFamilleBon(commande))
+          : <_JustificatifExport>[];
+      if (!mounted) return;
       final bytes = await _genererPdfCommande(
         reference: commande['reference'].toString(),
         fournisseur: fournisseur['nom'].toString(),
         contact: fournisseur['contact']?.toString() ?? '',
         datePrevue: commande['date_prevue']?.toString() ?? 'Non définie',
         articles: _lignesPdf(lignes, devise),
-        total: commande['total_devise']?.toString() ?? '—',
+        total:
+            _totalLignes(lignes) ?? commande['total_devise']?.toString() ?? '—',
         devise: devise,
-        afficherPrix: true,
+        afficherPrix: proprietaire,
+        afficherFournisseur: proprietaire,
+        photos: photos,
+        justificatifs: justificatifs,
       );
       await Printing.layoutPdf(
-        name: '${commande['reference']}.pdf',
+        name: '${_referenceFichierBon(commande['reference'].toString())}.pdf',
         onLayout: (_) async => bytes,
       );
     } catch (error) {
@@ -574,25 +2827,18 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
 
   Future<void> exporterExcel(Map<String, dynamic> commande) async {
     try {
-      final lignes = await Supa.getLignesCommandeFournisseur(
-        commande['id'].toString(),
-      );
+      final proprietaire = widget.role == 'PROPRIETAIRE';
+      final lignes = await _lignesFamilleBon(commande);
       final fournisseur = _fournisseurDuBon(fournisseurs, commande);
       final images = <XlsxEmbeddedImage>[];
       final rows = <List<Object?>>[];
+      final hyperlinks = <XlsxHyperlink>[];
       final devise = _deviseBon(commande);
       for (var index = 0; index < lignes.length; index++) {
         final ligne = lignes[index];
-        Produit? produit;
-        for (final candidat in Donnees.produits) {
-          if (candidat.code == ligne['code'].toString()) {
-            produit = candidat;
-            break;
-          }
-        }
-        final imagePath = produit?.imageUrl;
-        if (imagePath != null && imagePath.trim().isNotEmpty) {
-          final bytes = await Supa.telechargerImage(imagePath);
+        final imagePath = _photoLigneCommande(ligne);
+        if (imagePath != null) {
+          final bytes = await chargerOctetsPhoto(imagePath);
           images.add(
             XlsxEmbeddedImage(
               rowIndex: index,
@@ -602,15 +2848,42 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
           );
         }
         final quantite = (ligne['qte_commandee'] as num).toInt();
-        final prixAchat = ligne['prix_devise'] as num?;
+        final prixAchat = proprietaire ? ligne['prix_devise'] as num? : null;
         rows.add([
           '',
           ligne['produit'].toString(),
           ligne['code'].toString(),
           quantite,
-          prixAchat,
-          prixAchat == null ? null : prixAchat * quantite,
+          if (proprietaire) ...[
+            prixAchat,
+            prixAchat == null ? null : prixAchat * quantite,
+            _statutPaiementLigne(ligne) ?? '',
+            '',
+          ],
         ]);
+      }
+      final recus = proprietaire
+          ? await _chargerJustificatifsExport(_bonsFamilleBon(commande))
+          : <_JustificatifExport>[];
+      for (var index = 0; index < recus.length; index++) {
+        final rowIndex = rows.length;
+        rows.add([
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          '',
+          'Bon ${recus[index].referenceBon} · Justificatif ${index + 1} - Ouvrir',
+        ]);
+        hyperlinks.add(
+          XlsxHyperlink(
+            rowIndex: rowIndex,
+            columnIndex: 7,
+            url: await Supa.urlRecuFournisseurPourExport(recus[index].chemin),
+          ),
+        );
       }
 
       final bytes = creerClasseurExcel(
@@ -619,17 +2892,23 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
           'Article',
           'Code-barres',
           'Quantité',
-          'Prix d’achat ($devise)',
-          'Total ($devise)',
+          if (proprietaire) ...[
+            'Prix d’achat ($devise)',
+            'Total ($devise)',
+            'Statut paiement',
+            'Documents associés',
+          ],
         ],
         rows: rows,
         images: images,
+        hyperlinks: hyperlinks,
       );
-      final nom = '${commande['reference']}.xlsx';
+      final nom =
+          '${_referenceFichierBon(commande['reference'].toString())}.xlsx';
       await SharePlus.instance.share(
         ShareParams(
           title: 'Bon de commande ${commande['reference']}',
-          text: 'Fournisseur : ${fournisseur['nom']}',
+          text: proprietaire ? 'Fournisseur : ${fournisseur['nom']}' : null,
           files: [
             XFile.fromData(
               bytes,
@@ -638,6 +2917,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
               name: nom,
             ),
           ],
+          fileNameOverrides: [nom],
         ),
       );
     } catch (error) {
@@ -654,7 +2934,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
 
   Future<void> repousserLivraison(Map<String, dynamic> commande) async {
     final prevue = DateTime.tryParse(commande['date_prevue']?.toString() ?? '');
-    final aujourdhui = DateTime.now();
+    final aujourdhui = heureCameroun(DateTime.now());
     final minimum = DateTime(aujourdhui.year, aujourdhui.month, aujourdhui.day);
     final apresPrevue = prevue == null
         ? minimum
@@ -693,53 +2973,10 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     }
   }
 
-  Future<void> annulerBon(Map<String, dynamic> commande) async {
-    final avecSimulation = commande['simulation_id'] != null;
-    final confirme = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Annuler ce bon de commande ?'),
-        content: Text(
-          avecSimulation
-              ? 'Le bon ${commande['reference']} sera annulé et la simulation '
-                    'n° ${commande['simulation_numero']} sera annulée. Vous '
-                    'pourrez ensuite la supprimer ou la re-simuler.'
-              : 'Le bon ${commande['reference']} sera annulé.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('RETOUR'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('ANNULER LE BON'),
-          ),
-        ],
-      ),
-    );
-    if (confirme != true || !mounted) return;
-    try {
-      await Supa.annulerBonFournisseur(commande['id'].toString());
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Bon annulé.')));
-      await charger();
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Impossible d’annuler le bon : ${texteErreur(error)}'),
-        ),
-      );
-    }
-  }
-
   bool _livraisonDepassee(Map<String, dynamic> commande) {
     final prevue = DateTime.tryParse(commande['date_prevue']?.toString() ?? '');
     if (prevue == null) return false;
-    final maintenant = DateTime.now();
+    final maintenant = heureCameroun(DateTime.now());
     return DateTime(
       prevue.year,
       prevue.month,
@@ -749,9 +2986,28 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
 
   Future<void> imprimerEtiquettes(Map<String, dynamic> commande) async {
     try {
+      Future<bool> autorisee() async {
+        if (widget.role != 'GESTIONNAIRE') return true;
+        final autorisation = await Supa.verifierAccesReceptionFournisseur(
+          commande['id'].toString(),
+        );
+        if (!autorisation && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'La réception n’est pas autorisée par le propriétaire.',
+              ),
+            ),
+          );
+        }
+        return autorisation && mounted;
+      }
+
+      if (!await autorisee()) return;
       final lignes = await Supa.getLignesCommandeFournisseur(
         commande['id'].toString(),
       );
+      if (!mounted || !await autorisee()) return;
       await _imprimerEtiquettesCommande(
         commande['reference'].toString(),
         lignes,
@@ -768,22 +3024,126 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     }
   }
 
+  Widget _menuActionsBon(Map<String, dynamic> commande) {
+    final proprietaire = widget.role == 'PROPRIETAIRE';
+    final gestionnaire = widget.role == 'GESTIONNAIRE';
+    final payee = _bonPayePourReception(commande);
+    final enReception = [
+      'EN_ATTENTE',
+      'PARTIELLE',
+    ].contains(commande['statut']);
+    PopupMenuItem<String> action(
+      String valeur,
+      String libelle,
+      IconData icone, {
+      bool enabled = true,
+    }) => PopupMenuItem<String>(
+      value: valeur,
+      enabled: enabled,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icone),
+          const SizedBox(width: 12),
+          Flexible(child: Text(libelle)),
+        ],
+      ),
+    );
+
+    return PopupMenuButton<String>(
+      tooltip: 'Actions du bon',
+      onSelected: (valeur) {
+        switch (valeur) {
+          case 'pdf':
+            ouvrirPdf(commande);
+          case 'excel':
+            exporterExcel(commande);
+          case 'whatsapp':
+            ecrireSurWhatsApp(
+              context,
+              _fournisseurDuBon(fournisseurs, commande)['contact']?.toString(),
+              message:
+                  'Bonjour, à propos du bon de commande ${commande['reference']} :',
+            );
+          case 'repousser':
+            repousserLivraison(commande);
+          case 'etiquettes':
+            imprimerEtiquettes(commande);
+          case 'livrer':
+            marquerLivre(commande);
+          case 'archiver':
+            archiverBon(commande);
+        }
+      },
+      itemBuilder: (_) => [
+        if (proprietaire) ...[
+          action('pdf', 'VOIR LE PDF', Icons.picture_as_pdf),
+          action('excel', 'EXPORTER EXCEL', Icons.table_view),
+          if (payee && commande['livre'] != true && enReception)
+            action('livrer', 'MARQUER LIVRÉ', Icons.local_shipping_outlined),
+          if (lienWhatsApp(
+                _fournisseurDuBon(
+                  fournisseurs,
+                  commande,
+                )['contact']?.toString(),
+              ) !=
+              null)
+            action('whatsapp', 'ÉCRIRE SUR WHATSAPP', Icons.chat),
+          if (commande['statut'] == 'EN_ATTENTE')
+            action('repousser', 'REPOUSSER LA LIVRAISON', Icons.event_repeat),
+        ],
+        if (gestionnaire &&
+            payee &&
+            commande['reception_gestionnaire_autorisee'] == true) ...[
+          action('pdf', 'VOIR LE PDF', Icons.picture_as_pdf),
+          action('excel', 'EXPORTER EXCEL', Icons.table_view),
+        ],
+        if (_bonPayeEtLivre(commande) &&
+            enReception &&
+            (proprietaire ||
+                (gestionnaire &&
+                    commande['reception_gestionnaire_autorisee'] == true)))
+          action('etiquettes', 'FICHE CODES-BARRES', Icons.local_print_shop),
+        if (proprietaire)
+          action('archiver', 'Archiver', Icons.archive_outlined),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final peutCreer = widget.role == 'PROPRIETAIRE';
-    final commandesFiltrees = statutFiltre == 'TOUS'
-        ? commandes
-        : commandes
-              .where((commande) => commande['statut'] == statutFiltre)
-              .toList();
+    final commandesFiltrees = commandes.where((commande) {
+      if (commande['bon_principal_id'] != null) return false;
+      final archive =
+          commande['archive'] == true || commande['statut'] == 'ANNULEE';
+      return archive == afficherArchives &&
+          correspondGroupe(
+            _groupeFiltre,
+            _groupesBons[commande['id'].toString()] ?? commande['groupe_id'],
+          ) &&
+          (afficherArchives ||
+              statutFiltre == 'TOUS' ||
+              commande['statut'] == statutFiltre);
+    }).toList();
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
         title: const Text('BONS DE COMMANDE'),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: afficherArchives
+                ? 'Afficher les bons actifs'
+                : 'Afficher les bons archivés',
+            icon: const Icon(Icons.archive_outlined),
+            onPressed: () =>
+                setState(() => afficherArchives = !afficherArchives),
+          ),
+        ],
       ),
-      floatingActionButton: peutCreer
+      floatingActionButton: peutCreer && !afficherArchives
           ? FloatingActionButton.extended(
               onPressed: nouvelleCommande,
               backgroundColor: rougeC,
@@ -815,166 +3175,310 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
             )
           : RefreshIndicator(
               onRefresh: charger,
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                children: [
-                  Wrap(
-                    spacing: 8,
+              child: Builder(
+                builder: (context) {
+                  final liste = ListView(
+                    controller: _listeController,
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
                     children: [
-                      for (final statut in const [
-                        'TOUS',
-                        'EN_ATTENTE',
-                        'PARTIELLE',
-                        'RECUE',
-                      ])
-                        ChoiceChip(
-                          label: Text(statut),
-                          selected: statutFiltre == statut,
-                          onSelected: (_) =>
-                              setState(() => statutFiltre = statut),
+                      if (_erreurActualisation != null)
+                        Text(
+                          'Actualisation des autorisations impossible : $_erreurActualisation',
                         ),
-                    ],
-                  ),
-                  if (commandesFiltrees.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 16),
-                      child: CadreListeVide(
-                        'Aucun bon de commande pour le moment.',
-                      ),
-                    ),
-                  for (final commande in commandesFiltrees)
-                    Card(
-                      child: Column(
+                      ExpansionTile(
+                        key: const ValueKey('filtres-bons-fournisseur'),
+                        leading: const Icon(Icons.tune),
+                        title: const Text('Filtres'),
+                        childrenPadding: const EdgeInsets.only(bottom: 8),
                         children: [
-                          ListTile(
-                            onTap: () => ouvrirReception(commande),
-                            title: Text(
-                              commande['reference'].toString(),
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                            subtitle: Text(
-                              '${nomFournisseur(commande['fournisseur_id'])} · '
-                              'Livraison prévue : ${commande['date_prevue'] ?? 'Non définie'}'
-                              '${commande['statut'] == 'EN_ATTENTE' && _livraisonDepassee(commande) ? ' · DÉPASSÉE' : ''}\n'
-                              '${widget.role == 'PROPRIETAIRE' ? 'Total : ${commande['total_devise']} ${_deviseBon(commande)}' : 'Réception du stock'}',
-                            ),
-                            isThreeLine: true,
-                            trailing: _StatutCommande(
-                              statut: commande['statut'].toString(),
-                            ),
-                          ),
-                          if (commande['issue_de_simulation'] == true)
-                            widget.role == 'PROPRIETAIRE' &&
-                                    commande['simulation_id'] != null
-                                ? TextButton.icon(
-                                    onPressed: () => Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (_) => SimulationObjectifPage(
-                                          simulationInitialeId:
-                                              commande['simulation_id']
-                                                  .toString(),
-                                        ),
-                                      ),
-                                    ),
-                                    icon: const Icon(Icons.link),
-                                    label: Text(
-                                      'Simulation n° ${commande['simulation_numero']}',
-                                    ),
-                                  )
-                                : Text(
-                                    'Simulation n° ${commande['simulation_numero']}',
-                                  ),
-                          if (peutCreer)
-                            Text(
-                              commande['payee'] == true
-                                  ? 'PAYÉE'
-                                  : commande['payee'] == false
-                                  ? 'NON PAYÉE'
-                                  : 'Statut de paiement indisponible',
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: commande['payee'] == true
-                                    ? Colors.green.shade700
-                                    : Colors.deepOrange,
-                              ),
-                            ),
-                          if (peutCreer ||
-                              (widget.role == 'GESTIONNAIRE' &&
-                                  [
-                                    'EN_ATTENTE',
-                                    'PARTIELLE',
-                                  ].contains(commande['statut'])))
-                            Wrap(
-                              alignment: WrapAlignment.end,
-                              children: [
-                                if (commande['statut'] != 'ANNULEE' &&
-                                    commande['updated_at'] != null)
-                                  TextButton.icon(
-                                    onPressed: () => modifierBon(commande),
-                                    icon: const Icon(Icons.edit_outlined),
-                                    label: const Text('MODIFIER LE BON'),
-                                  ),
-                                if (commande['statut'] != 'ANNULEE' &&
-                                    commande['payee'] == false)
-                                  TextButton.icon(
-                                    onPressed: () => marquerPaye(commande),
-                                    icon: const Icon(Icons.paid_outlined),
-                                    label: const Text('MARQUER PAYÉ'),
-                                  ),
-                                if (peutCreer)
-                                  Wrap(
-                                    children: [
-                                      TextButton.icon(
-                                        onPressed: () => ouvrirPdf(commande),
-                                        icon: const Icon(Icons.picture_as_pdf),
-                                        label: const Text('VOIR LE PDF'),
-                                      ),
-                                      TextButton.icon(
-                                        onPressed: () =>
-                                            exporterExcel(commande),
-                                        icon: const Icon(Icons.table_view),
-                                        label: const Text('EXPORTER EXCEL'),
-                                      ),
-                                      if (commande['statut'] ==
-                                          'EN_ATTENTE') ...[
-                                        TextButton.icon(
-                                          onPressed: () =>
-                                              repousserLivraison(commande),
-                                          icon: const Icon(Icons.event_repeat),
-                                          label: const Text(
-                                            'REPOUSSER LA LIVRAISON',
-                                          ),
-                                        ),
-                                        TextButton.icon(
-                                          onPressed: () => annulerBon(commande),
-                                          style: TextButton.styleFrom(
-                                            foregroundColor: Colors.red,
-                                          ),
-                                          icon: const Icon(Icons.cancel),
-                                          label: const Text('ANNULER LE BON'),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                if ([
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              if (!afficherArchives)
+                                for (final statut in const [
+                                  'TOUS',
                                   'EN_ATTENTE',
                                   'PARTIELLE',
-                                ].contains(commande['statut']))
-                                  TextButton.icon(
-                                    onPressed: () =>
-                                        imprimerEtiquettes(commande),
-                                    icon: const Icon(Icons.local_print_shop),
-                                    label: const Text('FICHE CODES-BARRES'),
+                                  'RECUE',
+                                ])
+                                  ChoiceChip(
+                                    label: Text(statut),
+                                    selected: statutFiltre == statut,
+                                    onSelected: (_) =>
+                                        setState(() => statutFiltre = statut),
                                   ),
-                              ],
+                            ],
+                          ),
+                          if (widget.role == 'PROPRIETAIRE')
+                            FiltreGroupe(
+                              valeur: _groupeFiltre,
+                              onChanged: (v) =>
+                                  setState(() => _groupeFiltre = v),
                             ),
                         ],
                       ),
-                    ),
-                ],
+                      if (commandesFiltrees.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 16),
+                          child: CadreListeVide(
+                            afficherArchives
+                                ? 'Aucun bon archivé.'
+                                : 'Aucun bon de commande pour le moment.',
+                          ),
+                        ),
+                      for (final commande in commandesFiltrees)
+                        Card(
+                          child: Column(
+                            children: [
+                              ListTile(
+                                onTap: afficherArchives
+                                    ? () => ouvrirReception(
+                                        commande,
+                                        lectureSeule: true,
+                                        consultation: true,
+                                      )
+                                    : widget.role == 'PROPRIETAIRE' ||
+                                          (_famillePretePourReception(
+                                                commande,
+                                              ) &&
+                                              commande['reception_gestionnaire_autorisee'] ==
+                                                  true)
+                                    ? () => ouvrirReception(commande)
+                                    : null,
+                                title: Wrap(
+                                  spacing: 8,
+                                  runSpacing: 4,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      commande['reference'].toString(),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    if (peutCreer)
+                                      Text(
+                                        commande['livraison_partielle'] == true
+                                            ? 'LIVRÉ PARTIEL'
+                                            : commande['livraison_complete'] ==
+                                                      true &&
+                                                  commande['statut_paiement'] ==
+                                                      'PAYE'
+                                            ? 'PAYÉE ET LIVRÉE'
+                                            : switch (commande['statut_paiement']) {
+                                                'PAYE' => 'PAYÉE',
+                                                'PARTIEL' => 'PAIEMENT PARTIEL',
+                                                'NON_PAYE' => 'NON PAYÉE',
+                                                'INCONNU' =>
+                                                  'Statut de paiement indisponible',
+                                                _ =>
+                                                  commande['payee'] == true
+                                                      ? 'PAYÉE'
+                                                      : commande['payee'] ==
+                                                            false
+                                                      ? 'NON PAYÉE'
+                                                      : 'Statut de paiement indisponible',
+                                              },
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: commande['payee'] == true
+                                              ? Colors.green.shade700
+                                              : Colors.deepOrange,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          '${nomFournisseur(commande['fournisseur_id'])} · '
+                                          '${_libellesGroupes[_groupesBons[commande['id'].toString()]] == null ? '' : 'Groupe : ${_libellesGroupes[_groupesBons[commande['id'].toString()]]} · '}'
+                                          'Livraison prévue : ${commande['date_prevue'] ?? 'Non définie'}',
+                                        ),
+                                        if ([
+                                              'EN_ATTENTE',
+                                              'PARTIELLE',
+                                            ].contains(commande['statut']) &&
+                                            _livraisonDepassee(commande))
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.red.shade700,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: const Text(
+                                              'DÉPASSÉ',
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    Text(
+                                      '${widget.role == 'PROPRIETAIRE' ? 'Total : ${commande['total_devise']} ${_deviseBon(commande)}' : 'Réception du stock'}'
+                                      '${commande['reference_bon_principal'] != null ? '\nSous-bon de ${commande['reference_bon_principal']}' : ''}'
+                                      '${commande['nombre_articles'] != null ? '\nLignes d’articles : ${commande['nombre_articles']}' : ''}'
+                                      '${commande['bon_principal_id'] == null && commande['nombre_sous_bons'] != null ? ' · Sous-bons : ${commande['nombre_sous_bons']}' : ''}',
+                                    ),
+                                  ],
+                                ),
+                                isThreeLine: true,
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    _StatutCommande(
+                                      statut: commande['statut'].toString(),
+                                    ),
+                                    if (afficherArchives && peutCreer)
+                                      PopupMenuButton<String>(
+                                        tooltip: 'Actions du bon',
+                                        onSelected: (action) {
+                                          if (action == 'supprimer') {
+                                            supprimerBonArchive(commande);
+                                          } else if (action == 'restaurer') {
+                                            restaurerBon(commande);
+                                          }
+                                        },
+                                        itemBuilder: (_) => [
+                                          if (peutCreer)
+                                            const PopupMenuItem(
+                                              value: 'restaurer',
+                                              child: Text('Restaurer'),
+                                            ),
+                                          if (peutCreer)
+                                            const PopupMenuItem(
+                                              value: 'supprimer',
+                                              child: Text(
+                                                'Supprimer définitivement',
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    if (!afficherArchives &&
+                                        (peutCreer ||
+                                            (widget.role == 'GESTIONNAIRE' &&
+                                                _bonPayePourReception(
+                                                  commande,
+                                                ) &&
+                                                commande['reception_gestionnaire_autorisee'] ==
+                                                    true)))
+                                      _menuActionsBon(commande),
+                                  ],
+                                ),
+                              ),
+                              Wrap(
+                                alignment: WrapAlignment.end,
+                                children: [
+                                  if (peutCreer ||
+                                      (widget.role == 'GESTIONNAIRE' &&
+                                          commande['reception_gestionnaire_autorisee'] ==
+                                              true &&
+                                          _bonPayePourReception(commande)))
+                                    IconButton(
+                                      tooltip: 'Voir le bon de commande',
+                                      icon: const Icon(
+                                        Icons.visibility_outlined,
+                                      ),
+                                      onPressed: () => ouvrirReception(
+                                        commande,
+                                        lectureSeule: true,
+                                        consultation: true,
+                                      ),
+                                    ),
+                                  if (peutCreer && !afficherArchives)
+                                    IconButton(
+                                      tooltip: 'Modifier le bon',
+                                      icon: const Icon(Icons.edit_outlined),
+                                      onPressed: () => modifierBon(commande),
+                                    ),
+                                  if (!afficherArchives &&
+                                      (peutCreer ||
+                                          (widget.role == 'GESTIONNAIRE' &&
+                                              commande['reception_gestionnaire_autorisee'] ==
+                                                  true)) &&
+                                      _famillePretePourReception(commande) &&
+                                      [
+                                        'EN_ATTENTE',
+                                        'PARTIELLE',
+                                      ].contains(commande['statut']))
+                                    IconButton(
+                                      tooltip: 'Réceptionner le bon',
+                                      icon: const Icon(
+                                        Icons.move_to_inbox_outlined,
+                                      ),
+                                      onPressed: () =>
+                                          ouvrirReception(commande),
+                                    ),
+                                ],
+                              ),
+                              if (!afficherArchives &&
+                                  commande['issue_de_simulation'] == true)
+                                widget.role == 'PROPRIETAIRE' &&
+                                        commande['simulation_id'] != null
+                                    ? TextButton.icon(
+                                        onPressed: () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                            builder: (_) =>
+                                                SimulationObjectifPage(
+                                                  simulationInitialeId:
+                                                      commande['simulation_id']
+                                                          .toString(),
+                                                ),
+                                          ),
+                                        ),
+                                        icon: const Icon(Icons.link),
+                                        label: Text(
+                                          'Simulation n° ${commande['simulation_numero']}',
+                                        ),
+                                      )
+                                    : Text(
+                                        'Simulation n° ${commande['simulation_numero']}',
+                                      ),
+                              if (peutCreer && !afficherArchives)
+                                CheckboxListTile(
+                                  title: const Text(
+                                    'Autoriser la réception par les gestionnaires',
+                                  ),
+                                  value:
+                                      commande['reception_gestionnaire_autorisee'] ==
+                                      true,
+                                  onChanged:
+                                      _autorisationsEnCours.contains(
+                                        commande['id'].toString(),
+                                      )
+                                      ? null
+                                      : (value) => definirAccesReception(
+                                          commande,
+                                          value == true,
+                                        ),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  );
+                  if (commandesFiltrees.length <= 5) return liste;
+                  return Scrollbar(
+                    controller: _listeController,
+                    thumbVisibility: true,
+                    child: liste,
+                  );
+                },
               ),
             ),
     );
@@ -983,18 +3487,32 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
 
 class _LigneBonModifiable {
   _LigneBonModifiable({
+    this.id,
+    this.sourceParentLineId,
     required this.code,
     required this.nom,
     required this.recue,
     required this.quantiteCommandee,
+    this.photoCommande,
+    this.montantRegle = '0',
+    this.livree = false,
     required String prix,
-  }) : quantite = TextEditingController(text: quantiteCommandee.toString()),
+  }) : prixInitial = prix,
+       photoCommandeInitiale = photoCommande,
+       quantite = TextEditingController(text: quantiteCommandee.toString()),
        prix = TextEditingController(text: prix);
 
+  final String? id;
+  String? sourceParentLineId;
   final String code;
   final String nom;
   final int recue;
   final int quantiteCommandee;
+  final String prixInitial;
+  final String? photoCommandeInitiale;
+  String montantRegle;
+  final bool livree;
+  String? photoCommande;
   final TextEditingController quantite;
   final TextEditingController prix;
 
@@ -1005,9 +3523,43 @@ class _LigneBonModifiable {
 }
 
 class ModifierBonCommandePage extends StatefulWidget {
-  const ModifierBonCommandePage({super.key, required this.commande});
+  const ModifierBonCommandePage({
+    super.key,
+    required this.commande,
+    this.justificatifsSeuls = false,
+    this.reglerBon,
+    this.reglerLigne,
+    this.rembourserReglement,
+    this.retournerReglement,
+    this.ouvrirCibleReglement,
+    this.creerSousBon,
+    this.sousBons = const [],
+    this.annulerSousBon,
+    this.ouvrirSousBon,
+    this.receptionnerSousBon,
+    this.marquerLivre,
+    this.modifierSousBon,
+    this.actualiserBons,
+    this.onEnregistre,
+  });
 
   final Map<String, dynamic> commande;
+  final bool justificatifsSeuls;
+  final Future<void> Function(Map<String, dynamic> commande)? reglerBon;
+  final Future<void> Function(String ligneId)? reglerLigne;
+  final Future<void> Function(Map<String, dynamic>)? rembourserReglement;
+  final Future<void> Function(Map<String, dynamic>)? retournerReglement;
+  final Future<void> Function(Map<String, dynamic>, Map<String, dynamic>?)?
+  ouvrirCibleReglement;
+  final Future<bool> Function()? creerSousBon;
+  final List<Map<String, dynamic>> sousBons;
+  final Future<bool> Function(Map<String, dynamic>)? annulerSousBon;
+  final Future<void> Function(Map<String, dynamic>)? ouvrirSousBon;
+  final Future<void> Function(Map<String, dynamic>)? receptionnerSousBon;
+  final Future<void> Function(Map<String, dynamic>)? marquerLivre;
+  final Future<void> Function(Map<String, dynamic>)? modifierSousBon;
+  final Future<List<Map<String, dynamic>>> Function()? actualiserBons;
+  final VoidCallback? onEnregistre;
 
   @override
   State<ModifierBonCommandePage> createState() =>
@@ -1016,20 +3568,102 @@ class ModifierBonCommandePage extends StatefulWidget {
 
 class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
   final _formulaire = GlobalKey<FormState>();
+  final _sousBonsKey = GlobalKey();
   final _lignes = <_LigneBonModifiable>[];
+  late Map<String, dynamic> _commande;
+  List<Map<String, dynamic>> _sousBons = [];
+  List<Map<String, dynamic>> _lignesParent = [];
   Map<String, Map<String, dynamic>> _fournisseurs = {};
   String? _codeAjout;
+  String? _ligneParentAjoutId;
+  String? _photoAjout;
+  String _rechercheCandidats = '';
   String? _erreur;
   bool _chargement = true;
   bool _enregistrement = false;
-  int _quantiteInitiale = 0;
+  bool _operationSousBon = false;
+  int _nombreLignesInitial = 0;
 
-  String get _devise => _deviseBon(widget.commande);
+  bool get _formulaireModifie =>
+      _lignes.length != _nombreLignesInitial ||
+      _lignes.any((ligne) => ligne.id == null || _ligneModifiee(ligne));
+
+  String get _devise => _deviseBon(_commande);
+  bool get _estSousBon => _commande['bon_principal_id'] != null;
+
+  List<Map<String, dynamic>> get _candidatsParent => _lignesParent
+      .where(
+        (ligne) =>
+            _quantiteDisponibleParent(ligne) > 0 &&
+            (ligne['id']?.toString() == _ligneParentAjoutId ||
+                correspondRechercheArticle(
+                  '${ligne['produit']} ${ligne['code']}',
+                  _rechercheCandidats,
+                )),
+      )
+      .toList();
+
+  int _quantiteProtegee(Map<String, dynamic> ligne) {
+    final recue = ligne['qte_recue'] is num
+        ? (ligne['qte_recue'] as num).toInt()
+        : 0;
+    final montant = normaliserDecimal(
+      ligne['montant_regle']?.toString() ?? '0',
+      positif: false,
+    );
+    final prix = normaliserDecimal(
+      (ligne['prix_devise'] ?? ligne['prix_achat'])?.toString() ?? '',
+      positif: false,
+    );
+    if (montant == null ||
+        prix == null ||
+        decimalEnMicros(prix) == BigInt.zero ||
+        decimalEnMicros(montant) == BigInt.zero) {
+      return recue;
+    }
+    final microsPrix = decimalEnMicros(prix);
+    final payee =
+        ((decimalEnMicros(montant) + microsPrix - BigInt.one) ~/ microsPrix)
+            .toInt();
+    return recue > payee ? recue : payee;
+  }
+
+  int _quantiteDisponibleParent(
+    Map<String, dynamic> ligne, {
+    _LigneBonModifiable? sauf,
+  }) {
+    final id = ligne['id']?.toString();
+    final commandee = ligne['qte_commandee'] is num
+        ? (ligne['qte_commandee'] as num).toInt()
+        : 0;
+    var reservee = 0;
+    for (final enfant in _lignes) {
+      if (identical(enfant, sauf) || enfant.sourceParentLineId != id) continue;
+      final quantite = int.tryParse(enfant.quantite.text.trim()) ?? 0;
+      final depart = enfant.id == null ? 0 : enfant.quantiteCommandee;
+      if (quantite > depart) reservee += quantite - depart;
+    }
+    final disponible = commandee - _quantiteProtegee(ligne) - reservee;
+    return disponible > 0 ? disponible : 0;
+  }
+
+  BigInt? get _nouveauTotal {
+    var total = BigInt.zero;
+    for (final ligne in _lignes) {
+      final quantite = int.tryParse(ligne.quantite.text.trim());
+      final prix = normaliserDecimal(ligne.prix.text, positif: false);
+      if (quantite == null || prix == null) return null;
+      total += decimalEnMicros(prix) * BigInt.from(quantite);
+    }
+    return total;
+  }
 
   @override
   void initState() {
     super.initState();
-    unawaited(_charger());
+    _commande = Map.of(widget.commande);
+    _sousBons = widget.sousBons.map(Map<String, dynamic>.of).toList();
+    if (!widget.justificatifsSeuls) unawaited(_charger());
   }
 
   @override
@@ -1040,42 +3674,63 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
     super.dispose();
   }
 
+  _LigneBonModifiable _creerLigneModifiable(Map<String, dynamic> ligne) {
+    final prix = ligne['prix_devise'];
+    if (ligne['id'] is! String ||
+        (ligne['id'] as String).isEmpty ||
+        prix is! num ||
+        ligne['qte_commandee'] is! num ||
+        ligne['qte_recue'] is! num) {
+      throw StateError('Les quantités ou prix du bon sont indisponibles.');
+    }
+    return _LigneBonModifiable(
+      id: ligne['id']?.toString(),
+      code: ligne['code'].toString(),
+      nom: ligne['produit'].toString(),
+      recue: (ligne['qte_recue'] as num).toInt(),
+      quantiteCommandee: (ligne['qte_commandee'] as num).toInt(),
+      photoCommande: ligne['photo_commande_url']?.toString(),
+      montantRegle: ligne['montant_regle']?.toString() ?? '0',
+      livree: ligne['est_livree'] == true,
+      prix: formaterMicros(decimalEnMicros(prix.toString())),
+    );
+  }
+
   Future<void> _charger() async {
     final nouvellesLignes = <_LigneBonModifiable>[];
     var adoptees = false;
     try {
       final lignes = await Supa.getLignesCommandeFournisseur(
-        widget.commande['id'].toString(),
+        _commande['id'].toString(),
       );
+      final idParent = _commande['bon_principal_id']?.toString();
+      final lignesParent = idParent == null
+          ? <Map<String, dynamic>>[]
+          : await Supa.getLignesCommandeFournisseur(idParent);
       final fournisseurs = await Supa.getFournisseursArticlesSimulation();
-      if (lignes.isEmpty || widget.commande['updated_at'] == null) {
+      if (_commande['updated_at'] == null) {
         throw StateError('Le bon ou sa version est indisponible.');
       }
       for (final ligne in lignes) {
-        final prix = ligne['prix_devise'];
-        if (prix is! num ||
+        nouvellesLignes.add(_creerLigneModifiable(ligne));
+      }
+      for (final ligne in lignesParent) {
+        if (ligne['id'] is! String ||
+            (ligne['id'] as String).isEmpty ||
             ligne['qte_commandee'] is! num ||
-            ligne['qte_recue'] is! num) {
-          throw StateError('Les quantités ou prix du bon sont indisponibles.');
+            ligne['qte_recue'] is! num ||
+            ligne['code'] == null) {
+          throw StateError(
+            'Les articles disponibles du bon parent sont indisponibles.',
+          );
         }
-        nouvellesLignes.add(
-          _LigneBonModifiable(
-            code: ligne['code'].toString(),
-            nom: ligne['produit'].toString(),
-            recue: (ligne['qte_recue'] as num).toInt(),
-            quantiteCommandee: (ligne['qte_commandee'] as num).toInt(),
-            prix: formaterMicros(decimalEnMicros(prix.toString())),
-          ),
-        );
       }
       if (!mounted) return;
       setState(() {
         _lignes.addAll(nouvellesLignes);
+        _nombreLignesInitial = _lignes.length;
+        _lignesParent = lignesParent.map(Map<String, dynamic>.of).toList();
         adoptees = true;
-        _quantiteInitiale = nouvellesLignes.fold(
-          0,
-          (total, ligne) => total + ligne.quantiteCommandee,
-        );
         _fournisseurs = {for (final f in fournisseurs) f['code'].toString(): f};
         _chargement = false;
         _erreur = null;
@@ -1095,17 +3750,291 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
     }
   }
 
+  Future<void> _choisirPhotoLigne(_LigneBonModifiable ligne) async {
+    if (_enregistrement) return;
+    final chemin = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => GalerieArticlePage(
+          code: ligne.code,
+          photoInitiale:
+              ligne.photoCommande ??
+              Donnees.produits
+                  .where((produit) => produit.code == ligne.code)
+                  .firstOrNull
+                  ?.imageUrl,
+          selectionCommande: true,
+          utiliserPhotoAffichee: true,
+        ),
+      ),
+    );
+    if (!mounted || chemin == null) return;
+    setState(() => ligne.photoCommande = chemin);
+  }
+
   String? _validerQuantite(_LigneBonModifiable ligne, String? valeur) {
     final nombre = int.tryParse(valeur?.trim() ?? '');
+    final montantRegle = normaliserDecimal(ligne.montantRegle, positif: false);
+    final prixInitial = normaliserDecimal(ligne.prixInitial, positif: true);
+    final quantitePayee = montantRegle == null || prixInitial == null
+        ? 0
+        : ((decimalEnMicros(montantRegle) +
+                      decimalEnMicros(prixInitial) -
+                      BigInt.one) ~/
+                  decimalEnMicros(prixInitial))
+              .toInt();
+    if (_estSousBon && ligne.id != null) {
+      final reglee =
+          montantRegle != null && decimalEnMicros(montantRegle) > BigInt.zero;
+      if (reglee && nombre != ligne.quantiteCommandee) {
+        return 'Retournez d’abord le règlement de cet article.';
+      }
+      if (nombre != null &&
+          nombre > ligne.quantiteCommandee &&
+          ligne.sourceParentLineId == null) {
+        return 'Ajoutez les unités depuis le bon parent.';
+      }
+    }
+    if (_estSousBon && ligne.sourceParentLineId != null) {
+      final parent = _lignesParent
+          .where((item) => item['id']?.toString() == ligne.sourceParentLineId)
+          .firstOrNull;
+      final disponible = parent == null
+          ? 0
+          : _quantiteDisponibleParent(parent, sauf: ligne);
+      final maximum =
+          (ligne.id == null ? 0 : ligne.quantiteCommandee) + disponible;
+      if (nombre != null && nombre > maximum) {
+        return 'La quantité dépasse les articles disponibles du bon parent.';
+      }
+    }
     if (nombre == null ||
         nombre <= 0 ||
         nombre > 2147483647 ||
         nombre < ligne.recue ||
-        (widget.commande['statut'] == 'RECUE' &&
-            nombre > ligne.quantiteCommandee)) {
-      return 'Quantité incompatible avec la réception.';
+        nombre < quantitePayee ||
+        (_commande['statut'] == 'RECUE' && nombre > ligne.quantiteCommandee)) {
+      return nombre != null && nombre < quantitePayee
+          ? 'Quantité inférieure aux unités déjà payées.'
+          : 'Quantité incompatible avec la réception.';
     }
     return null;
+  }
+
+  bool _ligneReglee(_LigneBonModifiable ligne) {
+    final montant = normaliserDecimal(ligne.montantRegle, positif: false);
+    return montant != null && decimalEnMicros(montant) > BigInt.zero;
+  }
+
+  bool _ligneEntierementPayee(_LigneBonModifiable ligne) {
+    final montant = normaliserDecimal(ligne.montantRegle, positif: false);
+    final prix = normaliserDecimal(ligne.prixInitial, positif: true);
+    if (montant == null || prix == null) return false;
+    return decimalEnMicros(montant) >=
+        decimalEnMicros(prix) * BigInt.from(ligne.quantiteCommandee);
+  }
+
+  Future<void> _marquerLigneLivree(_LigneBonModifiable ligne) async {
+    if (_formulaireModifie) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enregistrez d’abord les modifications.')),
+      );
+      return;
+    }
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Confirmer la livraison ?'),
+        content: Text('Marquer ${ligne.nom} comme livré ?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('CONFIRMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted || ligne.id == null) return;
+    setState(() => _enregistrement = true);
+    var confirmee = false;
+    try {
+      await Supa.marquerLigneFournisseurLivree(ligne.id!);
+      confirmee = true;
+      if (!mounted) return;
+      await _actualiserBons(rechargerLignes: true, propagerErreur: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Livraison de l’article confirmée.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      if (confirmee) {
+        setState(() {
+          _erreur =
+              'Livraison confirmée, mais actualisation impossible : ${texteErreur(error)}';
+        });
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            confirmee
+                ? 'Livraison confirmée, mais actualisation impossible : ${texteErreur(error)}'
+                : 'Impossible de confirmer la livraison : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _enregistrement = false);
+    }
+  }
+
+  Future<void> _actualiserBons({
+    bool faireDefiler = false,
+    bool rechargerLignes = false,
+    bool propagerErreur = false,
+  }) async {
+    final actualiser = widget.actualiserBons;
+    if (actualiser == null) {
+      if (propagerErreur) {
+        throw StateError('Actualisation du bon indisponible.');
+      }
+      return;
+    }
+    try {
+      final commandes = await actualiser();
+      final bonId = _commande['id']?.toString();
+      final bonActuel = commandes
+          .where((bon) => bon['id']?.toString() == _commande['id']?.toString())
+          .firstOrNull;
+      final sousBons = commandes
+          .where((bon) => bon['bon_principal_id']?.toString() == bonId)
+          .map(Map<String, dynamic>.of)
+          .toList();
+      final lignes = rechargerLignes
+          ? await Supa.getLignesCommandeFournisseur(_commande['id'].toString())
+          : null;
+      final lignesParent = rechargerLignes && _estSousBon
+          ? await Supa.getLignesCommandeFournisseur(
+              _commande['bon_principal_id'].toString(),
+            )
+          : null;
+      final nouvellesLignes = lignes?.map(_creerLigneModifiable).toList();
+      if (!mounted) return;
+      setState(() {
+        if (bonActuel != null) _commande = Map.of(bonActuel);
+        _sousBons = sousBons;
+        if (nouvellesLignes != null) {
+          for (final ligne in _lignes) {
+            ligne.dispose();
+          }
+          _lignes
+            ..clear()
+            ..addAll(nouvellesLignes);
+          _nombreLignesInitial = _lignes.length;
+        }
+        if (lignesParent != null) {
+          _lignesParent = lignesParent.map(Map<String, dynamic>.of).toList();
+        }
+      });
+      if (faireDefiler) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final context = _sousBonsKey.currentContext;
+          if (context != null) {
+            unawaited(
+              Scrollable.ensureVisible(
+                context,
+                duration: const Duration(milliseconds: 250),
+                alignment: 0.1,
+              ),
+            );
+          }
+        });
+      }
+    } catch (error) {
+      if (!mounted) return;
+      if (propagerErreur) rethrow;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible d’actualiser les sous-bons : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _creerSousBon() async {
+    if (_operationSousBon || widget.creerSousBon == null) return;
+    if (_formulaireModifie) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enregistrez d’abord les modifications du bon parent.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _operationSousBon = true);
+    try {
+      if (await widget.creerSousBon!.call()) {
+        await _actualiserBons(faireDefiler: true, rechargerLignes: true);
+      }
+    } finally {
+      if (mounted) setState(() => _operationSousBon = false);
+    }
+  }
+
+  Future<void> _modifierSousBon(Map<String, dynamic> sousBon) async {
+    if (_formulaireModifie) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enregistrez d’abord les modifications du bon parent.'),
+        ),
+      );
+      return;
+    }
+
+    await widget.modifierSousBon?.call(sousBon);
+    if (mounted) await _actualiserBons(rechargerLignes: true);
+  }
+
+  Future<void> _receptionnerSousBon(Map<String, dynamic> sousBon) async {
+    if (_formulaireModifie) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enregistrez d’abord les modifications du bon parent.'),
+        ),
+      );
+      return;
+    }
+    await widget.receptionnerSousBon?.call(sousBon);
+    if (mounted) await _actualiserBons(rechargerLignes: true);
+  }
+
+  Future<void> _ouvrirSousBonDepuisListe(Map<String, dynamic> sousBon) async {
+    if (_bonPayeEtLivre(sousBon) && widget.receptionnerSousBon != null) {
+      await _receptionnerSousBon(sousBon);
+    } else if (_sousBonModifiable(sousBon)) {
+      await _modifierSousBon(sousBon);
+    } else {
+      await widget.ouvrirSousBon?.call(sousBon);
+    }
+  }
+
+  Future<void> _marquerSousBonLivre(Map<String, dynamic> sousBon) async {
+    if (_formulaireModifie) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enregistrez d’abord les modifications du bon parent.'),
+        ),
+      );
+      return;
+    }
+    await widget.marquerLivre?.call(sousBon);
+    if (mounted) await _actualiserBons();
   }
 
   String? _validerPrix(String? valeur) {
@@ -1116,6 +4045,163 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
     return null;
   }
 
+  bool _ligneARegler(_LigneBonModifiable ligne) {
+    if (widget.reglerLigne == null ||
+        ligne.id == null ||
+        _ligneModifiee(ligne)) {
+      return false;
+    }
+    final prixInitial = normaliserDecimal(ligne.prixInitial, positif: true);
+    final prixActuel = normaliserDecimal(ligne.prix.text, positif: true);
+    final montantRegle = normaliserDecimal(ligne.montantRegle, positif: false);
+    if (prixInitial == null ||
+        prixActuel == null ||
+        montantRegle == null ||
+        decimalEnMicros(prixInitial) != decimalEnMicros(prixActuel)) {
+      return false;
+    }
+    return decimalEnMicros(prixActuel) * BigInt.from(ligne.quantiteCommandee) >
+        decimalEnMicros(montantRegle);
+  }
+
+  bool _ligneModifiee(_LigneBonModifiable ligne) =>
+      ligne.quantite.text.trim() != ligne.quantiteCommandee.toString() ||
+      ligne.photoCommande != ligne.photoCommandeInitiale ||
+      normaliserDecimal(ligne.prix.text, positif: true) == null ||
+      normaliserDecimal(ligne.prixInitial, positif: true) == null ||
+      decimalEnMicros(normaliserDecimal(ligne.prix.text, positif: true)!) !=
+          decimalEnMicros(normaliserDecimal(ligne.prixInitial, positif: true)!);
+
+  Future<void> _reglerLigne(_LigneBonModifiable ligne) async {
+    final id = ligne.id;
+    if (id == null || !_ligneARegler(ligne)) return;
+    await widget.reglerLigne?.call(id);
+    if (!mounted) return;
+    await _actualiserBons();
+    if (!mounted) return;
+    final lignes = await Supa.getLignesCommandeFournisseur(
+      _commande['id'].toString(),
+    );
+    if (!mounted) return;
+    final ligneActualisee = lignes
+        .where((item) => item['id']?.toString() == id)
+        .firstOrNull;
+    if (ligneActualisee != null) {
+      setState(() {
+        ligne.montantRegle =
+            ligneActualisee['montant_regle']?.toString() ?? '0';
+      });
+    }
+  }
+
+  Future<void> _retournerReglementLigne(_LigneBonModifiable ligne) async {
+    if (_formulaireModifie) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enregistrez d’abord les modifications du bon parent.'),
+        ),
+      );
+      return;
+    }
+    try {
+      final historique = await Supa.getReglementsFournisseur(
+        _commande['id'].toString(),
+      );
+      if (!mounted) return;
+      final paiements = historique.where((reglement) {
+        return (reglement['lignes'] as List? ?? const []).whereType<Map>().any(
+          (detail) =>
+              detail['ligne_id']?.toString() == ligne.id &&
+              normaliserDecimal(
+                    detail['montant_remboursable']?.toString() ?? '',
+                    positif: true,
+                  ) !=
+                  null,
+        );
+      }).toList();
+      if (paiements.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Aucun règlement retournable pour cet article.'),
+          ),
+        );
+        return;
+      }
+      final paiement = paiements.length == 1
+          ? paiements.single
+          : await showDialog<Map<String, dynamic>>(
+              context: context,
+              builder: (context) => SimpleDialog(
+                title: const Text('Choisir le règlement à retourner'),
+                children: [
+                  for (final reglement in paiements)
+                    SimpleDialogOption(
+                      onPressed: () => Navigator.pop(context, reglement),
+                      child: Text(
+                        '${reglement['reference_reglement'] ?? reglement['id']} · '
+                        '${reglement['montant']} ${reglement['devise']}',
+                      ),
+                    ),
+                ],
+              ),
+            );
+      if (paiement == null || !mounted) return;
+      await widget.retournerReglement?.call(paiement);
+      if (mounted) await _actualiserBons(rechargerLignes: true);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible de charger le règlement : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _annulerSousBon(Map<String, dynamic> sousBon) async {
+    final annule = await widget.annulerSousBon?.call(sousBon) ?? false;
+    if (annule && mounted) Navigator.pop(context, true);
+  }
+
+  bool _sousBonPartiellementPaye(Map<String, dynamic> sousBon) {
+    if (_bonPayePourReception(sousBon) ||
+        sousBon['statut_paiement'] == 'PAYE') {
+      return false;
+    }
+    if (sousBon['statut_paiement'] == 'PARTIEL') return true;
+    final montant = normaliserDecimal(
+      sousBon['montant_regle']?.toString() ?? '0',
+      positif: false,
+    );
+    return montant != null && decimalEnMicros(montant) > BigInt.zero;
+  }
+
+  bool _sousBonSansPaiement(Map<String, dynamic> sousBon) {
+    if (_bonPayePourReception(sousBon) ||
+        sousBon['statut_paiement'] == 'PAYE' ||
+        _sousBonPartiellementPaye(sousBon)) {
+      return false;
+    }
+    if (sousBon['statut_paiement'] == 'NON_PAYE') return true;
+    final montant = normaliserDecimal(
+      sousBon['montant_regle']?.toString() ?? '0',
+      positif: false,
+    );
+    return montant != null && decimalEnMicros(montant) == BigInt.zero;
+  }
+
+  bool _sousBonEntierementPaye(Map<String, dynamic> sousBon) =>
+      _bonPayePourReception(sousBon) || sousBon['statut_paiement'] == 'PAYE';
+
+  bool _sousBonModifiable(Map<String, dynamic> sousBon) =>
+      widget.modifierSousBon != null &&
+      sousBon['archive'] != true &&
+      !['ANNULEE', 'RECUE'].contains(sousBon['statut']) &&
+      !_sousBonEntierementPaye(sousBon);
+
   String _prixCatalogue(Produit produit) {
     if (_devise == 'FCFA') return '${produit.prixAchat} FCFA';
     final prixUsd = produit.prixAchatUsd;
@@ -1125,6 +4211,75 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
   }
 
   void _ajouterArticle() {
+    if (_estSousBon) {
+      final ligneParent = _candidatsParent
+          .where((ligne) => ligne['id']?.toString() == _ligneParentAjoutId)
+          .firstOrNull;
+      if (ligneParent == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sélectionnez un article disponible du bon parent.'),
+          ),
+        );
+        return;
+      }
+      final idParent = ligneParent['id'].toString();
+      final identique = _lignes
+          .where((ligne) => ligne.code == ligneParent['code'].toString())
+          .firstOrNull;
+      if (_devise == 'USD' && ligneParent['prix_devise'] == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Prix USD du bon parent indisponible.')),
+        );
+        return;
+      }
+      if (identique != null) {
+        final quantite = int.tryParse(identique.quantite.text.trim());
+        final disponible = _quantiteDisponibleParent(
+          ligneParent,
+          sauf: identique,
+        );
+        if (quantite == null || disponible < 1) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Aucune quantité supplémentaire disponible.'),
+            ),
+          );
+          return;
+        }
+        setState(() {
+          identique.sourceParentLineId = idParent;
+          identique.quantite.text = '${quantite + 1}';
+          _ligneParentAjoutId = null;
+          _photoAjout = null;
+        });
+        return;
+      }
+      final prix = ligneParent['prix_devise']?.toString();
+      if (prix == null || normaliserDecimal(prix, positif: false) == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Prix du bon parent indisponible.')),
+        );
+        return;
+      }
+      setState(() {
+        _lignes.add(
+          _LigneBonModifiable(
+            sourceParentLineId: idParent,
+            code: ligneParent['code'].toString(),
+            nom: ligneParent['produit'].toString(),
+            recue: 0,
+            quantiteCommandee: 1,
+            photoCommande: ligneParent['photo_commande_url']?.toString(),
+            prix: formaterMicros(decimalEnMicros(prix)),
+          ),
+        );
+        _ligneParentAjoutId = null;
+        _photoAjout = null;
+      });
+      return;
+    }
+
     final produit = Donnees.produits
         .where((p) => p.code == _codeAjout)
         .firstOrNull;
@@ -1145,6 +4300,29 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
       );
       return;
     }
+    final photo = _photoAjout ?? produit.imageUrl;
+    final identique = _lignes
+        .where(
+          (ligne) =>
+              ligne.code == produit.code &&
+              (ligne.photoCommande ?? produit.imageUrl) == photo,
+        )
+        .firstOrNull;
+    if (identique != null) {
+      final quantite = int.tryParse(identique.quantite.text.trim());
+      if (quantite == null || quantite <= 0 || quantite >= 2147483647) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Quantité de la ligne invalide.')),
+        );
+        return;
+      }
+      setState(() {
+        identique.quantite.text = '${quantite + 1}';
+        _codeAjout = null;
+        _photoAjout = null;
+      });
+      return;
+    }
     setState(() {
       _lignes.add(
         _LigneBonModifiable(
@@ -1152,13 +4330,57 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
           nom: produit.nom,
           recue: 0,
           quantiteCommandee: 1,
+          photoCommande: photo,
           prix: _devise == 'USD'
               ? formaterUsd(prixUsd!)
               : produit.prixAchat.toString(),
         ),
       );
       _codeAjout = null;
+      _photoAjout = null;
     });
+  }
+
+  Future<void> _rechercherParPhotoSousBon() async {
+    final codes = _candidatsParent.map((ligne) => ligne['code'].toString());
+    final catalogue = Donnees.produits
+        .where((produit) => codes.contains(produit.code))
+        .toList();
+    if (catalogue.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Aucun article disponible du bon parent à rechercher.'),
+        ),
+      );
+      return;
+    }
+    final produit = await rechercherArticleParPhoto(
+      context,
+      catalogue,
+      role: 'PROPRIETAIRE',
+    );
+    if (!mounted || produit == null) return;
+    final ligne = _candidatsParent
+        .where((item) => item['code']?.toString() == produit.code)
+        .firstOrNull;
+    if (ligne != null) {
+      setState(() => _ligneParentAjoutId = ligne['id'].toString());
+    }
+  }
+
+  Future<void> _choisirPhotoAjout(Produit produit) async {
+    final chemin = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => GalerieArticlePage(
+          code: produit.code,
+          photoInitiale: _photoAjout ?? produit.imageUrl,
+          selectionCommande: true,
+          utiliserPhotoAffichee: true,
+        ),
+      ),
+    );
+    if (!mounted || chemin == null || _codeAjout != produit.code) return;
+    setState(() => _photoAjout = chemin);
   }
 
   Future<void> _enregistrer() async {
@@ -1170,6 +4392,7 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
       );
       return;
     }
+    final prixSimulation = <String, String>{};
     for (final ligne in _lignes) {
       final erreur =
           _validerQuantite(ligne, ligne.quantite.text) ??
@@ -1181,50 +4404,127 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
         ).showSnackBar(SnackBar(content: Text('${ligne.nom} : $erreur')));
         return;
       }
-    }
-    DateTime? nouveauDebut;
-    final quantiteTotale = _lignes.fold<int>(
-      0,
-      (total, ligne) => total + int.parse(ligne.quantite.text.trim()),
-    );
-    if (widget.commande['simulation_id'] != null &&
-        _quantiteInitiale >= 100 &&
-        quantiteTotale < 100) {
-      final choix = await _proposerPetiteQuantite(
-        context,
-        quantite: quantiteTotale,
-        modification: true,
-      );
-      if (!mounted || choix != _ChoixPetiteQuantite.verrouiller) return;
-      nouveauDebut = await _choisirDebutSimulation(context);
-      if (!mounted || nouveauDebut == null) return;
+      if (_commande['simulation_id'] != null) {
+        final prix = decimalEnMicros(
+          normaliserDecimal(ligne.prix.text, positif: false)!,
+        ).toString();
+        final precedent = prixSimulation[ligne.code];
+        if (precedent != null && precedent != prix) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${ligne.nom} : utilisez le même prix sur toutes les lignes de la simulation.',
+              ),
+            ),
+          );
+          return;
+        }
+        prixSimulation[ligne.code] = prix;
+      }
     }
     setState(() => _enregistrement = true);
+    var enregistre = false;
     try {
-      await Supa.modifierBonFournisseur(
-        commandeId: widget.commande['id'].toString(),
-        version: widget.commande['updated_at'].toString(),
-        nouveauDebutSimulation: nouveauDebut,
-        lignes: [
-          for (final ligne in _lignes)
-            {
-              'code': ligne.code,
-              'quantite': int.parse(ligne.quantite.text.trim()),
-              'prix_devise': normaliserDecimal(
-                ligne.prix.text,
-                positif: false,
-              )!,
-            },
-        ],
+      final lignesModifiees = [
+        for (final ligne in _lignes)
+          {
+            if (ligne.id != null) 'id': ligne.id,
+            if (ligne.id == null) 'nouvelle_ligne': true,
+            if (ligne.sourceParentLineId != null)
+              'source_parent_line_id': ligne.sourceParentLineId,
+            'code': ligne.code,
+            'quantite': int.parse(ligne.quantite.text.trim()),
+            'prix_devise': normaliserDecimal(ligne.prix.text, positif: false)!,
+            if (ligne.photoCommande != null)
+              'photo_commande': ligne.photoCommande,
+          },
+      ];
+      if (_estSousBon) {
+        await Supa.modifierSousBonFournisseur(
+          sousBonId: _commande['id'].toString(),
+          version: _commande['updated_at'].toString(),
+          lignes: lignesModifiees,
+        );
+      } else {
+        await Supa.modifierBonFournisseur(
+          commandeId: _commande['id'].toString(),
+          version: _commande['updated_at'].toString(),
+          lignes: lignesModifiees,
+        );
+      }
+      enregistre = true;
+      widget.onEnregistre?.call();
+      if (!mounted) return;
+      final simulationId = _commande['simulation_id']?.toString();
+      final simulationNumero = _commande['simulation_numero']?.toString();
+      final message = simulationId == null
+          ? 'Enregistrement réussi.'
+          : 'Enregistrement réussi. La simulation '
+                '${simulationNumero == null ? '(identifiant $simulationId)' : 'n° $simulationNumero'} '
+                'sera aussi mise à jour.';
+      if (_estSousBon) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+        Navigator.pop(context, true);
+        return;
+      }
+      final commandes =
+          await (widget.actualiserBons?.call() ??
+              Supa.getCommandesFournisseurs());
+      final actuel = commandes
+          .where((bon) => bon['id']?.toString() == _commande['id']?.toString())
+          .firstOrNull;
+      if (actuel == null || actuel['updated_at'] == null) {
+        throw StateError('La version enregistrée du bon est indisponible.');
+      }
+      final lignes = await Supa.getLignesCommandeFournisseur(
+        _commande['id'].toString(),
       );
-      if (mounted) Navigator.pop(context, true);
+      final nouvellesLignes = lignes.map(_creerLigneModifiable).toList();
+      if (!mounted) {
+        for (final ligne in nouvellesLignes) {
+          ligne.dispose();
+        }
+        return;
+      }
+      setState(() {
+        _commande = Map.of(actuel);
+        _sousBons = commandes
+            .where(
+              (bon) =>
+                  bon['bon_principal_id']?.toString() ==
+                  _commande['id']?.toString(),
+            )
+            .map(Map<String, dynamic>.of)
+            .toList();
+        for (final ligne in _lignes) {
+          ligne.dispose();
+        }
+        _lignes
+          ..clear()
+          ..addAll(nouvellesLignes);
+        _nombreLignesInitial = _lignes.length;
+        _enregistrement = false;
+      });
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     } catch (error) {
       if (!mounted) return;
-      setState(() => _enregistrement = false);
+      setState(() {
+        _enregistrement = false;
+        if (enregistre) {
+          _erreur =
+              'Bon enregistré, mais actualisation impossible : ${texteErreur(error)}';
+        }
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Impossible de modifier le bon : ${texteErreur(error)}',
+            enregistre
+                ? 'Bon enregistré. Rouvrez la page pour actualiser les données.'
+                : 'Impossible de modifier le bon : ${texteErreur(error)}',
           ),
         ),
       );
@@ -1233,34 +4533,384 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
 
   @override
   Widget build(BuildContext context) {
-    final codes = _lignes.map((l) => l.code).toSet();
     final produitsParCode = {for (final p in Donnees.produits) p.code: p};
+    final candidatsParent = _candidatsParent;
     final candidats = Donnees.produits.where(
       (p) =>
-          !codes.contains(p.code) &&
           _fournisseurs[p.code]?['fournisseur_id']?.toString() ==
-              widget.commande['fournisseur_id']?.toString(),
+              _commande['fournisseur_id']?.toString() &&
+          (p.code == _codeAjout ||
+              correspondRechercheArticle(
+                '${p.nom} ${p.code}',
+                _rechercheCandidats,
+              )),
     );
+    final ligneParentAjout = candidatsParent
+        .where((ligne) => ligne['id']?.toString() == _ligneParentAjoutId)
+        .firstOrNull;
+    List<Widget> construireAjout() => [
+      if (_commande['statut'] != 'RECUE') ...[
+        if (_estSousBon && candidatsParent.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: Text('Aucun article disponible dans le bon parent.'),
+          ),
+        TextField(
+          key: const ValueKey('recherche-ajout-bon-fournisseur'),
+          onChanged: (valeur) => setState(() => _rechercheCandidats = valeur),
+          decoration: InputDecoration(
+            labelText: 'Rechercher un article ou un code-barres',
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: _estSousBon
+                ? IconButton(
+                    tooltip: 'Rechercher par photo',
+                    onPressed: _enregistrement
+                        ? null
+                        : _rechercherParPhotoSousBon,
+                    icon: const Icon(Icons.photo_camera_outlined),
+                  )
+                : null,
+          ),
+        ),
+        DropdownButtonFormField<String>(
+          key: ValueKey(_estSousBon ? _ligneParentAjoutId : _codeAjout),
+          initialValue: _estSousBon ? _ligneParentAjoutId : _codeAjout,
+          isExpanded: true,
+          isDense: false,
+          decoration: InputDecoration(
+            labelText: _estSousBon
+                ? 'Ajouter un article du bon parent'
+                : 'Ajouter un article du fournisseur',
+          ),
+          items: _estSousBon
+              ? [
+                  for (final ligne in candidatsParent)
+                    DropdownMenuItem(
+                      value: ligne['id'].toString(),
+                      child: Row(
+                        children: [
+                          IgnorePointer(
+                            child: ArticleImage(
+                              chemin:
+                                  ligne['photo_commande_url']?.toString() ??
+                                  produitsParCode[ligne['code']]?.imageUrl,
+                              taille: 48,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${ligne['produit']} · ${ligne['code']}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  'Disponible : ${_quantiteDisponibleParent(ligne)} · ${ligne['prix_devise']} $_devise',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (produitsParCode[ligne['code']]
+                                    case final produit?)
+                                  DetailsArticle(
+                                    produit: produit,
+                                    role: 'PROPRIETAIRE',
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ]
+              : [
+                  for (final produit in candidats)
+                    DropdownMenuItem(
+                      value: produit.code,
+                      child: Row(
+                        children: [
+                          IgnorePointer(
+                            child: ArticleImage(
+                              chemin: produit.imageUrl,
+                              taille: 48,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${produit.nom} · ${produit.code}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  _prixCatalogue(produit),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                DetailsArticle(
+                                  produit: produit,
+                                  role: 'PROPRIETAIRE',
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+          onChanged: _enregistrement
+              ? null
+              : (value) => setState(() {
+                  if (_estSousBon) {
+                    _ligneParentAjoutId = value;
+                  } else {
+                    _codeAjout = value;
+                  }
+                  _photoAjout = null;
+                }),
+        ),
+        if (_estSousBon && ligneParentAjout != null)
+          ArticleImage(
+            chemin:
+                ligneParentAjout['photo_commande_url']?.toString() ??
+                produitsParCode[ligneParentAjout['code']]?.imageUrl,
+            code: ligneParentAjout['code']?.toString(),
+            taille: 64,
+          )
+        else if (produitsParCode[_codeAjout] case final produit?)
+          ArticleImage(
+            chemin: _photoAjout ?? produit.imageUrl,
+            code: produit.code,
+            taille: 64,
+            onTap: _enregistrement ? null : () => _choisirPhotoAjout(produit),
+          ),
+        TextButton.icon(
+          onPressed: _enregistrement ? null : _ajouterArticle,
+          icon: const Icon(Icons.add),
+          label: Text(_estSousBon ? 'AJOUTER AU SOUS-BON' : 'AJOUTER AU BON'),
+        ),
+      ],
+    ];
     return Scaffold(
-      appBar: AppBar(title: Text('Modifier ${widget.commande['reference']}')),
-      body: _chargement
+      appBar: AppBar(
+        title: Text(
+          _estSousBon
+              ? 'SOUS BON DE COMMANDE · ${_commande['reference']}'
+              : 'Modifier ${_commande['reference']}',
+        ),
+        actions: [
+          if (widget.reglerBon != null && !_bonPayePourReception(_commande))
+            IconButton(
+              tooltip: 'Enregistrer un règlement pour le bon',
+              onPressed: _enregistrement
+                  ? null
+                  : () async {
+                      if (_formulaireModifie) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Enregistrez d’abord les modifications.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      await widget.reglerBon!.call(_commande);
+                      if (mounted) await _actualiserBons(rechargerLignes: true);
+                    },
+              icon: const Icon(Icons.payments_outlined),
+            ),
+          if (widget.creerSousBon != null)
+            IconButton(
+              tooltip: 'Créer un sous-bon',
+              onPressed: _enregistrement || _operationSousBon
+                  ? null
+                  : _creerSousBon,
+              icon: const Icon(Icons.call_split),
+            ),
+        ],
+      ),
+      body: widget.justificatifsSeuls
+          ? ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                if (_estSousBon) _BadgePaiementSousBon(bon: _commande),
+                const Text(
+                  'Les articles de ce bon sont verrouillés. '
+                  'Vous pouvez gérer ses justificatifs.',
+                ),
+                _JustificatifsBon(
+                  commandeId: _commande['id'].toString(),
+                  modifiable: true,
+                ),
+                if (_commande['bon_principal_id'] == null &&
+                    (_sousBons.isNotEmpty ||
+                        _commande['payee'] == true ||
+                        _commande['statut_paiement'] == 'PARTIEL') &&
+                    widget.rembourserReglement != null &&
+                    widget.retournerReglement != null &&
+                    widget.ouvrirCibleReglement != null)
+                  _HistoriqueReglements(
+                    bonId: _commande['id'].toString(),
+                    retoursBloques: _familleEntierementPayee(_commande),
+                    paiementDirectSansSousBon:
+                        _sousBons.isEmpty && _commande['payee'] == true,
+                    rembourser: widget.rembourserReglement!,
+                    retourner: widget.retournerReglement!,
+                    ouvrirCible: widget.ouvrirCibleReglement!,
+                    apresAction: _actualiserBons,
+                  ),
+              ],
+            )
+          : _chargement
           ? const Center(child: CircularProgressIndicator())
           : _erreur != null
-          ? Center(child: Text('Impossible de charger le bon : $_erreur'))
+          ? ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Text('Impossible de charger le bon : $_erreur'),
+                _JustificatifsBon(
+                  commandeId: _commande['id'].toString(),
+                  modifiable: true,
+                ),
+              ],
+            )
+          : _estSousBon && _bonPayePourReception(_commande)
+          ? ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                _BadgePaiementSousBon(bon: _commande),
+                const Text(
+                  'Ce sous-bon est entièrement payé et ne peut plus être modifié. '
+                  'Retournez un règlement pour le rouvrir.',
+                ),
+                _JustificatifsBon(
+                  commandeId: _commande['id'].toString(),
+                  modifiable: false,
+                ),
+              ],
+            )
           : Form(
               key: _formulaire,
               child: ListView(
+                key: const ValueKey('modifier-bon-commande-list'),
                 padding: const EdgeInsets.all(16),
                 children: [
-                  if (widget.commande['payee'] == true)
+                  if (_estSousBon) _BadgePaiementSousBon(bon: _commande),
+                  if (_sousBons.isNotEmpty) ...[
+                    Padding(
+                      key: _sousBonsKey,
+                      padding: const EdgeInsets.only(top: 12),
+                      child: const Text(
+                        'SOUS-BONS ASSOCIÉS',
+                        style: TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                    ),
+                    for (final sousBon in _sousBons)
+                      Card(
+                        child: ListTile(
+                          onTap:
+                              widget.ouvrirSousBon == null &&
+                                  widget.modifierSousBon == null &&
+                                  widget.receptionnerSousBon == null
+                              ? null
+                              : () => _ouvrirSousBonDepuisListe(sousBon),
+                          title: Text(
+                            sousBon['reference']?.toString() ?? 'Sous-bon',
+                          ),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Statut : ${sousBon['statut'] ?? 'indisponible'}',
+                              ),
+                              _BadgePaiementSousBon(bon: sousBon),
+                              if (_sousBonEntierementPaye(sousBon) &&
+                                  sousBon['livre'] != true &&
+                                  widget.marquerLivre != null &&
+                                  sousBon['archive'] != true &&
+                                  ![
+                                    'ANNULEE',
+                                    'RECUE',
+                                  ].contains(sousBon['statut']))
+                                TextButton.icon(
+                                  onPressed: _enregistrement
+                                      ? null
+                                      : () => _marquerSousBonLivre(sousBon),
+                                  icon: const Icon(
+                                    Icons.local_shipping_outlined,
+                                  ),
+                                  label: const Text('MARQUER LIVRÉ'),
+                                ),
+                            ],
+                          ),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Consulter le sous-bon',
+                                onPressed: widget.ouvrirSousBon == null
+                                    ? null
+                                    : () => widget.ouvrirSousBon!(sousBon),
+                                icon: const Icon(Icons.visibility_outlined),
+                              ),
+                              if (_sousBonPartiellementPaye(sousBon))
+                                Icon(
+                                  Icons.check_circle,
+                                  color: Colors.orange.shade700,
+                                ),
+                              if (_sousBonModifiable(sousBon))
+                                IconButton(
+                                  tooltip: 'Modifier le sous-bon',
+                                  onPressed: _enregistrement
+                                      ? null
+                                      : () => _modifierSousBon(sousBon),
+                                  icon: const Icon(Icons.edit_outlined),
+                                ),
+                              if (_sousBonSansPaiement(sousBon) &&
+                                  sousBon['statut'] == 'EN_ATTENTE' &&
+                                  widget.annulerSousBon != null)
+                                IconButton(
+                                  tooltip:
+                                      'Annuler le sous-bon et réintégrer les quantités',
+                                  onPressed: _enregistrement
+                                      ? null
+                                      : () => _annulerSousBon(sousBon),
+                                  icon: const Icon(Icons.cancel_outlined),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                  if (_commande['payee'] == true)
                     const Text('Ce bon restera payé après modification.'),
-                  if (widget.commande['simulation_id'] != null)
+                  if (!_estSousBon) ...construireAjout(),
+                  if (_commande['simulation_id'] != null)
                     const Text(
                       'Le rapport et l’objectif seront recalculés à partir '
                       'des quantités commandées et du stock enregistré.',
                     ),
-                  for (final ligne in _lignes)
-                    Card(
+                  _ListeArticlesFamille<_LigneBonModifiable>(
+                    articles: _lignes,
+                    texteRecherche: (ligne) => '${ligne.nom} ${ligne.code}',
+                    sousBons: _estSousBon ? const [] : _sousBons,
+                    ouvrirSousBon:
+                        widget.ouvrirSousBon == null &&
+                            widget.modifierSousBon == null &&
+                            widget.receptionnerSousBon == null
+                        ? null
+                        : _ouvrirSousBonDepuisListe,
+                    construire: (context, ligne) => Card(
                       child: Padding(
                         padding: const EdgeInsets.all(12),
                         child: Column(
@@ -1269,21 +4919,83 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
                             Row(
                               children: [
                                 ArticleImage(
-                                  chemin: produitsParCode[ligne.code]?.imageUrl,
+                                  chemin:
+                                      ligne.photoCommande ??
+                                      produitsParCode[ligne.code]?.imageUrl,
+                                  conserverPhotoHistorique:
+                                      ligne.photoCommande != null,
                                   code: ligne.code,
                                   taille: 48,
+                                  onTap:
+                                      _enregistrement ||
+                                          _ligneEntierementPayee(ligne)
+                                      ? null
+                                      : () => _choisirPhotoLigne(ligne),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
                                   child: Text('${ligne.nom} · ${ligne.code}'),
                                 ),
+                                if (_ligneEntierementPayee(ligne))
+                                  Tooltip(
+                                    message: 'Article entièrement payé',
+                                    child: Icon(
+                                      Icons.check_circle,
+                                      color: vertC,
+                                    ),
+                                  ),
                               ],
                             ),
-                            Text('Déjà reçu : ${ligne.recue}'),
+                            if (produitsParCode[ligne.code] case final produit?)
+                              DetailsArticle(
+                                produit: produit,
+                                role: 'PROPRIETAIRE',
+                                quantite: int.tryParse(ligne.quantite.text),
+                              ),
+                            Row(
+                              children: [
+                                Text('Déjà reçu : ${ligne.recue}'),
+                                const Spacer(),
+                                if (!_estSousBon &&
+                                    ligne.id != null &&
+                                    _ligneEntierementPayee(ligne) &&
+                                    !ligne.livree)
+                                  IconButton(
+                                    tooltip: 'Marquer la ligne livrée',
+                                    onPressed: _enregistrement
+                                        ? null
+                                        : () => _marquerLigneLivree(ligne),
+                                    icon: const Icon(
+                                      Icons.local_shipping_outlined,
+                                    ),
+                                  ),
+                                if (!_estSousBon &&
+                                    ligne.livree &&
+                                    _ligneEntierementPayee(ligne))
+                                  const Text('PAYÉE ET LIVRÉE'),
+                                if (widget.reglerLigne != null &&
+                                    ligne.id != null)
+                                  IconButton(
+                                    tooltip: _ligneModifiee(ligne)
+                                        ? 'Enregistrez les modifications avant le paiement'
+                                        : 'Enregistrer un paiement pour cet article',
+                                    onPressed:
+                                        _enregistrement || !_ligneARegler(ligne)
+                                        ? null
+                                        : () => _reglerLigne(ligne),
+                                    icon: const Icon(Icons.payments_outlined),
+                                  ),
+                              ],
+                            ),
                             TextFormField(
                               controller: ligne.quantite,
-                              enabled: !_enregistrement,
+                              enabled:
+                                  !_enregistrement &&
+                                  !_ligneEntierementPayee(ligne) &&
+                                  !(_estSousBon &&
+                                      _bonPayePourReception(_commande)),
                               keyboardType: TextInputType.number,
+                              onChanged: (_) => setState(() {}),
                               decoration: const InputDecoration(
                                 labelText: 'Quantité commandée',
                               ),
@@ -1292,89 +5004,102 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
                             ),
                             TextFormField(
                               controller: ligne.prix,
-                              enabled: !_enregistrement,
+                              enabled:
+                                  !_enregistrement &&
+                                  !_estSousBon &&
+                                  !_ligneReglee(ligne),
                               keyboardType:
                                   const TextInputType.numberWithOptions(
                                     decimal: true,
                                   ),
+                              onChanged: (_) => setState(() {}),
                               decoration: InputDecoration(
                                 labelText: 'Prix d’achat',
                                 suffixText: _devise,
+                                helperText: _estSousBon
+                                    ? 'Le prix reste celui du bon parent.'
+                                    : _ligneReglee(ligne)
+                                    ? 'Retournez d’abord les règlements de cet article.'
+                                    : null,
                               ),
                               validator: _validerPrix,
                             ),
                             TextButton.icon(
-                              onPressed: ligne.recue > 0 || _enregistrement
+                              onPressed: _ligneReglee(ligne)
+                                  ? (!_estSousBon &&
+                                            !_enregistrement &&
+                                            !_familleEntierementPayee(
+                                              _commande,
+                                            ) &&
+                                            widget.retournerReglement != null
+                                        ? () => _retournerReglementLigne(ligne)
+                                        : null)
+                                  : ligne.recue > 0 ||
+                                        _enregistrement ||
+                                        (_estSousBon &&
+                                            _lignes.length == 1 &&
+                                            ligne.id != null)
                                   ? null
                                   : () {
                                       setState(() => _lignes.remove(ligne));
                                       ligne.dispose();
                                     },
-                              icon: const Icon(Icons.delete_outline),
-                              label: const Text('RETIRER'),
+                              icon: Icon(
+                                _ligneReglee(ligne)
+                                    ? Icons.undo
+                                    : Icons.delete_outline,
+                              ),
+                              label: Text(
+                                _ligneReglee(ligne)
+                                    ? 'RETOURNER LE RÈGLEMENT'
+                                    : _estSousBon &&
+                                          _lignes.length == 1 &&
+                                          ligne.id != null
+                                    ? 'ANNULEZ LE SOUS-BON POUR TOUT RÉINTÉGRER'
+                                    : 'RETIRER',
+                              ),
                             ),
                           ],
                         ),
                       ),
                     ),
-                  if (widget.commande['statut'] != 'RECUE') ...[
-                    DropdownButtonFormField<String>(
-                      key: ValueKey(_codeAjout),
-                      initialValue: _codeAjout,
-                      isExpanded: true,
-                      isDense: false,
-                      decoration: const InputDecoration(
-                        labelText: 'Ajouter un article du fournisseur',
-                      ),
-                      items: [
-                        for (final produit in candidats)
-                          DropdownMenuItem(
-                            value: produit.code,
-                            child: Row(
-                              children: [
-                                IgnorePointer(
-                                  child: ArticleImage(
-                                    chemin: produit.imageUrl,
-                                    taille: 48,
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        '${produit.nom} · ${produit.code}',
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      Text(
-                                        _prixCatalogue(produit),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                      ],
-                      onChanged: _enregistrement
-                          ? null
-                          : (value) => setState(() => _codeAjout = value),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      'Nouveau montant total : '
+                      '${_nouveauTotal == null ? 'indisponible' : formaterMicros(_nouveauTotal!)} $_devise',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
-                    TextButton.icon(
-                      onPressed: _enregistrement ? null : _ajouterArticle,
-                      icon: const Icon(Icons.add),
-                      label: const Text('AJOUTER AU BON'),
+                  ),
+                  _JustificatifsBon(
+                    commandeId: _commande['id'].toString(),
+                    modifiable: true,
+                  ),
+                  if (_estSousBon) ...construireAjout(),
+                  if (_commande['bon_principal_id'] == null &&
+                      (_sousBons.isNotEmpty ||
+                          _commande['payee'] == true ||
+                          _commande['statut_paiement'] == 'PARTIEL') &&
+                      widget.rembourserReglement != null &&
+                      widget.retournerReglement != null &&
+                      widget.ouvrirCibleReglement != null)
+                    _HistoriqueReglements(
+                      bonId: _commande['id'].toString(),
+                      retoursBloques: _familleEntierementPayee(_commande),
+                      paiementDirectSansSousBon:
+                          _sousBons.isEmpty && _commande['payee'] == true,
+                      rembourser: widget.rembourserReglement!,
+                      retourner: widget.retournerReglement!,
+                      ouvrirCible: widget.ouvrirCibleReglement!,
+                      apresAction: _actualiserBons,
                     ),
-                  ],
                   FilledButton(
-                    onPressed: _enregistrement ? null : _enregistrer,
+                    onPressed:
+                        _enregistrement ||
+                            (_estSousBon && _bonPayePourReception(_commande))
+                        ? null
+                        : _enregistrer,
                     child: const Text('ENREGISTRER LES MODIFICATIONS'),
                   ),
                 ],
@@ -1388,13 +5113,17 @@ class NouveauBonCommandePage extends StatefulWidget {
   const NouveauBonCommandePage({
     super.key,
     this.initialQuantites = const {},
+    this.initialPhotos = const {},
     this.ouvrirScanner,
     this.simulationId,
+    this.reconnaissance,
   });
 
   final Map<String, int> initialQuantites;
+  final Map<String, String> initialPhotos;
   final Future<String?> Function(BuildContext context)? ouvrirScanner;
   final String? simulationId;
+  final ReconnaissancePhoto? reconnaissance;
 
   @override
   State<NouveauBonCommandePage> createState() => _NouveauBonCommandePageState();
@@ -1402,32 +5131,67 @@ class NouveauBonCommandePage extends StatefulWidget {
 
 class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
   final formulaire = GlobalKey<FormState>();
-  final quantiteController = TextEditingController(text: '1');
-  final Map<String, _LigneCommande> lignes = {};
+  final quantiteController = TextEditingController();
+  final rechercheSelectionController = TextEditingController();
+  final List<_LigneCommande> lignes = [];
+  String rechercheArticle = '';
+  final Set<String> articlesSelectionnes = {};
+  final Map<String, TextEditingController> quantitesSelectionnees = {};
   List<Map<String, dynamic>> fournisseurs = [];
+  Map<String, String> fournisseursParArticle = {};
+  Map<String, int> nombresPhotos = {};
+  String rechercheArticles = '';
   String? fournisseurId;
+  List<Map<String, dynamic>> groupes = [];
+  String? groupeId;
   String? codeSelectionne;
+  String? photoSelectionnee;
   String? taux;
-  DateTime datePrevue = DateTime.now().add(const Duration(days: 7));
+  DateTime datePrevue = heureCameroun(
+    DateTime.now(),
+  ).add(const Duration(days: 7));
   bool chargement = true;
   bool enregistrement = false;
+  bool bonEnregistre = false;
   bool operationPhoto = false;
-  String? progressionPhoto;
-  final _reconnaissance = ReconnaissancePhoto();
+  _Justificatif? justificatif;
+  late final ReconnaissancePhoto _reconnaissance;
   String? erreur;
+  String? erreurGroupes;
+
+  Future<void> _chargerGroupes() async {
+    try {
+      final liste = await Supa.getGroupes();
+      final herite = widget.simulationId == null
+          ? null
+          : await Supa.getGroupeSimulation(widget.simulationId!);
+      if (!mounted) return;
+      setState(() {
+        groupes = liste;
+        erreurGroupes = null;
+        if (herite != null) groupeId = herite;
+      });
+    } catch (error) {
+      if (mounted) setState(() => erreurGroupes = texteErreur(error));
+    }
+  }
 
   String get devise => switch (fournisseurSelectionne?['localisation']) {
     'CAMEROUN' => 'FCFA',
-    _ => 'USD',
+    'ETRANGER' => 'USD',
+    _ => 'inconnue',
   };
 
   BigInt? prixUnitaire(Produit produit) {
+    if (fournisseursParArticle[produit.code] != fournisseurId ||
+        fournisseurId == null) {
+      return null;
+    }
+    if (devise == 'FCFA') return BigInt.from(produit.prixAchat);
+    if (devise != 'USD') return null;
     final prixUsd = produit.prixAchatUsd;
     if (prixUsd == null) return null;
-    final micros = decimalEnMicros(formaterUsd(prixUsd));
-    if (devise == 'USD') return micros;
-    if (taux == null) return null;
-    return convertirUsdEnFcfa(micros, decimalEnMicros(taux!));
+    return decimalEnMicros(formaterUsd(prixUsd));
   }
 
   String afficherMontant(BigInt montant) =>
@@ -1435,7 +5199,7 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
 
   BigInt? get total {
     var somme = BigInt.zero;
-    for (final ligne in lignes.values) {
+    for (final ligne in lignes) {
       final prix = prixUnitaire(ligne.produit);
       if (prix == null) return null;
       somme += prix * BigInt.from(ligne.quantite);
@@ -1446,35 +5210,66 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
   @override
   void initState() {
     super.initState();
+    _reconnaissance = widget.reconnaissance ?? ReconnaissancePhoto();
     unawaited(chargerFournisseurs());
+    unawaited(_chargerNombresPhotos());
+    unawaited(_chargerGroupes());
   }
 
   @override
   void dispose() {
     quantiteController.dispose();
+    rechercheSelectionController.dispose();
+    for (final controller in quantitesSelectionnees.values) {
+      controller.dispose();
+    }
     super.dispose();
+  }
+
+  Future<void> _chargerNombresPhotos() async {
+    try {
+      final nombres = await Supa.getNombresPhotosArticles();
+      if (mounted) setState(() => nombresPhotos = nombres);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Compteurs de photos indisponibles : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> chargerFournisseurs() async {
     try {
       final resultat = await Supa.getFournisseursDetails();
       final tauxActuel = await Supa.getTauxChangeUsd();
+      final associations = await Supa.getFournisseursArticlesSimulation();
       if (!mounted) return;
       setState(() {
         fournisseurs = resultat;
+        fournisseursParArticle = {
+          for (final association in associations)
+            if (association['fournisseur_id'] != null)
+              association['code'].toString(): association['fournisseur_id']
+                  .toString(),
+        };
         taux = tauxActuel;
-        fournisseurId = resultat.isEmpty
-            ? null
-            : resultat.first['id'].toString();
+        fournisseurId = fournisseurParDefaut(resultat)?['id']?.toString();
         for (final entree in widget.initialQuantites.entries) {
           final produits = Donnees.produits
               .where((produit) => produit.code == entree.key)
               .toList();
           if (produits.isEmpty || entree.value <= 0) continue;
           final produit = produits.first;
-          lignes[produit.code] = _LigneCommande(
-            produit: produit,
-            quantite: entree.value,
+          lignes.add(
+            _LigneCommande(
+              produit: produit,
+              quantite: entree.value,
+              photoCommande: widget.initialPhotos[produit.code],
+            ),
           );
         }
         chargement = false;
@@ -1502,6 +5297,20 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
     return null;
   }
 
+  String? _photoPrecedente(Produit produit) => lignes
+      .where((ligne) => ligne.produit.code == produit.code)
+      .firstOrNull
+      ?.photoCommande;
+
+  _LigneCommande? _lignePourPhoto(Produit produit, String? photo) => lignes
+      .where(
+        (ligne) =>
+            ligne.produit.code == produit.code &&
+            (ligne.photoCommande ?? produit.imageUrl) ==
+                (photo ?? produit.imageUrl),
+      )
+      .firstOrNull;
+
   void ajouterLigne() {
     final produit = produitSelectionne();
     if (produit == null) {
@@ -1523,28 +5332,361 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
       );
       return;
     }
+
     if (prixUnitaire(produit) == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Renseignez la localisation, le taux si nécessaire et le prix USD de l’article.',
+            fournisseursParArticle[produit.code] != fournisseurId
+                ? 'Cet article n’est pas associé au fournisseur choisi.'
+                : 'Renseignez la localisation du fournisseur et le prix dans sa devise.',
           ),
         ),
       );
       return;
     }
     setState(() {
-      final ligne = lignes[produit.code];
+      final photo = photoSelectionnee ?? _photoPrecedente(produit);
+      final ligne = _lignePourPhoto(produit, photo);
       if (ligne == null) {
-        lignes[produit.code] = _LigneCommande(
-          produit: produit,
-          quantite: quantite,
+        lignes.add(
+          _LigneCommande(
+            produit: produit,
+            quantite: quantite,
+            photoCommande: photo,
+          ),
         );
       } else {
         ligne.quantite += quantite;
       }
-      quantiteController.text = '1';
+      quantiteController.clear();
+      photoSelectionnee = null;
     });
+  }
+
+  Future<void> _choisirPhotoCommande(_LigneCommande ligne) async {
+    final chemin = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => GalerieArticlePage(
+          code: ligne.produit.code,
+          photoInitiale: ligne.photoCommande ?? ligne.produit.imageUrl,
+          selectionCommande: true,
+          utiliserPhotoAffichee: true,
+        ),
+      ),
+    );
+    if (!mounted || chemin == null || !lignes.contains(ligne)) {
+      return;
+    }
+    setState(() {
+      final identique = _lignePourPhoto(ligne.produit, chemin);
+      if (identique != null && identique != ligne) {
+        identique.quantite += ligne.quantite;
+        lignes.remove(ligne);
+      } else {
+        ligne.photoCommande = chemin;
+      }
+    });
+  }
+
+  void _selectionnerArticle(Produit produit) {
+    setState(() {
+      if (codeSelectionne != produit.code) photoSelectionnee = null;
+      codeSelectionne = produit.code;
+      quantiteController.clear();
+    });
+  }
+
+  Future<void> _choisirPhotoAvantAjout(Produit produit) async {
+    final chemin = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => GalerieArticlePage(
+          code: produit.code,
+          photoInitiale:
+              photoSelectionnee ??
+              _photoPrecedente(produit) ??
+              produit.imageUrl,
+          selectionCommande: true,
+          utiliserPhotoAffichee: true,
+        ),
+      ),
+    );
+    if (!mounted || chemin == null || codeSelectionne != produit.code) return;
+    setState(() => photoSelectionnee = chemin);
+  }
+
+  String? _ajouterSelection(Map<String, String> photosSelectionnees) {
+    if (articlesSelectionnes.isEmpty) {
+      return 'Sélectionnez au moins un article.';
+    }
+    final quantites = <String, int>{};
+    for (final code in articlesSelectionnes) {
+      final produit = Donnees.produits
+          .where((item) => item.code == code)
+          .firstOrNull;
+      final quantite = int.tryParse(quantitesSelectionnees[code]!.text.trim());
+      if (produit == null || quantite == null || quantite <= 0) {
+        return 'Quantité invalide pour ${produit?.nom ?? code}.';
+      }
+      if (prixUnitaire(produit) == null) {
+        return fournisseursParArticle[code] != fournisseurId
+            ? '${produit.nom} n’est pas associé au fournisseur choisi.'
+            : 'Renseignez le prix de ${produit.nom} dans la devise du fournisseur.';
+      }
+      quantites[code] = quantite;
+    }
+    setState(() {
+      for (final entree in quantites.entries) {
+        final produit = Donnees.produits.firstWhere(
+          (item) => item.code == entree.key,
+        );
+        final photo =
+            photosSelectionnees[entree.key] ?? _photoPrecedente(produit);
+        final ligne = _lignePourPhoto(produit, photo);
+        if (ligne == null) {
+          lignes.add(
+            _LigneCommande(
+              produit: produit,
+              quantite: entree.value,
+              photoCommande: photo,
+            ),
+          );
+        } else {
+          ligne.quantite += entree.value;
+        }
+        quantitesSelectionnees[entree.key]!.text = '1';
+      }
+      articlesSelectionnes.clear();
+    });
+    return null;
+  }
+
+  Future<void> _choisirArticles() async {
+    String? erreurSelection;
+    final photosSelectionnees = <String, String>{};
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, actualiser) {
+          final articles = filtrerArticles(Donnees.produits, rechercheArticles);
+          final clavier = MediaQuery.viewInsetsOf(context).bottom;
+          return SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: clavier),
+              child: SizedBox(
+                height: (MediaQuery.sizeOf(context).height - clavier) * 0.85,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Sélectionner plusieurs articles',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      TextField(
+                        controller: rechercheSelectionController,
+                        onChanged: (valeur) =>
+                            actualiser(() => rechercheArticles = valeur),
+                        decoration: InputDecoration(
+                          labelText: 'Rechercher par nom ou code',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: IconButton(
+                            tooltip: 'Rechercher par photo',
+                            icon: const Icon(Icons.photo_camera_outlined),
+                            onPressed: () async {
+                              final produit = await rechercherArticleParPhoto(
+                                sheetContext,
+                                Donnees.produits,
+                                role: 'PROPRIETAIRE',
+                                reconnaissance: _reconnaissance,
+                              );
+                              if (produit == null || !sheetContext.mounted) {
+                                return;
+                              }
+                              actualiser(() {
+                                rechercheSelectionController.text =
+                                    produit.code;
+                                rechercheArticles = produit.code;
+                                articlesSelectionnes.add(produit.code);
+                                quantitesSelectionnees.putIfAbsent(
+                                  produit.code,
+                                  () => TextEditingController(text: '1'),
+                                );
+                              });
+                            },
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: articles.isEmpty
+                            ? const Center(child: Text('Aucun article trouvé.'))
+                            : ListView.builder(
+                                itemCount: articles.length,
+                                itemBuilder: (context, index) {
+                                  final produit = articles[index];
+                                  final selectionne = articlesSelectionnes
+                                      .contains(produit.code);
+                                  return Column(
+                                    children: [
+                                      Row(
+                                        children: [
+                                          ArticleImage(
+                                            chemin:
+                                                photosSelectionnees[produit
+                                                    .code] ??
+                                                _photoPrecedente(produit) ??
+                                                produit.imageUrl,
+                                            code: produit.code,
+                                            nombrePhotos:
+                                                nombresPhotos[produit.code],
+                                            onTap: () async {
+                                              final photo =
+                                                  await Navigator.of(
+                                                    sheetContext,
+                                                  ).push<String>(
+                                                    MaterialPageRoute(
+                                                      builder: (_) =>
+                                                          GalerieArticlePage(
+                                                            code: produit.code,
+                                                            photoInitiale:
+                                                                photosSelectionnees[produit
+                                                                    .code] ??
+                                                                _photoPrecedente(
+                                                                  produit,
+                                                                ) ??
+                                                                produit
+                                                                    .imageUrl,
+                                                            selectionCommande:
+                                                                true,
+                                                          ),
+                                                    ),
+                                                  );
+                                              if (photo != null &&
+                                                  sheetContext.mounted) {
+                                                actualiser(
+                                                  () =>
+                                                      photosSelectionnees[produit
+                                                              .code] =
+                                                          photo,
+                                                );
+                                              }
+                                            },
+                                          ),
+                                          Expanded(
+                                            child: CheckboxListTile(
+                                              value: selectionne,
+                                              title: Text(produit.nom),
+                                              subtitle: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text('Code ${produit.code}'),
+                                                  DetailsArticle(
+                                                    produit: produit,
+                                                    role: 'PROPRIETAIRE',
+                                                  ),
+                                                ],
+                                              ),
+                                              onChanged: (value) => actualiser(
+                                                () {
+                                                  if (value == true) {
+                                                    articlesSelectionnes.add(
+                                                      produit.code,
+                                                    );
+                                                    quantitesSelectionnees
+                                                        .putIfAbsent(
+                                                          produit.code,
+                                                          () =>
+                                                              TextEditingController(
+                                                                text: '1',
+                                                              ),
+                                                        );
+                                                  } else {
+                                                    articlesSelectionnes.remove(
+                                                      produit.code,
+                                                    );
+                                                  }
+                                                },
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (selectionne)
+                                        TextFormField(
+                                          controller:
+                                              quantitesSelectionnees[produit
+                                                  .code],
+                                          keyboardType: TextInputType.number,
+                                          decoration: InputDecoration(
+                                            labelText:
+                                                'Quantité ${produit.nom}',
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                      ),
+                      if (erreurSelection != null)
+                        Text(
+                          erreurSelection!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            final erreur = _ajouterSelection(
+                              photosSelectionnees,
+                            );
+                            if (erreur == null) {
+                              Navigator.pop(sheetContext);
+                            } else {
+                              actualiser(() => erreurSelection = erreur);
+                            }
+                          },
+                          icon: const Icon(Icons.playlist_add),
+                          label: const Text(
+                            'AJOUTER LES ARTICLES SÉLECTIONNÉS',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _rechercherParPhoto() async {
+    if (operationPhoto) return;
+    setState(() => operationPhoto = true);
+    try {
+      final produit = await rechercherArticleParPhoto(
+        context,
+        Donnees.produits,
+        role: 'PROPRIETAIRE',
+        reconnaissance: _reconnaissance,
+        creerArticle: _creerArticleDepuisPhoto,
+      );
+      if (produit != null && mounted) {
+        _selectionnerArticle(produit);
+      }
+    } finally {
+      if (mounted) setState(() => operationPhoto = false);
+    }
   }
 
   Future<void> _scannerArticle() async {
@@ -1562,148 +5704,20 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
       );
       return;
     }
-    _ajouterProduit(articles.first);
-  }
-
-  Future<void> _ajouterDepuisPhoto() async {
-    if (operationPhoto) return;
-    setState(() {
-      operationPhoto = true;
-      progressionPhoto = null;
-    });
-    try {
-      final fichier = await ImagePicker().pickImage(
-        source: ImageSource.gallery,
-        maxWidth: 1600,
-        maxHeight: 1600,
-        requestFullMetadata: false,
-      );
-      if (fichier == null || !mounted) return;
-      final contenu = await fichier.readAsBytes();
-      ResultatReconnaissancePhoto? resultat;
-      String? erreurReconnaissance;
-      if (const bool.fromEnvironment('RECONNAISSANCE_PHOTO')) {
-        try {
-          resultat = await _reconnaissance.rechercher(
-            contenu,
-            Donnees.produits,
-            progression: (termine, total) {
-              if (mounted) {
-                setState(
-                  () => progressionPhoto = 'Analyse : $termine / $total',
-                );
-              }
-            },
-          );
-        } on Exception catch (error) {
-          erreurReconnaissance =
-              'Reconnaissance indisponible : ${texteErreur(error)}';
-          debugPrint(erreurReconnaissance);
-        }
-      }
-      if (!mounted) return;
-      final choix = await showModalBottomSheet<Object>(
-        context: context,
-        isScrollControlled: true,
-        builder: (sheetContext) => SafeArea(
-          child: SizedBox(
-            height: MediaQuery.sizeOf(sheetContext).height * 0.8,
-            child: Column(
-              children: [
-                const Padding(
-                  padding: EdgeInsets.all(12),
-                  child: Text(
-                    'Vérifiez les propositions ou choisissez un article. '
-                    'Créez un article seulement s’il est absent du catalogue.',
-                  ),
-                ),
-                if (erreurReconnaissance != null) Text(erreurReconnaissance),
-                if (resultat != null && resultat.imagesIndisponibles > 0)
-                  Text(
-                    '${resultat.imagesIndisponibles} photo(s) indisponible(s).',
-                  ),
-                Image.memory(contenu, height: 90, fit: BoxFit.contain),
-                TextButton.icon(
-                  onPressed: () => Navigator.pop(sheetContext, 'creer'),
-                  icon: const Icon(Icons.add),
-                  label: const Text('CRÉER UN NOUVEL ARTICLE'),
-                ),
-                Expanded(
-                  child: ListView(
-                    children: [
-                      if (resultat != null && resultat.propositions.isNotEmpty)
-                        const ListTile(title: Text('Propositions à vérifier')),
-                      if (resultat != null)
-                        for (final proposition in resultat.propositions)
-                          ListTile(
-                            leading: ArticleImage(
-                              chemin: proposition.produit.imageUrl,
-                              code: proposition.produit.code,
-                            ),
-                            title: Text(proposition.produit.nom),
-                            subtitle: Text('Code ${proposition.produit.code}'),
-                            onTap: () => Navigator.pop(
-                              sheetContext,
-                              proposition.produit,
-                            ),
-                          ),
-                      const ListTile(title: Text('Tous les articles')),
-                      if (Donnees.produits.isEmpty)
-                        const CadreListeVide('Aucun article disponible.'),
-                      for (final produit in Donnees.produits)
-                        ListTile(
-                          leading: ArticleImage(
-                            chemin: produit.imageUrl,
-                            code: produit.code,
-                          ),
-                          title: Text(produit.nom),
-                          subtitle: Text('Code ${produit.code}'),
-                          onTap: () => Navigator.pop(sheetContext, produit),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-      if (!mounted || choix == null) return;
-      if (choix is Produit) {
-        _ajouterProduit(choix);
-      } else if (choix == 'creer') {
-        await _creerArticleDepuisPhoto(contenu);
-      }
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Impossible de traiter la photo : ${texteErreur(error)}',
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() {
-          operationPhoto = false;
-          progressionPhoto = null;
-        });
-      }
-    }
+    _selectionnerArticle(articles.first);
   }
 
   Future<void> _creerArticleDepuisPhoto(Uint8List photo) async {
     if (fournisseurId == null) {
       throw StateError('Choisissez d’abord le fournisseur.');
     }
-    final quantite = int.tryParse(quantiteController.text.trim());
-    if (quantite == null || quantite <= 0) {
-      throw StateError('Entrez une quantité valide avant de créer l’article.');
+    if (devise == 'inconnue') {
+      throw StateError('Renseignez la localisation du fournisseur.');
     }
     if (taux == null) {
-      await modifierTaux();
-      if (!mounted || taux == null) return;
+      throw StateError(
+        'Renseignez le taux USD global dans Configuration avant de créer un article.',
+      );
     }
     final nom = TextEditingController();
     final prixAchat = TextEditingController();
@@ -1775,7 +5789,7 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                 vente: int.parse(prixVente.text.trim()),
               ));
             },
-            child: const Text('CRÉER ET AJOUTER'),
+            child: const Text('CRÉER L’ARTICLE'),
           ),
         ],
       ),
@@ -1821,82 +5835,38 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
     }
     if (!mounted) return;
     setState(() {
-      Donnees.produits.add(article);
-      lignes[article.code] = _LigneCommande(
-        produit: article,
-        quantite: quantite,
-      );
+      Donnees.produits.insert(0, article);
+      fournisseursParArticle[article.code] = fournisseur;
       codeSelectionne = article.code;
-      quantiteController.text = '1';
+      photoSelectionnee = null;
+      quantiteController.clear();
     });
-  }
-
-  Future<void> modifierTaux() async {
-    final controller = TextEditingController(text: taux ?? '');
-    final form = GlobalKey<FormState>();
-    final route = DialogRoute<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Taux global USD / FCFA'),
-        content: Form(
-          key: form,
-          child: TextFormField(
-            controller: controller,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            decoration: const InputDecoration(labelText: '1 USD en FCFA'),
-            validator: (value) {
-              final nombre = normaliserDecimal(value ?? '', positif: true);
-              return nombre == null || double.parse(nombre) > 1000000000
-                  ? 'Entrez un taux positif (6 décimales maximum).'
-                  : null;
-            },
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('ANNULER'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (!form.currentState!.validate()) return;
-              Navigator.pop(
-                dialogContext,
-                normaliserDecimal(controller.text, positif: true),
-              );
-            },
-            child: const Text('ENREGISTRER'),
-          ),
-        ],
-      ),
-    );
-    final valeur = await Navigator.of(context, rootNavigator: true).push(route);
-    await route.completed;
-    controller.dispose();
-    if (valeur == null || !mounted) return;
-    try {
-      await Supa.definirTauxChangeUsd(valeur);
-      if (mounted) setState(() => taux = valeur);
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Impossible d’enregistrer le taux : ${texteErreur(error)}',
-          ),
-        ),
-      );
-    }
+    unawaited(_chargerNombresPhotos());
   }
 
   Future<void> choisirDate() async {
     final date = await showDatePicker(
       context: context,
       initialDate: datePrevue,
-      firstDate: DateTime.now(),
-      lastDate: DateTime.now().add(const Duration(days: 730)),
+      firstDate: heureCameroun(DateTime.now()),
+      lastDate: heureCameroun(DateTime.now()).add(const Duration(days: 730)),
     );
     if (date != null && mounted) setState(() => datePrevue = date);
+  }
+
+  Future<void> choisirJustificatif() async {
+    try {
+      final fichier = await choisirJustificatifPaiement();
+      if (fichier != null && mounted) setState(() => justificatif = fichier);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Sélection impossible : ${texteErreur(error)}'),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> enregistrer() async {
@@ -1914,30 +5884,19 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
-            'Renseignez le taux si nécessaire et le prix USD de chaque article.',
+            'Chaque article doit être associé au fournisseur choisi et avoir un prix dans sa devise.',
           ),
         ),
       );
       return;
     }
-    DateTime? nouveauDebut;
-    final quantiteTotale = lignes.values.fold<int>(
-      0,
-      (total, ligne) => total + ligne.quantite,
-    );
-    if (widget.simulationId != null && quantiteTotale < 100) {
-      final choix = await _proposerPetiteQuantite(
-        context,
-        quantite: quantiteTotale,
-        modification: false,
+    if (widget.simulationId == null && groupeId == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Veuillez sélectionner un groupe pour cette commande.'),
+        ),
       );
-      if (!mounted || choix == null) return;
-      if (choix == _ChoixPetiteQuantite.modifier) {
-        Navigator.pop(context, false);
-        return;
-      }
-      nouveauDebut = await _choisirDebutSimulation(context);
-      if (nouveauDebut == null || !mounted) return;
+      return;
     }
     final fournisseur = fournisseurSelectionne!;
     final dateCommande = datePrevue.toIso8601String().substring(0, 10);
@@ -1947,18 +5906,20 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
       commande = await Supa.creerCommandeFournisseur(
         fournisseurId: fournisseurId!,
         datePrevue: datePrevue,
-        lignes: lignes.values
+        lignes: lignes
             .map(
               (ligne) => {
                 'code': ligne.produit.code,
                 'quantite': ligne.quantite,
-                'prix_usd': formaterUsd(ligne.produit.prixAchatUsd!),
+                'prix_devise': afficherMontant(prixUnitaire(ligne.produit)!),
+                if (ligne.photoCommande case final String chemin)
+                  'photo_commande': chemin,
               },
             )
             .toList(),
-        tauxAttendu: devise == 'FCFA' ? taux : null,
+        tauxAttendu: null,
         simulationId: widget.simulationId,
-        nouveauDebutSimulation: nouveauDebut,
+        groupeId: groupeId,
       );
     } catch (error) {
       if (!mounted) return;
@@ -1971,6 +5932,42 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
       );
       setState(() => enregistrement = false);
       return;
+    }
+    if (!mounted) return;
+    bonEnregistre = true;
+    if (justificatif case final fichier?) {
+      while (true) {
+        try {
+          await _televerserJustificatif(commande['id'].toString(), fichier);
+          break;
+        } catch (error) {
+          if (!mounted) return;
+          final reessayer = await showDialog<bool>(
+            context: context,
+            barrierDismissible: false,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('Bon créé, justificatif non importé'),
+              content: Text(
+                'Le bon ${commande['reference']} existe déjà. '
+                'L’import a échoué : ${texteErreur(error)}. '
+                'Vous pouvez réessayer ou ajouter le justificatif plus tard.',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dialogContext, false),
+                  child: const Text('PLUS TARD'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(dialogContext, true),
+                  child: const Text('RÉESSAYER'),
+                ),
+              ],
+            ),
+          );
+          if (!mounted) return;
+          if (reessayer != true) break;
+        }
+      }
     }
     if (!mounted) return;
     setState(() => enregistrement = false);
@@ -2017,6 +6014,9 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
         final lignesCommande = await Supa.getLignesCommandeFournisseur(
           commande['id'].toString(),
         );
+        final photos = await _chargerPhotosCommandePdf(lignesCommande);
+        final justificatifs = await _chargerJustificatifsExport([commande]);
+        if (!mounted) return;
         final pdf = await _genererPdfCommande(
           reference: reference,
           fournisseur: fournisseur['nom'].toString(),
@@ -2026,14 +6026,19 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
           total: commande['total_devise'].toString(),
           devise: _deviseBon(commande),
           afficherPrix: afficherPrix,
+          photos: photos,
+          justificatifs: justificatifs,
         );
         if (action == 'pdf') {
           await Printing.layoutPdf(
-            name: '$reference.pdf',
+            name: '${_referenceFichierBon(reference)}.pdf',
             onLayout: (_) async => pdf,
           );
         } else {
-          await Printing.sharePdf(bytes: pdf, filename: '$reference.pdf');
+          await Printing.sharePdf(
+            bytes: pdf,
+            filename: '${_referenceFichierBon(reference)}.pdf',
+          );
         }
       } else if (action == 'etiquettes') {
         final lignesCommande = await Supa.getLignesCommandeFournisseur(
@@ -2057,6 +6062,7 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
 
   @override
   Widget build(BuildContext context) {
+    final selection = produitSelectionne();
     final produits = Donnees.produits;
     return Scaffold(
       backgroundColor: fond,
@@ -2111,21 +6117,47 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                                 : (value) =>
                                       setState(() => fournisseurId = value),
                           ),
+                          if (erreurGroupes != null)
+                            Text(
+                              'Impossible de charger les groupes : $erreurGroupes',
+                              style: const TextStyle(color: Colors.red),
+                            ),
+                          if (groupes.isNotEmpty)
+                            DropdownButtonFormField<String?>(
+                              key: ValueKey('groupe-$groupeId'),
+                              initialValue: groupeId,
+                              isExpanded: true,
+                              decoration: InputDecoration(
+                                labelText: 'Groupe',
+                                helperText: widget.simulationId == null
+                                    ? null
+                                    : 'Hérité de la simulation',
+                              ),
+                              items: [
+                                for (final g in groupes)
+                                  DropdownMenuItem<String?>(
+                                    value: g['id'].toString(),
+                                    child: Text(g['label'].toString()),
+                                  ),
+                              ],
+                              onChanged:
+                                  widget.simulationId != null ||
+                                      enregistrement ||
+                                      operationPhoto
+                                  ? null
+                                  : (value) => setState(() => groupeId = value),
+                            ),
                           ListTile(
                             contentPadding: EdgeInsets.zero,
                             title: Text('Devise du bon : $devise'),
                             subtitle: Text(
-                              devise == 'USD'
-                                  ? 'Dollar américain par défaut'
-                                  : taux == null
-                                  ? 'Taux global à renseigner'
-                                  : '1 USD = $taux FCFA',
-                            ),
-                            trailing: TextButton(
-                              onPressed: operationPhoto || enregistrement
-                                  ? null
-                                  : modifierTaux,
-                              child: const Text('TAUX'),
+                              devise == 'USD' && taux != null
+                                  ? 'Fournisseur situé à l’étranger · Taux global : 1 USD = $taux FCFA'
+                                  : devise == 'USD'
+                                  ? 'Taux global USD/FCFA manquant : renseignez-le dans Configuration'
+                                  : devise == 'FCFA'
+                                  ? 'Fournisseur situé au Cameroun'
+                                  : 'Renseignez la localisation du fournisseur',
                             ),
                           ),
                           if (fournisseurSelectionne?['contact'] != null)
@@ -2136,6 +6168,22 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                               subtitle: Text(
                                 fournisseurSelectionne!['contact'].toString(),
                               ),
+                              trailing:
+                                  lienWhatsApp(
+                                        fournisseurSelectionne!['contact']
+                                            .toString(),
+                                      ) ==
+                                      null
+                                  ? null
+                                  : IconButton(
+                                      tooltip: 'Écrire sur WhatsApp',
+                                      icon: const Icon(Icons.open_in_new),
+                                      onPressed: () => ecrireSurWhatsApp(
+                                        context,
+                                        fournisseurSelectionne!['contact']
+                                            .toString(),
+                                      ),
+                                    ),
                             ),
                           const SizedBox(height: 8),
                           ListTile(
@@ -2158,6 +6206,43 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                       padding: const EdgeInsets.all(14),
                       child: Column(
                         children: [
+                          TextField(
+                            onChanged: (valeur) =>
+                                setState(() => rechercheArticle = valeur),
+                            decoration: InputDecoration(
+                              labelText:
+                                  'Rechercher un article ou un code-barres',
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Scanner',
+                                    onPressed: operationPhoto || enregistrement
+                                        ? null
+                                        : _scannerArticle,
+                                    icon: const Icon(Icons.qr_code_scanner),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Rechercher par photo',
+                                    onPressed: operationPhoto || enregistrement
+                                        ? null
+                                        : _rechercherParPhoto,
+                                    icon: const Icon(
+                                      Icons.photo_camera_outlined,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Sélectionner plusieurs articles',
+                                    onPressed: operationPhoto || enregistrement
+                                        ? null
+                                        : _choisirArticles,
+                                    icon: const Icon(Icons.checklist),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
                           if (produits.isEmpty)
                             const Text('Aucun article enregistré.')
                           else
@@ -2169,6 +6254,14 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                                 labelText: 'Article',
                               ),
                               items: produits
+                                  .where(
+                                    (produit) =>
+                                        produit.code == codeSelectionne ||
+                                        correspondRechercheArticle(
+                                          '${produit.nom} ${produit.code}',
+                                          rechercheArticle,
+                                        ),
+                                  )
                                   .map(
                                     (produit) => DropdownMenuItem(
                                       value: produit.code,
@@ -2177,7 +6270,10 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                                           IgnorePointer(
                                             child: ArticleImage(
                                               chemin: produit.imageUrl,
+                                              code: produit.code,
                                               taille: 24,
+                                              nombrePhotos:
+                                                  nombresPhotos[produit.code],
                                             ),
                                           ),
                                           const SizedBox(width: 8),
@@ -2195,10 +6291,40 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                               onChanged: operationPhoto || enregistrement
                                   ? null
                                   : (code) {
-                                      setState(() {
-                                        codeSelectionne = code;
-                                      });
+                                      final produit = produits
+                                          .where((item) => item.code == code)
+                                          .firstOrNull;
+                                      if (produit != null) {
+                                        _selectionnerArticle(produit);
+                                      }
                                     },
+                            ),
+                          if (selection != null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Row(
+                                children: [
+                                  ArticleImage(
+                                    chemin:
+                                        photoSelectionnee ??
+                                        _photoPrecedente(selection) ??
+                                        selection.imageUrl,
+                                    code: selection.code,
+                                    nombrePhotos: nombresPhotos[selection.code],
+                                    onTap: operationPhoto || enregistrement
+                                        ? null
+                                        : () => _choisirPhotoAvantAjout(
+                                            selection,
+                                          ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Text(
+                                      'Touchez la photo pour la choisir dans la galerie.',
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           Row(
                             children: [
@@ -2225,28 +6351,6 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                             ],
                           ),
                           const SizedBox(height: 12),
-                          if (progressionPhoto != null) Text(progressionPhoto!),
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: operationPhoto || enregistrement
-                                    ? null
-                                    : _scannerArticle,
-                                icon: const Icon(Icons.qr_code_scanner),
-                                label: const Text('SCANNER'),
-                              ),
-                              OutlinedButton.icon(
-                                onPressed: operationPhoto || enregistrement
-                                    ? null
-                                    : _ajouterDepuisPhoto,
-                                icon: const Icon(
-                                  Icons.add_photo_alternate_outlined,
-                                ),
-                                label: const Text('AJOUTER PAR PHOTO'),
-                              ),
-                            ],
-                          ),
                           SizedBox(
                             width: double.infinity,
                             child: OutlinedButton.icon(
@@ -2264,40 +6368,74 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                       ),
                     ),
                   ),
+                  OutlinedButton.icon(
+                    onPressed: enregistrement ? null : choisirJustificatif,
+                    icon: const Icon(Icons.upload_file),
+                    label: Text(
+                      justificatif == null
+                          ? 'IMPORTER UN REÇU OU UNE PREUVE DE PAIEMENT'
+                          : 'REMPLACER LE JUSTIFICATIF',
+                    ),
+                  ),
+                  if (justificatif != null)
+                    TextButton.icon(
+                      onPressed: enregistrement
+                          ? null
+                          : () => setState(() => justificatif = null),
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('RETIRER LE JUSTIFICATIF'),
+                    ),
                   if (lignes.isEmpty)
-                    const CadreListeVide('Aucun article dans ce bon.')
-                  else
-                    for (final ligne in lignes.values)
-                      Card(
-                        child: ListTile(
-                          leading: ArticleImage(
-                            chemin: ligne.produit.imageUrl,
-                            code: ligne.produit.code,
-                          ),
-                          title: Text(ligne.produit.nom),
-                          subtitle: Text(
-                            'Code ${ligne.produit.code} · ${ligne.quantite} × '
-                            '${prixUnitaire(ligne.produit) == null ? 'Prix indisponible' : '${afficherMontant(prixUnitaire(ligne.produit)!)} $devise'}',
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                prixUnitaire(ligne.produit) == null
-                                    ? '—'
-                                    : '${afficherMontant(prixUnitaire(ligne.produit)! * BigInt.from(ligne.quantite))} $devise',
-                              ),
-                              IconButton(
-                                onPressed: () => setState(
-                                  () => lignes.remove(ligne.produit.code),
-                                ),
-                                icon: const Icon(Icons.delete_outline),
-                                tooltip: 'Retirer',
-                              ),
-                            ],
-                          ),
+                    const CadreListeVide('Aucun article dans ce bon.'),
+                  ListeArticlesFiltrable<_LigneCommande>(
+                    articles: lignes,
+                    texteRecherche: (ligne) =>
+                        '${ligne.produit.nom} ${ligne.produit.code}',
+                    construire: (context, ligne) => Card(
+                      child: ListTile(
+                        leading: ArticleImage(
+                          chemin: ligne.photoCommande ?? ligne.produit.imageUrl,
+                          code: ligne.produit.code,
+                          conserverPhotoHistorique: ligne.photoCommande != null,
+                          nombrePhotos: nombresPhotos[ligne.produit.code],
+                          onTap: enregistrement || operationPhoto
+                              ? null
+                              : () => _choisirPhotoCommande(ligne),
+                        ),
+                        title: Text(ligne.produit.nom),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Code ${ligne.produit.code} · ${ligne.quantite} × '
+                              '${prixUnitaire(ligne.produit) == null ? 'Prix indisponible' : '${afficherMontant(prixUnitaire(ligne.produit)!)} $devise'}',
+                            ),
+                            DetailsArticle(
+                              produit: ligne.produit,
+                              role: 'PROPRIETAIRE',
+                              quantite: ligne.quantite,
+                            ),
+                          ],
+                        ),
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              prixUnitaire(ligne.produit) == null
+                                  ? '—'
+                                  : '${afficherMontant(prixUnitaire(ligne.produit)! * BigInt.from(ligne.quantite))} $devise',
+                            ),
+                            IconButton(
+                              onPressed: () =>
+                                  setState(() => lignes.remove(ligne)),
+                              icon: const Icon(Icons.delete_outline),
+                              tooltip: 'Retirer',
+                            ),
+                          ],
                         ),
                       ),
+                    ),
+                  ),
                   Card(
                     child: Padding(
                       padding: const EdgeInsets.all(14),
@@ -2313,7 +6451,7 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                   ),
                   const SizedBox(height: 12),
                   FilledButton.icon(
-                    onPressed: enregistrement || operationPhoto
+                    onPressed: enregistrement || operationPhoto || bonEnregistre
                         ? null
                         : enregistrer,
                     icon: enregistrement
@@ -2345,41 +6483,206 @@ class ReceptionCommandePage extends StatefulWidget {
     super.key,
     required this.commande,
     required this.role,
+    this.lectureSeule = false,
+    this.consultation = false,
+    this.sousBons = const [],
+    this.ouvrirSousBon,
+    this.exporterPdf,
+    this.exporterExcel,
+    this.ouvrirCibleReglement,
+    this.suivreReception,
   });
 
   final Map<String, dynamic> commande;
   final String role;
+  final bool lectureSeule;
+  final bool consultation;
+  final List<Map<String, dynamic>> sousBons;
+  final Future<void> Function(Map<String, dynamic>)? ouvrirSousBon;
+  final Future<void> Function()? exporterPdf;
+  final Future<void> Function()? exporterExcel;
+  final Future<void> Function(Map<String, dynamic>, Map<String, dynamic>?)?
+  ouvrirCibleReglement;
+  final Stream<void> Function(String)? suivreReception;
 
   @override
   State<ReceptionCommandePage> createState() => _ReceptionCommandePageState();
 }
 
-class _ReceptionCommandePageState extends State<ReceptionCommandePage> {
+class _ReceptionCommandePageState extends State<ReceptionCommandePage>
+    with SingleTickerProviderStateMixin {
   List<Map<String, dynamic>> lignes = [];
   bool chargement = true;
   bool scanEnCours = false;
   String? erreur;
+  String? _ligneAnimee;
+  late final AnimationController _animationScan;
+  Timer? _verificationPeriodique;
+  bool _autorisationReception = false;
+  String? _erreurAutorisation;
+  int _generationAutorisation = 0;
+  int _generationLignes = 0;
+  StreamSubscription<void>? _suiviReception;
+  String? _erreurSynchronisation;
+  late Map<String, dynamic> _commande;
+  int _generationCommande = 0;
+  bool _etatCommandeDisponible = true;
 
   String get commandeId => widget.commande['id'].toString();
   bool get receptionOuverte =>
-      ['EN_ATTENTE', 'PARTIELLE'].contains(widget.commande['statut']);
+      !widget.lectureSeule &&
+      _etatCommandeDisponible &&
+      _commande['archive'] != true &&
+      _bonPretPourReception(_commande) &&
+      ['EN_ATTENTE', 'PARTIELLE'].contains(_commande['statut']) &&
+      (widget.role == 'PROPRIETAIRE' || _autorisationReception);
 
   @override
   void initState() {
     super.initState();
+    _commande = Map.of(widget.commande);
+    _animationScan = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+    );
     unawaited(chargerLignes());
+    if (!widget.lectureSeule) {
+      _suiviReception =
+          (widget.suivreReception ?? Supa.suivreReceptionFournisseur)(
+            commandeId,
+          ).listen(
+            (_) {
+              if (!mounted) return;
+              unawaited(_actualiserCommande());
+              unawaited(chargerLignes());
+            },
+            onError: (Object error) {
+              if (mounted) {
+                _generationCommande++;
+                setState(() {
+                  _etatCommandeDisponible = false;
+                  _erreurSynchronisation = texteErreur(error);
+                });
+              }
+            },
+          );
+    }
+    if (widget.role == 'GESTIONNAIRE' && !widget.lectureSeule) {
+      unawaited(_verifierAutorisation());
+      _verificationPeriodique = Timer.periodic(
+        const Duration(seconds: 5),
+        (_) => unawaited(_verifierAutorisation()),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _verificationPeriodique?.cancel();
+    unawaited(_suiviReception?.cancel());
+    _animationScan.dispose();
+    super.dispose();
+  }
+
+  Future<bool> _verifierAutorisation() async {
+    if (widget.role == 'PROPRIETAIRE') {
+      return _etatCommandeDisponible && _bonPretPourReception(_commande);
+    }
+    final generation = ++_generationAutorisation;
+    try {
+      final autorisee = await Supa.verifierAccesReceptionFournisseur(
+        commandeId,
+      );
+      if (!mounted || generation != _generationAutorisation) return false;
+      setState(() {
+        _autorisationReception = autorisee;
+        _erreurAutorisation = null;
+      });
+      return autorisee;
+    } catch (error) {
+      if (mounted && generation == _generationAutorisation) {
+        setState(() {
+          _autorisationReception = false;
+          _erreurAutorisation = texteErreur(error);
+        });
+      }
+      return false;
+    }
+  }
+
+  Future<void> _actualiserCommande() async {
+    final generation = ++_generationCommande;
+    try {
+      final commande = await Supa.getCommandeFournisseurPourReception(
+        commandeId,
+      );
+      if (!mounted || generation != _generationCommande) return;
+      setState(() {
+        _commande = commande;
+        _etatCommandeDisponible = true;
+        _erreurSynchronisation = null;
+      });
+    } catch (error) {
+      if (!mounted || generation != _generationCommande) return;
+      setState(() {
+        _etatCommandeDisponible = false;
+        _erreurSynchronisation = texteErreur(error);
+      });
+    }
+  }
+
+  Future<bool> _autoriserAction() async {
+    final autorisee = await _verifierAutorisation();
+    if (!autorisee && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _erreurAutorisation == null
+                ? 'La réception n’est pas autorisée par le propriétaire.'
+                : 'Impossible de vérifier l’autorisation : $_erreurAutorisation',
+          ),
+        ),
+      );
+    }
+    return autorisee && mounted;
+  }
+
+  Future<void> _imprimerFiche() async {
+    if (!await _autoriserAction()) return;
+    try {
+      final lignesActuelles = await Supa.getLignesCommandeFournisseur(
+        commandeId,
+      );
+      if (!mounted || !await _autoriserAction()) return;
+      await _imprimerEtiquettesCommande(
+        widget.commande['reference'].toString(),
+        lignesActuelles,
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible de générer la fiche : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+    }
   }
 
   Future<void> chargerLignes() async {
+    final generation = ++_generationLignes;
     try {
       final resultat = await Supa.getLignesCommandeFournisseur(commandeId);
-      if (!mounted) return;
+      if (!mounted || generation != _generationLignes) return;
       setState(() {
         lignes = resultat;
         chargement = false;
+        erreur = null;
       });
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != _generationLignes) return;
       setState(() {
         erreur = texteErreur(error);
         chargement = false;
@@ -2387,18 +6690,29 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage> {
     }
   }
 
+  Future<void> _ouvrirSousBon(Map<String, dynamic> sousBon) async {
+    await widget.ouvrirSousBon?.call(sousBon);
+  }
+
   Future<void> scannerArticle() async {
-    final code = await Navigator.push<String>(
+    if (!await _autoriserAction()) return;
+    await Navigator.push<void>(
       context,
-      MaterialPageRoute(builder: (_) => const ScannerPage()),
+      MaterialPageRoute(
+        builder: (_) => ScannerPage(
+          traiterCode: (code) => receptionner(code, afficherMessage: false),
+          clavierPhysique: true,
+          fileScansClavier: true,
+          cadrageCentral: true,
+        ),
+      ),
     );
-    if (code == null || !mounted) return;
-    await receptionner(code);
   }
 
   Future<void> saisirCode() async {
+    if (!await _autoriserAction()) return;
     final controleur = TextEditingController();
-    final code = await showDialog<String>(
+    final route = DialogRoute<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Saisie manuelle du code'),
@@ -2421,49 +6735,131 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage> {
         ],
       ),
     );
+    final code = await Navigator.of(context, rootNavigator: true).push(route);
+    await route.completed;
     controleur.dispose();
     if (code == null || code.isEmpty || !mounted) return;
     await receptionner(code);
   }
 
-  Future<void> receptionner(String code) async {
+  Future<ResultatScanCaisse> receptionner(
+    String code, {
+    bool afficherMessage = true,
+  }) async {
+    if (!receptionOuverte ||
+        !await _autoriserAction() ||
+        !mounted ||
+        !receptionOuverte) {
+      return const ResultatScanCaisse(
+        'Réception non autorisée ou paiement non confirmé.',
+        alerte: true,
+      );
+    }
     setState(() => scanEnCours = true);
     try {
-      final resultat = await Supa.receptionnerLigneCommande(commandeId, code);
+      final candidates = lignes.where((ligne) {
+        return ligne['code']?.toString() == code.trim() &&
+            ligne['receptionnable'] == true &&
+            (ligne['qte_recue'] as num) < (ligne['qte_commandee'] as num);
+      }).toList();
+      if (candidates.isEmpty) {
+        const message = 'Aucune ligne payée et livrée disponible pour ce code.';
+        if (afficherMessage) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(const SnackBar(content: Text(message)));
+        }
+        return const ResultatScanCaisse(message, alerte: true);
+      }
+      String? ligneId;
+      if (candidates.length > 1) {
+        ligneId = await choisirLigneScannee(
+          context,
+          lignes: candidates,
+          champPhoto: 'photo_commande_url',
+          champTraite: 'qte_recue',
+          champQuantite: 'qte_commandee',
+          photoParDefaut: Donnees.produits
+              .where((produit) => produit.code == code.trim())
+              .firstOrNull
+              ?.imageUrl,
+        );
+        if (ligneId == null || !mounted) {
+          return const ResultatScanCaisse(
+            'Sélection annulée.',
+            emettreSignal: false,
+          );
+        }
+      }
+      final resultat = await Supa.receptionnerLigneCommande(
+        commandeId,
+        code,
+        ligneId: ligneId,
+      );
+      if (!mounted) return const ResultatScanCaisse('');
+      _generationLignes++;
       final index = lignes.indexWhere(
-        (ligne) => ligne['code'].toString() == resultat['code'].toString(),
+        (ligne) => resultat['ligne_id'] != null
+            ? ligne['id'].toString() == resultat['ligne_id'].toString()
+            : ligne['code'].toString() == resultat['code'].toString(),
       );
       if (index >= 0) {
         lignes[index] = {...lignes[index], 'qte_recue': resultat['qte_recue']};
       }
+      var articleEnCatalogue = false;
       for (final produit in Donnees.produits) {
         if (produit.code == resultat['code'].toString()) {
           produit.stock = (resultat['stock'] as num).toInt();
+          articleEnCatalogue = true;
           break;
         }
       }
-      if (!mounted) return;
-      setState(() {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '${resultat['produit']} : ${resultat['qte_recue']}/'
-            '${resultat['qte_commandee']} reçu(s)',
-          ),
-          backgroundColor: vertC,
-        ),
+      setState(
+        () => _ligneAnimee = index >= 0 ? lignes[index]['id'].toString() : null,
       );
+      unawaited(chargerLignes());
+      if (index >= 0) _animationScan.forward(from: 0);
+      var message =
+          '${resultat['produit']} (${resultat['code']}) : '
+          '${resultat['qte_recue']}/${resultat['qte_commandee']} reçu(s)';
+      if (!articleEnCatalogue) {
+        try {
+          final produits = await Supa.getArticles();
+          if (mounted) setState(() => Donnees.produits = produits);
+        } catch (error) {
+          message +=
+              '\nRéception enregistrée, mais le catalogue n’a pas pu '
+              'être rechargé : ${texteErreur(error)}';
+        }
+      }
+      if (mounted && afficherMessage) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(message), backgroundColor: vertC),
+          );
+      }
+      return ResultatScanCaisse(message, succes: true);
     } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Réception impossible : ${texteErreur(error)}')),
-      );
+      final message =
+          'Réception impossible pour le code $code : '
+          '${texteErreur(error)}';
+      if (mounted) {
+        await chargerLignes();
+        if (mounted && afficherMessage) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text(message)));
+        }
+      }
+      return ResultatScanCaisse(message, alerte: true);
     } finally {
       if (mounted) setState(() => scanEnCours = false);
     }
   }
 
   Future<void> terminerReception() async {
+    if (!await _autoriserAction()) return;
     final ecarts = lignes.where((ligne) {
       final recu = (ligne['qte_recue'] as num).toInt();
       final commande = (ligne['qte_commandee'] as num).toInt();
@@ -2531,12 +6927,47 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage> {
     }
   }
 
+  Future<void> _choisirExport() async {
+    final format = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.picture_as_pdf),
+              title: const Text('Exporter en PDF'),
+              onTap: () => Navigator.pop(context, 'pdf'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.table_view),
+              title: const Text('Exporter en Excel'),
+              onTap: () => Navigator.pop(context, 'excel'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (format == 'pdf') await widget.exporterPdf?.call();
+    if (format == 'excel') await widget.exporterExcel?.call();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
-        title: const Text('RÉCEPTION PAR SCAN'),
+        title: Text(
+          _commande['bon_principal_id'] != null
+              ? 'SOUS BON DE COMMANDE'
+              : widget.lectureSeule && !widget.consultation
+              ? 'BON ARCHIVÉ'
+              : _famillePretePourReception(_commande) ||
+                    widget.sousBons.any(_bonPayeEtLivre)
+              ? 'PRÊT POUR RÉCEPTION'
+              : 'BON DE COMMANDE',
+        ),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
       ),
@@ -2558,11 +6989,88 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage> {
                       style: const TextStyle(fontWeight: FontWeight.w900),
                     ),
                     subtitle: Text(
-                      'Statut : ${widget.commande['statut']}\n'
-                      'Livraison prévue : ${widget.commande['date_prevue'] ?? 'Non définie'}',
+                      'Statut : ${_commande['statut']}\n'
+                      'Livraison prévue : ${_commande['date_prevue'] ?? 'Non définie'}',
                     ),
+                    trailing: _commande['bon_principal_id'] != null
+                        ? _BadgePaiementSousBon(bon: _commande)
+                        : null,
                   ),
                 ),
+                if (_erreurSynchronisation != null)
+                  Text(
+                    'Synchronisation en temps réel indisponible : '
+                    '$_erreurSynchronisation',
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                if (widget.lectureSeule) const Text('Fiche en lecture seule.'),
+                if (!widget.lectureSeule &&
+                    widget.role == 'GESTIONNAIRE' &&
+                    !_autorisationReception)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      _erreurAutorisation == null
+                          ? 'Fiche en lecture seule : réception non autorisée.'
+                          : 'Autorisation indisponible : $_erreurAutorisation',
+                    ),
+                  ),
+                if (!widget.lectureSeule &&
+                    widget.role == 'GESTIONNAIRE' &&
+                    _autorisationReception)
+                  OutlinedButton.icon(
+                    onPressed: scanEnCours ? null : _imprimerFiche,
+                    icon: const Icon(Icons.print),
+                    label: const Text('IMPRIMER LA FICHE CODES-BARRES'),
+                  ),
+                if (_commande['bon_principal_id'] == null &&
+                    widget.sousBons.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    'SOUS-BONS ASSOCIÉS (${widget.sousBons.length})',
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                  for (final sousBon in widget.sousBons)
+                    Card(
+                      child: ListTile(
+                        onTap: widget.ouvrirSousBon == null
+                            ? null
+                            : () => _ouvrirSousBon(sousBon),
+                        title: Text(
+                          sousBon['reference']?.toString() ?? 'Sous-bon',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Articles : ${sousBon['nombre_articles'] ?? '—'}'
+                              '${widget.role == 'PROPRIETAIRE' && sousBon['total_devise'] != null ? ' · Total : ${sousBon['total_devise']} ${_deviseBon(sousBon)}' : ''}',
+                            ),
+                            if (!_bonPayePourReception(sousBon) &&
+                                sousBon['statut_paiement'] != 'PAYE')
+                              _BadgePaiementSousBon(bon: sousBon),
+                          ],
+                        ),
+                        trailing:
+                            _bonPayePourReception(sousBon) ||
+                                sousBon['statut_paiement'] == 'PAYE'
+                            ? _BadgePaiementSousBon(bon: sousBon)
+                            : Icon(
+                                Icons.more_horiz,
+                                color: Colors.amber.shade700,
+                              ),
+                      ),
+                    ),
+                ],
+                if (widget.role == 'PROPRIETAIRE' &&
+                    _commande['bon_principal_id'] == null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 8),
+                    child: Text(
+                      'Lignes d’articles de la famille : ${_commande['nombre_articles'] ?? lignes.length}',
+                    ),
+                  ),
                 if (receptionOuverte) ...[
                   FilledButton.icon(
                     onPressed: scanEnCours ? null : scannerArticle,
@@ -2586,38 +7094,127 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage> {
                   'POINTAGE DE LA COMMANDE',
                   style: TextStyle(fontWeight: FontWeight.w900),
                 ),
-                for (final ligne in lignes)
-                  Card(
-                    child: ListTile(
-                      leading: ArticleImage(
-                        chemin: Donnees.produits
+                _ListeArticlesFamille<Map<String, dynamic>>(
+                  articles: lignes,
+                  texteRecherche: (ligne) =>
+                      '${ligne['produit']} ${ligne['code']}',
+                  sousBons: widget.sousBons,
+                  ouvrirSousBon: widget.ouvrirSousBon,
+                  construire: (context, ligne) => AnimatedBuilder(
+                    animation: _animationScan,
+                    builder: (context, child) {
+                      final actif =
+                          ligne['id'].toString() == _ligneAnimee &&
+                          _animationScan.value < 1;
+                      final progression = _animationScan.value;
+                      final deplacement = actif
+                          ? 6 *
+                                math.sin(progression * 8 * math.pi) *
+                                (1 - progression)
+                          : 0.0;
+                      final intensite = actif
+                          ? (1 - math.cos(progression * 4 * math.pi)) / 2
+                          : 0.0;
+                      return Transform.translate(
+                        offset: Offset(deplacement, 0),
+                        child: Card(
+                          color: actif
+                              ? Color.lerp(
+                                  const Color(0xFFFAFCF9),
+                                  const Color(0xFFC8E6C9),
+                                  intensite,
+                                )
+                              : null,
+                          child: child,
+                        ),
+                      );
+                    },
+                    child: Builder(
+                      builder: (context) {
+                        final produit = Donnees.produits
                             .where((produit) => produit.code == ligne['code'])
-                            .firstOrNull
-                            ?.imageUrl,
-                        code: ligne['code']?.toString(),
-                      ),
-                      title: Text(ligne['produit'].toString()),
-                      subtitle: Text(
-                        'Code : ${ligne['code']}\n'
-                        'Reçu : ${ligne['qte_recue']} / ${ligne['qte_commandee']}',
-                      ),
-                      isThreeLine: true,
-                      trailing: Icon(
-                        (ligne['qte_recue'] as num) ==
-                                (ligne['qte_commandee'] as num)
-                            ? Icons.check_circle
-                            : Icons.pending,
-                        color:
-                            (ligne['qte_recue'] as num) ==
-                                (ligne['qte_commandee'] as num)
-                            ? vertC
-                            : Colors.orange,
-                      ),
+                            .firstOrNull;
+                        return ListTile(
+                          leading: ArticleImage(
+                            chemin:
+                                ligne['photo_commande_url']?.toString() ??
+                                produit?.imageUrl,
+                            code: ligne['code']?.toString(),
+                            conserverPhotoHistorique:
+                                ligne['photo_commande_url'] != null,
+                          ),
+                          title: Text(ligne['produit'].toString()),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Code : ${ligne['code']}\n'
+                                'Reçu : ${ligne['qte_recue']} / ${ligne['qte_commandee']}\n'
+                                'Restant : ${(ligne['qte_commandee'] as num) - (ligne['qte_recue'] as num)}',
+                              ),
+                              if (produit != null)
+                                DetailsArticle(
+                                  produit: produit,
+                                  role: widget.role,
+                                  quantite: (ligne['qte_commandee'] as num)
+                                      .toInt(),
+                                ),
+                            ],
+                          ),
+                          isThreeLine: true,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (ligne['est_payee'] == true ||
+                                  _bonPayePourReception(_commande))
+                                Tooltip(
+                                  message: 'Article payé',
+                                  child: Icon(Icons.check_circle, color: vertC),
+                                ),
+                              Icon(
+                                (ligne['qte_recue'] as num) ==
+                                        (ligne['qte_commandee'] as num)
+                                    ? Icons.check_circle
+                                    : Icons.pending,
+                                color:
+                                    (ligne['qte_recue'] as num) ==
+                                        (ligne['qte_commandee'] as num)
+                                    ? vertC
+                                    : Colors.orange,
+                              ),
+                            ],
+                          ),
+                        );
+                      },
                     ),
+                  ),
+                ),
+                if (widget.consultation && widget.role == 'PROPRIETAIRE')
+                  _JustificatifsBon(commandeId: commandeId),
+                if (widget.consultation &&
+                    widget.role == 'PROPRIETAIRE' &&
+                    _commande['bon_principal_id'] == null &&
+                    (widget.sousBons.isNotEmpty ||
+                        _bonPayePourReception(_commande) ||
+                        _commande['statut_paiement'] == 'PARTIEL'))
+                  _HistoriqueReglements(
+                    bonId: commandeId,
+                    paiementDirectSansSousBon:
+                        widget.sousBons.isEmpty &&
+                        _bonPayePourReception(_commande),
+                    lectureSeule: true,
+                    ouvrirCible: widget.ouvrirCibleReglement!,
                   ),
                 if (receptionOuverte)
                   FilledButton(
-                    onPressed: scanEnCours ? null : terminerReception,
+                    onPressed:
+                        scanEnCours ||
+                            lignes.isEmpty ||
+                            lignes.any(
+                              (ligne) => ligne['receptionnable'] != true,
+                            )
+                        ? null
+                        : terminerReception,
                     style: FilledButton.styleFrom(
                       backgroundColor: vertC,
                       foregroundColor: Colors.white,
@@ -2625,14 +7222,331 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage> {
                     ),
                     child: const Text('TERMINER LA RÉCEPTION'),
                   ),
+                if (widget.consultation &&
+                    widget.role == 'PROPRIETAIRE' &&
+                    widget.exporterPdf != null &&
+                    widget.exporterExcel != null)
+                  OutlinedButton.icon(
+                    onPressed: _choisirExport,
+                    icon: const Icon(Icons.download_outlined),
+                    label: const Text('EXPORTER PDF OU EXCEL'),
+                  ),
               ],
             ),
     );
   }
 }
 
+class _HistoriqueReglements extends StatefulWidget {
+  const _HistoriqueReglements({
+    required this.bonId,
+    required this.ouvrirCible,
+    this.rembourser,
+    this.retourner,
+    this.lectureSeule = false,
+    this.apresAction,
+    this.paiementDirectSansSousBon = false,
+    this.retoursBloques = false,
+  });
+
+  final String bonId;
+  final Future<void> Function(Map<String, dynamic>)? rembourser;
+  final Future<void> Function(Map<String, dynamic>)? retourner;
+  final bool lectureSeule;
+  final Future<void> Function()? apresAction;
+  final bool paiementDirectSansSousBon;
+  final bool retoursBloques;
+  final Future<void> Function(Map<String, dynamic>, Map<String, dynamic>?)
+  ouvrirCible;
+
+  @override
+  State<_HistoriqueReglements> createState() => _HistoriqueReglementsState();
+}
+
+class _HistoriqueReglementsState extends State<_HistoriqueReglements> {
+  late Future<List<Map<String, dynamic>>> _historique;
+  String? _filtreReference;
+  String? _filtreArticle;
+
+  @override
+  void initState() {
+    super.initState();
+    _historique = Supa.getReglementsFournisseur(widget.bonId);
+  }
+
+  void _actualiser() {
+    setState(() {
+      _historique = Supa.getReglementsFournisseur(widget.bonId);
+    });
+  }
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) => FutureBuilder<List<Map<String, dynamic>>>(
+    future: _historique,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Impossible de charger l’historique : '
+              '${texteErreur(snapshot.error!)}',
+            ),
+            TextButton(onPressed: _actualiser, child: const Text('RÉESSAYER')),
+          ],
+        );
+      }
+      if (!snapshot.hasData) {
+        return const Padding(
+          padding: EdgeInsets.all(20),
+          child: Center(child: CircularProgressIndicator()),
+        );
+      }
+      final historique = snapshot.data!;
+      if (historique.isEmpty) return const SizedBox.shrink();
+      final references = <String>{
+        for (final reglement in historique)
+          if (reglement['reference'] != null) reglement['reference'].toString(),
+      }.toList()..sort();
+      final articles = <String>{
+        for (final reglement in historique)
+          for (final ligne in (reglement['lignes'] as List? ?? const []))
+            if (ligne is Map && ligne['code'] != null) ligne['code'].toString(),
+      }.toList()..sort();
+      final filtres = historique.where((reglement) {
+        if (_filtreReference != null &&
+            reglement['reference']?.toString() != _filtreReference) {
+          return false;
+        }
+        if (_filtreArticle != null &&
+            !(reglement['lignes'] as List? ?? const []).any(
+              (ligne) =>
+                  ligne is Map && ligne['code']?.toString() == _filtreArticle,
+            )) {
+          return false;
+        }
+        return true;
+      }).toList();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.only(top: 18, bottom: 8),
+            child: Text(
+              'HISTORIQUE DES RÈGLEMENTS',
+              style: TextStyle(fontWeight: FontWeight.w900),
+            ),
+          ),
+          if (historique.isEmpty)
+            const Text('Aucun règlement enregistré.')
+          else ...[
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (references.length > 1)
+                  DropdownButton<String?>(
+                    key: const ValueKey('filtre-historique-reference'),
+                    value: _filtreReference,
+                    hint: const Text('Bon ou sous-bon'),
+                    items: [
+                      const DropdownMenuItem(
+                        value: null,
+                        child: Text('Tous les bons'),
+                      ),
+                      for (final reference in references)
+                        DropdownMenuItem(
+                          value: reference,
+                          child: Text(reference),
+                        ),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _filtreReference = value),
+                  ),
+                if (articles.isNotEmpty)
+                  DropdownButton<String?>(
+                    key: const ValueKey('filtre-historique-article'),
+                    value: _filtreArticle,
+                    hint: const Text('Article'),
+                    items: [
+                      const DropdownMenuItem(
+                        value: null,
+                        child: Text('Tous les articles'),
+                      ),
+                      for (final code in articles)
+                        DropdownMenuItem(value: code, child: Text(code)),
+                    ],
+                    onChanged: (value) =>
+                        setState(() => _filtreArticle = value),
+                  ),
+              ],
+            ),
+            if (filtres.isEmpty) const Text('Aucun règlement pour ce filtre.'),
+            if (filtres.isNotEmpty)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  columns: const [
+                    DataColumn(label: Text('Réf. règlement')),
+                    DataColumn(label: Text('Articles / sous-bon')),
+                    DataColumn(label: Text('Qtés')),
+                    DataColumn(label: Text('Montant')),
+                    DataColumn(label: Text('Date')),
+                    DataColumn(label: Text('Origine')),
+                    DataColumn(label: Text('Statut')),
+                    DataColumn(label: Text('Action')),
+                  ],
+                  rows: [
+                    for (final reglement in filtres) _ligneTableau(reglement),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      );
+    },
+  );
+
+  DataRow _ligneTableau(Map<String, dynamic> reglement) {
+    final paiementDirect = widget.paiementDirectSansSousBon;
+    final lignes = (reglement['lignes'] as List? ?? const [])
+        .whereType<Map>()
+        .map((ligne) => Map<String, dynamic>.from(ligne))
+        .toList();
+    final peutRetourner =
+        !paiementDirect &&
+        !widget.retoursBloques &&
+        lignes.any(
+          (ligne) =>
+              normaliserDecimal(
+                ligne['montant_remboursable']?.toString() ?? '',
+                positif: true,
+              ) !=
+              null,
+        );
+    final quantite = lignes.fold<int>(
+      0,
+      (total, ligne) => total + ((ligne['quantite'] as num?)?.toInt() ?? 0),
+    );
+    final origine = switch (reglement['origine']) {
+      'INTERNE' => 'Interne · ${reglement['compte'] ?? 'compte inconnu'}',
+      'EXTERNE' => 'Externe',
+      _ => '—',
+    };
+    final statut = paiementDirect
+        ? 'PAYÉ'
+        : switch (reglement['statut'] ?? reglement['type']) {
+            'PAIEMENT' => 'Enregistré',
+            'REMBOURSEMENT' => 'Remboursement',
+            'RETOUR_INTEGRAL' => 'Retourné intégralement',
+            'HISTORIQUE' => 'Historique importé',
+            final valeur => valeur.toString(),
+          };
+    final date = reglement['created_at']?.toString() ?? '—';
+    final reference =
+        reglement['reference_reglement']?.toString() ??
+        reglement['id']?.toString() ??
+        '—';
+    final referenceCourte = reference.length > 12
+        ? '${reference.substring(0, 8)}…'
+        : reference;
+    final sousBon = reglement['bon_principal_id'] != null;
+    return DataRow(
+      onSelectChanged: paiementDirect
+          ? null
+          : (selected) {
+              if (selected == true) {
+                unawaited(widget.ouvrirCible(reglement, null));
+              }
+            },
+      cells: [
+        DataCell(Tooltip(message: reference, child: Text(referenceCourte))),
+        DataCell(
+          paiementDirect
+              ? const Text('')
+              : sousBon
+              ? TextButton(
+                  onPressed: () =>
+                      unawaited(widget.ouvrirCible(reglement, null)),
+                  child: Text(reglement['reference']?.toString() ?? 'Sous-bon'),
+                )
+              : Wrap(
+                  spacing: 4,
+                  children: [
+                    for (final ligne in lignes)
+                      TextButton(
+                        onPressed: () =>
+                            unawaited(widget.ouvrirCible(reglement, ligne)),
+                        child: Text(
+                          '${ligne['code'] ?? 'Article'} × ${ligne['quantite'] ?? '—'}',
+                        ),
+                      ),
+                  ],
+                ),
+        ),
+        DataCell(
+          Text(
+            paiementDirect
+                ? ''
+                : quantite == 0
+                ? '—'
+                : '$quantite',
+          ),
+        ),
+        DataCell(
+          Text('${reglement['montant'] ?? '—'} ${reglement['devise'] ?? ''}'),
+        ),
+        DataCell(Text(date)),
+        DataCell(Text(origine)),
+        DataCell(Text(statut)),
+        DataCell(
+          paiementDirect
+              ? const Text('')
+              : peutRetourner &&
+                    !widget.lectureSeule &&
+                    widget.rembourser != null &&
+                    widget.retourner != null
+              ? PopupMenuButton<String>(
+                  tooltip: 'Retourner ce règlement',
+                  onSelected: (action) async {
+                    if (action == 'partiel') {
+                      await widget.rembourser!.call(reglement);
+                    } else {
+                      await widget.retourner!.call(reglement);
+                    }
+                    if (mounted) {
+                      await widget.apresAction?.call();
+                      _actualiser();
+                    }
+                  },
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'partiel',
+                      child: Text('Remboursement partiel'),
+                    ),
+                    PopupMenuItem(
+                      value: 'complet',
+                      child: Text('Retour intégral'),
+                    ),
+                  ],
+                  child: const Icon(Icons.undo),
+                )
+              : const Text('—'),
+        ),
+      ],
+    );
+  }
+}
+
 class _LigneCommande {
-  _LigneCommande({required this.produit, required this.quantite});
+  _LigneCommande({
+    required this.produit,
+    required this.quantite,
+    this.photoCommande,
+  });
+  String? photoCommande;
 
   final Produit produit;
   int quantite;

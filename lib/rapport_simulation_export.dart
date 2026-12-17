@@ -37,21 +37,26 @@ class LigneRapportSimulation {
 
   String get achatAffiche => switch (deviseAchat) {
     'USD' when prixAchatUsd != null => '${formaterUsd(prixAchatUsd!)} USD',
-    'USD' => '${produit.prixAchat} FCFA (prix USD manquant)',
+    'USD' => 'Prix USD manquant',
     'FCFA' => '${produit.prixAchat} FCFA',
-    _ => '${produit.prixAchat} FCFA (localisation inconnue)',
+    _ => 'Devise fournisseur inconnue',
   };
 
-  int get coutAchat => produit.prixAchat * quantite;
+  int get coutAchat => produit.prixAchat * aCommander;
   int get revenuPrevu => produit.prixVente * quantite;
 
   BigInt? get coutAchatUsdMicros => deviseAchat == 'USD' && prixAchatUsd != null
-      ? decimalEnMicros(formaterUsd(prixAchatUsd!)) * BigInt.from(quantite)
+      ? decimalEnMicros(formaterUsd(prixAchatUsd!)) * BigInt.from(aCommander)
       : null;
 
   String get coutAchatAffiche {
-    final usd = coutAchatUsdMicros;
-    return usd == null ? '$coutAchat FCFA' : '${_formaterUsdMicros(usd)} USD';
+    return switch (deviseAchat) {
+      'FCFA' => '$coutAchat FCFA',
+      'USD' when coutAchatUsdMicros != null =>
+        '${_formaterUsdMicros(coutAchatUsdMicros!)} USD',
+      'USD' => 'Prix USD manquant',
+      _ => 'Devise fournisseur inconnue',
+    };
   }
 }
 
@@ -63,26 +68,50 @@ String _formaterUsdMicros(BigInt micros) {
   return texte;
 }
 
-String formaterTotalAchat(BigInt usdMicros, int fcfa) {
+String formaterTotalAchat(
+  BigInt usdMicros,
+  int fcfa, {
+  bool inclureUsd = false,
+  bool inclureFcfa = false,
+}) {
   final parties = <String>[
-    if (usdMicros > BigInt.zero) '${_formaterUsdMicros(usdMicros)} USD',
-    if (fcfa > 0 || usdMicros == BigInt.zero) '$fcfa FCFA',
+    if (inclureUsd || usdMicros != BigInt.zero)
+      '${_formaterUsdMicros(usdMicros)} USD',
+    if (inclureFcfa || fcfa != 0) '$fcfa FCFA',
   ];
-  return parties.join(' + ');
+  return parties.isEmpty
+      ? 'Devise fournisseur indisponible'
+      : parties.join(' + ');
 }
 
 String totalAchatAffiche(Iterable<LigneRapportSimulation> lignes) {
   var usd = BigInt.zero;
   var fcfa = 0;
+  var incomplet = false;
+  var inclureUsd = false;
+  var inclureFcfa = false;
   for (final ligne in lignes) {
     final micros = ligne.coutAchatUsdMicros;
-    if (micros == null) {
+    if (ligne.deviseAchat == 'FCFA') {
+      inclureFcfa = true;
       fcfa += ligne.coutAchat;
-    } else {
+    } else if (micros != null) {
+      inclureUsd = true;
       usd += micros;
+    } else if (ligne.deviseAchat == 'USD') {
+      inclureUsd = true;
+      if (ligne.aCommander > 0) incomplet = true;
+    } else if (ligne.aCommander > 0) {
+      incomplet = true;
     }
   }
-  return formaterTotalAchat(usd, fcfa);
+  final total = formaterTotalAchat(
+    usd,
+    fcfa,
+    inclureUsd: inclureUsd,
+    inclureFcfa: inclureFcfa,
+  );
+  return incomplet ? '$total (incomplet : prix ou devise manquant)' : total;
 }
 
 class GroupeSimulation {

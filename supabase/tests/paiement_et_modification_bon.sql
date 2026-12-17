@@ -18,6 +18,7 @@ begin
   if has_function_privilege('anon', 'public.modifier_bon_fournisseur(uuid,timestamptz,jsonb)', 'execute')
     or has_function_privilege('anon', 'public.marquer_bon_fournisseur_paye(uuid)', 'execute')
     or has_function_privilege('authenticated', 'app_private.decaler_simulation_bon(uuid,date)', 'execute')
+    or has_function_privilege('authenticated', 'app_private.modifier_bon_fournisseur_avant_verrouillage_reception(uuid,timestamptz,jsonb)', 'execute')
     or has_function_privilege('authenticated', 'app_private.modifier_bon_fournisseur_sans_recalcul(uuid,timestamptz,jsonb)', 'execute') then
     raise exception 'Permissions de fonctions trop larges';
   end if;
@@ -159,13 +160,16 @@ begin
   end if;
   perform public.terminer_reception_commande(v_bon, true);
   select updated_at into v_version from public.commandes_fournisseurs where id = v_bon;
-  perform public.modifier_bon_fournisseur(v_bon, v_version, v_lignes);
-  select updated_at into v_version from public.commandes_fournisseurs where id = v_bon;
+  begin
+    perform public.modifier_bon_fournisseur(v_bon, v_version, v_lignes);
+    raise exception 'La modification d’un bon reçu a été acceptée';
+  exception when object_not_in_prerequisite_state then null;
+  end;
   begin
     perform public.modifier_bon_fournisseur(v_bon, v_version,
       '[{"code":"TEST-PAY-A","quantite":9,"prix_devise":"1.5"},{"code":"TEST-PAY-B","quantite":2,"prix_devise":"2"}]');
     raise exception 'Une réception terminée a été augmentée';
-  exception when invalid_parameter_value then null;
+  exception when object_not_in_prerequisite_state then null;
   end;
   if not (select payee from public.commandes_fournisseurs where id = v_bon) then
     raise exception 'Le bon doit rester payé après modification';

@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.divinallc.divina_shopping",
+      "sha256_cert_fingerprints": [
+        "48:FF:E3:23:37:9A:E1:22:CC:B3:EA:0D:7F:23:33:27:07:AE:53:3F:8B:86:3B:00:4A:A8:AB:15:8B:40:C8:47"
+      ]
+    }
+  }
+]

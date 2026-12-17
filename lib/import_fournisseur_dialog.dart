@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'montants.dart';
+import 'selection_fournisseur.dart';
 
 class ImportFournisseurDialog extends StatefulWidget {
   const ImportFournisseurDialog({
@@ -25,6 +26,14 @@ class _ImportFournisseurDialogState extends State<ImportFournisseurDialog> {
   String? fournisseurId;
   final _form = GlobalKey<FormState>();
   late final _taux = TextEditingController(text: widget.tauxInitial ?? '');
+
+  @override
+  void initState() {
+    super.initState();
+    fournisseurId = fournisseurParDefaut(
+      widget.fournisseurs,
+    )?['id']?.toString();
+  }
 
   @override
   void dispose() {

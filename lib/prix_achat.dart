@@ -4,14 +4,12 @@ import 'montants.dart';
 String prixAchatAffiche(Produit produit) {
   if (produit.localisationFournisseur == 'ETRANGER') {
     final usd = produit.prixAchatUsd;
-    return usd == null
-        ? '${produit.prixAchat} FCFA (prix USD manquant)'
-        : '${formaterUsd(usd)} USD';
+    return usd == null ? 'Prix USD manquant' : '${formaterUsd(usd)} USD';
   }
   if (produit.localisationFournisseur == 'CAMEROUN') {
     return '${produit.prixAchat} FCFA';
   }
-  return '${produit.prixAchat} FCFA (localisation inconnue)';
+  return 'Devise fournisseur inconnue';
 }
 
 String? validerPrixFournisseur(String? valeur, String? localisation) {

@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "519282654494",
+    "project_id": "divina-llc",
+    "storage_bucket": "divina-llc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:519282654494:android:362a813e0ce9f4884f1d0f",
+        "android_client_info": {
+          "package_name": "com.divinallc.divina_shopping"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDeFFIV7_fjCb0cc-prW50BYjlSUgwsRAs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

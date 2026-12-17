@@ -4,27 +4,40 @@ import 'messages_erreur.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:divina_shopping/app.dart';
-import 'dernieres_ventes_dashboard.dart';
+import 'article_image.dart';
 import 'cadre_liste_vide.dart';
+import 'indicateurs_article.dart';
 import 'vendeuse.dart';
 import 'supabase_service.dart';
 import 'approvisionnement.dart';
 import 'commandes_fournisseur.dart';
 import 'commandes_vente.dart';
 import 'notifications_employes.dart';
+import 'liste_cinq_elements.dart';
 import 'ventes_jour.dart';
 import 'articles_stock.dart';
 import 'reimpression_etiquettes.dart';
+import 'publicites.dart';
 import 'promotions.dart';
+import 'recherche_article.dart';
 
 class GestionnairePage extends StatefulWidget {
-  const GestionnairePage({super.key});
+  const GestionnairePage({
+    super.key,
+    this.cleCadre,
+    this.integreAuCadre = false,
+  });
+
+  final GlobalKey<ScaffoldState>? cleCadre;
+  final bool integreAuCadre;
   @override
   State<GestionnairePage> createState() => _GestionnairePageState();
 }
 
 class _GestionnairePageState extends State<GestionnairePage> {
+  bool get _dansCadre => widget.integreAuCadre || widget.cleCadre != null;
   bool synchro = false;
+  String _rechercheAlertes = '';
   int livraisonsEnAttente = 0;
   int commandesFournisseursEnAttente = 0;
   StreamSubscription<List<ConnectivityResult>>? _connectivite;
@@ -64,7 +77,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
               (commande) =>
                   commande['statut'] == 'EN_ATTENTE' ||
                   commande['statut'] == 'EN_LIVRAISON' ||
-                  commande['statut'] == 'IMPRESSION_CODE_BARRE',
+                  commande['statut'] == 'A_VALIDER',
             )
             .length;
         commandesFournisseursEnAttente = commandesFournisseurs
@@ -121,32 +134,6 @@ class _GestionnairePageState extends State<GestionnairePage> {
     return liste;
   }
 
-  void ajouterDepense() => unawaited(_ajouterDepense());
-
-  Future<void> _ajouterDepense() async {
-    final saisie = await saisirNouvelleDepense(context);
-    if (saisie == null) return;
-    try {
-      await Supa.ajouterDepense(saisie.libelle, saisie.montant);
-      final depenses = await Supa.getDepenses();
-      if (!mounted) return;
-      setState(() => Donnees.depenses = depenses);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Dépense soumise pour validation.')),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Impossible d’enregistrer la dépense : ${texteErreur(error)}',
-          ),
-          backgroundColor: Colors.red,
-        ),
-      );
-    }
-  }
-
   void voirRapport() {
     showDialog(
       context: context,
@@ -154,7 +141,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
         return AlertDialog(
           title: const Text('Rapport du jour', textAlign: TextAlign.center),
           content: Text(
-            'Ventes : $totalVentes FCFA\nDepenses : $totalDepenses FCFA\nSolde : ${totalVentes - totalDepenses} FCFA',
+            'Ventes : $totalVentes FCFA\nDepenses : $totalDepenses FCFA\nRécompenses : ${recompensesValideesDuJour(Donnees.depenses)} FCFA\nSolde : ${totalVentes - totalDepenses + recompensesValideesDuJour(Donnees.depenses)} FCFA',
             textAlign: TextAlign.center,
           ),
           actions: [
@@ -243,15 +230,31 @@ class _GestionnairePageState extends State<GestionnairePage> {
   }
 
   Future<void> ouvrirMenuGestionnaire(String entree) async {
-    Navigator.pop(context);
+    Navigator.of(context, rootNavigator: _dansCadre).pop();
     switch (entree) {
       case 'Tableau de bord':
+        if (_dansCadre && ModalRoute.of(context)?.isCurrent == false) {
+          await Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => const GestionnairePage(integreAuCadre: true),
+            ),
+          );
+        }
         return;
       case 'Vendre':
         await Navigator.push(
           context,
           MaterialPageRoute(
             builder: (_) => const VendeusePage(role: 'GESTIONNAIRE'),
+          ),
+        );
+        return;
+      case 'Mes catalogues':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const BrouillonsVentePage(role: 'GESTIONNAIRE'),
           ),
         );
         return;
@@ -266,7 +269,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
       case 'Ventes du jour':
         await ouvrirVentesJour();
         return;
-      case 'Dépenses du jour':
+      case 'Dépenses':
         await ouvrirDepensesJour();
         return;
       case 'Approvisionner le stock':
@@ -286,7 +289,10 @@ class _GestionnairePageState extends State<GestionnairePage> {
         await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => const CommandesVentePage(role: 'GESTIONNAIRE'),
+            builder: (_) => const CommandesVentePage(
+              role: 'GESTIONNAIRE',
+              livraisonsSeulement: true,
+            ),
           ),
         );
         await _actualiserNotifications();
@@ -308,6 +314,12 @@ class _GestionnairePageState extends State<GestionnairePage> {
           ),
         );
         return;
+      case 'Publicité':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const PublicitesPage()),
+        );
+        return;
       default:
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -321,8 +333,8 @@ class _GestionnairePageState extends State<GestionnairePage> {
 
   @override
   Widget build(BuildContext context) {
+    final alertesFiltrees = filtrerArticles(ruptures, _rechercheAlertes);
     final ventesAujourdhui = ventesProduitsDuJour(Donnees.ventesJour);
-    final depensesAujourdhui = depensesDuJour(Donnees.depenses);
     Map<String, int> parVendeur = {};
     for (var v in ventesAujourdhui) {
       String nom = v['vendeuse'];
@@ -334,172 +346,182 @@ class _GestionnairePageState extends State<GestionnairePage> {
       }
     }
     return Scaffold(
+      key: widget.cleCadre,
       backgroundColor: fond,
-      appBar: AppBar(
-        backgroundColor: vertC,
-        foregroundColor: Colors.white,
-        centerTitle: true,
-        leading: Builder(
-          builder: (context) => IconButton(
-            icon: const Icon(Icons.menu),
-            onPressed: () => Scaffold.of(context).openDrawer(),
-            tooltip: 'Menu Gestionnaire',
-          ),
-        ),
-        title: const Column(
-          children: [
-            Text(
-              'Gestionnaire',
-              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+      appBar: _dansCadre
+          ? null
+          : AppBar(
+              backgroundColor: vertC,
+              foregroundColor: Colors.white,
+              centerTitle: true,
+              leading: Builder(
+                builder: (context) => IconButton(
+                  icon: const Icon(Icons.menu),
+                  onPressed: () => Scaffold.of(context).openDrawer(),
+                  tooltip: 'Menu Gestionnaire',
+                ),
+              ),
+              title: const Column(
+                children: [
+                  Text(
+                    'Gestionnaire',
+                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+                  ),
+                  Text(
+                    'Boutique Divina LLC - Aujourd hui',
+                    style: TextStyle(fontSize: 11, color: Colors.white70),
+                  ),
+                ],
+              ),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.logout),
+                  tooltip: 'Déconnexion',
+                  onPressed: () => fermerSession(context),
+                ),
+              ],
             ),
-            Text(
-              'Boutique Divina LLC - Aujourd hui',
-              style: TextStyle(fontSize: 11, color: Colors.white70),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Déconnexion',
-            onPressed: () => fermerSession(context),
-          ),
-        ],
-      ),
       drawer: Drawer(
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            const DrawerHeader(
-              decoration: BoxDecoration(color: vertC),
-              child: Align(
-                alignment: Alignment.bottomLeft,
-                child: Text(
-                  'DIVINA LLC\nGESTIONNAIRE',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
+        child: SafeArea(
+          top: false,
+          child: ListView(
+            padding: EdgeInsets.zero,
+            children: [
+              const DrawerHeader(
+                decoration: BoxDecoration(color: vertC),
+                child: Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Text(
+                    'DIVINA LLC\nGESTIONNAIRE',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ),
               ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.dashboard),
-              title: const Text('Tableau de bord'),
-              onTap: () => ouvrirMenuGestionnaire('Tableau de bord'),
-            ),
-            Divider(),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuGestionnaire(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Vendre',
-                  child: Row(
-                    children: [
-                      Icon(Icons.point_of_sale),
-                      SizedBox(width: 8),
-                      Text('Vendre'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Livraisons à effectuer',
-                  child: Row(
-                    children: [
-                      Icon(Icons.local_shipping),
-                      SizedBox(width: 8),
-                      Text('Livraisons à effectuer'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Ventes du jour',
-                  child: Row(
-                    children: [
-                      Icon(Icons.receipt_long),
-                      SizedBox(width: 8),
-                      Text('Ventes du jour'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.shopping_cart),
-                title: const Text('Vente'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
-            ),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuGestionnaire(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Commandes en attente',
-                  child: Row(
-                    children: [
-                      Icon(Icons.pending_actions),
-                      SizedBox(width: 8),
-                      Text('Commandes en attente'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.shopping_bag),
-                title: const Text('Achat'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
-            ),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuGestionnaire(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Articles & stock',
-                  child: Row(
-                    children: [
-                      Icon(Icons.category),
-                      SizedBox(width: 8),
-                      Text('Articles & stock'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Approvisionner le stock',
-                  child: Row(
-                    children: [
-                      Icon(Icons.inventory_2),
-                      SizedBox(width: 8),
-                      Text('Approvisionner le stock'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.inventory),
-                title: const Text('Stock'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.local_printshop),
-              title: const Text('Réimprimer étiquette'),
-              onTap: () => ouvrirMenuGestionnaire('Réimprimer étiquette'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.payments),
-              title: const Text('Dépenses du jour'),
-              onTap: () => ouvrirMenuGestionnaire('Dépenses du jour'),
-            ),
-            Divider(),
-            for (final entree in const [
-              ('Promotions', Icons.local_offer),
-            ])
               ListTile(
-                leading: Icon(entree.$2),
-                title: Text(entree.$1),
-                onTap: () => ouvrirMenuGestionnaire(entree.$1),
+                leading: const Icon(Icons.dashboard),
+                title: const Text('Tableau de bord'),
+                onTap: () => ouvrirMenuGestionnaire('Tableau de bord'),
               ),
-          ],
+              Divider(),
+              PopupMenuButton(
+                onSelected: (value) => ouvrirMenuGestionnaire(value),
+                itemBuilder: (BuildContext context) => [
+                  const PopupMenuItem(
+                    value: 'Vendre',
+                    child: Row(
+                      children: [
+                        Icon(Icons.point_of_sale),
+                        SizedBox(width: 8),
+                        Text('Vendre'),
+                      ],
+                    ),
+                  ),
+                  if (const bool.fromEnvironment('BROUILLONS_VENTE'))
+                    const PopupMenuItem(
+                      value: 'Mes catalogues',
+                      child: Row(
+                        children: [
+                          Icon(Icons.drafts_outlined),
+                          SizedBox(width: 8),
+                          Flexible(child: Text('Mes catalogues')),
+                        ],
+                      ),
+                    ),
+                  const PopupMenuItem(
+                    value: 'Livraisons à effectuer',
+                    child: Row(
+                      children: [
+                        Icon(Icons.local_shipping),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Livraisons à effectuer')),
+                      ],
+                    ),
+                  ),
+                ],
+                child: ListTile(
+                  leading: const Icon(Icons.shopping_cart),
+                  title: const Text('Vente'),
+                  trailing: const Icon(Icons.arrow_right),
+                ),
+              ),
+              PopupMenuButton(
+                constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
+                onSelected: (value) => ouvrirMenuGestionnaire(value),
+                itemBuilder: (BuildContext context) => [
+                  const PopupMenuItem(
+                    value: 'Commandes en attente',
+                    child: Row(
+                      children: [
+                        Icon(Icons.pending_actions),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Commandes en attente')),
+                      ],
+                    ),
+                  ),
+                ],
+                child: ListTile(
+                  leading: const Icon(Icons.shopping_bag),
+                  title: const Text('Achat'),
+                  trailing: const Icon(Icons.arrow_right),
+                ),
+              ),
+              PopupMenuButton(
+                constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
+                onSelected: (value) => ouvrirMenuGestionnaire(value),
+                itemBuilder: (BuildContext context) => [
+                  const PopupMenuItem(
+                    value: 'Articles & stock',
+                    child: Row(
+                      children: [
+                        Icon(Icons.category),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Articles & stock')),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'Approvisionner le stock',
+                    child: Row(
+                      children: [
+                        Icon(Icons.inventory_2),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Approvisionner le stock')),
+                      ],
+                    ),
+                  ),
+                ],
+                child: ListTile(
+                  leading: const Icon(Icons.inventory),
+                  title: const Text('Stock'),
+                  trailing: const Icon(Icons.arrow_right),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.local_printshop),
+                title: const Text('Réimprimer étiquette'),
+                onTap: () => ouvrirMenuGestionnaire('Réimprimer étiquette'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.payments),
+                title: const Text('Dépenses'),
+                onTap: () => ouvrirMenuGestionnaire('Dépenses'),
+              ),
+              Divider(),
+              for (final entree in const [
+                ('Promotions', Icons.local_offer),
+                ('Publicité', Icons.campaign),
+              ])
+                ListTile(
+                  leading: Icon(entree.$2),
+                  title: Text(entree.$1),
+                  onTap: () => ouvrirMenuGestionnaire(entree.$1),
+                ),
+            ],
+          ),
         ),
       ),
       // ===== CENTRÉ ICI =====
@@ -518,35 +540,19 @@ class _GestionnairePageState extends State<GestionnairePage> {
       ),
       floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
+        child: SizedBox(
+          width: double.infinity,
           child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 20),
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: kpiSimple(
-                        'VENTES DU JOUR',
-                        '$totalVentes F',
-                        '${ventesAujourdhui.length} ventes',
-                        vertC,
-                        Icons.trending_up_rounded,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: kpiSimple(
-                        'DEPENSES DU JOUR',
-                        '$totalDepenses F',
-                        '${depensesAujourdhui.length} depenses',
-                        rougeC,
-                        Icons.money_off_rounded,
-                      ),
-                    ),
-                  ],
+                kpiSimple(
+                  'VENTES DU JOUR',
+                  '$totalVentes FCFA',
+                  '${ventesAujourdhui.length} ventes',
+                  vertC,
+                  Icons.trending_up_rounded,
                 ),
                 const SizedBox(height: 12),
                 Row(
@@ -643,39 +649,48 @@ class _GestionnairePageState extends State<GestionnairePage> {
                 ),
                 const SizedBox(height: 8),
                 if (parVendeur.isEmpty) const CadreListeVide('Aucune vente'),
-                for (var entry in parVendeur.entries)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      children: [
-                        CircleAvatar(
-                          backgroundColor: vertC.withValues(alpha: 0.12),
-                          child: Text(
-                            entry.key[0],
-                            style: const TextStyle(
-                              fontWeight: FontWeight.w900,
-                              color: vertC,
-                            ),
+                if (parVendeur.isNotEmpty)
+                  ListeCinqElements(
+                    elements: [
+                      for (var entry in parVendeur.entries)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Row(
+                            children: [
+                              CircleAvatar(
+                                backgroundColor: vertC.withValues(alpha: 0.12),
+                                child: Text(
+                                  entry.key[0],
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    color: vertC,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  entry.key,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${entry.value} FCFA',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            entry.key,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                        Text(
-                          '${entry.value} FCFA',
-                          style: const TextStyle(fontWeight: FontWeight.w900),
-                        ),
-                      ],
-                    ),
+                    ],
                   ),
                 const SizedBox(height: 16),
                 const Text(
@@ -688,13 +703,26 @@ class _GestionnairePageState extends State<GestionnairePage> {
                   ),
                 ),
                 const SizedBox(height: 8),
-                if (ruptures.isEmpty) const CadreListeVide('Aucune alerte'),
-                if (ruptures.isNotEmpty)
+                TextField(
+                  onChanged: (valeur) =>
+                      setState(() => _rechercheAlertes = valeur),
+                  decoration: const InputDecoration(
+                    labelText: 'Rechercher un article ou un code-barres',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                ),
+                if (alertesFiltrees.isEmpty)
+                  CadreListeVide(
+                    ruptures.isEmpty
+                        ? 'Aucune alerte'
+                        : 'Aucun article trouvé.',
+                  ),
+                if (alertesFiltrees.isNotEmpty)
                   _listeAvecDefilement(
-                    nombre: ruptures.length,
-                    hauteurElement: 68,
+                    nombre: alertesFiltrees.length,
+                    hauteurElement: 120,
                     construire: (context, index) {
-                      final produit = ruptures[index];
+                      final produit = alertesFiltrees[index];
                       return Container(
                         margin: const EdgeInsets.only(bottom: 8),
                         padding: const EdgeInsets.all(12),
@@ -704,18 +732,37 @@ class _GestionnairePageState extends State<GestionnairePage> {
                         ),
                         child: Row(
                           children: [
-                            const Icon(
-                              Icons.warning_rounded,
-                              color: Colors.orange,
+                            ArticleImage(
+                              chemin: produit.imageUrl,
+                              code: produit.code,
+                              taille: 48,
                             ),
                             const SizedBox(width: 10),
                             Expanded(
-                              child: Text(
-                                '${produit.nom} - Stock : ${produit.stock} - Code ${produit.code}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 13,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '${produit.nom} - Code ${produit.code}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text('Vente : ${produit.prixVente} FCFA'),
+                                  const SizedBox(height: 4),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      BadgeStockArticle(stock: produit.stock),
+                                    ],
+                                  ),
+                                ],
                               ),
                             ),
                             TextButton(
@@ -728,93 +775,6 @@ class _GestionnairePageState extends State<GestionnairePage> {
                         ),
                       );
                     },
-                  ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Text(
-                      'Depenses du jour',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                        color: bleuNuit,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    TextButton.icon(
-                      onPressed: ajouterDepense,
-                      icon: const Icon(Icons.add, size: 16),
-                      label: const Text('AJOUTER'),
-                      style: TextButton.styleFrom(foregroundColor: vertC),
-                    ),
-                  ],
-                ),
-                if (depensesAujourdhui.isEmpty)
-                  const CadreListeVide('Aucune dépense aujourd’hui.')
-                else
-                  _listeAvecDefilement(
-                    nombre: depensesAujourdhui.length,
-                    hauteurElement: 72,
-                    construire: (context, index) {
-                      final depense = depensesAujourdhui[index];
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    depense['libelle']?.toString() ?? 'Dépense',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  Text(
-                                    libelleStatutDepense(
-                                      depense['statut_validation'],
-                                    ),
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              '-${depense['montant']} F',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w900,
-                                color: rougeC,
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-                const SizedBox(height: 16),
-                const Text(
-                  'Dernieres ventes du jour',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: bleuNuit,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                if (ventesAujourdhui.isEmpty)
-                  const CadreListeVide('Aucune vente aujourd’hui.')
-                else
-                  DernieresVentesDashboard(
-                    ventes: ventesAujourdhui,
-                    produits: Donnees.produits,
                   ),
                 const SizedBox(height: 20),
               ],

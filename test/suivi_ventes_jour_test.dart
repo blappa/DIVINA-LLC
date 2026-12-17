@@ -1,5 +1,6 @@
 import 'package:divina_shopping/suivi_ventes_jour.dart';
 import 'package:divina_shopping/cadre_liste_vide.dart';
+import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/ventes_jour.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -55,6 +56,28 @@ void main() {
     );
     expect(totalVentesConfirmeesDuJour(commandes, maintenant), 4000);
     expect(commandesConfirmeesDuJour(commandes, maintenant).length, 2);
+  });
+
+  test('regroupe les commandes selon le jour du Cameroun', () {
+    final maintenant = DateTime.utc(2026, 12, 10, 23, 15);
+    final commandes = [
+      commande(
+        'ancien',
+        'LIVREE',
+        livree: DateTime.utc(2026, 12, 10, 22, 59),
+        paiement: 'ESPECES',
+      ),
+      commande(
+        'nouveau',
+        'LIVREE',
+        livree: DateTime.utc(2026, 12, 10, 23),
+        paiement: 'ESPECES',
+      ),
+    ];
+    expect(
+      commandesConfirmeesDuJour(commandes, maintenant).single['id'],
+      'nouveau',
+    );
   });
 
   testWidgets('shows each status and only counts confirmed deliveries', (
@@ -213,6 +236,88 @@ void main() {
     expect(find.text('Autre vente'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('article sales show role-appropriate inventory details', (
+    tester,
+  ) async {
+    Donnees.produits = [Produit('123', 'Article', 200, 7, 'Test', 100)];
+    addTearDown(() => Donnees.produits = []);
+    final ventes = [
+      {'produit': 'Article', 'article_code': '123', 'qte': 2, 'total': 400},
+    ];
+
+    Widget page(String role) => MaterialApp(
+      home: Scaffold(
+        body: SuiviVentesJour(
+          ventes: ventes,
+          commandes: const [],
+          maintenant: maintenant,
+          chargement: false,
+          erreur: null,
+          actualiser: () async {},
+          role: role,
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(page('PROPRIETAIRE'));
+    expect(
+      find.textContaining('Quantité : 2 · Stock : 7 · Achat'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Vente : 200 FCFA'), findsOneWidget);
+
+    await tester.pumpWidget(page('GESTIONNAIRE'));
+    expect(
+      find.textContaining('Quantité : 2 · Stock : 7 · Achat'),
+      findsNothing,
+    );
+    expect(find.textContaining('Stock : 7 · Vente : 200 FCFA'), findsOneWidget);
+  });
+
+  testWidgets(
+    'recherche les articles des ventes directes sans changer le total',
+    (tester) async {
+      final ventes = [
+        {
+          'produit': 'Robe bleue',
+          'article_code': '001',
+          'qte': 1,
+          'total': 400,
+        },
+        {
+          'produit': 'Robe rouge',
+          'article_code': '002',
+          'qte': 1,
+          'total': 600,
+        },
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SuiviVentesJour(
+              ventes: ventes,
+              commandes: const [],
+              maintenant: maintenant,
+              chargement: false,
+              erreur: null,
+              actualiser: () async {},
+            ),
+          ),
+        ),
+      );
+      final recherche = find.widgetWithText(
+        TextField,
+        'Rechercher un article ou un code-barres',
+      );
+      await tester.ensureVisible(recherche);
+      await tester.enterText(recherche, '002 ROUGE');
+      await tester.pumpAndSettle();
+      expect(find.text('Robe rouge'), findsOneWidget);
+      expect(find.text('Robe bleue'), findsNothing);
+      expect(find.text('0 FCFA'), findsOneWidget);
+    },
+  );
 
   testWidgets('driver page uses delivery terminology', (tester) async {
     await tester.pumpWidget(

@@ -8,6 +8,15 @@ import 'app.dart';
 import 'cadre_liste_vide.dart';
 import 'supabase_service.dart';
 
+String nouveauCheminPhotoGalerie(String extension) {
+  final random = Random.secure();
+  final identifiant = List.generate(
+    16,
+    (_) => random.nextInt(256),
+  ).map((octet) => octet.toRadixString(16).padLeft(2, '0')).join();
+  return 'articles/galerie/$identifiant.$extension';
+}
+
 class GalerieArticlePage extends StatefulWidget {
   const GalerieArticlePage({
     super.key,
@@ -15,12 +24,29 @@ class GalerieArticlePage extends StatefulWidget {
     required this.photoInitiale,
     this.gestion = false,
     this.conserverPhotoHistorique = false,
-  });
+    this.selectionCommande = false,
+    this.selectionMultipleCommande = false,
+    this.confirmerSelectionCommande = false,
+    this.utiliserPhotoAffichee = false,
+    this.titreSelection,
+  }) : assert(!selectionMultipleCommande || selectionCommande),
+       assert(!confirmerSelectionCommande || selectionCommande),
+       assert(
+         !utiliserPhotoAffichee ||
+             (selectionCommande &&
+                 !selectionMultipleCommande &&
+                 !confirmerSelectionCommande),
+       );
 
   final String? code;
   final String? photoInitiale;
   final bool gestion;
   final bool conserverPhotoHistorique;
+  final bool selectionCommande;
+  final bool selectionMultipleCommande;
+  final bool confirmerSelectionCommande;
+  final bool utiliserPhotoAffichee;
+  final String? titreSelection;
 
   @override
   State<GalerieArticlePage> createState() => _GalerieArticlePageState();
@@ -34,6 +60,7 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
   bool _operation = false;
   String? _progressionAjout;
   int _index = 0;
+  final Set<String> _photosSelectionnees = {};
   final _pages = PageController();
 
   @override
@@ -82,10 +109,22 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
             _principale = principale;
           }
         }
-        _index = 0;
+        final indexInitial = photos.indexOf(initiale ?? '');
+        if (widget.confirmerSelectionCommande &&
+            !widget.selectionMultipleCommande &&
+            indexInitial >= 0) {
+          _photosSelectionnees.add(photos[indexInitial]);
+        }
+        _index =
+            (widget.selectionCommande || widget.conserverPhotoHistorique) &&
+                indexInitial >= 0
+            ? indexInitial
+            : 0;
         _chargement = false;
       });
-      if (_pages.hasClients) _pages.jumpToPage(0);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pages.hasClients) _pages.jumpToPage(_index);
+      });
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -128,17 +167,12 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
           );
         }
       }
-      final random = Random.secure();
       for (final image in images) {
         if (!mounted) return;
         setState(() {
           _progressionAjout = 'AJOUT ${nombreAjoute + 1}/${images.length}';
         });
-        final identifiant = List.generate(
-          16,
-          (_) => random.nextInt(256),
-        ).map((octet) => octet.toRadixString(16).padLeft(2, '0')).join();
-        cheminEnCours = 'articles/galerie/$identifiant.${image.extension}';
+        cheminEnCours = nouveauCheminPhotoGalerie(image.extension);
         await Supa.televerserImage(
           chemin: cheminEnCours,
           contenu: await image.fichier.readAsBytes(),
@@ -240,7 +274,14 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
     return PopScope(
       canPop: !_operation,
       child: Scaffold(
-        appBar: AppBar(title: const Text('Photos de l’article')),
+        appBar: AppBar(
+          title: Text(
+            widget.titreSelection ??
+                (widget.selectionCommande
+                ? 'Choisir la photo de la commande'
+                : 'Photos de l’article'),
+          ),
+        ),
         body: _chargement
             ? const Center(child: CircularProgressIndicator())
             : _erreur != null
@@ -277,8 +318,47 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
                             itemCount: _photos.length,
                             onPageChanged: (index) =>
                                 setState(() => _index = index),
-                            itemBuilder: (_, index) =>
-                                _PhotoZoom(chemin: _photos[index]),
+                            itemBuilder: (_, index) {
+                              final photo = _photos[index];
+                              final selectionnee = _photosSelectionnees
+                                  .contains(photo);
+                              return GestureDetector(
+                                onTap: !widget.selectionCommande
+                                    ? null
+                                    : !widget.confirmerSelectionCommande
+                                    ? () => Navigator.pop(context, photo)
+                                    : () => setState(() {
+                                        if (widget.selectionMultipleCommande) {
+                                          if (selectionnee) {
+                                            _photosSelectionnees.remove(photo);
+                                          } else {
+                                            _photosSelectionnees.add(photo);
+                                          }
+                                        } else {
+                                          _photosSelectionnees
+                                            ..clear()
+                                            ..add(photo);
+                                        }
+                                      }),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    _PhotoZoom(chemin: photo),
+                                    if (selectionnee)
+                                      const Positioned(
+                                        top: 16,
+                                        right: 16,
+                                        child: Icon(
+                                          Icons.check_circle,
+                                          color: Colors.green,
+                                          size: 40,
+                                          semanticLabel: 'Photo sélectionnée',
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
                           ),
                   ),
                   if (_photos.isNotEmpty)
@@ -297,7 +377,9 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
                         ),
                         Flexible(
                           child: Text(
-                            '${_index + 1} / ${_photos.length} · Pincez pour zoomer',
+                            widget.selectionCommande
+                                ? '${_index + 1} / ${_photos.length} · Touchez la photo pour la choisir'
+                                : '${_index + 1} / ${_photos.length} · Pincez pour zoomer',
                             textAlign: TextAlign.center,
                           ),
                         ),
@@ -312,6 +394,37 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
                           icon: const Icon(Icons.chevron_right),
                         ),
                       ],
+                    ),
+                  if (widget.utiliserPhotoAffichee && _photos.isNotEmpty)
+                    FilledButton(
+                      onPressed: () => Navigator.pop(context, _photos[_index]),
+                      child: const Text('UTILISER CETTE PHOTO'),
+                    ),
+                  if (widget.confirmerSelectionCommande && _photos.isNotEmpty)
+                    FilledButton(
+                      onPressed: _photosSelectionnees.isEmpty
+                          ? null
+                          : () {
+                              if (widget.selectionMultipleCommande) {
+                                Navigator.pop(
+                                  context,
+                                  _photos
+                                      .where(_photosSelectionnees.contains)
+                                      .toList(),
+                                );
+                              } else {
+                                Navigator.pop(
+                                  context,
+                                  _photosSelectionnees.single,
+                                );
+                              }
+                            },
+                      child: const Text('VALIDER LA SÉLECTION'),
+                    ),
+                  if (widget.selectionMultipleCommande && _photos.isEmpty)
+                    FilledButton(
+                      onPressed: () => Navigator.pop(context, <String>[]),
+                      child: const Text('AJOUTER SANS PHOTO'),
                     ),
                   if (widget.gestion)
                     Wrap(

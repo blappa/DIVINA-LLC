@@ -1,15 +1,241 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/commandes_vente.dart';
 import 'package:divina_shopping/article_image.dart';
+import 'package:divina_shopping/choix_ligne_scan.dart';
+import 'package:divina_shopping/reconnaissance_photo.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class _StockageTest extends GotrueAsyncStorage {
+  @override
+  Future<String?> getItem({required String key}) async => null;
+  @override
+  Future<void> removeItem({required String key}) async {}
+  @override
+  Future<void> setItem({required String key, required String value}) async {}
+}
+
+class _SelecteurPhotoTest extends ImagePickerPlatform {
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async {
+    final image = img.Image(width: 128, height: 128);
+    img.fill(image, color: img.ColorRgb8(180, 110, 150));
+    return XFile.fromData(
+      Uint8List.fromList(img.encodeJpg(image)),
+      name: 'test.jpg',
+    );
+  }
+}
+
+class _ReconnaissancePhotoTest extends ReconnaissancePhoto {
+  @override
+  Future<ResultatReconnaissancePhoto> rechercher(
+    Uint8List photo,
+    List<Produit> catalogue, {
+    void Function(int, int)? progression,
+    int? limite = 5,
+  }) async =>
+      ResultatReconnaissancePhoto([PropositionPhoto(catalogue.first, 0.9)], 0);
+}
 
 void main() {
-  testWidgets('shows article photos in the selection catalogue', (
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final stocks = <String, int>{};
+  final remises = <Map<String, dynamic>>[];
+  Map<String, dynamic>? modification;
+  setUp(() {
+    stocks.clear();
+    remises.clear();
+    modification = null;
+  });
+  setUpAll(() async {
+    await Supabase.initialize(
+      url: 'https://example.invalid',
+      publishableKey: 'test-key',
+      accessToken: () async => 'test-token',
+      authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
+      httpClient: MockClient((request) async {
+        if (request.url.path ==
+            '/rest/v1/rpc/modifier_commande_vente_en_attente') {
+          modification = Map<String, dynamic>.from(
+            jsonDecode(request.body) as Map,
+          );
+          return http.Response(
+            'null',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/rechercher_article_scan_vente') {
+          final code = (jsonDecode(request.body) as Map)['p_code'];
+          final produit = Donnees.produits
+              .where((p) => p.code == code)
+              .firstOrNull;
+          return http.Response(
+            jsonEncode(
+              produit == null
+                  ? []
+                  : [
+                      {
+                        'code': produit.code,
+                        'nom': produit.nom,
+                        'prix_vente': produit.prixVente,
+                        'quantite': stocks[produit.code] ?? produit.stock,
+                        'categorie': produit.categorie,
+                        'image_url': produit.imageUrl,
+                        'actif': true,
+                        'supprime_definitivement': false,
+                      },
+                    ],
+            ),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/get_photos_article') {
+          return http.Response(
+            jsonEncode([
+              {'chemin': 'https://example.com/a.jpg', 'principale': true},
+              {'chemin': 'https://example.com/b.jpg', 'principale': false},
+              {'chemin': 'https://example.com/c.jpg', 'principale': false},
+              {'chemin': 'https://example.com/d.jpg', 'principale': false},
+            ]),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/articles') {
+          return http.Response(
+            jsonEncode([
+              {
+                'code': '123',
+                'photos_articles': [
+                  {'count': 3},
+                ],
+              },
+              {
+                'code': '456',
+                'photos_articles': [
+                  {'count': 0},
+                ],
+              },
+            ]),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/brouillons_vente') {
+          return http.Response(
+            '[]',
+            200,
+            request: request,
+            headers: {
+              'content-type': 'application/json',
+              'content-range': '0-0/0',
+            },
+          );
+        }
+        if (request.url.path == '/rest/v1/employes' ||
+            request.url.path == '/rest/v1/rpc/obtenir_groupes_entites') {
+          return http.Response(
+            '[]',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/get_remises_articles' ||
+            request.url.path == '/rest/v1/rpc/count_brouillons_vente') {
+          return http.Response(
+            jsonEncode(
+              request.url.path.endsWith('get_remises_articles') ? remises : 0,
+            ),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        throw StateError('Requête inattendue : ${request.url.path}');
+      }),
+    );
+  });
+
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets('$role shows photo counts in selection and order', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final oldProducts = Donnees.produits;
+      addTearDown(() => Donnees.produits = oldProducts);
+      Donnees.produits = [
+        Produit(
+          '123',
+          'Article test',
+          500,
+          10,
+          'Divers',
+          200,
+          imageUrl: 'https://example.com/article.jpg',
+        ),
+        Produit('456', 'Sans photo', 300, 3, 'Divers', 100),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(home: NouvelleCommandeVentePage(role: role)),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ARTICLE'));
+      await tester.pumpAndSettle();
+      expect(find.text('Choisir un article'), findsOneWidget);
+      final images = tester.widgetList<ArticleImage>(find.byType(ArticleImage));
+      expect(images.map((image) => image.chemin), [
+        'https://example.com/article.jpg',
+        null,
+      ]);
+      expect(images.map((image) => image.nombrePhotos), [3, 0]);
+      expect(find.text('3 photos'), findsOneWidget);
+      await tester.tap(find.byType(ArticleImage).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(InteractiveViewer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('VALIDER LA SÉLECTION'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Quantité : 1'), findsOneWidget);
+      expect(find.text('3 photos'), findsOneWidget);
+      expect(
+        find.widgetWithText(TextFormField, 'Prix de vente'),
+        role == 'PROPRIETAIRE' ? findsOneWidget : findsNothing,
+      );
+    });
+  }
+
+  testWidgets('photo search lets the user choose the order photo', (
     tester,
   ) async {
-    final oldProducts = Donnees.produits;
-    addTearDown(() => Donnees.produits = oldProducts);
+    final ancienSelecteur = ImagePickerPlatform.instance;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      ImagePickerPlatform.instance = ancienSelecteur;
+      Donnees.produits = anciensProduits;
+    });
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    ImagePickerPlatform.instance = _SelecteurPhotoTest();
     Donnees.produits = [
       Produit(
         '123',
@@ -18,29 +244,840 @@ void main() {
         10,
         'Divers',
         200,
-        imageUrl: 'https://example.com/article.jpg',
+        imageUrl: 'https://example.com/a.jpg',
       ),
-      Produit('456', 'Sans photo', 300, 3, 'Divers', 100),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'VENDEUR',
+          reconnaissancePhoto: _ReconnaissancePhotoTest(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ARTICLE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RECHERCHER PAR PHOTO'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choisir dans la galerie'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 1)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Impossible de traiter la photo'), findsNothing);
+    expect(
+      find.text('Vérifiez la photo et choisissez l’article correspondant.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byType(ArticleImage).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Quantité : 1'), findsOneWidget);
+    expect(
+      tester.widget<ArticleImage>(find.byType(ArticleImage).first).chemin,
+      'https://example.com/b.jpg',
+    );
+    await tester.tap(find.text('ARTICLE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RECHERCHER PAR PHOTO'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choisir dans la galerie'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 1)),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Article test').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Quantité : 1'), findsNWidgets(2));
+    expect(
+      tester
+          .widgetList<ArticleImage>(find.byType(ArticleImage))
+          .map((image) => image.chemin),
+      ['https://example.com/b.jpg', 'https://example.com/a.jpg'],
+    );
+  });
+
+  testWidgets('direct selection and alternative photos share live stock', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Donnees.produits = [
+      Produit(
+        '123',
+        'Article test',
+        500,
+        10,
+        'Divers',
+        200,
+        imageUrl: 'https://example.com/a.jpg',
+      ),
+    ];
+    stocks['123'] = 3;
+    await tester.pumpWidget(
+      const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
+    );
+    await tester.pumpAndSettle();
+    Finder totalArticles() => find.ancestor(
+      of: find.text('Nombre d’articles'),
+      matching: find.byType(Row),
+    );
+    expect(
+      find.descendant(of: totalArticles(), matching: find.text('0')),
+      findsOneWidget,
+    );
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('ARTICLE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Article test').last);
+      await tester.pumpAndSettle();
+    }
+    expect(find.textContaining('Quantité : 2'), findsOneWidget);
+    expect(
+      find.descendant(of: totalArticles(), matching: find.text('2')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('ARTICLE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ArticleImage).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Quantité : 1'), findsOneWidget);
+    expect(find.textContaining('Quantité : 2'), findsOneWidget);
+    expect(
+      find.descendant(of: totalArticles(), matching: find.text('3')),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Ajouter une unité').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Stock épuisé pour cet article'), findsOneWidget);
+    expect(
+      find.descendant(of: totalArticles(), matching: find.text('3')),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Quantité : 1'), findsOneWidget);
+    expect(stocks['123'], 3);
+    expect(
+      tester
+          .widgetList<ArticleImage>(find.byType(ArticleImage))
+          .map((image) => image.chemin),
+      ['https://example.com/a.jpg', 'https://example.com/b.jpg'],
+    );
+  });
+
+  testWidgets('multiple photo selection refuses quantities above stock', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Donnees.produits = [
+      Produit(
+        '123',
+        'Article test',
+        500,
+        10,
+        'Divers',
+        200,
+        imageUrl: 'https://example.com/a.jpg',
+      ),
+    ];
+    stocks['123'] = 1;
+    await tester.pumpWidget(
+      const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ARTICLE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ArticleImage).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Stock insuffisant. Quantité disponible : 1'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Quantité :'), findsNothing);
+  });
+
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets('$role edits order photos against the same stock', (
+      tester,
+    ) async {
+      final oldProducts = Donnees.produits;
+      addTearDown(() => Donnees.produits = oldProducts);
+      await tester.binding.setSurfaceSize(const Size(1500, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Donnees.produits = [
+        Produit(
+          '123',
+          'Article test',
+          500,
+          10,
+          'Divers',
+          200,
+          imageUrl: 'https://example.com/a.jpg',
+        ),
+      ];
+      stocks['123'] = 2;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(
+            role: role,
+            commandeExistante: const {
+              'id': 'order-id',
+              'updated_at': '2026-12-15T00:00:00Z',
+              'client': 'Client',
+              'adresse_livraison': 'Adresse',
+              'frais_livraison': 0,
+            },
+            lignesExistantes: const [
+              {
+                'id': 'line-id',
+                'code': '123',
+                'produit': 'Article test',
+                'quantite': 1,
+                'prix_unitaire': 500,
+                'image_produit_url': 'https://example.com/a.jpg',
+              },
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ARTICLE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ArticleImage).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Photo suivante'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(InteractiveViewer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('VALIDER LA SÉLECTION'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Quantité : 1'), findsNWidgets(2));
+      final total = find.ancestor(
+        of: find.text('Nombre d’articles'),
+        matching: find.byType(Row),
+      );
+      expect(
+        find.descendant(of: total, matching: find.text('2')),
+        findsOneWidget,
+      );
+      final prices = find.widgetWithText(TextFormField, 'Prix de vente');
+      expect(prices, role == 'PROPRIETAIRE' ? findsNWidgets(2) : findsNothing);
+      await tester.tap(find.byTooltip('Ajouter une unité').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Stock épuisé pour cet article'), findsOneWidget);
+      expect(find.textContaining('Quantité : 1'), findsNWidgets(2));
+    });
+  }
+
+  testWidgets(
+    'photo lines: different photos split and identical photos merge',
+    (tester) async {
+      final oldProducts = Donnees.produits;
+      addTearDown(() => Donnees.produits = oldProducts);
+      await tester.binding.setSurfaceSize(const Size(1000, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Donnees.produits = [
+        Produit(
+          '123',
+          'Article test',
+          500,
+          10,
+          'Divers',
+          200,
+          imageUrl: 'https://example.com/a.jpg',
+        ),
+      ];
+      await tester.pumpWidget(
+        const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> ajouterPhoto({required bool suivante}) async {
+        await tester.tap(find.text('ARTICLE'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byType(ArticleImage).last);
+        await tester.pumpAndSettle();
+        if (suivante) {
+          await tester.tap(find.byTooltip('Photo suivante'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.byType(InteractiveViewer));
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
+        await tester.tap(find.text('VALIDER LA SÉLECTION'));
+        await tester.pumpAndSettle();
+        expect(find.text('Choisir un article'), findsNothing);
+      }
+
+      await ajouterPhoto(suivante: false);
+      await ajouterPhoto(suivante: true);
+      expect(find.textContaining('Quantité : 1'), findsNWidgets(2));
+      expect(
+        tester
+            .widgetList<ArticleImage>(find.byType(ArticleImage))
+            .map((image) => image.chemin),
+        ['https://example.com/a.jpg', 'https://example.com/b.jpg'],
+      );
+
+      await ajouterPhoto(suivante: true);
+      expect(find.textContaining('Quantité : 1'), findsOneWidget);
+      expect(find.textContaining('Quantité : 2'), findsOneWidget);
+      expect(find.text('1500 FCFA'), findsWidgets);
+    },
+  );
+
+  for (final role in ['GESTIONNAIRE', 'VENDEUR']) {
+    testWidgets('$role cannot choose a price when merging lines', (
+      tester,
+    ) async {
+      final oldProducts = Donnees.produits;
+      addTearDown(() => Donnees.produits = oldProducts);
+      await tester.binding.setSurfaceSize(const Size(1500, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Donnees.produits = [
+        Produit(
+          '123',
+          'Article test',
+          500,
+          10,
+          'Divers',
+          200,
+          imageUrl: 'https://example.com/a.jpg',
+        ),
+      ];
+      remises.add({'code': '123', 'remise': 20});
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(
+            role: role,
+            commandeExistante: const {
+              'id': 'order-id',
+              'updated_at': '2026-12-15T00:00:00Z',
+              'client': 'Client',
+              'adresse_livraison': 'Adresse',
+              'frais_livraison': 0,
+            },
+            lignesExistantes: const [
+              {
+                'id': 'line-id',
+                'code': '123',
+                'produit': 'Article test',
+                'quantite': 1,
+                'prix_unitaire': 500,
+                'image_produit_url': 'https://example.com/a.jpg',
+              },
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ARTICLE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ArticleImage).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Photo suivante'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(InteractiveViewer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('VALIDER LA SÉLECTION'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ArticleImage).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Photo suivante'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(InteractiveViewer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('VALIDER LA SÉLECTION'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OUI, FUSIONNER'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'Seul le propriétaire peut choisir le prix pour fusionner ces lignes.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Quantité : 1'), findsNWidgets(2));
+      expect(find.widgetWithText(TextFormField, 'Prix de vente'), findsNothing);
+    });
+  }
+
+  for (final taille in [const Size(390, 844), const Size(1200, 900)]) {
+    testWidgets('photo lines: multiple selection at $taille', (tester) async {
+      final oldProducts = Donnees.produits;
+      addTearDown(() => Donnees.produits = oldProducts);
+      await tester.binding.setSurfaceSize(taille);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Donnees.produits = [
+        Produit(
+          '123',
+          'Article test',
+          500,
+          10,
+          'Divers',
+          200,
+          imageUrl: 'https://example.com/a.jpg',
+        ),
+      ];
+      await tester.pumpWidget(
+        const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ARTICLE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ArticleImage).last);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'VALIDER LA SÉLECTION'),
+            )
+            .onPressed,
+        isNull,
+      );
+      for (var index = 0; index < 4; index++) {
+        await tester.tap(find.byType(InteractiveViewer));
+        await tester.pumpAndSettle();
+        expect(find.byIcon(Icons.check_circle), findsOneWidget);
+        if (index < 3) {
+          await tester.tap(find.byTooltip('Photo suivante'));
+          await tester.pumpAndSettle();
+        }
+      }
+      await tester.tap(find.text('VALIDER LA SÉLECTION'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Quantité : 1'), findsNWidgets(4));
+      expect(
+        tester
+            .widgetList<ArticleImage>(find.byType(ArticleImage))
+            .map((image) => image.chemin),
+        [
+          'https://example.com/a.jpg',
+          'https://example.com/b.jpg',
+          'https://example.com/c.jpg',
+          'https://example.com/d.jpg',
+        ],
+      );
+    });
+  }
+
+  testWidgets('photo lines: changing a photo merges quantities', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Donnees.produits = [
+      Produit(
+        '123',
+        'Article test',
+        500,
+        10,
+        'Divers',
+        200,
+        imageUrl: 'https://example.com/a.jpg',
+      ),
     ];
     await tester.pumpWidget(
       const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('ARTICLE'));
     await tester.pumpAndSettle();
-    expect(find.text('Choisir un article'), findsOneWidget);
-    final images = tester.widgetList<ArticleImage>(find.byType(ArticleImage));
-    expect(images.map((image) => image.chemin), [
-      'https://example.com/article.jpg',
-      null,
-    ]);
-    await tester.tap(find.text('Article test').last);
+    await tester.tap(find.byType(ArticleImage).last);
     await tester.pumpAndSettle();
-    expect(find.text('Quantité : 1'), findsOneWidget);
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ajouter une unité').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ajouter une unité').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Article test').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    expect(find.text('Photo déjà utilisée'), findsOneWidget);
+    await tester.tap(find.text('OUI, FUSIONNER'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Quantité : 4'), findsOneWidget);
+    expect(
+      tester.widget<ArticleImage>(find.byType(ArticleImage)).chemin,
+      'https://example.com/b.jpg',
+    );
+    expect(find.text('2000 FCFA'), findsWidgets);
+  });
+
+  testWidgets('photo lines: refusing a merge keeps both lines', (tester) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Donnees.produits = [
+      Produit(
+        '123',
+        'Article test',
+        500,
+        10,
+        'Divers',
+        200,
+        imageUrl: 'https://example.com/a.jpg',
+      ),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ARTICLE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ArticleImage).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ajouter une unité').first);
+    await tester.pumpAndSettle();
+    List<Key?> clesLignes() => [
+      for (var i = 0; i < 2; i++)
+        tester
+            .widget<Card>(
+              find
+                  .ancestor(
+                    of: find.byType(ArticleImage).at(i),
+                    matching: find.byType(Card),
+                  )
+                  .first,
+            )
+            .key,
+    ];
+    final clesInitiales = clesLignes();
+    expect(clesInitiales[0], isNotNull);
+    expect(clesInitiales[0], isNot(clesInitiales[1]));
+    await tester.tap(find.byType(ArticleImage).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    expect(find.text('Photo déjà utilisée'), findsOneWidget);
+    await tester.tap(find.text('NON, CONSERVER'));
+    await tester.pumpAndSettle();
+    expect(clesLignes(), clesInitiales);
+    expect(find.textContaining('Quantité : 2'), findsOneWidget);
+    expect(find.textContaining('Quantité : 1'), findsOneWidget);
+    expect(
+      tester
+          .widgetList<ArticleImage>(find.byType(ArticleImage))
+          .map((image) => image.chemin),
+      ['https://example.com/b.jpg', 'https://example.com/b.jpg'],
+    );
+  });
+
+  testWidgets('owner chooses the price when merging photo lines', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    await tester.binding.setSurfaceSize(const Size(1500, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Donnees.produits = [
+      Produit(
+        '123',
+        'Article test',
+        500,
+        10,
+        'Divers',
+        200,
+        imageUrl: 'https://example.com/a.jpg',
+      ),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: NouvelleCommandeVentePage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ARTICLE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ArticleImage).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    final prices = find.widgetWithText(TextFormField, 'Prix de vente');
+    await tester.enterText(prices.first, '700');
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ArticleImage).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OUI, FUSIONNER'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Prix de cette ligne : 700 FCFA'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Quantité : 2'), findsOneWidget);
+    expect(find.text('1400 FCFA'), findsWidgets);
+    expect(find.byType(ArticleImage), findsOneWidget);
+  });
+
+  testWidgets(
+    'merging a promoted new line preserves the chosen effective price',
+    (tester) async {
+      final oldProducts = Donnees.produits;
+      addTearDown(() => Donnees.produits = oldProducts);
+      await tester.binding.setSurfaceSize(const Size(1500, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Donnees.produits = [
+        Produit(
+          '123',
+          'Article test',
+          500,
+          10,
+          'Divers',
+          200,
+          imageUrl: 'https://example.com/a.jpg',
+        ),
+      ];
+      remises.add({'code': '123', 'remise': 20});
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(
+            role: 'PROPRIETAIRE',
+            commandeExistante: const {
+              'id': 'order-id',
+              'updated_at': '2026-12-15T00:00:00Z',
+              'client': 'Client',
+              'adresse_livraison': 'Adresse',
+              'frais_livraison': 0,
+            },
+            lignesExistantes: const [
+              {
+                'id': 'line-id',
+                'code': '123',
+                'produit': 'Article test',
+                'quantite': 1,
+                'prix_unitaire': 500,
+                'image_produit_url': 'https://example.com/a.jpg',
+              },
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ARTICLE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ArticleImage).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Photo suivante'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(InteractiveViewer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('VALIDER LA SÉLECTION'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(ArticleImage).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Photo suivante'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(InteractiveViewer));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('VALIDER LA SÉLECTION'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OUI, FUSIONNER'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Prix de l’autre ligne : 400 FCFA'));
+      await tester.pumpAndSettle();
+      expect(find.text('800 FCFA'), findsWidgets);
+      await tester.ensureVisible(find.text('ENREGISTRER LES MODIFICATIONS'));
+      await tester.tap(find.text('ENREGISTRER LES MODIFICATIONS'));
+      await tester.pumpAndSettle();
+      expect(modification?['p_lignes'], [
+        {
+          'id': 'line-id',
+          'code': '123',
+          'quantite': 2,
+          'prix_unitaire': 400,
+          'photo_commande': 'https://example.com/b.jpg',
+        },
+      ]);
+    },
+  );
+
+  testWidgets('photo lines: scan choice uses the default photo when missing', (
+    tester,
+  ) async {
+    String? selection;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async {
+              selection = await choisirLigneScannee(
+                context,
+                lignes: [
+                  {
+                    'id': 'first',
+                    'code': '123',
+                    'produit': 'Article test',
+                    'photo': null,
+                    'traite': 0,
+                    'quantite': 2,
+                  },
+                  {
+                    'id': 'second',
+                    'code': '123',
+                    'produit': 'Article test',
+                    'photo': 'https://example.com/b.jpg',
+                    'traite': 1,
+                    'quantite': 3,
+                  },
+                ],
+                champPhoto: 'photo',
+                champTraite: 'traite',
+                champQuantite: 'quantite',
+                photoParDefaut: 'https://example.com/a.jpg',
+              );
+            },
+            child: const Text('Choisir'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Choisir'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widgetList<ArticleImage>(find.byType(ArticleImage))
+          .map((image) => image.chemin),
+      ['https://example.com/a.jpg', 'https://example.com/b.jpg'],
+    );
+    await tester.tap(find.text('1/3 traité(s)'));
+    await tester.pumpAndSettle();
+    expect(selection, 'second');
+  });
+
+  testWidgets('photo lines: restoring a missing article preserves its lines', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    Donnees.produits = [Produit('123', 'Article test', 500, 10, 'Divers', 200)];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'VENDEUR',
+          brouillon: {
+            'id': 'draft-id',
+            'version': 1,
+            'role_creation': 'VENDEUR',
+            'donnees': {
+              'client': 'Client',
+              'telephone': '',
+              'adresse': 'Adresse',
+              'frais_livraison': 0,
+              'assignees': <String>[],
+              'lignes': [
+                {
+                  'code': '123',
+                  'quantite': 2,
+                  'photo_commande': 'https://example.com/a.jpg',
+                },
+                {
+                  'code': '123',
+                  'quantite': 3,
+                  'photo_commande': 'https://example.com/b.jpg',
+                },
+              ],
+              'elements_import_manquants': [
+                {
+                  'id': 'missing-123',
+                  'type': 'articleAbsentSelection',
+                  'libelle': 'Article test',
+                  'code': '123',
+                },
+              ],
+            },
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Code 123'), findsNothing);
+    await tester.tap(find.text('ARTICLE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ArticleImage).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(InteractiveViewer));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Quantité : 2'), findsOneWidget);
+    expect(find.textContaining('Quantité : 3'), findsOneWidget);
+    expect(
+      tester
+          .widgetList<ArticleImage>(find.byType(ArticleImage))
+          .map((image) => image.chemin),
+      ['https://example.com/a.jpg', 'https://example.com/b.jpg'],
+    );
+    expect(find.text('2500 FCFA'), findsWidgets);
   });
 
   testWidgets('prefills the order from the cart and lets it be edited', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     final oldProducts = Donnees.produits;
     addTearDown(() => Donnees.produits = oldProducts);
     Donnees.produits = [Produit('123', 'Article test', 500, 10, 'Divers', 200)];
@@ -55,12 +1092,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Article test'), findsOneWidget);
-    expect(find.text('Quantité : 2'), findsOneWidget);
+    expect(find.textContaining('Quantité : 2'), findsOneWidget);
     expect(find.text('1000 FCFA'), findsWidgets);
 
     await tester.tap(find.byTooltip('Ajouter une unité'));
     await tester.pumpAndSettle();
-    expect(find.text('Quantité : 3'), findsOneWidget);
+    expect(find.textContaining('Quantité : 3'), findsOneWidget);
     expect(find.text('1500 FCFA'), findsWidgets);
     expect(cart['123'], 2);
 
@@ -83,6 +1120,8 @@ void main() {
   testWidgets(
     'scans an article, reports unknown codes and preserves quantity',
     (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       final oldProducts = Donnees.produits;
       addTearDown(() => Donnees.produits = oldProducts);
       Donnees.produits = [
@@ -91,6 +1130,7 @@ void main() {
       await tester.pumpWidget(
         const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
       );
+      await tester.pumpAndSettle();
 
       await tester.tap(find.text('ARTICLE'));
       await tester.pumpAndSettle();
@@ -112,7 +1152,7 @@ void main() {
       tester.state<NavigatorState>(find.byType(Navigator)).pop(' 00123 ');
       await tester.pumpAndSettle();
       expect(find.text('Choisir un article'), findsNothing);
-      expect(find.text('Quantité : 1'), findsOneWidget);
+      expect(find.textContaining('Quantité : 1'), findsOneWidget);
       expect(find.text('500 FCFA'), findsWidgets);
 
       await tester.tap(find.text('ARTICLE'));
@@ -120,8 +1160,16 @@ void main() {
       await tester.tap(find.text('SCANNER UN ARTICLE'));
       tester.state<NavigatorState>(find.byType(Navigator)).pop('00123');
       await tester.pumpAndSettle();
-      expect(find.text('Quantité : 2'), findsOneWidget);
+      expect(find.textContaining('Quantité : 2'), findsOneWidget);
       expect(find.text('1000 FCFA'), findsWidgets);
+      stocks['00123'] = 2;
+      await tester.tap(find.text('ARTICLE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SCANNER UN ARTICLE'));
+      tester.state<NavigatorState>(find.byType(Navigator)).pop('00123');
+      await tester.pumpAndSettle();
+      expect(find.text('Stock épuisé pour cet article'), findsOneWidget);
+      expect(find.textContaining('Quantité : 2'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -155,7 +1203,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('MODIFIER LE BROUILLON'), findsOneWidget);
+    expect(find.text('MODIFIER LE CATALOGUE'), findsOneWidget);
     expect(find.text('Prix : 600 FCFA'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('1200 FCFA'),

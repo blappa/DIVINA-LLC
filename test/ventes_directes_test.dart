@@ -44,7 +44,9 @@ void main() {
                 (jsonDecode(request.body) as Map)['autorisees'] as bool;
             result = {'id': true};
           } else {
-            result = {'autorisees': autorisees};
+            result = [
+              {'autorisees': autorisees},
+            ];
           }
         } else if (request.url.path == '/rest/v1/ventes_directes_exclusions') {
           if (request.method == 'POST') {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/retraits_livraison.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -50,6 +51,7 @@ void main() {
                         'livreur': 'Livreur Test',
                         'lignes': [
                           {'code': '123', 'produit': 'Article', 'quantite': 2},
+                          {'code': '456', 'produit': 'Autre', 'quantite': 1},
                         ],
                       },
                     ],
@@ -161,6 +163,19 @@ void main() {
     expect(find.textContaining('Un employé de la boutique'), findsOneWidget);
   });
 
+  testWidgets('le livreur voit le stock et le prix de vente actuels', (
+    tester,
+  ) async {
+    Donnees.produits = [Produit('123', 'Article', 120, 5, 'Test', 70)];
+    addTearDown(() => Donnees.produits = []);
+    await tester.pumpWidget(
+      const MaterialApp(home: RetraitLivraisonPage(commandeId: 'commande')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Stock : 5 · Vente : 120 FCFA'), findsOneWidget);
+    expect(find.textContaining('Achat :'), findsNothing);
+  });
+
   testWidgets('le personnel confirme seulement après tous les scans', (
     tester,
   ) async {
@@ -223,5 +238,30 @@ void main() {
     await tester.pumpAndSettle();
     expect(appelsRetour, 1);
     expect(find.text('Aucun retrait en attente.'), findsOneWidget);
+  });
+
+  testWidgets('recherche les articles du retour sans changer la confirmation', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: RetraitsLivraisonPage()));
+    await tester.pumpAndSettle();
+    final recherche = find.widgetWithText(
+      TextField,
+      'Rechercher un article ou un code-barres',
+    );
+    await tester.enterText(recherche, '456');
+    await tester.pump();
+    expect(find.text('Autre · 1 × 456'), findsOneWidget);
+    expect(find.text('Article · 2 × 123'), findsNothing);
+    await tester.enterText(recherche, 'inexistant');
+    await tester.pump();
+    expect(find.text('Aucun article trouvé.'), findsOneWidget);
+    await tester.enterText(recherche, '');
+    await tester.pump();
+    expect(find.text('Article · 2 × 123'), findsOneWidget);
+    expect(find.text('Autre · 1 × 456'), findsOneWidget);
+    await tester.tap(find.text('RETOUR CONFIRMÉ'));
+    await tester.pumpAndSettle();
+    expect(appelsRetour, 1);
   });
 }

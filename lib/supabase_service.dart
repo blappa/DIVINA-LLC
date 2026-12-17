@@ -1,10 +1,48 @@
+import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:divina_shopping/app.dart';
+import 'justificatif_paiement.dart';
+import 'push_service.dart';
+import 'heure_cameroun.dart';
+
+class ArticleStockInfo {
+  const ArticleStockInfo({
+    required this.produit,
+    required this.fournisseurId,
+    required this.dateCreation,
+    required this.nombrePhotos,
+  });
+
+  final Produit produit;
+  final String? fournisseurId;
+  final DateTime? dateCreation;
+  final int nombrePhotos;
+}
+
+class ArticleScanVente {
+  const ArticleScanVente({required this.produit, required this.archive});
+
+  final Produit produit;
+  final bool archive;
+}
 
 class Supa {
   static final client = Supabase.instance.client;
+
+  /// Wrapper pour les RPC calls avec error handling uniforme
+  static Future<dynamic> _rpcSafe(
+    String functionName, {
+    Map<String, dynamic>? params,
+  }) async {
+    try {
+      return await client.rpc(functionName, params: params);
+    } catch (e) {
+      throw StateError('Erreur RPC $functionName: $e');
+    }
+  }
 
   static Future<void> connecter(String email, String motDePasse) async {
     await client.auth.signInWithPassword(
@@ -31,21 +69,42 @@ class Supa {
     return lien;
   }
 
-  static Future<void> deconnecter() => client.auth.signOut();
+  static Future<void> deconnecter() async {
+    await PushService.desactiver();
+    await client.auth.signOut();
+  }
 
-  static Future<Map<String, dynamic>> getFormatEtiquettes() async =>
-      await client.from('format_etiquettes').select().eq('id', true).single();
+  static Future<Map<String, dynamic>> getFormatEtiquettes() async {
+    try {
+      final results = await client
+          .from('format_etiquettes')
+          .select()
+          .eq('id', true);
+      if (results.isEmpty) {
+        throw StateError('Format étiquettes non trouvé');
+      }
+      return results.first as Map<String, dynamic>;
+    } catch (e) {
+      throw StateError('Erreur lors de la récupération du format: $e');
+    }
+  }
 
   static Future<void> enregistrerFormatEtiquettes({
     required double? largeurMm,
     required double? hauteurMm,
   }) async {
-    await client
-        .from('format_etiquettes')
-        .update({'largeur_mm': largeurMm, 'hauteur_mm': hauteurMm})
-        .eq('id', true)
-        .select()
-        .single();
+    try {
+      final results = await client
+          .from('format_etiquettes')
+          .update({'largeur_mm': largeurMm, 'hauteur_mm': hauteurMm})
+          .eq('id', true)
+          .select();
+      if (results.isEmpty) {
+        throw StateError('Impossible de mettre à jour le format étiquettes');
+      }
+    } catch (e) {
+      throw StateError('Erreur lors de l\'enregistrement du format: $e');
+    }
   }
 
   static bool get motDePasseInitialAConfigurer =>
@@ -64,8 +123,56 @@ class Supa {
   }
 
   // ===== ARTICLES = PRODUITS =====
+  static Future<List<ArticleStockInfo>> getArticlesStock({
+    required bool archives,
+  }) async {
+    final lignes = await _lirePages((debut, fin) async {
+      final result = await client
+          .rpc('get_articles_stock', params: {'p_archives': archives})
+          .order('created_at', ascending: false)
+          .order('code', ascending: true)
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    return lignes.map((ligne) {
+      final date = ligne['created_at']?.toString();
+      return ArticleStockInfo(
+        produit: Produit(
+          ligne['code'].toString(),
+          ligne['nom'].toString(),
+          (ligne['prix_vente'] as num).toInt(),
+          (ligne['quantite'] as num).toInt(),
+          (ligne['categorie'] ?? '').toString(),
+          (ligne['prix_achat'] as num?)?.toInt() ?? 0,
+          imageUrl: ligne['image_url']?.toString(),
+          prixAchatUsd: (ligne['prix_achat_usd'] as num?)?.toDouble(),
+          localisationFournisseur: ligne['fournisseur_localisation']
+              ?.toString(),
+          fournisseur: ligne['fournisseur_nom']?.toString(),
+        ),
+        fournisseurId: ligne['fournisseur_id']?.toString(),
+        dateCreation: date == null ? null : DateTime.parse(date).toLocal(),
+        nombrePhotos: (ligne['nombre_photos'] as num).toInt(),
+      );
+    }).toList();
+  }
+
+  static Future<void> restaurerArticle(String code) async {
+    await client.rpc('restaurer_article', params: {'p_code': code});
+  }
+
+  static Future<void> supprimerArticleDefinitivement(String code) async {
+    await client.rpc(
+      'supprimer_article_definitivement',
+      params: {'p_code': code},
+    );
+  }
+
   static Future<List<Produit>> getArticles() async {
-    final res = await client.rpc('get_articles_localisation');
+    final res = await client
+        .rpc('get_articles_localisation')
+        .order('created_at', ascending: false)
+        .order('code', ascending: true);
     return (res as List)
         .map(
           (e) => Produit(
@@ -78,6 +185,7 @@ class Supa {
             imageUrl: e['image_url']?.toString(),
             prixAchatUsd: (e['prix_achat_usd'] as num?)?.toDouble(),
             localisationFournisseur: e['fournisseur_localisation']?.toString(),
+            fournisseur: e['fournisseur_nom']?.toString(),
           ),
         )
         .toList();
@@ -120,6 +228,7 @@ class Supa {
       imageUrl: article['image_url']?.toString(),
       prixAchatUsd: (article['prix_achat_usd'] as num?)?.toDouble(),
       localisationFournisseur: article['fournisseur_localisation']?.toString(),
+      fournisseur: article['fournisseur_nom']?.toString(),
     );
   }
 
@@ -172,6 +281,24 @@ class Supa {
         .toList();
   }
 
+  static Future<Map<String, int>> getNombresPhotosArticles() async {
+    final articles = await _lirePages((debut, fin) async {
+      final result = await client
+          .from('articles')
+          .select('code, photos_articles(count)')
+          .eq('actif', true)
+          .order('code')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    return {
+      for (final article in articles)
+        article['code'].toString():
+            ((article['photos_articles'] as List).single['count'] as num)
+                .toInt(),
+    };
+  }
+
   static Future<String?> gererPhotoArticle({
     required String code,
     required String chemin,
@@ -214,7 +341,50 @@ class Supa {
       imageUrl: article['image_url']?.toString(),
       prixAchatUsd: (article['prix_achat_usd'] as num?)?.toDouble(),
       localisationFournisseur: article['fournisseur_localisation']?.toString(),
+      fournisseur: article['fournisseur_nom']?.toString(),
     );
+  }
+
+  static Future<Produit> modifierArticleFournisseur({
+    required String code,
+    required String nom,
+    required String montant,
+    required int prixVente,
+    required String? fournisseurId,
+    required String? fournisseurIdAttendu,
+    required String? localisation,
+    required String taux,
+  }) async {
+    final result = await client.rpc(
+      'modifier_article_fournisseur',
+      params: {
+        'p_code': code,
+        'p_nom': nom,
+        'p_montant': montant,
+        'p_prix_vente': prixVente,
+        'p_fournisseur_id': fournisseurId,
+        'p_fournisseur_id_attendu': fournisseurIdAttendu,
+        'p_localisation_attendue': localisation,
+        'p_taux_attendu': taux,
+      },
+    );
+    final article = Map<String, dynamic>.from(result as Map);
+    return Produit(
+      article['code'].toString(),
+      article['nom'].toString(),
+      (article['prix_vente'] as num).toInt(),
+      (article['quantite'] as num).toInt(),
+      article['categorie'].toString(),
+      (article['prix_achat'] as num).toInt(),
+      imageUrl: article['image_url']?.toString(),
+      prixAchatUsd: (article['prix_achat_usd'] as num?)?.toDouble(),
+      localisationFournisseur: article['fournisseur_localisation']?.toString(),
+      fournisseur: article['fournisseur_nom']?.toString(),
+    );
+  }
+
+  static Future<void> archiverArticle(String code) async {
+    await client.rpc('archiver_article', params: {'p_code': code});
   }
 
   static Future<Produit> modifierArticle({
@@ -277,6 +447,147 @@ class Supa {
     return client.storage.from('divina-images').download(chemin);
   }
 
+  static Future<String> televerserRecuFournisseur({
+    required String commandeId,
+    required String extension,
+    required String typeContenu,
+    required Uint8List contenu,
+  }) async {
+    final chemin =
+        '$commandeId/recu-${DateTime.now().toUtc().microsecondsSinceEpoch}.$extension';
+    await client.storage
+        .from('recus-bons-fournisseurs')
+        .uploadBinary(
+          chemin,
+          contenu,
+          fileOptions: FileOptions(contentType: typeContenu, upsert: false),
+        );
+    return chemin;
+  }
+
+  static Future<List<String>> getRecusFournisseur(String commandeId) async {
+    final fichiers = await client.storage
+        .from('recus-bons-fournisseurs')
+        .list(path: commandeId);
+    return fichiers
+        .where((fichier) => fichier.name.startsWith('recu-'))
+        .map((fichier) => '$commandeId/${fichier.name}')
+        .toList();
+  }
+
+  static Future<String> urlRecuFournisseur(String chemin) {
+    return client.storage
+        .from('recus-bons-fournisseurs')
+        .createSignedUrl(chemin, 300);
+  }
+
+  static Future<String> urlRecuFournisseurPourExport(String chemin) {
+    return client.storage
+        .from('recus-bons-fournisseurs')
+        .createSignedUrl(chemin, 604800);
+  }
+
+  static Future<Uint8List> telechargerRecuFournisseur(String chemin) {
+    return client.storage.from('recus-bons-fournisseurs').download(chemin);
+  }
+
+  static Future<void> supprimerRecuFournisseur(String chemin) async {
+    final fichiers = await client.storage
+        .from('recus-bons-fournisseurs')
+        .remove([chemin]);
+    if (fichiers.length != 1) {
+      throw StateError('Le justificatif n’a pas pu être supprimé.');
+    }
+  }
+
+  static Future<Set<String>> commandesAvecDocument() async {
+    final lignes = await _lirePages((debut, fin) async {
+      final result = await client
+          .rpc('commandes_avec_preuve_paiement')
+          .order('commande_id')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    return lignes.map((ligne) => ligne['commande_id'] as String).toSet();
+  }
+
+  static Future<void> televerserPreuvePaiement({
+    required String commandeId,
+    required Uint8List contenu,
+    required String typeContenu,
+    required bool remplacer,
+  }) async {
+    await client.storage
+        .from('preuves-paiement-commandes')
+        .uploadBinary(
+          '$commandeId/preuve',
+          contenu,
+          fileOptions: FileOptions(contentType: typeContenu, upsert: remplacer),
+        );
+  }
+
+  static Future<List<DocumentCommande>> documentsCommande(
+    String commandeId,
+  ) async {
+    final lignes = await client.rpc(
+      'document_associe_commande',
+      params: {'p_commande_id': commandeId},
+    );
+    if (lignes is! List || lignes.length > 1) {
+      throw const FormatException('Documents de commande invalides.');
+    }
+    if (lignes.isEmpty) return [];
+    final ligne = lignes.single;
+    if (ligne is! Map || ligne['type_document'] is! String) {
+      throw const FormatException('Type du document indisponible.');
+    }
+    final types = TypeDocumentCommande.values.where(
+      (type) => type.code == ligne['type_document'],
+    );
+    if (types.isEmpty) {
+      throw FormatException(
+        'Type de document inconnu : ${ligne['type_document']}',
+      );
+    }
+    return [(chemin: '$commandeId/preuve', type: types.first)];
+  }
+
+  static Future<void> ajouterDocumentCommande({
+    required String commandeId,
+    required TypeDocumentCommande type,
+    required Uint8List contenu,
+    required String typeContenu,
+  }) async {
+    await client.storage
+        .from('preuves-paiement-commandes')
+        .uploadBinary(
+          '$commandeId/preuve',
+          contenu,
+          fileOptions: FileOptions(
+            contentType: typeContenu,
+            metadata: {'type_document': type.code},
+          ),
+        );
+  }
+
+  static Future<Uint8List> telechargerDocumentCommande(String chemin) =>
+      client.storage.from('preuves-paiement-commandes').download(chemin);
+
+  static Future<String> urlDocumentCommande(String chemin) => client.storage
+      .from('preuves-paiement-commandes')
+      .createSignedUrl(chemin, 300);
+
+  static Future<void> supprimerDocumentCommande(String chemin) async {
+    final fichiers = await client.storage
+        .from('preuves-paiement-commandes')
+        .remove([chemin]);
+    if (fichiers.length != 1) {
+      throw StateError(
+        'Le document est introuvable ou ne peut pas être supprimé.',
+      );
+    }
+  }
+
   static Future<String> televerserPhotoBrouillon({
     required String chemin,
     required Uint8List contenu,
@@ -295,6 +606,26 @@ class Supa {
 
   static Future<Uint8List> telechargerPhotoBrouillon(String chemin) {
     return client.storage.from('brouillons-vente').download(chemin);
+  }
+
+  static Future<String> televerserPhotoImportPublicite({
+    required String chemin,
+    required Uint8List contenu,
+  }) {
+    return client.storage
+        .from('photos-publicites-import')
+        .uploadBinary(
+          chemin,
+          contenu,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: false,
+          ),
+        );
+  }
+
+  static Future<Uint8List> telechargerPhotoImportPublicite(String chemin) {
+    return client.storage.from('photos-publicites-import').download(chemin);
   }
 
   static Future<void> updateStock(String code, int nouveauStock) async {
@@ -356,6 +687,7 @@ class Supa {
         .from('employes')
         .select('id, prenom, nom, email, role, actif, date_entree')
         .order('prenom');
+    final groupes = await getGroupesEntites('employes');
     return (res as List)
         .map(
           (e) => Employe(
@@ -366,18 +698,150 @@ class Supa {
             role: e['role'],
             actif: e['actif'] ?? true,
             dateEntree: e['date_entree'] ?? '',
+            groupeId: groupes[e['id'].toString()],
           ),
         )
         .toList();
   }
 
+  // ===== GROUPES =====
+  static Future<List<Map<String, dynamic>>> getGroupes() async {
+    final rows = await client
+        .from('groupes')
+        .select('id, label, description')
+        .order('label');
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  static Future<void> creerGroupe(String label, String description) async {
+    await client.rpc(
+      'creer_groupe',
+      params: {
+        'p_label': label,
+        'p_description': description.trim().isEmpty ? null : description.trim(),
+      },
+    );
+  }
+
+  static Future<void> modifierGroupe(
+    String id,
+    String label,
+    String description,
+  ) async {
+    await client.rpc(
+      'modifier_groupe',
+      params: {
+        'p_id': id,
+        'p_label': label,
+        'p_description': description.trim().isEmpty ? null : description.trim(),
+      },
+    );
+  }
+
+  static Future<void> supprimerGroupe(String id) async {
+    await client.rpc('supprimer_groupe', params: {'p_id': id});
+  }
+
+  static Future<void> definirGroupeEmploye(
+    String employeId,
+    String? groupeId,
+  ) async {
+    await client.rpc(
+      'definir_groupe_employe',
+      params: {'p_employe_id': employeId, 'p_groupe_id': groupeId},
+    );
+  }
+
+  static Future<Map<String, dynamic>> definirGroupeSimulation(
+    String simulationId,
+    String? groupeId, {
+    required String version,
+    required String? bonId,
+    required String? versionBon,
+  }) async {
+    final result = await client.rpc(
+      'definir_groupe_simulation_versionne',
+      params: {
+        'p_simulation_id': simulationId,
+        'p_groupe_id': groupeId,
+        'p_version': version,
+        'p_bon_id': bonId,
+        'p_bon_version': versionBon,
+      },
+    );
+    if (result is! Map || result['version'] is! String) {
+      throw StateError('Version de la simulation indisponible.');
+    }
+    return Map<String, dynamic>.from(result);
+  }
+
+  static Future<void> definirGroupeCommandeFournisseur(
+    String commandeId,
+    String? groupeId,
+  ) async {
+    await client.rpc(
+      'definir_groupe_commande_fournisseur',
+      params: {'p_commande_id': commandeId, 'p_groupe_id': groupeId},
+    );
+  }
+
+  /// Groupe de chaque bon fournisseur (id du bon -> id du groupe).
+  static Future<Map<String, String>> getGroupesBonsFournisseurs() {
+    return getGroupesEntites('commandes_fournisseurs');
+  }
+
+  /// Groupe de chaque entité (id -> id du groupe). Vide hors profil
+  /// propriétaire : le serveur ne renvoie jamais de groupe aux autres profils.
+  static Future<Map<String, String>> getGroupesEntites(
+    String entite, {
+    List<String>? ids,
+  }) async {
+    final lignes = await _lirePages((debut, fin) async {
+      final rows = await client
+          .rpc(
+            'obtenir_groupes_entites',
+            params: {'p_entite': entite, 'p_ids': ids},
+          )
+          .order('id')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(rows);
+    });
+    return {
+      for (final r in lignes)
+        if (r['groupe_id'] != null)
+          r['id'].toString(): r['groupe_id'].toString(),
+    };
+  }
+
+  static Future<List<Employe>> getGestionnairesPourCommande() async {
+    final result = await client.rpc('get_gestionnaires_pour_commande');
+    return (result as List).map((row) {
+      final employe = Map<String, dynamic>.from(row as Map);
+      return Employe(
+        id: employe['id'].toString(),
+        prenom: employe['prenom'] as String,
+        nom: employe['nom'] as String,
+        email: '',
+        role: 'GESTIONNAIRE',
+        actif: true,
+        dateEntree: '',
+      );
+    }).toList();
+  }
+
   static Future<bool> getVentesDirectesAutorisees() async {
-    final row = await client
-        .from('parametres_ventes_directes')
-        .select('autorisees')
-        .eq('id', true)
-        .single();
-    return row['autorisees'] as bool;
+    try {
+      final rows = await client
+          .from('parametres_ventes_directes')
+          .select('autorisees')
+          .eq('id', true);
+      if (rows.isEmpty) {
+        throw StateError('Paramètres ventes directes non trouvés');
+      }
+      return rows.first['autorisees'] as bool;
+    } catch (e) {
+      throw StateError('Erreur lors de la récupération des paramètres: $e');
+    }
   }
 
   static Future<Set<String>> getExclusionsVentesDirectes() async {
@@ -388,12 +852,18 @@ class Supa {
   }
 
   static Future<void> reglerVentesDirectes(bool autorisees) async {
-    await client
-        .from('parametres_ventes_directes')
-        .update({'autorisees': autorisees})
-        .eq('id', true)
-        .select('id')
-        .single();
+    try {
+      final results = await client
+          .from('parametres_ventes_directes')
+          .update({'autorisees': autorisees})
+          .eq('id', true)
+          .select('id');
+      if (results.isEmpty) {
+        throw StateError('Impossible de mettre à jour les paramètres');
+      }
+    } catch (e) {
+      throw StateError('Erreur lors de la mise à jour: $e');
+    }
   }
 
   static Future<void> reglerExclusionVentesDirectes(
@@ -499,7 +969,7 @@ class Supa {
     final result = await client
         .from('promotions')
         .select(
-          'id, article_id, titre, description, remise_pourcentage, debut, fin, actif, created_at, article:articles(nom)',
+          'id, article_id, titre, description, remise_pourcentage, debut, fin, actif, created_at, article:articles!promotions_article_id_fkey(nom), promotion_articles(article_id, article:articles(nom))',
         )
         .order('created_at', ascending: false);
     return List<Map<String, dynamic>>.from(result);
@@ -508,14 +978,15 @@ class Supa {
   static Future<List<Map<String, dynamic>>> getArticlesPourPromotion() async {
     final result = await client
         .from('articles')
-        .select('id, nom, actif')
-        .order('nom');
+        .select('id, code, nom, actif')
+        .order('created_at', ascending: false)
+        .order('code', ascending: true);
     return List<Map<String, dynamic>>.from(result);
   }
 
   static Future<void> enregistrerPromotion({
     String? id,
-    required String? articleId,
+    required List<String> articleIds,
     required String titre,
     required String? description,
     required double remisePourcentage,
@@ -523,35 +994,33 @@ class Supa {
     required DateTime? fin,
     required bool actif,
   }) async {
-    final valeurs = {
-      'article_id': articleId,
-      'titre': titre,
-      'description': description,
-      'remise_pourcentage': remisePourcentage,
-      'debut': debut?.toUtc().toIso8601String(),
-      'fin': fin?.toUtc().toIso8601String(),
-      'actif': actif,
-    };
-    if (id == null) {
-      final employe = await getEmployeConnecte();
-      if (employe == null || !employe.actif || employe.role != 'PROPRIETAIRE') {
-        throw StateError('Seul le propriétaire peut créer une promotion.');
-      }
-      await client.from('promotions').insert({
-        ...valeurs,
-        'cree_par': employe.id,
-      });
-      return;
-    }
+    await client.rpc(
+      'enregistrer_promotion_articles',
+      params: {
+        'p_id': id,
+        'p_article_ids': articleIds,
+        'p_titre': titre,
+        'p_description': description,
+        'p_remise': remisePourcentage,
+        'p_debut': debut?.toUtc().toIso8601String(),
+        'p_fin': fin?.toUtc().toIso8601String(),
+        'p_actif': actif,
+      },
+    );
+  }
 
-    final result = await client
-        .from('promotions')
-        .update(valeurs)
-        .eq('id', id)
-        .select('id');
-    if ((result as List).isEmpty) {
-      throw StateError('La promotion n’existe plus ou n’est pas modifiable.');
-    }
+  static Future<Map<String, double>> getRemisesArticles() async {
+    final result = await _lirePages((debut, fin) async {
+      final page = await client
+          .rpc('get_remises_articles')
+          .order('code')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(page);
+    });
+    return {
+      for (final element in result)
+        element['code'].toString(): (element['remise'] as num).toDouble(),
+    };
   }
 
   static Future<void> supprimerPromotion(String id) async {
@@ -579,13 +1048,69 @@ class Supa {
   }
 
   // ===== VENTES =====
+  static Future<List<Map<String, dynamic>>> getMouvementsCa() async {
+    return _lirePages((debut, fin) async {
+      final result = await client
+          .rpc('obtenir_mouvements_ca')
+          .order('created_at')
+          .order('id')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+  }
+
+  static Future<List<Map<String, dynamic>>> getVentesComptables() async {
+    return _lirePages((debut, fin) async {
+      final result = await client
+          .rpc('obtenir_ventes_comptables')
+          .order('date_comptable')
+          .order('id')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+  }
+
+  static Future<List<Map<String, dynamic>>> getDepensesEmployes() async {
+    final result = await client.rpc('obtenir_depenses_employes');
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<List<Map<String, dynamic>>> getDepensesRecompensees() async {
+    return _lirePages((debut, fin) async {
+      final result = await client
+          .rpc('obtenir_depenses_recompensees')
+          .order('date_depense', ascending: false)
+          .order('depense_id')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+  }
+
+  static Future<List<Map<String, dynamic>>> getRetraitsCommandes() async {
+    return _lirePages((debut, fin) async {
+      final result = await client
+          .rpc('obtenir_retraits_commandes_employes')
+          .order('date_retrait', ascending: false)
+          .order('mouvement_id', ascending: false)
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+  }
+
   static Future<List<Map<String, dynamic>>> getVentes() async {
-    final res = await client
-        .from('ventes')
-        .select()
-        .isFilter('annulee_le', null)
-        .order('created_at', ascending: false);
-    final ventes = List<Map<String, dynamic>>.from(res);
+    final ventes = await _lirePages((debut, fin) async {
+      final result = await client
+          .from('ventes')
+          .select(
+            'id, vendeuse_id, vendeuse, produit, qte, total, client, cout, '
+            'commande_vente_id, article_code, image_produit_url, operation_id, created_at',
+          )
+          .isFilter('annulee_le', null)
+          .order('created_at', ascending: false)
+          .order('id', ascending: false)
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
     for (final vente in ventes) {
       vente['qte'] = (vente['qte'] as num?)?.toInt() ?? 0;
       vente['total'] = (vente['total'] as num?)?.toInt() ?? 0;
@@ -593,10 +1118,31 @@ class Supa {
     }
     final employe = await getEmployeConnecte();
     if (employe == null) return ventes;
-    final commandes = await client
-        .from('commandes_vente')
-        .select('id, reference, client, frais_livraison, livreur_id, livree_le')
-        .eq('statut', 'LIVREE');
+    if (employe.role == 'PROPRIETAIRE') {
+      final comptables = await getVentesComptables();
+      final dates = {
+        for (final vente in comptables)
+          vente['id'].toString(): vente['date_comptable'],
+      };
+      for (final vente in ventes) {
+        final id = vente['id'].toString();
+        if (!dates.containsKey(id) || dates[id] == null) {
+          throw StateError('Date comptable indisponible pour la vente $id.');
+        }
+        vente['date_comptable'] = dates[id];
+      }
+    }
+    final commandes = await _lirePages((debut, fin) async {
+      final result = await client
+          .from('commandes_vente')
+          .select(
+            'id, reference, client, frais_livraison, livreur_id, livree_le',
+          )
+          .eq('statut', 'LIVREE')
+          .order('id')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
     for (final commande in commandes) {
       if (employe.role != 'PROPRIETAIRE' &&
           commande['livreur_id']?.toString() != employe.id) {
@@ -632,8 +1178,7 @@ class Supa {
       throw StateError('Aucun compte vendeur actif associé à la session.');
     }
 
-    final now = DateTime.now();
-    final debut = DateTime(now.year, now.month, now.day);
+    final debut = debutJourCameroun(DateTime.now());
     final fin = debut.add(const Duration(days: 1));
     var requete = client
         .from('ventes')
@@ -679,14 +1224,93 @@ class Supa {
 
   // ===== DEPENSES =====
   static Future<List<Map<String, dynamic>>> getDepenses() async {
-    final res = await client
-        .from('depenses')
-        .select()
-        .order('created_at', ascending: false);
-    return List<Map<String, dynamic>>.from(res);
+    final employe = await getEmployeConnecte();
+    if (employe == null ||
+        !employe.actif ||
+        !{'PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR'}.contains(employe.role)) {
+      throw StateError('Aucun employé autorisé à consulter les dépenses.');
+    }
+    final depenses = await _lirePages((debut, fin) async {
+      var requete = client
+          .from('depenses')
+          .select('*, auteur:employes!cree_par(prenom, nom)');
+      if (employe.role != 'PROPRIETAIRE') {
+        requete = requete.eq('cree_par', employe.id);
+      }
+      final result = await requete
+          .order('created_at', ascending: false)
+          .order('id', ascending: false)
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    if (depenses.any((d) => d['recompensee'] == true)) {
+      final recompenses = employe.role == 'PROPRIETAIRE'
+          ? await getDepensesRecompensees()
+          : await _lirePages((debut, fin) async {
+              final result = await client
+                  .rpc('obtenir_recompenses_depenses_personnelles')
+                  .order('depense_id')
+                  .range(debut, fin);
+              return List<Map<String, dynamic>>.from(result);
+            });
+      final montants = {
+        for (final r in recompenses)
+          r['depense_id'].toString(): r['montant_recompense'],
+      };
+      for (final depense in depenses) {
+        if (depense['recompensee'] != true) continue;
+        final montant = montants[depense['id'].toString()];
+        if (montant is! num) {
+          throw StateError('Récompense de dépense indisponible.');
+        }
+        depense['montant_recompense'] = montant;
+      }
+    }
+    return depenses;
   }
 
-  static Future<bool> ajouterDepense(String libelle, int montant) async {
+  static Future<List<Map<String, dynamic>>>
+  getDepensesAValiderGestionnaire() async {
+    final employe = await getEmployeConnecte();
+    if (employe == null || !employe.actif || employe.role != 'GESTIONNAIRE') {
+      throw StateError('Seul le gestionnaire peut consulter ces demandes.');
+    }
+    final demandes = await _lirePages((debut, fin) async {
+      final result = await client
+          .from('depenses')
+          .select('*, auteur:employes!cree_par(prenom, nom)')
+          .eq('statut_validation', 'EN_ATTENTE_GESTIONNAIRE')
+          .neq('cree_par', employe.id)
+          .order('created_at', ascending: false)
+          .order('id', ascending: false)
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    if (demandes.isEmpty) return demandes;
+    final auteurs = await _lirePages((debut, fin) async {
+      final result = await client
+          .rpc('obtenir_auteurs_demandes_depenses')
+          .order('employe_id')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    final auteursParId = {
+      for (final auteur in auteurs) auteur['employe_id'].toString(): auteur,
+    };
+    for (final demande in demandes) {
+      final auteur = auteursParId[demande['cree_par']?.toString()];
+      if (auteur != null) demande['auteur'] = auteur;
+    }
+    return demandes;
+  }
+
+  static Future<bool> ajouterDepense(
+    String libelle,
+    int montant,
+    String modeRetrait, { // ESPECE ou MOMO
+    String description = '',
+    bool recompensee = false,
+  }) async {
     final employe = await getEmployeConnecte();
     if (employe == null) {
       throw StateError('Aucun employé connecté pour enregistrer la dépense.');
@@ -701,57 +1325,75 @@ class Supa {
         'Le rôle ${employe.role} ne peut pas créer de dépense.',
       ),
     };
+
     final depense = <String, dynamic>{
       'libelle': libelle,
       'montant': montant,
       'cree_par': employe.id,
       'statut_validation': statut,
+      'mode_retrait': modeRetrait,
+      'description': description.trim().isEmpty ? libelle : description.trim(),
     };
+
     if (employe.role == 'PROPRIETAIRE') {
       depense['validee_par_proprietaire'] = employe.id;
       depense['validee_le_proprietaire'] = maintenant;
     }
-    await client.from('depenses').insert(depense);
+    if (recompensee) {
+      if (employe.role != 'PROPRIETAIRE') {
+        throw StateError('Seul le propriétaire peut récompenser une dépense.');
+      }
+      depense['recompensee'] = true;
+    }
+
+    await client.from('depenses').insert(depense).select('id').single();
     return statut != 'VALIDEE';
   }
 
-  static Future<void> validerDepense(String depenseId) async {
+  static Future<void> validerDepense(
+    String depenseId, {
+    bool recompensee = false,
+  }) async {
     final employe = await getEmployeConnecte();
     if (employe == null) {
       throw StateError('Aucun employé connecté pour valider la dépense.');
     }
-
-    final maintenant = DateTime.now().toUtc().toIso8601String();
-    final Map<String, dynamic> changements;
+    if (recompensee && employe.role != 'PROPRIETAIRE') {
+      throw StateError('Seul le propriétaire peut récompenser une dépense.');
+    }
     if (employe.role == 'GESTIONNAIRE') {
-      changements = {
-        'statut_validation': 'EN_ATTENTE_PROPRIETAIRE',
-        'validee_par_gestionnaire': employe.id,
-        'validee_le_gestionnaire': maintenant,
-      };
-    } else if (employe.role == 'PROPRIETAIRE') {
-      changements = {
-        'statut_validation': 'VALIDEE',
-        'validee_par_proprietaire': employe.id,
-        'validee_le_proprietaire': maintenant,
-      };
-    } else {
-      throw StateError('Seul le gestionnaire ou le propriétaire peut valider.');
+      await client.rpc(
+        'traiter_depense_gestionnaire',
+        params: {
+          'p_depense_id': depenseId,
+          'p_approuver': true,
+          'p_motif': null,
+        },
+      );
+      return;
     }
 
-    final result = employe.role == 'GESTIONNAIRE'
-        ? await client
-              .from('depenses')
-              .update(changements)
-              .eq('id', depenseId)
-              .eq('statut_validation', 'EN_ATTENTE_GESTIONNAIRE')
-              .select('id')
-        : await client
-              .from('depenses')
-              .update(changements)
-              .eq('id', depenseId)
-              .select('id');
-    if ((result as List).isEmpty) {
+    final maintenant = DateTime.now().toUtc().toIso8601String();
+    if (employe.role != 'PROPRIETAIRE') {
+      throw StateError('Seul le gestionnaire ou le propriétaire peut valider.');
+    }
+    if (recompensee) {
+      await client.rpc(
+        'valider_depense_avec_recompense',
+        params: {'p_depense_id': depenseId},
+      );
+      return;
+    }
+    final result = await client
+        .from('depenses')
+        .update({
+          'statut_validation': 'VALIDEE',
+          'validee_par_proprietaire': employe.id,
+          'validee_le_proprietaire': maintenant,
+        })
+        .eq('id', depenseId)
+        .select('id');
+    if (result.isEmpty) {
       throw StateError('La dépense est déjà traitée ou inaccessible.');
     }
   }
@@ -765,6 +1407,17 @@ class Supa {
     if (motif.trim().isEmpty) {
       throw ArgumentError.value(motif, 'motif', 'Le motif est obligatoire.');
     }
+    if (employe.role == 'GESTIONNAIRE') {
+      await client.rpc(
+        'traiter_depense_gestionnaire',
+        params: {
+          'p_depense_id': depenseId,
+          'p_approuver': false,
+          'p_motif': motif.trim(),
+        },
+      );
+      return;
+    }
 
     final maintenant = DateTime.now().toUtc().toIso8601String();
     final changements = <String, dynamic>{
@@ -773,24 +1426,12 @@ class Supa {
       'refusee_le': maintenant,
       'motif_refus': motif.trim(),
     };
-    if (employe.role == 'GESTIONNAIRE') {
-      changements['validee_par_gestionnaire'] = employe.id;
-      changements['validee_le_gestionnaire'] = maintenant;
-    }
-
-    final result = employe.role == 'GESTIONNAIRE'
-        ? await client
-              .from('depenses')
-              .update(changements)
-              .eq('id', depenseId)
-              .eq('statut_validation', 'EN_ATTENTE_GESTIONNAIRE')
-              .select('id')
-        : await client
-              .from('depenses')
-              .update(changements)
-              .eq('id', depenseId)
-              .select('id');
-    if ((result as List).isEmpty) {
+    final result = await client
+        .from('depenses')
+        .update(changements)
+        .eq('id', depenseId)
+        .select('id');
+    if (result.isEmpty) {
       throw StateError('La dépense est déjà traitée ou inaccessible.');
     }
   }
@@ -800,7 +1441,7 @@ class Supa {
     if (employe == null) return [];
     final result = await client
         .from('notifications_depenses')
-        .select('id, type, message, created_at, notifie_le')
+        .select('id, depense_id, type, message, created_at, notifie_le')
         .eq('employe_id', employe.id)
         .isFilter('notifie_le', null)
         .order('created_at');
@@ -820,10 +1461,31 @@ class Supa {
     return List<Map<String, dynamic>>.from(res);
   }
 
-  static Future<List<Map<String, dynamic>>>
-  getDemandesApprovisionnement() async {
-    final result = await client.rpc('get_demandes_approvisionnement');
+  static Future<List<Map<String, dynamic>>> getDemandesApprovisionnement({
+    bool archivees = false,
+  }) async {
+    final result = await client.rpc(
+      archivees
+          ? 'get_demandes_approvisionnement_archivees'
+          : 'get_demandes_approvisionnement',
+    );
     return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<void> archiverDemandeApprovisionnement(String demandeId) async {
+    await client.rpc(
+      'archiver_demande_approvisionnement',
+      params: {'p_demande_id': demandeId},
+    );
+  }
+
+  static Future<void> supprimerDemandeApprovisionnementArchivee(
+    String demandeId,
+  ) async {
+    await client.rpc(
+      'supprimer_demande_approvisionnement_archivee',
+      params: {'p_demande_id': demandeId},
+    );
   }
 
   static Future<Map<String, dynamic>> demanderApprovisionnement({
@@ -951,6 +1613,7 @@ class Supa {
       imageUrl: article['image_url']?.toString(),
       prixAchatUsd: (article['prix_achat_usd'] as num).toDouble(),
       localisationFournisseur: article['fournisseur_localisation']?.toString(),
+      fournisseur: article['fournisseur_nom']?.toString(),
     );
   }
 
@@ -969,17 +1632,245 @@ class Supa {
     return List<Map<String, dynamic>>.from(res as List);
   }
 
+  static Future<void> marquerBonFournisseurLivre(String bonId) async {
+    await client.rpc(
+      'marquer_bon_fournisseur_livre',
+      params: {'p_bon_id': bonId},
+    );
+  }
+
+  static Future<void> marquerLigneFournisseurLivree(String ligneId) async {
+    await client.rpc(
+      'marquer_ligne_fournisseur_livree',
+      params: {'p_ligne_id': ligneId},
+    );
+  }
+
+  static Future<Map<String, dynamic>> creerPanierPartage() async =>
+      Map<String, dynamic>.from(
+        await client.rpc('creer_panier_partage') as Map,
+      );
+
+  static Future<String> rejoindrePanierPartage(String invitation) async =>
+      (await client.rpc(
+            'rejoindre_panier_partage',
+            params: {'p_invitation': invitation.trim()},
+          ))
+          as String;
+
+  static Future<Map<String, dynamic>> lirePanierPartage(
+    String panierId,
+  ) async => Map<String, dynamic>.from(
+    await client.rpc('lire_panier_partage', params: {'p_panier': panierId})
+        as Map,
+  );
+
+  static Future<Map<String, dynamic>> modifierPanierPartage({
+    required String panierId,
+    required String operationId,
+    required String code,
+    required String action,
+    required bool archiveConfirme,
+  }) async => Map<String, dynamic>.from(
+    await client.rpc(
+          'modifier_panier_partage',
+          params: {
+            'p_panier': panierId,
+            'p_operation': operationId,
+            'p_code': code,
+            'p_action': action,
+            'p_archive_confirme': archiveConfirme,
+          },
+        )
+        as Map,
+  );
+
+  static Future<Map<String, dynamic>> fermerPanierPartage(
+    String panierId,
+    String cle,
+  ) async => Map<String, dynamic>.from(
+    await client.rpc(
+          'fermer_panier_partage',
+          params: {'p_panier': panierId, 'p_cle': cle},
+        )
+        as Map,
+  );
+
+  static Stream<void> suivrePanierPartage(String panierId) {
+    late final StreamController<void> controleur;
+    RealtimeChannel? canal;
+    controleur = StreamController<void>(
+      onListen: () {
+        canal = client.channel('panier-partage-$panierId')
+          ..onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'evenements_panier_partage',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'panier_id',
+              value: panierId,
+            ),
+            callback: (_) => controleur.add(null),
+          )
+          ..subscribe((statut, erreur) {
+            if (statut == RealtimeSubscribeStatus.subscribed) {
+              controleur.add(null);
+            } else if (statut == RealtimeSubscribeStatus.channelError ||
+                statut == RealtimeSubscribeStatus.timedOut) {
+              controleur.addError(
+                StateError('Synchronisation du panier interrompue : $erreur'),
+              );
+            }
+          });
+      },
+      onCancel: () async {
+        final actif = canal;
+        if (actif != null) await client.removeChannel(actif);
+      },
+    );
+    return controleur.stream;
+  }
+
+  static Future<Map<String, dynamic>> getCommandeFournisseurPourReception(
+    String commandeId,
+  ) async {
+    final commandes = await getCommandesFournisseurs();
+    for (final commande in commandes) {
+      if (commande['id']?.toString() == commandeId) return commande;
+    }
+    throw StateError('Bon de commande inaccessible ou introuvable.');
+  }
+
+  /// Ajoute groupe_id (et son libellé si demandé) aux lignes d'un RPC.
+  /// Sans effet hors profil propriétaire : aucun groupe n'est renvoyé.
+  static Future<List<Map<String, dynamic>>> _ajouterGroupeId(
+    List<Map<String, dynamic>> lignes,
+    String entite, {
+    bool avecLibelle = false,
+  }) async {
+    final groupes = await getGroupesEntites(entite);
+    if (groupes.isEmpty) return lignes;
+    Map<String, String> libelles = {};
+    if (avecLibelle) {
+      try {
+        libelles = {
+          for (final g in await getGroupes())
+            g['id'].toString(): g['label'].toString(),
+        };
+      } catch (_) {}
+    }
+    return [
+      for (final l in lignes)
+        {
+          ...l,
+          'groupe_id': l['groupe_id'] ?? groupes[l['id']?.toString()],
+          if (avecLibelle && libelles[groupes[l['id']?.toString()]] != null)
+            'groupe': {'label': libelles[groupes[l['id']?.toString()]]},
+        },
+    ];
+  }
+
+  static Future<void> archiverBonFournisseur(String id) async {
+    await client.rpc('archiver_bon_fournisseur', params: {'p_commande_id': id});
+  }
+
+  static Future<void> supprimerBonFournisseurArchive(String id) async {
+    await client.rpc(
+      'supprimer_bon_fournisseur_archive',
+      params: {'p_commande_id': id},
+    );
+  }
+
+  static Future<void> restaurerBonFournisseur(String id) async {
+    await client.rpc(
+      'restaurer_bon_fournisseur',
+      params: {'p_commande_id': id},
+    );
+  }
+
+  static Future<ArticleScanVente?> rechercherArticleScanVente(
+    String code,
+  ) async {
+    final result = await client.rpc(
+      'rechercher_article_scan_vente',
+      params: {'p_code': code.trim()},
+    );
+    if (result is! List || result.length > 1) {
+      throw const FormatException('Réponse de recherche article invalide.');
+    }
+    if (result.isEmpty) return null;
+    final ligne = Map<String, dynamic>.from(result.single as Map);
+    if (ligne['code'] is! String ||
+        ligne['nom'] is! String ||
+        ligne['prix_vente'] is! int ||
+        ligne['quantite'] is! int ||
+        ligne['actif'] is! bool ||
+        ligne['supprime_definitivement'] is! bool) {
+      throw const FormatException('Données de l’article scanné invalides.');
+    }
+    return ArticleScanVente(
+      produit: Produit(
+        ligne['code'] as String,
+        ligne['nom'] as String,
+        ligne['prix_vente'] as int,
+        ligne['quantite'] as int,
+        ligne['categorie']?.toString() ?? '',
+        0,
+        imageUrl: ligne['image_url']?.toString(),
+      ),
+      archive:
+          ligne['actif'] == false || ligne['supprime_definitivement'] == true,
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> getStatutsArticlesCommandeVente(
+    String commandeId,
+  ) async {
+    final result = await client.rpc(
+      'get_statuts_articles_commande_vente',
+      params: {'p_commande_id': commandeId},
+    );
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<void> definirAccesReceptionFournisseur(
+    String commandeId,
+    bool autorise,
+  ) async {
+    await client.rpc(
+      'definir_acces_reception_fournisseur',
+      params: {'p_commande_id': commandeId, 'p_autorise': autorise},
+    );
+  }
+
+  static Future<bool> verifierAccesReceptionFournisseur(
+    String commandeId,
+  ) async {
+    final result = await client.rpc(
+      'verifier_acces_reception_fournisseur',
+      params: {'p_commande_id': commandeId},
+    );
+    return result as bool;
+  }
+
   static Future<Map<String, dynamic>> creerCommandeFournisseur({
     required String fournisseurId,
     required DateTime datePrevue,
     required List<Map<String, dynamic>> lignes,
     required String? tauxAttendu,
     String? simulationId,
+    String? groupeId,
     DateTime? nouveauDebutSimulation,
   }) async {
     if (nouveauDebutSimulation != null && simulationId == null) {
       throw ArgumentError(
         'Une simulation est nécessaire pour changer sa date.',
+      );
+    }
+    if (simulationId == null && groupeId == null) {
+      throw ArgumentError(
+        'Veuillez sélectionner un groupe pour cette commande.',
       );
     }
     final result = await client.rpc(
@@ -994,6 +1885,7 @@ class Supa {
         'p_lignes': lignes,
         'p_taux_attendu': tauxAttendu,
         if (simulationId != null) 'p_simulation_id': simulationId,
+        if (simulationId == null) 'p_groupe_id': groupeId,
         if (nouveauDebutSimulation != null)
           'p_nouveau_debut': nouveauDebutSimulation.toIso8601String().substring(
             0,
@@ -1012,6 +1904,100 @@ class Supa {
       params: {'p_commande_id': commandeId},
     );
     return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<void> creerSousBonFournisseur({
+    required String bonId,
+    required String cleOperation,
+    required List<Map<String, dynamic>> lignes,
+  }) async {
+    await client.rpc(
+      'creer_sous_bon_fournisseur',
+      params: {
+        'p_bon_id': bonId,
+        'p_cle_operation': cleOperation,
+        'p_lignes': lignes,
+      },
+    );
+  }
+
+  static Future<String> modifierPhotosBonFournisseur({
+    required String bonId,
+    required String version,
+    required List<Map<String, String>> photos,
+  }) async {
+    final result = await client.rpc(
+      'modifier_photos_bon_fournisseur',
+      params: {'p_bon_id': bonId, 'p_version': version, 'p_photos': photos},
+    );
+    if (result is! String || DateTime.tryParse(result) == null) {
+      throw const FormatException('Version du bon fournisseur indisponible.');
+    }
+    return result;
+  }
+
+  static Future<void> enregistrerReglementFournisseur({
+    required String bonId,
+    required String cleOperation,
+    required String type,
+    required String montant,
+    required String origine,
+    required String? compte,
+    required String mode,
+    String? remboursementDeId,
+    required List<Map<String, dynamic>> lignes,
+  }) async {
+    if (remboursementDeId != null) {
+      await client.rpc(
+        'rembourser_reglement_fournisseur',
+        params: {
+          'p_paiement_initial_id': remboursementDeId,
+          'p_cle_operation': cleOperation,
+          'p_montant': montant,
+          'p_origine': origine,
+          'p_compte': compte,
+          'p_mode': mode,
+          'p_lignes': lignes,
+        },
+      );
+      return;
+    }
+    await client.rpc(
+      'enregistrer_reglement_fournisseur',
+      params: {
+        'p_bon_id': bonId,
+        'p_cle_operation': cleOperation,
+        'p_type': type,
+        'p_montant': montant,
+        'p_origine': origine,
+        'p_compte': compte,
+        'p_mode': mode,
+        'p_lignes': lignes,
+      },
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> getReglementsFournisseur(
+    String bonId,
+  ) async {
+    final result = await client.rpc(
+      'get_reglements_fournisseur',
+      params: {'p_bon_id': bonId},
+    );
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<void> retournerReglementFournisseur(
+    String paiementInitialId,
+    String cleOperation,
+  ) async {
+    await client.rpc(
+      'retourner_reglement_fournisseur',
+      params: {
+        'p_paiement_initial_id': paiementInitialId,
+        'p_cle_operation': cleOperation,
+      },
+    );
   }
 
   static Future<void> marquerBonFournisseurPaye(String commandeId) async {
@@ -1044,13 +2030,84 @@ class Supa {
     );
   }
 
+  static Future<void> modifierSousBonFournisseur({
+    required String sousBonId,
+    required String version,
+    required List<Map<String, dynamic>> lignes,
+  }) async {
+    await client.rpc(
+      'modifier_sous_bon_fournisseur',
+      params: {
+        'p_sous_bon_id': sousBonId,
+        'p_version': version,
+        'p_lignes': lignes,
+      },
+    );
+  }
+
+  static Stream<void> suivreReceptionFournisseur(String commandeId) {
+    late final StreamController<void> controleur;
+    RealtimeChannel? canal;
+    controleur = StreamController<void>(
+      onListen: () {
+        canal = client.channel('reception-fournisseur-$commandeId')
+          ..onPostgresChanges(
+            event: PostgresChangeEvent.insert,
+            schema: 'public',
+            table: 'evenements_reception_fournisseur',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'commande_id',
+              value: commandeId,
+            ),
+            callback: (_) => controleur.add(null),
+          )
+          ..onPostgresChanges(
+            event: PostgresChangeEvent.update,
+            schema: 'public',
+            table: 'evenements_reception_fournisseur',
+            filter: PostgresChangeFilter(
+              type: PostgresChangeFilterType.eq,
+              column: 'commande_id',
+              value: commandeId,
+            ),
+            callback: (_) => controleur.add(null),
+          )
+          ..subscribe((statut, erreur) {
+            if (statut == RealtimeSubscribeStatus.subscribed) {
+              controleur.add(null);
+            } else if (statut == RealtimeSubscribeStatus.channelError ||
+                statut == RealtimeSubscribeStatus.timedOut) {
+              controleur.addError(
+                StateError(
+                  'Synchronisation de la réception interrompue : $erreur',
+                ),
+              );
+            }
+          });
+      },
+      onCancel: () async {
+        final actif = canal;
+        if (actif != null) await client.removeChannel(actif);
+      },
+    );
+    return controleur.stream;
+  }
+
   static Future<Map<String, dynamic>> receptionnerLigneCommande(
     String commandeId,
-    String code,
-  ) async {
+    String code, {
+    String? ligneId,
+  }) async {
     final result = await client.rpc(
-      'receptionner_ligne_commande',
-      params: {'p_commande_id': commandeId, 'p_code': code},
+      ligneId == null
+          ? 'receptionner_ligne_commande'
+          : 'receptionner_commande_fournisseur_ligne',
+      params: {
+        'p_commande_id': commandeId,
+        'p_code': code,
+        if (ligneId != null) 'p_ligne_id': ligneId,
+      },
     );
     return Map<String, dynamic>.from(result as Map);
   }
@@ -1098,13 +2155,119 @@ class Supa {
   }
 
   static Future<List<Map<String, dynamic>>> getCommandesVente() async {
+    final lignes = await _lirePages((debut, fin) async {
+      final result = await client
+          .from('commandes_vente')
+          .select(
+            'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire',
+          )
+          .order('cree_le', ascending: false)
+          .order('id', ascending: false)
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    return _ajouterGroupeId(lignes, 'commandes_vente', avecLibelle: true);
+  }
+
+  static Future<void> modifierCommandeVenteEnAttente({
+    required String id,
+    required String version,
+    required String client,
+    required String telephone,
+    required String adresse,
+    required int frais,
+    required List<Map<String, dynamic>> lignes,
+  }) async {
+    await Supa.client.rpc(
+      'modifier_commande_vente_en_attente',
+      params: {
+        'p_commande_id': id,
+        'p_version': version,
+        'p_client': client,
+        'p_telephone': telephone,
+        'p_adresse': adresse,
+        'p_frais': frais,
+        'p_lignes': lignes,
+      },
+    );
+  }
+
+  static Future<void> modifierContactCommandeVente(
+    String id,
+    String telephone,
+  ) async {
+    await client.rpc(
+      'modifier_contact_commande_vente',
+      params: {'p_commande_id': id, 'p_telephone': telephone},
+    );
+  }
+
+  static Future<void> autoriserContactCommandeVente(
+    String id,
+    bool autorise,
+  ) async {
+    await client.rpc(
+      'autoriser_contact_commande_vente',
+      params: {'p_commande_id': id, 'p_autorise': autorise},
+    );
+  }
+
+  static Future<Map<String, dynamic>> getDemandeContactCommandeVente(
+    String id,
+  ) async {
+    final result = await client.rpc(
+      'get_demande_contact_commande_vente',
+      params: {'p_commande_id': id},
+    );
+    if (result is! Map || result['en_attente'] is! bool) {
+      throw const FormatException('Demande de contact invalide.');
+    }
+    return Map<String, dynamic>.from(result);
+  }
+
+  static Future<void> traiterDemandeContactCommandeVente(
+    String id,
+    bool accepter,
+  ) async {
+    await client.rpc(
+      'traiter_demande_contact_commande_vente',
+      params: {'p_commande_id': id, 'p_accepter': accepter},
+    );
+  }
+
+  static Future<Map<String, dynamic>> getCommandeVente(String id) async {
     final result = await client
         .from('commandes_vente')
         .select(
-          'id, reference, cree_par, client, client_telephone, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id',
+          'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire',
         )
-        .order('cree_le', ascending: false);
-    return List<Map<String, dynamic>>.from(result);
+        .eq('id', id)
+        .maybeSingle();
+    if (result == null) {
+      throw StateError('Commande introuvable ou inaccessible.');
+    }
+    final ligne = Map<String, dynamic>.from(result);
+    return (await _ajouterGroupeId(
+      [ligne],
+      'commandes_vente',
+      avecLibelle: true,
+    )).first;
+  }
+
+  static Future<Map<String, dynamic>> getCommandeVenteParReference(
+    String reference,
+  ) async {
+    final result = await client
+        .from('commandes_vente')
+        .select(
+          'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire',
+        )
+        .eq('reference', reference)
+        .maybeSingle();
+    if (result == null) {
+      throw StateError('Commande introuvable ou inaccessible.');
+    }
+    return Map<String, dynamic>.from(result);
   }
 
   static Future<List<Map<String, dynamic>>> getBrouillonsVente() {
@@ -1167,13 +2330,19 @@ class Supa {
   }
 
   static Future<Map<String, dynamic>> getBrouillonVente(String id) async {
-    final result = await client
-        .from('brouillons_vente')
-        .select()
-        .eq('id', id)
-        .isFilter('commande_id', null)
-        .single();
-    return Map<String, dynamic>.from(result);
+    try {
+      final results = await client
+          .from('brouillons_vente')
+          .select()
+          .eq('id', id)
+          .isFilter('commande_id', null);
+      if (results.isEmpty) {
+        throw StateError('Brouillon vente non trouvé');
+      }
+      return Map<String, dynamic>.from(results.first);
+    } catch (e) {
+      throw StateError('Erreur lors de la récupération du brouillon: $e');
+    }
   }
 
   static Future<Map<String, dynamic>> sauverBrouillonVente({
@@ -1192,15 +2361,20 @@ class Supa {
     required String id,
     required int version,
     List<Map<String, String>> photos = const [],
+    String? paiement,
+    String? publiciteId,
+    bool retraitALaLivraison = false,
   }) async {
     final result = await client.rpc(
-      photos.isEmpty
-          ? 'soumettre_brouillon_vente'
-          : 'soumettre_brouillon_avec_photos',
+      retraitALaLivraison
+          ? 'soumettre_brouillon_avec_retrait'
+          : 'soumettre_brouillon_avec_paiement',
       params: {
         'p_id': id,
         'p_version': version,
-        if (photos.isNotEmpty) 'p_photos': photos,
+        'p_photos': photos,
+        'p_paiement': paiement,
+        'p_publicite_id': publiciteId,
       },
     );
     return Map<String, dynamic>.from(result as Map);
@@ -1239,8 +2413,13 @@ class Supa {
   }
 
   static Future<List<Map<String, dynamic>>> getSuiviCommandesVente() async {
-    final result = await client.rpc('get_suivi_commandes_vente');
-    return List<Map<String, dynamic>>.from(result as List);
+    return _lirePages((debut, fin) async {
+      final result = await client
+          .rpc('get_suivi_commandes_vente')
+          .order('commande_id')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
   }
 
   static Future<List<Map<String, dynamic>>> getLignesCommandeVente(
@@ -1258,6 +2437,39 @@ class Supa {
     return List<Map<String, dynamic>>.from(result);
   }
 
+  static Future<void> definirCommentaireCommandeVente(
+    String commandeId,
+    String commentaire,
+  ) async {
+    await client.rpc(
+      'definir_commentaire_commande_vente',
+      params: {'p_commande_id': commandeId, 'p_commentaire': commentaire},
+    );
+  }
+
+  static Future<void> memoriserPrixVenteArticles(
+    Map<String, int> prixParCode,
+  ) async {
+    if (prixParCode.isEmpty) return;
+    await client.rpc(
+      'memoriser_prix_vente_articles',
+      params: {
+        'p_prix': [
+          for (final entry in prixParCode.entries)
+            {'code': entry.key, 'prix': entry.value},
+        ],
+      },
+    );
+  }
+
+  static Future<Map<String, dynamic>> getFactureCommandeVente(String id) async {
+    final result = await client.rpc(
+      'get_facture_commande_vente',
+      params: {'p_commande_id': id},
+    );
+    return Map<String, dynamic>.from(result as Map);
+  }
+
   static Future<Map<String, dynamic>> creerCommandeVente({
     required String nomClient,
     required String telephone,
@@ -1266,11 +2478,14 @@ class Supa {
     required List<Map<String, dynamic>> lignes,
     required List<String> assignees,
     List<Map<String, String>> photos = const [],
+    String? paiement,
+    String? publiciteId,
+    bool retraitALaLivraison = false,
   }) async {
     final result = await client.rpc(
-      photos.isEmpty
-          ? 'creer_commande_vente'
-          : 'creer_commande_vente_avec_photos',
+      retraitALaLivraison
+          ? 'creer_commande_avec_retrait'
+          : 'creer_commande_avec_paiement',
       params: {
         'p_client': nomClient,
         'p_client_telephone': telephone,
@@ -1278,10 +2493,22 @@ class Supa {
         'p_frais_livraison': fraisLivraison,
         'p_lignes': lignes,
         'p_assignees': assignees,
-        if (photos.isNotEmpty) 'p_photos': photos,
+        'p_photos': photos,
+        'p_paiement': paiement,
+        'p_publicite_id': publiciteId,
       },
     );
     return Map<String, dynamic>.from(result as Map);
+  }
+
+  static Future<void> rejeterCommandeVenteAValider({
+    required String commandeId,
+    required String motifRejet,
+  }) async {
+    await client.rpc(
+      'rejeter_commande_vente_a_valider',
+      params: {'p_commande_id': commandeId, 'p_motif_rejet': motifRejet},
+    );
   }
 
   static Future<Map<String, dynamic>> validerCommandeVente({
@@ -1289,17 +2516,34 @@ class Supa {
     required int fraisLivraison,
     required List<Map<String, dynamic>> lignes,
     required List<String> assignees,
+    required String paiement,
+    bool retraitALaLivraison = false,
   }) async {
     final result = await client.rpc(
-      'valider_commande_vente',
+      retraitALaLivraison
+          ? 'valider_commande_avec_retrait'
+          : 'valider_commande_avec_paiement',
       params: {
         'p_commande_id': commandeId,
         'p_frais_livraison': fraisLivraison,
         'p_lignes': lignes,
         'p_assignees': assignees,
+        'p_paiement': paiement,
       },
     );
     return Map<String, dynamic>.from(result as Map);
+  }
+
+  static Future<List<Map<String, dynamic>>> getModificationsCommandeVente(
+    String commandeId,
+  ) async {
+    final result = await client
+        .from('commandes_vente_modifications')
+        .select('acteur_nom, avant, apres, action, motif, created_at')
+        .eq('commande_id', commandeId)
+        .order('created_at', ascending: false)
+        .order('id', ascending: false);
+    return List<Map<String, dynamic>>.from(result);
   }
 
   static Future<void> demanderRetourCommandeVente({
@@ -1422,11 +2666,18 @@ class Supa {
 
   static Future<void> scannerRetraitLivraison(
     String commandeId,
-    String code,
-  ) async {
+    String code, {
+    String? ligneId,
+  }) async {
     await client.rpc(
-      'scanner_retrait_livraison',
-      params: {'p_commande_id': commandeId, 'p_code': code},
+      ligneId == null
+          ? 'scanner_retrait_livraison'
+          : 'scanner_retrait_livraison_ligne',
+      params: {
+        'p_commande_id': commandeId,
+        'p_code': code,
+        if (ligneId != null) 'p_ligne_id': ligneId,
+      },
     );
   }
 
@@ -1483,10 +2734,169 @@ class Supa {
     return result == null ? null : Map<String, dynamic>.from(result as Map);
   }
 
+  static Future<List<Map<String, dynamic>>> getLivreursActifs() async {
+    final res = await client.rpc('get_livreurs_actifs');
+    return (res as List)
+        .map((e) => Map<String, dynamic>.from(e as Map))
+        .toList();
+  }
+
+  static Future<void> assignerLivreurCommandeVente(
+    String commandeId,
+    String livreurId,
+  ) async {
+    await client.rpc(
+      'assigner_livreur_commande_vente',
+      params: {'p_commande_id': commandeId, 'p_livreur_id': livreurId},
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> getPublicites() async {
+    final res = await client
+        .from('publicites')
+        .select(
+          'id, nom, nom_client, created_at, derniere_exportation, cree_par, assigned_to, elements_import_manquants, photos_client_associees, publicite_articles(article_code, selection_order, photo_publicite), employes!cree_par(prenom, nom)',
+        )
+        .order('created_at', ascending: false);
+
+    final noms = await client.rpc('get_noms_gestionnaires_publicites');
+    final responsables = {
+      for (final element in noms as List)
+        element['publicite_id'].toString(): Map<String, dynamic>.from(
+          element as Map,
+        ),
+    };
+
+    return (res as List).map((e) => Map<String, dynamic>.from(e as Map)).map((
+      map,
+    ) {
+      final employe = map['employes'] as Map?;
+      if (employe != null) {
+        final prenom = employe['prenom']?.toString() ?? '';
+        final nom = employe['nom']?.toString() ?? '';
+        map['nom_createur'] = '$prenom $nom'.trim();
+      }
+      final responsable = responsables[map['id'].toString()];
+      if (responsable != null) {
+        map['nom_gestionnaire'] =
+            '${responsable['nom'] ?? ''} ${responsable['prenom'] ?? ''}'.trim();
+        final createur =
+            '${responsable['createur_prenom'] ?? ''} ${responsable['createur_nom'] ?? ''}'
+                .trim();
+        if (createur.isNotEmpty) map['nom_createur'] = createur;
+      }
+      return map;
+    }).toList();
+  }
+
+  static Future<String> enregistrerPublicite({
+    String? id,
+    required String nom,
+    required List<String> codes,
+    bool exportee = false,
+    String? nomClient,
+    required List<Map<String, Object>> elementsImportManquants,
+    required List<Map<String, String>> photosClientAssociees,
+    Map<String, String> photosPublicite = const {},
+  }) async {
+    final res = await client.rpc(
+      'enregistrer_publicite',
+      params: {
+        'p_id': id,
+        'p_nom': nom,
+        'p_codes': codes,
+        'p_exportee': exportee,
+        'p_nom_client': nomClient,
+        'p_elements_import_manquants': elementsImportManquants,
+        'p_photos_client_associees': photosClientAssociees,
+        'p_photos_publicite': photosPublicite,
+      },
+    );
+    return res.toString();
+  }
+
+  static Future<void> marquerPubliciteExportee(
+    String id,
+    List<Map<String, Object>> elementsImportManquants,
+  ) async {
+    await client.rpc(
+      'marquer_publicite_exportee',
+      params: {
+        'p_id': id,
+        'p_elements_import_manquants': elementsImportManquants,
+      },
+    );
+  }
+
+  static Future<void> supprimerPublicite(String id) async {
+    final lignes = await client
+        .from('publicites')
+        .delete()
+        .eq('id', id)
+        .select('id');
+    if (lignes.length != 1) {
+      throw StateError('Publicité introuvable ou suppression non autorisée.');
+    }
+  }
+
+  static Future<void> assignerPublicite(
+    String publiciteId,
+    String gestionnaireId,
+  ) async {
+    await client.rpc(
+      'assigner_publicite',
+      params: {
+        'p_publicite_id': publiciteId,
+        'p_gestionnaire_id': gestionnaireId,
+      },
+    );
+  }
+
+  static Future<void> desassignerPublicite(String publiciteId) async {
+    await client.rpc(
+      'desassigner_publicite',
+      params: {'p_publicite_id': publiciteId},
+    );
+  }
+
+  static Future<void> proposerCommandeATousLivreurs(String commandeId) async {
+    await client.rpc(
+      'proposer_commande_a_tous_livreurs',
+      params: {'p_commande_id': commandeId},
+    );
+  }
+
+  static Future<void> retirerLivreurCommandeVente(String commandeId) async {
+    await client.rpc(
+      'retirer_livreur_commande_vente',
+      params: {'p_commande_id': commandeId},
+    );
+  }
+
   static Future<void> accepterLivraisonCommandeVente(String commandeId) async {
     await client.rpc(
       'accepter_livraison_commande_vente',
       params: {'p_commande_id': commandeId},
+    );
+  }
+
+  static Future<void> modifierPaiementCommandeVente(
+    String commandeId,
+    String paiement,
+  ) async {
+    await client.rpc(
+      'modifier_paiement_commande',
+      params: {'p_commande_id': commandeId, 'p_paiement': paiement},
+    );
+  }
+
+  static Future<void> modifierPaiementCommandeAValider(
+    String commandeId,
+    String paiement,
+  ) async {
+    await client.rpc(
+      'modifier_paiement_commande_a_valider',
+      params: {'p_commande_id': commandeId, 'p_paiement': paiement},
     );
   }
 
@@ -1533,9 +2943,26 @@ class Supa {
     );
   }
 
-  static Future<void> annulerCommandeVenteNonLivree(String commandeId) async {
+  static Future<void> annulerCommandeVenteNonLivree(
+    String commandeId,
+    String motif,
+  ) async {
     await client.rpc(
-      'annuler_commande_vente_non_livree',
+      'annuler_commande_avec_motif',
+      params: {'p_commande_id': commandeId, 'p_motif': motif},
+    );
+  }
+
+  static Future<void> supprimerDepenseArchivee(String depenseId) async {
+    await client.rpc(
+      'supprimer_depense_archivee',
+      params: {'p_depense_id': depenseId},
+    );
+  }
+
+  static Future<void> supprimerCommandeVente(String commandeId) async {
+    await client.rpc(
+      'supprimer_commande_vente',
       params: {'p_commande_id': commandeId},
     );
   }
@@ -1614,7 +3041,10 @@ class Supa {
 
   static Future<List<Map<String, dynamic>>> getSimulationsObjectif() async {
     final result = await client.rpc('get_simulations_objectif_statuts');
-    return List<Map<String, dynamic>>.from(result);
+    return _ajouterGroupeId(
+      List<Map<String, dynamic>>.from(result),
+      'simulations_objectif',
+    );
   }
 
   static Future<Map<String, dynamic>> getSimulationEdition(String id) async {
@@ -1715,8 +3145,29 @@ class Supa {
     return List<Map<String, dynamic>>.from(result);
   }
 
+  static Future<void> modifierPhotosLignesSimulation({
+    required String simulationId,
+    required List<Map<String, String>> photos,
+  }) async {
+    await client.rpc(
+      'modifier_photos_lignes_simulation',
+      params: {'p_simulation_id': simulationId, 'p_photos': photos},
+    );
+  }
+
+  static Future<String?> getGroupeSimulation(String simulationId) async {
+    final groupes = await getGroupesEntites(
+      'simulations_objectif',
+      ids: [simulationId],
+    );
+    return groupes[simulationId];
+  }
+
   static Future<String> enregistrerSimulationObjectif({
     required String? objectifId,
+    required String? groupeId,
+    required String frequence,
+    required bool suivre,
     required int montant,
     required DateTime debut,
     required DateTime fin,
@@ -1727,9 +3178,7 @@ class Supa {
     Map<String, dynamic>? criteres,
   }) async {
     final result = await client.rpc(
-      criteres == null
-          ? 'enregistrer_simulation_objectif'
-          : 'enregistrer_simulation_avec_criteres',
+      'enregistrer_simulation_avec_groupe',
       params: {
         'p_objectif_id': objectifId,
         'p_montant_cible': montant,
@@ -1739,7 +3188,10 @@ class Supa {
         'p_revenu_prevu_total': revenuPrevuTotal,
         'p_quantite_totale': quantiteTotale,
         'p_lignes': lignes,
-        if (criteres != null) 'p_criteres': criteres,
+        'p_criteres': criteres,
+        'p_groupe_id': groupeId,
+        'p_frequence': frequence,
+        'p_suivre': suivre,
       },
     );
     return result.toString();
@@ -1790,6 +3242,40 @@ class Supa {
     );
   }
 
+  /// Récupère les commandes ventes associées à une publicité
+  static Future<List<Map<String, dynamic>>> getCommandesVenteByPublicite(
+    String publiciteId, {
+    int limit = 10,
+    int offset = 0,
+  }) async {
+    try {
+      final result = await client.rpc(
+        'get_commandes_vente_by_publicite',
+        params: {
+          'p_publicite_id': publiciteId,
+          'p_limit': limit,
+          'p_offset': offset,
+        },
+      );
+      return List<Map<String, dynamic>>.from(result as List);
+    } catch (e) {
+      throw StateError('Erreur lors de la récupération des commandes: $e');
+    }
+  }
+
+  /// Compte le nombre de commandes associées à une publicité
+  static Future<int> countCommandesVenteByPublicite(String publiciteId) async {
+    try {
+      final result = await client.rpc(
+        'count_commandes_vente_by_publicite',
+        params: {'p_publicite_id': publiciteId},
+      );
+      return result as int;
+    } catch (e) {
+      throw StateError('Erreur lors du comptage des commandes: $e');
+    }
+  }
+
   static Future<void> supprimerSimulationObjectif(String id) async {
     await client.rpc(
       'supprimer_simulation_objectif',
@@ -1821,6 +3307,16 @@ class Supa {
     );
   }
 
+  static Future<void> validerDemandeReimpression(
+    String id, {
+    String? destinataireId,
+  }) async {
+    await client.rpc(
+      'valider_demande_reimpression',
+      params: {'p_demande_id': id, 'p_destinataire_id': destinataireId},
+    );
+  }
+
   static Future<void> terminerDemandeReimpression(String id) async {
     await client.rpc(
       'terminer_demande_reimpression',
@@ -1836,5 +3332,124 @@ class Supa {
       'supprimer_demande_reimpression',
       params: {'p_demande_id': id, 'p_statut': statut},
     );
+  }
+
+  /// Obtient les soldes actuels des comptes de trésorerie (ESPECE, MOMO)
+  static Future<Map<String, int>> getSoldesComptes() async {
+    try {
+      final result = await client.rpc('obtenir_soldes_comptes');
+      final soldes = <String, int>{};
+      for (final row in result as List) {
+        soldes[row['type'] as String] = row['solde'] as int;
+      }
+      return soldes;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  /// Enregistre un mouvement de trésorerie
+  static Future<String> enregistrerMouvementTresorerie({
+    required String cleOperation,
+    required String type, // VERSEMENT, RETRAIT, TRANSFERT
+    required int montant,
+    String? compteSourceType, // ESPECE ou MOMO
+    String? compteDestType, // ESPECE ou MOMO
+    required String description,
+  }) async {
+    try {
+      final result = await client.rpc(
+        'enregistrer_mouvement_tresorerie_idempotent',
+        params: {
+          'p_cle_operation': cleOperation,
+          'p_type': type,
+          'p_montant': montant,
+          'p_compte_source_type': compteSourceType,
+          'p_compte_dest_type': compteDestType,
+          'p_description': description,
+        },
+      );
+      return result as String;
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  /// Obtient l'historique des mouvements de trésorerie
+  static Future<List<Map<String, dynamic>>> getHistoriqueMouvements({
+    int limite = 50,
+  }) async {
+    try {
+      final result = await client.rpc(
+        'obtenir_historique_mouvements_comptable',
+        params: {'p_limite': limite},
+      );
+      return _ajouterGroupeId(
+        List<Map<String, dynamic>>.from(result as List),
+        'tresorerie_mouvements',
+      );
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // ===== CONFIGURATION ET COEFFICIENT =====
+  static Future<String?> getCoefficientVente() async {
+    try {
+      final result = await client.rpc('get_coefficient_vente');
+      return result?.toString();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> definirCoefficientVente(String coefficient) async {
+    await client.rpc(
+      'definir_coefficient_vente',
+      params: {'p_coefficient': coefficient},
+    );
+  }
+
+  // ===== STATISTIQUES PAR PÉRIODE =====
+  static Future<List<Map<String, dynamic>>> getCAParPeriode(
+    String type, {
+    DateTime? debut,
+    DateTime? fin,
+  }) async {
+    try {
+      final result = await client.rpc(
+        'get_ca_par_periode',
+        params: {
+          'p_type': type,
+          'p_debut': debut?.toIso8601String().split('T')[0],
+          'p_fin': fin?.toIso8601String().split('T')[0],
+        },
+      );
+      return List<Map<String, dynamic>>.from(result as List);
+    } catch (e) {
+      rethrow;
+    }
+  }
+
+  // ===== REINITIALISER STATISTIQUES =====
+  static Future<void> reinitialiserStatistiques() async {
+    await client.rpc('reinitialiser_statistiques');
+  }
+
+  // ===== COMMANDE DE VENTE DE PUBLICITÉ =====
+  static Future<Map<String, dynamic>> creerCommandeVenteDePublicite({
+    required String publiciteId,
+    required List<Map<String, dynamic>> lignes,
+    String remarque = '',
+  }) async {
+    final result = await client.rpc(
+      'creer_commande_vente_de_publicite',
+      params: {
+        'p_publicite_id': publiciteId,
+        'p_lignes': lignes,
+        'p_remarque': remarque,
+      },
+    );
+    return Map<String, dynamic>.from(result[0] as Map);
   }
 }

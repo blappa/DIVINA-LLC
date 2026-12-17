@@ -1,5 +1,5 @@
-headers = []
-redirects = []
+headersOrigin = "config"
+redirectsOrigin = "config"
 
 [functions]
 
@@ -12,8 +12,10 @@ package = "@netlify/plugin-lighthouse"
 [plugins.inputs]
 
 [build]
-publish = "C:\\Users\\bertr\\project\\DIVINA-LLC"
-publishOrigin = "default"
+publish = "C:\\Users\\bertr\\project\\DIVINA-LLC\\build\\web"
+publishOrigin = "config"
+commandOrigin = "config"
+command = "flutter build web"
 
 [build.environment]
 
@@ -28,3 +30,744 @@ publishOrigin = "default"
 [build.processing.js]
 
 [build.services]
+
+[[headers]]
+for = "/*.apk"
+
+[headers.values]
+Content-Type = "application/vnd.android.package-archive"
+Content-Disposition = "attachment; filename=divina.apk"
+Cache-Control = "public, max-age=0, must-revalidate"
+
+[[headers]]
+for = "/videos/*.mp4"
+
+[headers.values]
+Content-Type = "video/mp4"
+Content-Disposition = "attachment"
+
+[[headers]]
+for = "/*"
+
+[headers.values]
+Access-Control-Allow-Origin = "*"
+
+[[redirects]]
+from = "/divina-1.6.63-arm64.apk"
+to = "https://6b243fb133aa3653f57b4ddc--beautiful-sundae-68aea7.netlify.app/divina-1.6.63-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.63-arm32.apk"
+to = "https://6b243fb133aa3653f57b4ddc--beautiful-sundae-68aea7.netlify.app/divina-1.6.63-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.62-arm64.apk"
+to = "https://6b243fb133aa3653f57b4ddc--beautiful-sundae-68aea7.netlify.app/divina-1.6.62-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.62-arm32.apk"
+to = "https://6b243fb133aa3653f57b4ddc--beautiful-sundae-68aea7.netlify.app/divina-1.6.62-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.61-arm64.apk"
+to = "https://6b243fb133aa3653f57b4ddc--beautiful-sundae-68aea7.netlify.app/divina-1.6.61-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.61-arm32.apk"
+to = "https://6b243fb133aa3653f57b4ddc--beautiful-sundae-68aea7.netlify.app/divina-1.6.61-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.60-arm64.apk"
+to = "https://6b23e6b64ebeb5c09e940472--beautiful-sundae-68aea7.netlify.app/divina-1.6.60-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.60-arm32.apk"
+to = "https://6b23e6b64ebeb5c09e940472--beautiful-sundae-68aea7.netlify.app/divina-1.6.60-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.59-arm64.apk"
+to = "https://6b23e6b64ebeb5c09e940472--beautiful-sundae-68aea7.netlify.app/divina-1.6.59-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.59-arm32.apk"
+to = "https://6b23e6b64ebeb5c09e940472--beautiful-sundae-68aea7.netlify.app/divina-1.6.59-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.57-arm64.apk"
+to = "https://6b23e6b64ebeb5c09e940472--beautiful-sundae-68aea7.netlify.app/divina-1.6.57-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.57-arm32.apk"
+to = "https://6b23e6b64ebeb5c09e940472--beautiful-sundae-68aea7.netlify.app/divina-1.6.57-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.55-arm64.apk"
+to = "https://6b222ec07fceb47a29b2cf01--beautiful-sundae-68aea7.netlify.app/divina-1.6.55-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.55-arm32.apk"
+to = "https://6b222ec07fceb47a29b2cf01--beautiful-sundae-68aea7.netlify.app/divina-1.6.55-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.54-arm64.apk"
+to = "https://6b222ec07fceb47a29b2cf01--beautiful-sundae-68aea7.netlify.app/divina-1.6.54-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.54-arm32.apk"
+to = "https://6b222ec07fceb47a29b2cf01--beautiful-sundae-68aea7.netlify.app/divina-1.6.54-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.52-arm64.apk"
+to = "https://6b214d6e568237ab1ed1a803--beautiful-sundae-68aea7.netlify.app/divina-1.6.52-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.52-arm32.apk"
+to = "https://6b214d6e568237ab1ed1a803--beautiful-sundae-68aea7.netlify.app/divina-1.6.52-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.51-arm64.apk"
+to = "https://6b214d6e568237ab1ed1a803--beautiful-sundae-68aea7.netlify.app/divina-1.6.51-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.51-arm32.apk"
+to = "https://6b214d6e568237ab1ed1a803--beautiful-sundae-68aea7.netlify.app/divina-1.6.51-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.50-arm64.apk"
+to = "https://6b20de799c23842f0c63aaa4--beautiful-sundae-68aea7.netlify.app/divina-1.6.50-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.50-arm32.apk"
+to = "https://6b20de799c23842f0c63aaa4--beautiful-sundae-68aea7.netlify.app/divina-1.6.50-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina.apk"
+to = "/divina-1.6.45.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.44.apk"
+to = "https://6b1f94e43f0c90d8657084b2--beautiful-sundae-68aea7.netlify.app/divina-1.6.44.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.44-arm64.apk"
+to = "https://6b1f94e43f0c90d8657084b2--beautiful-sundae-68aea7.netlify.app/divina-1.6.44-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.44-arm32.apk"
+to = "https://6b1f94e43f0c90d8657084b2--beautiful-sundae-68aea7.netlify.app/divina-1.6.44-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.43.apk"
+to = "https://6b1f8968fd255b8642ec4c3a--beautiful-sundae-68aea7.netlify.app/divina-1.6.43.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.43-arm64.apk"
+to = "https://6b1f8968fd255b8642ec4c3a--beautiful-sundae-68aea7.netlify.app/divina-1.6.43-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.43-arm32.apk"
+to = "https://6b1f8968fd255b8642ec4c3a--beautiful-sundae-68aea7.netlify.app/divina-1.6.43-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.42.apk"
+to = "https://6b1f7a50153f4cbffd032c90--beautiful-sundae-68aea7.netlify.app/divina-1.6.42.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.42-arm64.apk"
+to = "https://6b1f7a50153f4cbffd032c90--beautiful-sundae-68aea7.netlify.app/divina-1.6.42-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.42-arm32.apk"
+to = "https://6b1f7a50153f4cbffd032c90--beautiful-sundae-68aea7.netlify.app/divina-1.6.42-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.41.apk"
+to = "https://6b1f6b160dca86a76e69af26--beautiful-sundae-68aea7.netlify.app/divina-1.6.41.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.41-arm64.apk"
+to = "https://6b1f6b160dca86a76e69af26--beautiful-sundae-68aea7.netlify.app/divina-1.6.41-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.41-arm32.apk"
+to = "https://6b1f6b160dca86a76e69af26--beautiful-sundae-68aea7.netlify.app/divina-1.6.41-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.40.apk"
+to = "https://6b1f2ae0e8080eba0c81e8de--beautiful-sundae-68aea7.netlify.app/divina-1.6.40.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.40-arm64.apk"
+to = "https://6b1f2ae0e8080eba0c81e8de--beautiful-sundae-68aea7.netlify.app/divina-1.6.40-arm64.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.40-arm32.apk"
+to = "https://6b1f2ae0e8080eba0c81e8de--beautiful-sundae-68aea7.netlify.app/divina-1.6.40-arm32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.17.apk"
+to = "https://6b18a8b1e918d07397da7e34--beautiful-sundae-68aea7.netlify.app/divina-1.6.17.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.18.apk"
+to = "https://6b18a8b1e918d07397da7e34--beautiful-sundae-68aea7.netlify.app/divina-1.6.18.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.19.apk"
+to = "https://6b18a8b1e918d07397da7e34--beautiful-sundae-68aea7.netlify.app/divina-1.6.19.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.20.apk"
+to = "https://6b18a8b1e918d07397da7e34--beautiful-sundae-68aea7.netlify.app/divina-1.6.20.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.21.apk"
+to = "https://6b18a8b1e918d07397da7e34--beautiful-sundae-68aea7.netlify.app/divina-1.6.21.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.22.apk"
+to = "https://6b18a8b1e918d07397da7e34--beautiful-sundae-68aea7.netlify.app/divina-1.6.22.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.23.apk"
+to = "https://6b18a8b1e918d07397da7e34--beautiful-sundae-68aea7.netlify.app/divina-1.6.23.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.24.apk"
+to = "https://6b1928cfd4599f6dce9d2d7d--beautiful-sundae-68aea7.netlify.app/divina-1.6.24.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.25.apk"
+to = "https://6b1928cfd4599f6dce9d2d7d--beautiful-sundae-68aea7.netlify.app/divina-1.6.25.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.26.apk"
+to = "https://6b1928cfd4599f6dce9d2d7d--beautiful-sundae-68aea7.netlify.app/divina-1.6.26.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.27.apk"
+to = "https://6b1928cfd4599f6dce9d2d7d--beautiful-sundae-68aea7.netlify.app/divina-1.6.27.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.30.apk"
+to = "https://6b1a517ba61880f6bcb8c394--beautiful-sundae-68aea7.netlify.app/divina-1.6.30.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.31.apk"
+to = "https://6b1eea798f5d651ff2ce0d0c--beautiful-sundae-68aea7.netlify.app/divina-1.6.31.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.32.apk"
+to = "https://6b1eea798f5d651ff2ce0d0c--beautiful-sundae-68aea7.netlify.app/divina-1.6.32.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.33.apk"
+to = "https://6b1eea798f5d651ff2ce0d0c--beautiful-sundae-68aea7.netlify.app/divina-1.6.33.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.34.apk"
+to = "https://6b1eea798f5d651ff2ce0d0c--beautiful-sundae-68aea7.netlify.app/divina-1.6.34.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.35.apk"
+to = "https://6b1eea798f5d651ff2ce0d0c--beautiful-sundae-68aea7.netlify.app/divina-1.6.35.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.36.apk"
+to = "https://6b1eea798f5d651ff2ce0d0c--beautiful-sundae-68aea7.netlify.app/divina-1.6.36.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.37.apk"
+to = "https://6b1eea798f5d651ff2ce0d0c--beautiful-sundae-68aea7.netlify.app/divina-1.6.37.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.38.apk"
+to = "https://6b1eea798f5d651ff2ce0d0c--beautiful-sundae-68aea7.netlify.app/divina-1.6.38.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/divina-1.6.39.apk"
+to = "https://6b1eea798f5d651ff2ce0d0c--beautiful-sundae-68aea7.netlify.app/divina-1.6.39.apk"
+status = 302.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]
+
+[[redirects]]
+from = "/*"
+to = "/index.html"
+status = 200.0
+force = false
+
+[redirects.query]
+
+[redirects.conditions]
+
+[redirects.headers]

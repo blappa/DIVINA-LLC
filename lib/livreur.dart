@@ -1,19 +1,29 @@
 import 'dart:async';
+import 'dart:convert';
 import 'messages_erreur.dart';
 
 import 'package:flutter/material.dart';
 
 import 'app.dart';
 import 'cadre_liste_vide.dart';
+import 'heure_cameroun.dart';
 import 'notification_service.dart';
+import 'push_service.dart';
+import 'recherche_article.dart';
 import 'retraits_livraison.dart';
 import 'supabase_service.dart';
+import 'vendeuse.dart' show ScannerPage;
 import 'ventes_jour.dart';
 
 class LivreurPage extends StatefulWidget {
-  const LivreurPage({super.key, this.role = 'LIVREUR'});
+  const LivreurPage({
+    super.key,
+    this.role = 'LIVREUR',
+    this.commandeInitialeId,
+  });
 
   final String role;
+  final String? commandeInitialeId;
 
   @override
   State<LivreurPage> createState() => _LivreurPageState();
@@ -25,6 +35,7 @@ class _LivreurPageState extends State<LivreurPage> {
   List<Map<String, dynamic>> _historique = [];
   bool _chargement = true;
   bool _actualisationEnCours = false;
+  final _recherche = TextEditingController();
   String? _erreur;
 
   @override
@@ -40,7 +51,17 @@ class _LivreurPageState extends State<LivreurPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    _recherche.dispose();
     super.dispose();
+  }
+
+  Future<void> _scannerCommande() async {
+    final code = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const ScannerPage()),
+    );
+    if (!mounted || code == null || code.trim().isEmpty) return;
+    setState(() => _recherche.text = code.trim());
   }
 
   Future<void> _charger({bool silencieux = false}) async {
@@ -51,10 +72,21 @@ class _LivreurPageState extends State<LivreurPage> {
       if (widget.role != 'PROPRIETAIRE') {
         final notifications = await Supa.getNotificationsLivraisons();
         for (final notification in notifications) {
+          if (await PushService.estCouvert(
+            notification['id'].toString(),
+            'livraison',
+          )) {
+            continue;
+          }
           await NotificationService.afficher(
             id: notification['id'].toString().hashCode,
+            tag: notification['id'].toString(),
             titre: 'Livraison',
             message: notification['message'].toString(),
+            payload: jsonEncode({
+              'type': 'livraison',
+              'id': notification['commande_id'],
+            }),
           );
           await Supa.marquerNotificationLivraison(
             notification['id'].toString(),
@@ -182,7 +214,7 @@ class _LivreurPageState extends State<LivreurPage> {
   String _date(Object? value) {
     final date = DateTime.tryParse(value?.toString() ?? '');
     if (date == null) return '—';
-    final local = date.toLocal();
+    final local = heureCameroun(date);
     return '${local.day.toString().padLeft(2, '0')}/'
         '${local.month.toString().padLeft(2, '0')} '
         '${local.hour.toString().padLeft(2, '0')}:'
@@ -239,6 +271,15 @@ class _LivreurPageState extends State<LivreurPage> {
 
   @override
   Widget build(BuildContext context) {
+    final recherche = _recherche.text.trim().toLowerCase();
+    bool correspond(Map<String, dynamic> livraison) =>
+        recherche.isEmpty ||
+        (livraison['reference']?.toString().toLowerCase().contains(recherche) ??
+            false) ||
+        (livraison['client']?.toString().toLowerCase().contains(recherche) ??
+            false);
+    final livraisonsFiltrees = _livraisons.where(correspond).toList();
+    final historiqueFiltre = _historique.where(correspond).toList();
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -293,68 +334,125 @@ class _LivreurPageState extends State<LivreurPage> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  const Card(
-                    child: ListTile(
-                      leading: Icon(Icons.local_shipping, color: bleuC),
-                      title: Text(
-                        'Livraison uniquement',
-                        style: TextStyle(fontWeight: FontWeight.w900),
+                  if (widget.commandeInitialeId != null) ...[
+                    if (!_livraisons.any(
+                          (l) =>
+                              l['commande_id'].toString() ==
+                              widget.commandeInitialeId,
+                        ) &&
+                        !_historique.any(
+                          (l) =>
+                              l['commande_id'].toString() ==
+                              widget.commandeInitialeId,
+                        ))
+                      const CadreListeVide(
+                        'Cette livraison n’est plus disponible ou accessible.',
                       ),
-                      subtitle: Text(
-                        'Une offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 8 h à 14 h, heure du Cameroun. Après acceptation, faites confirmer le retrait dans les 2 heures, sinon la commande sera proposée à un autre livreur. Les 4 heures de livraison commencent après confirmation du retrait.',
-                      ),
-                    ),
-                  ),
-                  if (_livraisons.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.only(top: 16),
-                      child: CadreListeVide(
-                        'Aucune livraison à accepter ou à livrer pour le moment.',
-                      ),
-                    ),
-                  for (final livraison in _livraisons)
-                    _carteLivraison(livraison),
-                  if (_historique.isNotEmpty) ...[
-                    const Padding(
-                      padding: EdgeInsets.fromLTRB(4, 24, 4, 8),
-                      child: Text(
-                        'HISTORIQUE DES LIVRAISONS',
-                        style: TextStyle(
-                          color: bleuNuit,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    ),
-                    for (final livraison in _historique)
+                    for (final livraison in _livraisons.where(
+                      (l) =>
+                          l['commande_id'].toString() ==
+                          widget.commandeInitialeId,
+                    ))
+                      _carteLivraison(livraison),
+                    for (final livraison in _historique.where(
+                      (l) =>
+                          l['commande_id'].toString() ==
+                          widget.commandeInitialeId,
+                    ))
                       Card(
-                        margin: const EdgeInsets.only(bottom: 10),
                         child: ListTile(
-                          leading: const CircleAvatar(
-                            backgroundColor: vertC,
-                            foregroundColor: Colors.white,
-                            child: Icon(Icons.check),
-                          ),
                           title: Text(
-                            '${livraison['reference']}',
-                            style: const TextStyle(fontWeight: FontWeight.w900),
+                            '${livraison['reference']} · ${livraison['client']}',
                           ),
                           subtitle: Text(
-                            'Frais : ${_montant(livraison['frais_livraison'])} FCFA\n'
                             'Livrée le : ${_date(livraison['livree_le'])}',
                           ),
-                          trailing: widget.role == 'PROPRIETAIRE'
-                              ? IconButton(
-                                  tooltip: 'Supprimer l’historique',
-                                  onPressed: () =>
-                                      _supprimerHistorique(livraison),
-                                  icon: const Icon(
-                                    Icons.delete_outline,
-                                    color: Colors.red,
-                                  ),
-                                )
-                              : null,
+                          trailing: widget.role == 'LIVREUR'
+                              ? null
+                              : Text('${_montant(livraison['total'])} FCFA'),
                         ),
                       ),
+                  ] else ...[
+                    TextField(
+                      controller: _recherche,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Rechercher une référence ou un client',
+                        border: const OutlineInputBorder(),
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: IconButton(
+                          tooltip: 'Scanner un reçu',
+                          onPressed: _scannerCommande,
+                          icon: const Icon(Icons.qr_code_scanner),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Card(
+                      child: ListTile(
+                        leading: Icon(Icons.local_shipping, color: bleuC),
+                        title: Text(
+                          'Livraison uniquement',
+                          style: TextStyle(fontWeight: FontWeight.w900),
+                        ),
+                        subtitle: Text(
+                          'Une offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 8 h à 14 h, heure du Cameroun. Après acceptation, faites confirmer le retrait dans les 2 heures, sinon la commande sera proposée à un autre livreur. Les 4 heures de livraison commencent après confirmation du retrait.',
+                        ),
+                      ),
+                    ),
+                    if (livraisonsFiltrees.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 16),
+                        child: CadreListeVide(
+                          'Aucune livraison à accepter ou à livrer pour le moment.',
+                        ),
+                      ),
+                    for (final livraison in livraisonsFiltrees)
+                      _carteLivraison(livraison),
+                    if (historiqueFiltre.isNotEmpty) ...[
+                      const Padding(
+                        padding: EdgeInsets.fromLTRB(4, 24, 4, 8),
+                        child: Text(
+                          'HISTORIQUE DES LIVRAISONS',
+                          style: TextStyle(
+                            color: bleuNuit,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                      for (final livraison in historiqueFiltre)
+                        Card(
+                          margin: const EdgeInsets.only(bottom: 10),
+                          child: ListTile(
+                            leading: const CircleAvatar(
+                              backgroundColor: vertC,
+                              foregroundColor: Colors.white,
+                              child: Icon(Icons.check),
+                            ),
+                            title: Text(
+                              '${livraison['reference']}',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            subtitle: Text(
+                              'Frais : ${_montant(livraison['frais_livraison'])} FCFA\n'
+                              'Livrée le : ${_date(livraison['livree_le'])}',
+                            ),
+                            trailing: widget.role == 'PROPRIETAIRE'
+                                ? IconButton(
+                                    tooltip: 'Supprimer l’historique',
+                                    onPressed: () =>
+                                        _supprimerHistorique(livraison),
+                                    icon: const Icon(
+                                      Icons.delete_outline,
+                                      color: Colors.red,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        ),
+                    ],
                   ],
                 ],
               ),
@@ -374,8 +472,6 @@ class _LivreurPageState extends State<LivreurPage> {
           '',
     );
     final frais = (livraison['frais_livraison'] as num?)?.toInt() ?? 0;
-    // Le total de la commande inclut déjà les frais : on les déduit.
-    final total = ((livraison['total'] as num?)?.toInt() ?? 0) - frais;
     return Card(
       margin: const EdgeInsets.only(top: 12),
       child: Padding(
@@ -436,23 +532,6 @@ class _LivreurPageState extends State<LivreurPage> {
                 style: const TextStyle(fontWeight: FontWeight.w800),
               ),
             ),
-            Container(
-              margin: const EdgeInsets.symmetric(vertical: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-              decoration: BoxDecoration(
-                color: Colors.pink.shade50,
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: Colors.pink.shade200),
-              ),
-              child: Text(
-                'Total de la commande : ${_montant(total)} FCFA',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w900,
-                  color: Colors.pink.shade800,
-                ),
-              ),
-            ),
             if (statut == 'A_ACCEPTER')
               Text('À accepter avant : ${_date(livraison['accepter_avant'])}'),
             if (statut == 'EN_COURS' && livraison['livrer_avant'] != null)
@@ -468,13 +547,41 @@ class _LivreurPageState extends State<LivreurPage> {
                 'Rapportez les articles à la boutique pour confirmation du retour par le propriétaire.',
               ),
             const Divider(),
-            for (final ligne in lignes)
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 3),
-                child: Text(
-                  '${ligne['produit']} · ${ligne['quantite']} × ${ligne['code']}',
+            OutlinedButton.icon(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (context) => AlertDialog(
+                  title: const Text('Articles de la commande'),
+                  content: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ListeArticlesFiltrable<Map<String, dynamic>>(
+                          articles: lignes,
+                          texteRecherche: (ligne) =>
+                              '${ligne['produit']} ${ligne['code']}',
+                          construire: (context, ligne) => Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 3),
+                            child: Text(
+                              '${ligne['produit']} · ${ligne['quantite']} × ${ligne['code']}',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('FERMER'),
+                    ),
+                  ],
                 ),
               ),
+              icon: const Icon(Icons.list_alt),
+              label: const Text('Voir les articles'),
+            ),
             if (statut == 'A_ACCEPTER')
               SizedBox(
                 width: double.infinity,

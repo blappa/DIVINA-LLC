@@ -35,6 +35,8 @@ void main() {
   var erreurSuppressionPhotos = false;
   final etapesSuppression = <String>[];
   final photosASupprimer = <String>[];
+  final modificationsCommandes = <Map<String, dynamic>>[];
+  var remises = <Map<String, dynamic>>[];
 
   setUpAll(() async {
     await Supabase.initialize(
@@ -43,6 +45,13 @@ void main() {
       accessToken: () async => 'test-token',
       authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
       httpClient: MockClient((request) async {
+        if (request.url.path ==
+            '/rest/v1/rpc/modifier_commande_vente_en_attente') {
+          modificationsCommandes.add(
+            jsonDecode(request.body) as Map<String, dynamic>,
+          );
+          return http.Response('', 204, request: request);
+        }
         if (request.url.path == '/rest/v1/rpc/supprimer_brouillon_vente') {
           final params = jsonDecode(request.body) as Map<String, dynamic>;
           expect(params['p_id'], 'draft-id');
@@ -84,8 +93,38 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
-        if (request.url.path == '/rest/v1/commandes_vente' ||
+        if (request.url.path == '/rest/v1/rpc/get_remises_articles') {
+          return http.Response(
+            jsonEncode(remises),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/rechercher_article_scan_vente') {
+          return http.Response(
+            jsonEncode([
+              {
+                'code': '123',
+                'nom': 'Article test',
+                'prix_vente': 900,
+                'prix_achat': 200,
+                'quantite': 10,
+                'categorie': 'Divers',
+                'actif': true,
+                'supprime_definitivement': false,
+              },
+            ]),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/articles' ||
+            request.url.path == '/rest/v1/employes' ||
+            request.url.path == '/rest/v1/commandes_vente' ||
             request.url.path == '/rest/v1/rpc/get_suivi_commandes_vente' ||
+            request.url.path == '/rest/v1/rpc/get_retraits_livraison' ||
             request.url.path ==
                 '/rest/v1/rpc/get_notifications_approvisionnement' ||
             request.url.path == '/rest/v1/rpc/get_notifications_employe') {
@@ -190,6 +229,222 @@ void main() {
     );
   });
 
+  testWidgets('affiche la remise et la recalcule sur le prix saisi', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() {
+      Donnees.produits = oldProducts;
+      remises = [];
+    });
+    Donnees.produits = [
+      Produit('123', 'Article test', 1000, 10, 'Divers', 200),
+    ];
+    remises = [
+      {'code': '123', 'remise': 20},
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'PROPRIETAIRE',
+          quantitesInitiales: {'123': 1},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Promotion : -20.0 % · 800 FCFA'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Prix de vente'),
+      '700',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Promotion : -20.0 % · 560 FCFA'), findsOneWidget);
+  });
+
+  testWidgets('recherche les articles du catalogue et de la commande', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    Donnees.produits = [
+      Produit('001', 'Robe bleue', 1000, 10, 'Divers', 200),
+      Produit('002', 'Robe rouge', 2000, 10, 'Divers', 200),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'PROPRIETAIRE',
+          quantitesInitiales: {'001': 1, '002': 1},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final rechercheCommande = find
+        .widgetWithText(TextField, 'Rechercher un article ou un code-barres')
+        .first;
+    await tester.enterText(rechercheCommande, '002');
+    await tester.pumpAndSettle();
+    expect(find.text('Robe rouge'), findsOneWidget);
+    expect(find.text('Robe bleue'), findsNothing);
+    await tester.enterText(rechercheCommande, '');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ARTICLE'));
+    await tester.pumpAndSettle();
+    final rechercheCatalogue = find
+        .widgetWithText(TextField, 'Rechercher un article ou un code-barres')
+        .last;
+    await tester.enterText(rechercheCatalogue, '001 bleue');
+    await tester.pumpAndSettle();
+    final feuille = find.byType(BottomSheet).last;
+    expect(
+      find.descendant(of: feuille, matching: find.text('Robe rouge')),
+      findsNothing,
+    );
+    expect(
+      find.descendant(of: feuille, matching: find.text('Robe bleue')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('modifie une commande existante sans changer ses prix vendeur', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() {
+      Donnees.produits = oldProducts;
+      remises = [];
+    });
+    modificationsCommandes.clear();
+    remises = [
+      {'code': '123', 'remise': 20},
+    ];
+    Donnees.produits = [Produit('123', 'Article test', 900, 10, 'Divers', 200)];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'VENDEUR',
+          commandeExistante: {
+            'id': 'commande-id',
+            'updated_at': '2026-12-07T10:00:00Z',
+            'client': 'Alice',
+            'client_telephone': '123',
+            'adresse_livraison': 'Adresse',
+            'frais_livraison': 50,
+          },
+          lignesExistantes: [
+            {
+              'id': 'ligne-123',
+              'code': '123',
+              'produit': 'Article test',
+              'quantite': 2,
+              'prix_unitaire': 600,
+            },
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('MODIFIER LA COMMANDE'), findsOneWidget);
+    expect(find.widgetWithText(TextFormField, 'Téléphone'), findsNothing);
+    expect(find.text('Prix : 600 FCFA'), findsOneWidget);
+    expect(find.textContaining('Quantité : 2'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Nom du client *'),
+      'Alice modifiée',
+    );
+    await tester.tap(find.byTooltip('Ajouter une unité'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('ENREGISTRER LES MODIFICATIONS'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('ENREGISTRER LES MODIFICATIONS'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ENREGISTRER LES MODIFICATIONS'));
+    await tester.pumpAndSettle();
+    expect(modificationsCommandes, hasLength(1));
+    expect(modificationsCommandes.single['p_commande_id'], 'commande-id');
+    expect(modificationsCommandes.single['p_client'], 'Alice modifiée');
+    expect(modificationsCommandes.single['p_telephone'], '123');
+    expect(modificationsCommandes.single['p_lignes'], [
+      {'id': 'ligne-123', 'code': '123', 'quantite': 3, 'prix_unitaire': 600},
+    ]);
+  });
+
+  testWidgets('le propriétaire modifie le prix d’une commande existante', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    modificationsCommandes.clear();
+    Donnees.produits = [Produit('123', 'Article test', 900, 10, 'Divers', 200)];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'PROPRIETAIRE',
+          commandeExistante: {
+            'id': 'commande-id',
+            'updated_at': '2026-12-07T10:00:00Z',
+            'client': 'Alice',
+            'client_telephone': '123',
+            'adresse_livraison': 'Adresse',
+            'frais_livraison': 50,
+          },
+          lignesExistantes: [
+            {
+              'id': 'ligne-123',
+              'code': '123',
+              'produit': 'Article test',
+              'quantite': 2,
+              'prix_unitaire': 600,
+            },
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextFormField, 'Téléphone'), findsNothing);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Prix de vente'),
+      '700',
+    );
+    await tester.scrollUntilVisible(
+      find.text('ENREGISTRER LES MODIFICATIONS'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('ENREGISTRER LES MODIFICATIONS'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ENREGISTRER LES MODIFICATIONS'));
+    await tester.pumpAndSettle();
+    expect(modificationsCommandes.single['p_lignes'], [
+      {'id': 'ligne-123', 'code': '123', 'quantite': 2, 'prix_unitaire': 700},
+    ]);
+  });
+
+  for (final role in ['VENDEUR', 'GESTIONNAIRE']) {
+    testWidgets(
+      'la nouvelle commande $role ne montre pas le paiement désactivé',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(home: NouvelleCommandeVentePage(role: role)),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Nom du client *'), findsOneWidget);
+        expect(find.widgetWithText(TextFormField, 'Téléphone'), findsNothing);
+        expect(find.text('Mode de paiement'), findsNothing);
+        await tester.scrollUntilVisible(
+          find.text('SOUMETTRE POUR VALIDATION'),
+          300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('SOUMETTRE POUR VALIDATION'), findsOneWidget);
+        expect(find.text('Mode de paiement'), findsNothing);
+      },
+    );
+  }
+
   testWidgets('saving a draft preserves owner prices and reports a conflict', (
     tester,
   ) async {
@@ -249,8 +504,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Le brouillon a été modifié'), findsOneWidget);
-    expect(find.text('MODIFIER LE BROUILLON'), findsOneWidget);
+    expect(find.textContaining('Le catalogue a été modifié'), findsOneWidget);
+    expect(find.text('MODIFIER LE CATALOGUE'), findsOneWidget);
     expect(requetes.single['p_id'], 'draft-id');
     expect(requetes.single['p_version'], 2);
     final donnees = requetes.single['p_donnees'] as Map<String, dynamic>;
@@ -283,7 +538,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
     await tester.pumpAndSettle();
-    expect(find.text('Ouvrir'), findsOneWidget);
+    expect(find.text('Catalogue BR-TEST enregistré.'), findsOneWidget);
     expect(requetes.length, 2);
     expect(requetes.last['p_version'], 3);
   });
@@ -315,17 +570,27 @@ void main() {
         const MaterialApp(home: CommandesVentePage(role: 'VENDEUR')),
       );
       await tester.pumpAndSettle();
-      var badge = tester.widget<Badge>(find.byType(Badge));
+      var badge = tester.widget<Badge>(
+        find.descendant(
+          of: find.byTooltip('Catalogues'),
+          matching: find.byType(Badge),
+        ),
+      );
       expect(badge.isLabelVisible, isTrue);
       expect(badge.backgroundColor, Colors.red);
       expect(find.text('2'), findsOneWidget);
 
-      await tester.tap(find.byTooltip('Brouillons'));
+      await tester.tap(find.byTooltip('Catalogues'));
       await tester.pumpAndSettle();
       nombreBrouillons = 0;
       await tester.pageBack();
       await tester.pumpAndSettle();
-      badge = tester.widget<Badge>(find.byType(Badge));
+      badge = tester.widget<Badge>(
+        find.descendant(
+          of: find.byTooltip('Catalogues'),
+          matching: find.byType(Badge),
+        ),
+      );
       expect(badge.isLabelVisible, isFalse);
       expect(find.byIcon(Icons.drafts_outlined), findsOneWidget);
 
@@ -339,7 +604,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('!'), findsOneWidget);
       expect(
-        find.byTooltip('Brouillons : nombre indisponible'),
+        find.byTooltip('Catalogues : nombre indisponible'),
         findsOneWidget,
       );
       erreurComptage = false;
@@ -356,9 +621,9 @@ void main() {
         const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
       );
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Brouillons'), findsOneWidget);
+      expect(find.byTooltip('Catalogues'), findsOneWidget);
       expect(find.text('1'), findsOneWidget);
-      await tester.tap(find.byTooltip('Brouillons'));
+      await tester.tap(find.byTooltip('Catalogues'));
       await tester.pumpAndSettle();
       expect(find.text('BR-TEST · Client'), findsOneWidget);
       nombreBrouillons = 0;
@@ -403,11 +668,11 @@ void main() {
     await tester.tap(find.text('Menu').last);
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('Mes brouillons'),
+      find.text('Mes catalogues'),
       200,
       scrollable: find.byType(Scrollable).last,
     );
-    expect(find.text('Mes brouillons'), findsOneWidget);
+    expect(find.text('Mes catalogues'), findsOneWidget);
     expect(find.text('0'), findsNothing);
 
     await tester.tap(find.text('PLACER UNE COMMANDE'));
@@ -434,10 +699,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
     await tester.pumpAndSettle();
-    expect(find.text('Mes brouillons'), findsOneWidget);
+    expect(find.text('Mes catalogues'), findsOneWidget);
     expect(find.text('1'), findsOneWidget);
 
-    await tester.tap(find.text('Mes brouillons'));
+    await tester.tap(find.text('Mes catalogues'));
     await tester.pumpAndSettle();
     expect(find.text('BR-TEST · Client'), findsOneWidget);
     nombreBrouillons = 0;
@@ -484,25 +749,25 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('BR-TEST · Client'), findsOneWidget);
-    expect(find.byTooltip('Supprimer le brouillon'), findsOneWidget);
+    expect(find.byTooltip('Supprimer le catalogue'), findsOneWidget);
     await tester.pumpWidget(
       const MaterialApp(home: BrouillonsVentePage(role: 'PROPRIETAIRE')),
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Supprimer le brouillon'), findsOneWidget);
+    expect(find.byTooltip('Supprimer le catalogue'), findsOneWidget);
     etapesSuppression.clear();
-    await tester.tap(find.byTooltip('Supprimer le brouillon'));
+    await tester.tap(find.byTooltip('Supprimer le catalogue'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Les photos du catalogue'), findsOneWidget);
     await tester.tap(find.text('ANNULER'));
     await tester.pumpAndSettle();
     expect(etapesSuppression, isEmpty);
-    await tester.tap(find.byTooltip('Supprimer le brouillon'));
+    await tester.tap(find.byTooltip('Supprimer le catalogue'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('SUPPRIMER'));
     await tester.pumpAndSettle();
     expect(etapesSuppression, ['début', 'liste', 'fin']);
-    expect(find.text('Brouillon supprimé.'), findsOneWidget);
+    expect(find.text('Catalogue supprimé.'), findsOneWidget);
     suppressionEnCours = false;
   });
 
@@ -516,7 +781,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Suppression incomplète : réessayez.'), findsOneWidget);
-    expect(find.byTooltip('Supprimer le brouillon'), findsOneWidget);
+    expect(find.byTooltip('Supprimer le catalogue'), findsOneWidget);
     await tester.tap(find.text('BR-TEST · Client'));
     await tester.pumpAndSettle();
     expect(find.byType(NouvelleCommandeVentePage), findsNothing);

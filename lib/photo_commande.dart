@@ -3,7 +3,8 @@ import 'dart:typed_data';
 
 import 'package:barcode/barcode.dart';
 import 'package:image/image.dart' as img;
-import 'package:yomu/yomu.dart';
+import 'package:zxing_lib/common.dart' as zxing;
+import 'package:zxing_lib/zxing.dart' as zxing;
 
 img.Image _decoderPhoto(Uint8List photo) {
   final decoder = img.findDecoderForData(photo);
@@ -112,6 +113,69 @@ Float32List preparerImageReconnaissance(Uint8List photo) {
   return entree;
 }
 
+Uint8List photoPubliciteAvecCodeBarres(Uint8List photo, String code) {
+  if (code.isEmpty) throw const FormatException('Code-barres vide.');
+  final barcode = Barcode.code128();
+  barcode.verify(code);
+  final image = _decoderPhoto(photo);
+  final facteur = math.min(
+    1.0,
+    math.min(1600 / image.width, 1600 / image.height),
+  );
+  final resultat = img.copyResize(
+    image,
+    width: math.max(1, (image.width * facteur).round()),
+    height: math.max(1, (image.height * facteur).round()),
+  );
+  final modulesPerCode = (code.length + 5) * 11;
+  final largeurCode =
+      math
+              .max(modulesPerCode * 2, (resultat.width * 0.22).round())
+              .clamp(1, math.max(1, (resultat.width * 0.5).round()))
+          as int;
+  final hauteurCode = math.max(16, (resultat.height * 0.05).round()) as int;
+  const marge = 6;
+  final largeurFond = (largeurCode + marge * 2) as int;
+  final hauteurFond = (hauteurCode + marge * 2 + 12) as int;
+  final x0 = math.max(0, resultat.width - largeurFond - 8) as int;
+  final y0 = math.max(0, resultat.height - hauteurFond - 8) as int;
+  img.fillRect(
+    resultat,
+    x1: x0,
+    y1: y0,
+    x2: math.min(resultat.width - 1, x0 + largeurFond - 1),
+    y2: math.min(resultat.height - 1, y0 + hauteurFond - 1),
+    color: img.ColorRgba8(255, 255, 255, 235),
+  );
+  for (final barre
+      in barcode
+          .make(
+            code,
+            width: largeurCode.toDouble(),
+            height: hauteurCode.toDouble(),
+          )
+          .whereType<BarcodeBar>()) {
+    if (!barre.black) continue;
+    img.fillRect(
+      resultat,
+      x1: x0 + marge + barre.left.round(),
+      y1: y0 + marge,
+      x2: x0 + marge + math.max(barre.right.round() - 1, barre.left.round()),
+      y2: y0 + marge + hauteurCode - 1,
+      color: img.ColorRgb8(0, 0, 0),
+    );
+  }
+  img.drawString(
+    resultat,
+    code,
+    font: img.arial14,
+    x: x0 + marge,
+    y: y0 + marge + hauteurCode + 1,
+    color: img.ColorRgb8(0, 0, 0),
+  );
+  return Uint8List.fromList(img.encodeJpg(resultat, quality: 92));
+}
+
 Uint8List photoAvecCodeBarres(Uint8List photo, String code) {
   if (code.isEmpty) throw const FormatException('Code-barres vide.');
   final barcode = Barcode.code128();
@@ -178,6 +242,18 @@ Uint8List photoAvecCodeBarres(Uint8List photo, String code) {
 
 String lireCodeBarresPhoto(Uint8List photo) {
   final image = _decoderPhoto(photo).convert(numChannels: 4);
+  final code = _detecterCode(
+    image,
+    const zxing.DecodeHint(
+      possibleFormats: [zxing.BarcodeFormat.code128],
+      tryHarder: true,
+    ),
+  );
+  if (code != null) return code;
+  throw const FormatException('Aucun code-barres lisible sur cette photo.');
+}
+
+String? _detecterCode(img.Image image, zxing.DecodeHint options) {
   final partieBasse = img.copyCrop(
     image,
     x: 0,
@@ -185,28 +261,33 @@ String lireCodeBarresPhoto(Uint8List photo) {
     width: image.width,
     height: image.height - image.height ~/ 2,
   );
-  const lecteur = Yomu(
-    enableQRCode: false,
-    barcodeScanner: BarcodeScanner(decoders: [Code128Decoder()]),
-  );
   for (final candidat in [partieBasse, image]) {
+    final rgba = candidat.getBytes(order: img.ChannelOrder.rgba);
+    final luminance = Uint8List(candidat.width * candidat.height);
+    for (var i = 0; i < luminance.length; i++) {
+      final offset = i * 4;
+      luminance[i] =
+          (rgba[offset] + 2 * rgba[offset + 1] + rgba[offset + 2]) ~/ 4;
+    }
+    final source = zxing.RGBLuminanceSource.orig(
+      candidat.width,
+      candidat.height,
+      luminance,
+    );
     try {
-      return lecteur
-          .decode(
-            YomuImage.rgba(
-              bytes: candidat.getBytes(order: img.ChannelOrder.rgba),
-              width: candidat.width,
-              height: candidat.height,
-            ),
-          )
+      return zxing.MultiFormatReader()
+          .decode(zxing.BinaryBitmap(zxing.HybridBinarizer(source)), options)
           .text;
-    } on DetectionException {
-      continue;
-    } on DecodeException {
+    } on zxing.NotFoundException {
       continue;
     }
   }
-  throw const FormatException('Aucun code-barres lisible sur cette photo.');
+  return null;
+}
+
+String? detecterCodeSurPhoto(Uint8List photo) {
+  final image = _decoderPhoto(photo).convert(numChannels: 4);
+  return _detecterCode(image, const zxing.DecodeHint(tryHarder: true));
 }
 
 Uint8List preparerPhotoSelection(Uint8List photo, String codeAttendu) {
@@ -240,7 +321,7 @@ Map<String, Uint8List> associerPhotosSelection(
     }
     if (!codesBrouillon.contains(code)) {
       throw FormatException(
-        'Photo ${index + 1} : le code $code ne figure pas dans le brouillon.',
+        'Photo ${index + 1} : le code $code ne figure pas dans le catalogue.',
       );
     }
     if (selection.containsKey(code)) {

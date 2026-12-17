@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:divina_shopping/app.dart';
+import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/commandes_vente.dart';
+import 'package:divina_shopping/elements_import_manquants.dart';
 import 'package:divina_shopping/photo_commande.dart';
 import 'package:divina_shopping/reconnaissance_photo.dart';
 import 'package:divina_shopping/supabase_service.dart';
@@ -57,6 +59,7 @@ class _ReconnaissanceTest extends ReconnaissancePhoto {
     Uint8List photo,
     List<Produit> catalogue, {
     void Function(int, int)? progression,
+    int? limite = 5,
   }) async {
     if (echec) throw Exception('Modèle indisponible');
     return ResultatReconnaissancePhoto([
@@ -66,17 +69,36 @@ class _ReconnaissanceTest extends ReconnaissancePhoto {
   }
 }
 
+class _ReconnaissanceSelectionTest extends ReconnaissancePhoto {
+  int appels = 0;
+
+  @override
+  Future<ResultatReconnaissancePhoto> rechercher(
+    Uint8List photo,
+    List<Produit> catalogue, {
+    void Function(int, int)? progression,
+    int? limite = 5,
+  }) async {
+    appels++;
+    return ResultatReconnaissancePhoto([
+      PropositionPhoto(catalogue.first, 0.9),
+    ], 0);
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const id = '00000000-0000-4000-8000-000000000101';
   final selecteur = _SelecteurTest();
   final partage = _PartageTest();
   final objets = <String, Uint8List>{};
+  final objetsPublicite = <String, Uint8List>{};
   Map<String, dynamic>? enregistrement;
   final sauvegardes = <Map<String, dynamic>>[];
   final soumissions = <Map<String, dynamic>>[];
   final creations = <Map<String, dynamic>>[];
   final photosCatalogue = <String, Uint8List>{};
+  final photosParArticle = <String, List<({String chemin, bool principale})>>{};
   final photosTeleversees = <String>[];
   final contenusTeleverses = <String, Uint8List>{};
   var lectureCatalogueRefusee = false;
@@ -85,6 +107,7 @@ void main() {
   bool echecSoumission = false;
   bool perteReponseSauvegarde = false;
   bool accesPhotoRefuse = false;
+  bool accesPhotoPubliciteRefuse = false;
   int lecturesPhotos = 0;
   String? colonnesLignes;
   late Map<String, dynamic> brouillon;
@@ -101,6 +124,22 @@ void main() {
         detectSessionInUri: false,
       ),
       httpClient: MockClient((request) async {
+        if (request.url.path == '/rest/v1/articles') {
+          return http.Response(
+            '[]',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/get_remises_articles') {
+          return http.Response(
+            '[]',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path == '/auth/v1/token') {
           final payload = base64Url
               .encode(
@@ -133,10 +172,15 @@ void main() {
           );
         }
         if (request.url.path == '/rest/v1/rpc/get_photos_article') {
+          final code = (jsonDecode(request.body) as Map)['p_code'] as String;
           return http.Response(
             jsonEncode([
-              for (final chemin in photosCatalogue.keys)
-                {'chemin': chemin, 'principale': false},
+              for (final photo
+                  in photosParArticle[code] ??
+                      photosCatalogue.keys.map(
+                        (chemin) => (chemin: chemin, principale: false),
+                      ))
+                {'chemin': photo.chemin, 'principale': photo.principale},
             ]),
             200,
             request: request,
@@ -202,7 +246,8 @@ void main() {
             request: request,
           );
         }
-        if (request.url.path ==
+        if (request.url.path == '/rest/v1/rpc/creer_commande_avec_paiement' ||
+            request.url.path ==
                 '/rest/v1/rpc/creer_commande_vente_avec_photos' ||
             request.url.path == '/rest/v1/rpc/creer_commande_vente') {
           creations.add(jsonDecode(request.body) as Map<String, dynamic>);
@@ -221,6 +266,22 @@ void main() {
           );
         }
         const prefix = '/storage/v1/object/brouillons-vente/';
+        const prefixPublicite = '/storage/v1/object/photos-publicites-import/';
+        if (request.url.path.startsWith(prefixPublicite)) {
+          final chemin = request.url.path.substring(prefixPublicite.length);
+          if (accesPhotoPubliciteRefuse) {
+            return http.Response('{"message":"refusé"}', 403, request: request);
+          }
+          final contenu = objetsPublicite[chemin];
+          if (contenu == null) {
+            return http.Response(
+              '{"message":"introuvable"}',
+              404,
+              request: request,
+            );
+          }
+          return http.Response.bytes(contenu, 200, request: request);
+        }
         if (request.url.path.startsWith(prefix)) {
           final chemin = request.url.path.substring(prefix.length);
           if (request.method == 'POST') {
@@ -287,7 +348,8 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
-        if (request.url.path == '/rest/v1/rpc/get_suivi_commandes_vente') {
+        if (request.url.path == '/rest/v1/rpc/get_suivi_commandes_vente' ||
+            request.url.path == '/rest/v1/commandes_vente_modifications') {
           return http.Response(
             '[]',
             200,
@@ -326,9 +388,8 @@ void main() {
               headers: {'content-range': '0-0/1'},
             );
           }
-          final isSingle = request.url.queryParameters.containsKey('id');
           return http.Response(
-            jsonEncode(isSingle ? brouillon : [brouillon]),
+            jsonEncode([brouillon]),
             200,
             request: request,
             headers: {'content-type': 'application/json'},
@@ -353,10 +414,7 @@ void main() {
         }
         expect(
           request.url.path,
-          anyOf(
-            '/rest/v1/rpc/soumettre_brouillon_vente',
-            '/rest/v1/rpc/soumettre_brouillon_avec_photos',
-          ),
+          '/rest/v1/rpc/soumettre_brouillon_avec_paiement',
         );
         soumissions.add(jsonDecode(request.body) as Map<String, dynamic>);
         return http.Response(
@@ -383,11 +441,13 @@ void main() {
 
   setUp(() {
     objets.clear();
+    objetsPublicite.clear();
     enregistrement = null;
     sauvegardes.clear();
     soumissions.clear();
     creations.clear();
     photosCatalogue.clear();
+    photosParArticle.clear();
     photosTeleversees.clear();
     contenusTeleverses.clear();
     lectureCatalogueRefusee = false;
@@ -396,6 +456,7 @@ void main() {
     echecSoumission = false;
     perteReponseSauvegarde = false;
     accesPhotoRefuse = false;
+    accesPhotoPubliciteRefuse = false;
     lecturesPhotos = 0;
     colonnesLignes = null;
     partage.params = null;
@@ -431,6 +492,81 @@ void main() {
     expect(colonnesLignes, isNot(contains('photo_selection_client_url')));
   });
 
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets('photo de commande conservée dans le brouillon pour $role', (
+      tester,
+    ) async {
+      final anciensProduits = Donnees.produits;
+      addTearDown(() => Donnees.produits = anciensProduits);
+      Donnees.produits = [
+        Produit(
+          '123',
+          'Premier',
+          500,
+          10,
+          'Divers',
+          200,
+          imageUrl: 'https://example.invalid/principale.jpg',
+        ),
+        Produit('456', 'Second', 300, 10, 'Divers', 100),
+      ];
+      photosParArticle['123'] = [
+        (chemin: 'https://example.invalid/principale.jpg', principale: true),
+        (chemin: 'https://example.invalid/autre.jpg', principale: false),
+      ];
+      if (role == 'PROPRIETAIRE') {
+        (brouillon['donnees'] as Map)['mode_paiement'] = 'ESPECES';
+      }
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(role: role, brouillon: brouillon),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final selection = find.text('PHOTO DE LA COMMANDE').first;
+      await tester.ensureVisible(selection);
+      await tester.tap(selection);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Photo suivante'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('UTILISER CETTE PHOTO'));
+      await tester.pumpAndSettle();
+      expect(
+        Donnees.produits.first.imageUrl,
+        'https://example.invalid/principale.jpg',
+      );
+      await tester.scrollUntilVisible(
+        find.text('ENREGISTRER EN BROUILLON'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
+      await tester.pumpAndSettle();
+      final donnees = enregistrement!['p_donnees'] as Map;
+      final ligne = (donnees['lignes'] as List).first as Map;
+      expect(ligne['photo_commande'], 'https://example.invalid/autre.jpg');
+      expect(photosTeleversees, isEmpty);
+
+      brouillon['donnees'] = donnees;
+      brouillon['version'] = 2;
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(role: role, brouillon: brouillon),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widgetList<ArticleImage>(find.byType(ArticleImage))
+            .any(
+              (image) => image.chemin == 'https://example.invalid/autre.jpg',
+            ),
+        isTrue,
+      );
+    });
+  }
+
   Future<void> agirEtAttendre(
     WidgetTester tester,
     Finder bouton,
@@ -441,7 +577,7 @@ void main() {
       await tester.tap(bouton);
       for (var essai = 0; essai < 120; essai++) {
         await Future<void>.delayed(const Duration(milliseconds: 250));
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 20));
         if (termine()) return;
       }
       throw StateError('Le traitement photo ne s’est pas terminé.');
@@ -453,16 +589,34 @@ void main() {
     }
   }
 
-  testWidgets('attaches marked photo and imports confirmed client selection', (
+  testWidgets('imports confirmed client selection from an existing draft', (
     tester,
   ) async {
     final anciensProduits = Donnees.produits;
     addTearDown(() => Donnees.produits = anciensProduits);
     Donnees.produits = [
       Produit('123', 'Premier', 500, 10, 'Divers', 200),
-      Produit('456', 'Second', 300, 10, 'Divers', 100),
+      Produit(
+        '456',
+        'Second',
+        300,
+        10,
+        'Divers',
+        100,
+        imageUrl: 'https://example.invalid/second.jpg',
+      ),
     ];
-    selecteur.proposition = XFile.fromData(photo(), name: 'photo.jpg');
+    objets['$id/offre.jpg'] = photoAvecCodeBarres(photo(), '123');
+    objets['$id/originale.jpg'] = photo();
+    (brouillon['donnees'] as Map)['lignes'] = [
+      {
+        'code': '123',
+        'quantite': 2,
+        'photo_proposition': '$id/offre.jpg',
+        'photo_catalogue_source': '$id/originale.jpg',
+      },
+      {'code': '456', 'quantite': 2},
+    ];
     final retour = photoAvecCodeBarres(photo(), '123');
     selecteur.selection = [XFile.fromData(retour, name: 'retour.jpg')];
     await tester.pumpWidget(
@@ -470,20 +624,19 @@ void main() {
         home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
       ),
     );
-    await agirEtAttendre(
-      tester,
-      find.text('Ajouter une photo proposée').first,
-      () => objets.length == 2,
-    );
+    await tester.pumpAndSettle();
     expect(objets.length, 2);
     expect(lireCodeBarresPhoto(objets.values.first), '123');
-    expect(find.text('Changer la photo proposée'), findsOneWidget);
+    expect(find.text('Changer la photo proposée'), findsNothing);
+    expect(find.text('Ajouter une photo proposée'), findsNothing);
 
     await tester.scrollUntilVisible(
       find.text('IMPORTER LES PHOTOS DU CLIENT'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('IMPORTER LES PHOTOS DU CLIENT'));
+    await tester.pumpAndSettle();
     await agirEtAttendre(
       tester,
       find.text('IMPORTER LES PHOTOS DU CLIENT'),
@@ -494,11 +647,241 @@ void main() {
     await agirEtAttendre(
       tester,
       find.text('CONFIRMER LA SÉLECTION'),
-      () => objets.length == 3,
+      () => enregistrement != null,
     );
     expect(objets.length, 3);
-    expect(find.text('Second'), findsNothing);
-    expect(find.text('Quantité : 1'), findsOneWidget);
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
+    await tester.pumpAndSettle();
+    expect(find.text('Second'), findsWidgets);
+    expect(find.text('Article absent des photos importées'), findsOneWidget);
+    final confirmation = find.text('Article confirmé par le client');
+    expect(confirmation, findsOneWidget);
+    final ligneConfirmee = find
+        .ancestor(of: confirmation, matching: find.byType(Row))
+        .first;
+    expect(
+      tester
+          .widget<Icon>(
+            find.descendant(
+              of: ligneConfirmee,
+              matching: find.byIcon(Icons.check_circle),
+            ),
+          )
+          .color,
+      vertC,
+    );
+    final carteAbsente = find.ancestor(
+      of: find.text('Article absent des photos importées'),
+      matching: find.byType(Card),
+    );
+    expect(
+      find.descendant(
+        of: carteAbsente,
+        matching: find.text('Code-barres : 456'),
+      ),
+      findsOneWidget,
+    );
+    final imageAbsente = tester.widget<ArticleImage>(
+      find.descendant(of: carteAbsente, matching: find.byType(ArticleImage)),
+    );
+    expect(imageAbsente.code, '456');
+    expect(imageAbsente.chemin, 'https://example.invalid/second.jpg');
+    final associer = find.descendant(
+      of: carteAbsente,
+      matching: find.byTooltip('Associer manuellement'),
+    );
+    await tester.ensureVisible(associer);
+    await tester.pumpAndSettle();
+    await tester.tap(associer);
+    await tester.pumpAndSettle();
+    expect(find.text('Article absent des photos importées'), findsOneWidget);
+    expect(
+      find.text(
+        'Associez une photo non associée à cet article pour le confirmer.',
+      ),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(seconds: 5));
+    final photosAssociees = find.text('Photos associé');
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 1000));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(photosAssociees);
+    await tester.pumpAndSettle();
+    await tester.tap(photosAssociees);
+    await tester.pumpAndSettle();
+    expect(find.text('Photo confirmée par le client'), findsOneWidget);
+    expect(find.byType(Image), findsWidgets);
+    await tester.tap(find.text('FERMER'));
+    await tester.pumpAndSettle();
+    final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
+    final lignes = donnees['lignes'] as List;
+    expect(lignes.length, 2);
+    final premiere = lignes.firstWhere((ligne) => ligne['code'] == '123');
+    expect(premiere['quantite'], 2);
+    expect(donnees['selection_client_confirmee'], false);
+    expect(objets.keys, contains(premiere['photo_proposition']));
+    expect(objets.keys, contains(premiere['photo_selection_client']));
+    expect(objets.keys, contains(premiere['photo_catalogue_source']));
+    expect(
+      (donnees['elements_import_manquants'] as List).single['code'],
+      '456',
+    );
+    expect(
+      (donnees['elements_import_manquants'] as List).single['quantite'],
+      2,
+    );
+    brouillon['donnees'] = donnees;
+    brouillon['version'] = 2;
+    enregistrement = null;
+    selecteur.selection = [
+      XFile.fromData(photoAvecCodeBarres(photo(), '456'), name: 'second.jpg'),
+    ];
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Code 456'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('IMPORTER LES PHOTOS DU CLIENT'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('IMPORTER LES PHOTOS DU CLIENT'));
+    await tester.pumpAndSettle();
+    await agirEtAttendre(
+      tester,
+      find.text('IMPORTER LES PHOTOS DU CLIENT'),
+      () => find.text('CONFIRMER LA SÉLECTION').evaluate().isNotEmpty,
+    );
+    await agirEtAttendre(
+      tester,
+      find.text('CONFIRMER LA SÉLECTION'),
+      () => enregistrement != null,
+    );
+    final actualisees = enregistrement!['p_donnees'] as Map<String, dynamic>;
+    expect(actualisees['elements_import_manquants'], isEmpty);
+    final seconde = (actualisees['lignes'] as List).firstWhere(
+      (ligne) => ligne['code'] == '456',
+    );
+    expect(seconde['quantite'], 2);
+    expect(objets.keys, contains(seconde['photo_selection_client']));
+  });
+
+  testWidgets('un nouvel import préserve une photo de publicité en attente', (
+    tester,
+  ) async {
+    const publiciteId = '00000000-0000-4000-8000-000000000202';
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [
+      Produit('123', 'Premier', 500, 10, 'Divers', 200),
+      Produit('456', 'Second', 300, 10, 'Divers', 100),
+    ];
+    objetsPublicite['$publiciteId/premiere.jpg'] = photo();
+    (brouillon['donnees'] as Map)
+      ..['publicite_id'] = publiciteId
+      ..['photos_client_publicite_en_attente'] = [
+        {'code': '123', 'photo': '$publiciteId/premiere.jpg'},
+      ];
+    selecteur.selection = [
+      XFile.fromData(photoAvecCodeBarres(photo(), '456'), name: 'second.jpg'),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('IMPORTER LES PHOTOS DU CLIENT'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await agirEtAttendre(
+      tester,
+      find.text('IMPORTER LES PHOTOS DU CLIENT'),
+      () => find.text('CONFIRMER LA SÉLECTION').evaluate().isNotEmpty,
+    );
+    await agirEtAttendre(
+      tester,
+      find.text('CONFIRMER LA SÉLECTION'),
+      () => enregistrement != null,
+    );
+    final donnees = enregistrement!['p_donnees'] as Map;
+    expect(donnees['elements_import_manquants'], isEmpty);
+    for (final ligne in donnees['lignes'] as List) {
+      expect(objets.containsKey(ligne['photo_selection_client']), isTrue);
+    }
+    expect(find.text('Article absent des photos importées'), findsNothing);
+  });
+
+  testWidgets('conserve un nouvel import si la copie de publicité échoue', (
+    tester,
+  ) async {
+    const publiciteId = '00000000-0000-4000-8000-000000000202';
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [
+      Produit('123', 'Premier', 500, 10, 'Divers', 200),
+      Produit('456', 'Second', 300, 10, 'Divers', 100),
+    ];
+    objetsPublicite['$publiciteId/premiere.jpg'] = photo();
+    accesPhotoPubliciteRefuse = true;
+    (brouillon['donnees'] as Map)
+      ..['publicite_id'] = publiciteId
+      ..['photos_client_publicite_en_attente'] = [
+        {'code': '123', 'photo': '$publiciteId/premiere.jpg'},
+      ];
+    selecteur.selection = [
+      XFile.fromData(photoAvecCodeBarres(photo(), '456'), name: 'second.jpg'),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('IMPORTER LES PHOTOS DU CLIENT'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await agirEtAttendre(
+      tester,
+      find.text('IMPORTER LES PHOTOS DU CLIENT'),
+      () => find.text('CONFIRMER LA SÉLECTION').evaluate().isNotEmpty,
+    );
+    await agirEtAttendre(
+      tester,
+      find.text('CONFIRMER LA SÉLECTION'),
+      () => find
+          .textContaining('Impossible d’importer la sélection')
+          .evaluate()
+          .isNotEmpty,
+    );
+    final donnees = enregistrement!['p_donnees'] as Map;
+    expect(donnees['elements_import_manquants'], isEmpty);
+    expect(
+      (donnees['photos_client_publicite_en_attente'] as List).single['photo'],
+      '$publiciteId/premiere.jpg',
+    );
+    final ligne = (donnees['lignes'] as List).singleWhere(
+      (ligne) => ligne['code'] == '456',
+    );
+    expect(objets.containsKey(ligne['photo_selection_client']), isTrue);
+    brouillon['donnees'] = donnees;
+    brouillon['version'] = 2;
+    accesPhotoPubliciteRefuse = false;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+      ),
+    );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('ENREGISTRER EN BROUILLON'),
       200,
@@ -508,22 +891,331 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
     await tester.pumpAndSettle();
-    final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
-    final lignes = donnees['lignes'] as List;
-    expect(lignes.length, 1);
-    expect(lignes.single['code'], '123');
-    expect(lignes.single['quantite'], 1);
-    expect(donnees['selection_client_confirmee'], true);
-    expect(objets.keys, contains(lignes.single['photo_proposition']));
-    expect(objets.keys, contains(lignes.single['photo_selection_client']));
-    expect(objets.keys, contains(lignes.single['photo_catalogue_source']));
+    final recuperees = enregistrement!['p_donnees'] as Map;
+    expect(recuperees.containsKey('photos_client_publicite_en_attente'), false);
+    expect(recuperees['elements_import_manquants'], isEmpty);
+    expect(
+      (recuperees['lignes'] as List).every(
+        (ligne) => objets.containsKey(ligne['photo_selection_client']),
+      ),
+      isTrue,
+    );
   });
 
-  testWidgets('shares the saved photos through the native share interface', (
+  testWidgets('affiche photo et code détecté pour une sélection non associée', (
     tester,
   ) async {
-    final marquee = photoAvecCodeBarres(photo(), '123');
-    objets['$id/offre.jpg'] = marquee;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('456', 'Second', 300, 10, 'Divers', 100)];
+    (brouillon['donnees'] as Map)['lignes'] = [
+      {'code': '456', 'quantite': 1},
+    ];
+    final reconnaissance = _ReconnaissanceSelectionTest();
+    selecteur.selection = [
+      XFile.fromData(photoAvecCodeBarres(photo(), '123'), name: 'client.jpg'),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'VENDEUR',
+          brouillon: brouillon,
+          reconnaissancePhoto: reconnaissance,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('IMPORTER LES PHOTOS DU CLIENT'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await agirEtAttendre(
+      tester,
+      find.text('IMPORTER LES PHOTOS DU CLIENT'),
+      () => find.text('CONFIRMER LA SÉLECTION').evaluate().isNotEmpty,
+    );
+    expect(reconnaissance.appels, 0);
+    await agirEtAttendre(
+      tester,
+      find.text('CONFIRMER LA SÉLECTION'),
+      () => enregistrement != null,
+    );
+    final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
+    final element = (donnees['elements_import_manquants'] as List)
+        .cast<Map<String, dynamic>>()
+        .firstWhere((element) => element['type'] == 'photoNonAssociee');
+    expect(element['code_barres'], '123');
+    expect(objets.keys, contains(element['photo']));
+    await agirEtAttendre(
+      tester,
+      find.text('Code-barres : 123'),
+      () => find.text('Code-barres : 123').evaluate().isNotEmpty,
+    );
+    expect(find.byType(Image), findsWidgets);
+  });
+
+  for (final echoue in [false, true]) {
+    testWidgets(
+      'conserve les articles absents si la soumission ${echoue ? 'échoue' : 'réussit'}',
+      (tester) async {
+        echecSoumission = echoue;
+        final anciensProduits = Donnees.produits;
+        addTearDown(() => Donnees.produits = anciensProduits);
+        Donnees.produits = [
+          Produit('123', 'Premier', 500, 10, 'Divers', 200),
+          Produit('456', 'Second', 300, 10, 'Divers', 100),
+        ];
+        (brouillon['donnees'] as Map)['elements_import_manquants'] = [
+          {
+            'id': 'absent-456',
+            'type': 'articleAbsentSelection',
+            'libelle': 'Second',
+            'code': '456',
+          },
+        ];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: NouvelleCommandeVentePage(
+              role: 'VENDEUR',
+              brouillon: brouillon,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Code 123'), findsOneWidget);
+        expect(find.text('Code 456'), findsNothing);
+        final scroll = find.byType(Scrollable).first;
+        await tester.scrollUntilVisible(
+          find.text('Autoriser la commande malgré les éléments non importés'),
+          200,
+          scrollable: scroll,
+        );
+        await tester.ensureVisible(
+          find.text('Autoriser la commande malgré les éléments non importés'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.text('Autoriser la commande malgré les éléments non importés'),
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.text('SOUMETTRE LA COMMANDE'),
+          200,
+          scrollable: scroll,
+        );
+        await tester.ensureVisible(find.text('SOUMETTRE LA COMMANDE'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('SOUMETTRE LA COMMANDE'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Premier · 123 × 2'), findsOneWidget);
+        expect(find.textContaining('Second · 456'), findsNothing);
+        await tester.tap(find.text('CONFIRMER ET SOUMETTRE'));
+        await tester.pumpAndSettle();
+        expect(soumissions, hasLength(1));
+        final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
+        final lignes = donnees['lignes'] as List;
+        expect(lignes, hasLength(2));
+        expect(
+          lignes.map((ligne) => ligne['code']),
+          containsAll(['123', '456']),
+        );
+        expect(
+          (donnees['elements_import_manquants'] as List).single['quantite'],
+          2,
+        );
+        expect(donnees['autoriser_elements_manquants'], isTrue);
+        if (echoue) {
+          expect(
+            find.textContaining('Soumission non confirmée'),
+            findsOneWidget,
+          );
+        }
+      },
+    );
+  }
+
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets('$role importe une photo client sans code ni photo proposée', (
+      tester,
+    ) async {
+      final anciensProduits = Donnees.produits;
+      addTearDown(() => Donnees.produits = anciensProduits);
+      Donnees.produits = [
+        Produit('123', 'Premier', 500, 10, 'Divers', 200),
+        Produit('456', 'Second', 300, 10, 'Divers', 100),
+      ];
+      final reconnaissance = _ReconnaissanceSelectionTest();
+      if (role == 'PROPRIETAIRE') {
+        (brouillon['donnees'] as Map)['mode_paiement'] = 'ESPECES';
+      }
+      selecteur.selection = [XFile.fromData(photo(), name: 'client.jpg')];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(
+            role: role,
+            brouillon: brouillon,
+            reconnaissancePhoto: reconnaissance,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('IMPORTER LES PHOTOS DU CLIENT'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await agirEtAttendre(
+        tester,
+        find.text('IMPORTER LES PHOTOS DU CLIENT'),
+        () => find
+            .text('Vérifiez la photo et choisissez l’article correspondant.')
+            .evaluate()
+            .isNotEmpty,
+      );
+      expect(reconnaissance.appels, 1);
+      await agirEtAttendre(
+        tester,
+        find.text('Code 123').last,
+        () =>
+            find.text('Vérifier la sélection du client').evaluate().isNotEmpty,
+      );
+      await agirEtAttendre(
+        tester,
+        find.text('CONFIRMER LA SÉLECTION'),
+        () => enregistrement != null,
+      );
+      final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
+      final ligne =
+          (donnees['lignes'] as List).firstWhere(
+                (ligne) => ligne['code'] == '123',
+              )
+              as Map;
+      expect(ligne['code'], '123');
+      expect(ligne.containsKey('photo_proposition'), isFalse);
+      expect(objets.keys, contains(ligne['photo_selection_client']));
+      expect(donnees['selection_client_confirmee'], isFalse);
+      expect(
+        (donnees['elements_import_manquants'] as List).single['code'],
+        '456',
+      );
+    });
+  }
+
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets('$role shares current photos of draft articles only', (
+      tester,
+    ) async {
+      final imageActuelle = photo();
+      photosCatalogue['articles/actuelle.jpg'] = imageActuelle;
+      photosCatalogue['articles/seconde.jpg'] = photo();
+      photosCatalogue['articles/autre.jpg'] = photoAvecCodeBarres(
+        photo(),
+        '123',
+      );
+      photosCatalogue['articles/non-selectionne.jpg'] = photo();
+      photosParArticle['123'] = [
+        (chemin: 'articles/autre.jpg', principale: false),
+        (chemin: 'articles/actuelle.jpg', principale: true),
+      ];
+      photosParArticle['456'] = [
+        (chemin: 'articles/seconde.jpg', principale: true),
+      ];
+      photosParArticle['789'] = [];
+      (brouillon['donnees'] as Map)['lignes'] = [
+        {'code': '123', 'quantite': 1, 'photo_proposition': '$id/obsolete.jpg'},
+        {'code': '456', 'quantite': 2},
+        {'code': '789', 'quantite': 1},
+      ];
+      await tester.pumpWidget(
+        MaterialApp(home: BrouillonsVentePage(role: role)),
+      );
+      await tester.pumpAndSettle();
+      await agirEtAttendre(
+        tester,
+        find.byTooltip('Partager le catalogue'),
+        () => find.text('Partager le catalogue').evaluate().isNotEmpty,
+      );
+      expect(find.text('Partager le catalogue'), findsOneWidget);
+      await agirEtAttendre(
+        tester,
+        find.text('PARTAGER'),
+        () => partage.params != null,
+      );
+      expect(partage.params!.fileNameOverrides, [
+        'article_1.jpg',
+        'article_2.jpg',
+      ]);
+      expect(partage.params!.downloadFallbackEnabled, isTrue);
+      expect(partage.params!.files, hasLength(2));
+      final premiere = await partage.params!.files![0].readAsBytes();
+      final seconde = await partage.params!.files![1].readAsBytes();
+      expect(premiere, photoAvecCodeBarres(imageActuelle, '123'));
+      expect(lireCodeBarresPhoto(premiere), '123');
+      expect(lireCodeBarresPhoto(seconde), '456');
+      expect(lecturesPhotos, 0);
+    });
+  }
+
+  testWidgets('partage le résumé et les photos disponibles uniquement', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('123', 'Premier', 500, 10, 'Divers', 200)];
+    photosParArticle['123'] = [(chemin: 'articles/123.jpg', principale: true)];
+    photosParArticle['456'] = [];
+    photosCatalogue['articles/123.jpg'] = photo();
+    (brouillon['donnees'] as Map)['lignes'] = [
+      {'code': '123', 'quantite': 2, 'photo_proposition': '$id/offre.jpg'},
+      {'code': '456', 'quantite': 3},
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: BrouillonsVentePage(role: 'VENDEUR')),
+    );
+    await tester.pumpAndSettle();
+    await agirEtAttendre(
+      tester,
+      find.byTooltip('Partager le catalogue'),
+      () => find.text('Partager le catalogue').evaluate().isNotEmpty,
+    );
+    await agirEtAttendre(
+      tester,
+      find.text('PARTAGER'),
+      () => partage.params != null,
+    );
+    expect(partage.params!.text, contains('Premier (123) × 2'));
+    expect(partage.params!.text, contains('456 × 3'));
+    expect(partage.params!.files, hasLength(1));
+    final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
+    final manquants = donnees['elements_import_manquants'] as List;
+    expect(manquants, hasLength(1));
+    expect(manquants.single['type'], 'photoNonExportee');
+    expect(manquants.single['code'], '456');
+    expect(donnees['autoriser_elements_manquants'], false);
+  });
+
+  testWidgets('partage un brouillon sans photo sous forme de texte', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: BrouillonsVentePage(role: 'VENDEUR')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Partager le catalogue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PARTAGER'));
+    await tester.pumpAndSettle();
+    expect(partage.params!.text, contains('BR-TEST'));
+    expect(partage.params!.text, contains('123 × 2'));
+    expect(partage.params!.text, contains('456 × 2'));
+    expect(partage.params!.files, isNull);
+    expect(lecturesPhotos, 0);
+  });
+
+  testWidgets('signale une photo enregistrée inaccessible', (tester) async {
+    lectureCatalogueRefusee = true;
+    photosParArticle['123'] = [(chemin: 'articles/123.jpg', principale: true)];
     (brouillon['donnees'] as Map)['lignes'] = [
       {'code': '123', 'quantite': 1, 'photo_proposition': '$id/offre.jpg'},
     ];
@@ -531,14 +1223,602 @@ void main() {
       const MaterialApp(home: BrouillonsVentePage(role: 'VENDEUR')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Partager les photos'));
+    await tester.tap(find.byTooltip('Partager le catalogue'));
     await tester.pumpAndSettle();
-    expect(find.text('Partager les photos'), findsOneWidget);
+    expect(
+      find.textContaining('1 article(s) sans photo exportable'),
+      findsOneWidget,
+    );
     await tester.tap(find.text('PARTAGER'));
     await tester.pumpAndSettle();
-    expect(partage.params!.fileNameOverrides, ['article_1.jpg']);
-    expect(partage.params!.downloadFallbackEnabled, isTrue);
-    expect(await partage.params!.files!.single.readAsBytes(), marquee);
+    final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
+    final manquant = (donnees['elements_import_manquants'] as List).single;
+    expect(manquant['type'], 'photoNonExportee');
+    expect(manquant['code'], '123');
+    expect(partage.params, isNotNull);
+  });
+
+  testWidgets(
+    'ne partage pas si les erreurs ne peuvent pas être enregistrées',
+    (tester) async {
+      perteReponseSauvegarde = true;
+      await tester.pumpWidget(
+        const MaterialApp(home: BrouillonsVentePage(role: 'VENDEUR')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Partager le catalogue'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('PARTAGER'));
+      await tester.pumpAndSettle();
+      expect(partage.params, isNull);
+      expect(
+        find.textContaining('Impossible de partager le catalogue'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('annuler le partage ne modifie pas le catalogue', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: BrouillonsVentePage(role: 'VENDEUR')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Partager le catalogue'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ANNULER'));
+    await tester.pumpAndSettle();
+    expect(enregistrement, isNull);
+    expect(partage.params, isNull);
+  });
+
+  testWidgets(
+    'un export incomplet rechargé bloque la commande sauf autorisation',
+    (tester) async {
+      final anciensProduits = Donnees.produits;
+      addTearDown(() => Donnees.produits = anciensProduits);
+      Donnees.produits = [Produit('123', 'Premier', 500, 10, 'Divers', 200)];
+      (brouillon['donnees'] as Map)
+        ..['lignes'] = [
+          {'code': '123', 'quantite': 1},
+        ]
+        ..['elements_import_manquants'] = [
+          {
+            'id': 'export-123',
+            'type': 'photoNonExportee',
+            'libelle': 'Premier',
+            'code': '123',
+          },
+        ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(
+            role: 'VENDEUR',
+            brouillon: brouillon,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Photo non exportée'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('SOUMETTRE LA COMMANDE'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('SOUMETTRE LA COMMANDE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SOUMETTRE LA COMMANDE'));
+      await tester.pumpAndSettle();
+      expect(soumissions, isEmpty);
+      expect(find.text('Confirmer la commande'), findsNothing);
+      expect(
+        find.textContaining('Résolvez ou supprimez les éléments'),
+        findsWidgets,
+      );
+      await tester.pump(const Duration(seconds: 5));
+      await tester.ensureVisible(
+        find.text('Autoriser la commande malgré les éléments non importés'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.text('Autoriser la commande malgré les éléments non importés'),
+      );
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('SOUMETTRE LA COMMANDE'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('SOUMETTRE LA COMMANDE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SOUMETTRE LA COMMANDE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('CONFIRMER ET SOUMETTRE'));
+      await tester.pumpAndSettle();
+      expect(soumissions, hasLength(1));
+      expect(
+        (enregistrement!['p_donnees'] as Map)['autoriser_elements_manquants'],
+        true,
+      );
+    },
+  );
+
+  testWidgets(
+    'enregistre le catalogue sans quitter ni perdre les éléments rouges',
+    (tester) async {
+      final anciensProduits = Donnees.produits;
+      addTearDown(() => Donnees.produits = anciensProduits);
+      Donnees.produits = [
+        Produit('123', 'Premier', 500, 10, 'Divers', 200),
+        Produit('456', 'Second', 300, 10, 'Divers', 100),
+      ];
+      (brouillon['donnees'] as Map)['elements_import_manquants'] = [
+        {
+          'id': 'absent-456',
+          'type': 'articleAbsentSelection',
+          'libelle': 'Second',
+          'code': '456',
+        },
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(
+            role: 'VENDEUR',
+            brouillon: brouillon,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final autoriser = find.text(
+        'Autoriser la commande malgré les éléments non importés',
+      );
+      await tester.ensureVisible(autoriser);
+      await tester.pumpAndSettle();
+      await tester.tap(autoriser);
+      await tester.pumpAndSettle();
+      final enregistrer = find.text('ENREGISTRER EN BROUILLON');
+      await tester.scrollUntilVisible(
+        enregistrer,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(enregistrer);
+      await tester.pumpAndSettle();
+      await tester.tap(enregistrer);
+      await tester.pumpAndSettle();
+      expect(find.byType(NouvelleCommandeVentePage), findsOneWidget);
+      expect((enregistrement!['p_donnees'] as Map)['client'], 'Client');
+      await tester.ensureVisible(
+        find.text('Article absent des photos importées'),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Article absent des photos importées'), findsOneWidget);
+      expect(
+        (enregistrement!['p_donnees'] as Map)['autoriser_elements_manquants'],
+        true,
+      );
+    },
+  );
+
+  testWidgets('enregistre un catalogue sans article associé si autorisé', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('123', 'Premier', 500, 10, 'Divers', 200)];
+    (brouillon['donnees'] as Map)
+      ..['lignes'] = [
+        {'code': '123', 'quantite': 2},
+      ]
+      ..['elements_import_manquants'] = [
+        {
+          'id': 'absent-123',
+          'type': 'articleAbsentSelection',
+          'libelle': 'Premier',
+          'code': '123',
+        },
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final autoriser = find.text(
+      'Autoriser la commande malgré les éléments non importés',
+    );
+    await tester.ensureVisible(autoriser);
+    await tester.pumpAndSettle();
+    await tester.tap(autoriser);
+    await tester.pumpAndSettle();
+    final enregistrer = find.text('ENREGISTRER EN BROUILLON');
+    await tester.scrollUntilVisible(
+      enregistrer,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(enregistrer);
+    await tester.pumpAndSettle();
+    await tester.tap(enregistrer);
+    await tester.pumpAndSettle();
+    expect(sauvegardes, hasLength(1));
+    expect(find.byType(NouvelleCommandeVentePage), findsOneWidget);
+    expect(
+      ((enregistrement!['p_donnees'] as Map)['elements_import_manquants']
+              as List)
+          .single['quantite'],
+      2,
+    );
+  });
+
+  testWidgets('soumet le catalogue créé depuis une nouvelle commande', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('123', 'Premier', 500, 10, 'Divers', 200)];
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'VENDEUR',
+          clientInitial: 'Client',
+          quantitesInitiales: {'123': 2},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Adresse de livraison *'),
+      'Adresse',
+    );
+    final enregistrer = find.text('ENREGISTRER EN BROUILLON');
+    await tester.scrollUntilVisible(
+      enregistrer,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(enregistrer);
+    await tester.pumpAndSettle();
+    expect(sauvegardes, hasLength(1));
+    expect(find.text('SOUMETTRE LA COMMANDE'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.ensureVisible(find.text('SOUMETTRE LA COMMANDE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SOUMETTRE LA COMMANDE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONFIRMER ET SOUMETTRE'));
+    await tester.pumpAndSettle();
+    expect(sauvegardes.last['p_id'], id);
+    expect(soumissions.single['p_id'], id);
+    expect(creations, isEmpty);
+  });
+
+  testWidgets('copie et conserve les photos client et les photos rouges', (
+    tester,
+  ) async {
+    const publiciteId = '00000000-0000-4000-8000-000000000202';
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('123', 'Premier', 500, 10, 'Divers', 200)];
+    for (final nom in ['une', 'deux', 'rouge']) {
+      objetsPublicite['$publiciteId/$nom.jpg'] = photo();
+    }
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'VENDEUR',
+          clientInitial: 'Client',
+          publiciteId: publiciteId,
+          quantitesInitiales: const {'123': 2},
+          photosClientInitiales: const [
+            PhotoClientAssociee(code: '123', photo: '$publiciteId/une.jpg'),
+            PhotoClientAssociee(code: '123', photo: '$publiciteId/deux.jpg'),
+          ],
+          elementsManquantsInitiaux: const [
+            ElementImportManquant(
+              id: 'rouge',
+              type: TypeElementManquant.photoNonAssociee,
+              libelle: 'Photo non associée',
+              photo: '$publiciteId/rouge.jpg',
+              photoBucket: 'photos-publicites-import',
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Adresse de livraison *'),
+      'Adresse',
+    );
+    final autoriser = find.text(
+      'Autoriser la commande malgré les éléments non importés',
+    );
+    await tester.ensureVisible(autoriser);
+    await tester.pumpAndSettle();
+    await tester.tap(autoriser);
+    await tester.pumpAndSettle();
+    final enregistrer = find.text('ENREGISTRER EN BROUILLON');
+    await tester.scrollUntilVisible(
+      enregistrer,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(enregistrer);
+    await tester.pumpAndSettle();
+    await tester.tap(enregistrer);
+    await tester.pumpAndSettle();
+    expect(sauvegardes, hasLength(2));
+    final initial = sauvegardes.first['p_donnees'] as Map;
+    expect(
+      (initial['elements_import_manquants'] as List)
+          .single['photo_source_publicite'],
+      '$publiciteId/rouge.jpg',
+    );
+    final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
+    final ligne = (donnees['lignes'] as List).single as Map;
+    final chemins = [
+      ligne['photo_selection_client'] as String,
+      ...(ligne['photos_selection_client_supplementaires'] as List)
+          .cast<String>(),
+    ];
+    expect(chemins, hasLength(2));
+    expect(chemins.every((chemin) => chemin.startsWith('$id/')), isTrue);
+    expect(chemins.every(objets.containsKey), isTrue);
+    final rouge = (donnees['elements_import_manquants'] as List).single as Map;
+    expect(rouge['photo_bucket'], 'brouillons-vente');
+    expect(objets.containsKey(rouge['photo']), isTrue);
+    expect(donnees['autoriser_elements_manquants'], isTrue);
+    brouillon['donnees'] = donnees;
+    brouillon['version'] = 2;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Photos associé'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Photos associé'));
+    await tester.pumpAndSettle();
+    expect(find.text('Photo confirmée par le client'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Image),
+      ),
+      findsNWidgets(2),
+    );
+  });
+
+  testWidgets('associe une seconde photo sans désactiver l’autorisation', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [
+      Produit('123', 'Premier', 500, 10, 'Divers', 200),
+      Produit('456', 'Second', 300, 10, 'Divers', 100),
+    ];
+    objets['$id/une.jpg'] = photo();
+    objets['$id/deux.jpg'] = photo();
+    (brouillon['donnees'] as Map)
+      ..['lignes'] = [
+        {'code': '123', 'quantite': 1, 'photo_selection_client': '$id/une.jpg'},
+        {'code': '456', 'quantite': 1},
+      ]
+      ..['elements_import_manquants'] = [
+        {
+          'id': 'doublon',
+          'type': 'photoNonAssociee',
+          'libelle': 'article déjà associé',
+          'code_barres': '123',
+          'photo': '$id/deux.jpg',
+        },
+        {
+          'id': 'absent',
+          'type': 'articleAbsentSelection',
+          'libelle': 'Second',
+          'code': '456',
+        },
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final autoriser = find.text(
+      'Autoriser la commande malgré les éléments non importés',
+    );
+    await tester.ensureVisible(autoriser);
+    await tester.pumpAndSettle();
+    await tester.tap(autoriser);
+    await tester.pumpAndSettle();
+    final cartePhoto = find.ancestor(
+      of: find.text('Photo non associée à un article'),
+      matching: find.byType(Card),
+    );
+    final associer = find.descendant(
+      of: cartePhoto,
+      matching: find.byTooltip('Associer manuellement'),
+    );
+    await tester.ensureVisible(associer);
+    await tester.pumpAndSettle();
+    await tester.tap(associer);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Premier').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Article absent des photos importées'), findsOneWidget);
+    final caseAutorisation = tester.widget<CheckboxListTile>(
+      find.widgetWithText(
+        CheckboxListTile,
+        'Autoriser la commande malgré les éléments non importés',
+      ),
+    );
+    expect(caseAutorisation.value, isTrue);
+    final enregistrer = find.text('ENREGISTRER EN BROUILLON');
+    await tester.scrollUntilVisible(
+      enregistrer,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(enregistrer);
+    await tester.pumpAndSettle();
+    final donnees = enregistrement!['p_donnees'] as Map;
+    final ligne = (donnees['lignes'] as List).first as Map;
+    expect(ligne['photo_selection_client'], '$id/une.jpg');
+    expect(ligne['photos_selection_client_supplementaires'], ['$id/deux.jpg']);
+    expect(donnees['autoriser_elements_manquants'], isTrue);
+  });
+
+  testWidgets('supprimer une photo rouge conserve son article associé', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('123', 'Premier', 500, 10, 'Divers', 200)];
+    (brouillon['donnees'] as Map)
+      ..['lignes'] = [
+        {'code': '123', 'quantite': 1},
+      ]
+      ..['elements_import_manquants'] = [
+        {
+          'id': 'photo-rouge',
+          'type': 'photoNonAssociee',
+          'libelle': 'Photo',
+          'code': '123',
+        },
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final supprimer = find.byTooltip('Supprimer l’élément non importé');
+    await tester.ensureVisible(supprimer);
+    await tester.pumpAndSettle();
+    await tester.tap(supprimer);
+    await tester.pumpAndSettle();
+    expect(find.text('Photo non associée à un article'), findsNothing);
+    expect(find.text('Code 123'), findsOneWidget);
+  });
+
+  testWidgets('soumet une commande de publicité avec ses photos copiées', (
+    tester,
+  ) async {
+    const publiciteId = '00000000-0000-4000-8000-000000000202';
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('123', 'Premier', 500, 10, 'Divers', 200)];
+    objetsPublicite['$publiciteId/une.jpg'] = photo();
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'VENDEUR',
+          clientInitial: 'Client',
+          publiciteId: publiciteId,
+          quantitesInitiales: {'123': 1},
+          photosClientInitiales: [
+            PhotoClientAssociee(code: '123', photo: '$publiciteId/une.jpg'),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Adresse de livraison *'),
+      'Adresse',
+    );
+    final soumettre = find.text('SOUMETTRE POUR VALIDATION');
+    await tester.scrollUntilVisible(
+      soumettre,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(soumettre);
+    await tester.pumpAndSettle();
+    await tester.tap(soumettre);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONFIRMER ET SOUMETTRE'));
+    await tester.pumpAndSettle();
+    expect(sauvegardes, hasLength(2));
+    final donnees = enregistrement!['p_donnees'] as Map;
+    final ligne = (donnees['lignes'] as List).single as Map;
+    expect(objets.containsKey(ligne['photo_selection_client']), isTrue);
+    expect(soumissions.single['p_publicite_id'], publiciteId);
+    expect(creations, isEmpty);
+  });
+
+  testWidgets('signale une photo de publicité inaccessible sans soumettre', (
+    tester,
+  ) async {
+    const publiciteId = '00000000-0000-4000-8000-000000000202';
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('123', 'Premier', 500, 10, 'Divers', 200)];
+    objetsPublicite['$publiciteId/absente.jpg'] = photo();
+    accesPhotoPubliciteRefuse = true;
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'VENDEUR',
+          clientInitial: 'Client',
+          publiciteId: publiciteId,
+          quantitesInitiales: {'123': 1},
+          photosClientInitiales: [
+            PhotoClientAssociee(code: '123', photo: '$publiciteId/absente.jpg'),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Adresse de livraison *'),
+      'Adresse',
+    );
+    final enregistrer = find.text('ENREGISTRER EN BROUILLON');
+    await tester.scrollUntilVisible(
+      enregistrer,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(enregistrer);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Enregistrement non confirmé'), findsOneWidget);
+    expect(soumissions, isEmpty);
+    expect(objets, isEmpty);
+    final donnees = sauvegardes.single['p_donnees'] as Map<String, dynamic>;
+    expect(
+      (donnees['photos_client_publicite_en_attente'] as List).single['photo'],
+      '$publiciteId/absente.jpg',
+    );
+    brouillon['donnees'] = donnees;
+    brouillon['version'] = 1;
+    accesPhotoPubliciteRefuse = false;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('ENREGISTRER EN BROUILLON'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
+    await tester.pumpAndSettle();
+    final recuperees = enregistrement!['p_donnees'] as Map;
+    expect(recuperees.containsKey('photos_client_publicite_en_attente'), false);
+    expect(
+      objets.containsKey(
+        (recuperees['lignes'] as List).single['photo_selection_client'],
+      ),
+      isTrue,
+    );
   });
 
   testWidgets('adds an article from a photo only after manual selection', (
@@ -557,31 +1837,29 @@ void main() {
         home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('reconnaissance automatique'), findsOneWidget);
+    await agirEtAttendre(
+      tester,
+      find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'),
+      () => find
+          .textContaining('reconnaissance automatique')
+          .evaluate()
+          .isNotEmpty,
+    );
     expect(objets, isEmpty);
-    await tester.tapAt(const Offset(20, 20));
-    await tester.pumpAndSettle();
-    expect(objets, isEmpty);
-    await tester.tap(find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'));
-    await tester.pumpAndSettle();
     await agirEtAttendre(
       tester,
       find.text('Troisième').last,
       () => objets.isNotEmpty,
     );
     expect(lireCodeBarresPhoto(objets.values.first), '789');
-    await tester.scrollUntilVisible(
-      find.text('ENREGISTRER EN BROUILLON'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
+    await tester.ensureVisible(find.text('ENREGISTRER EN BROUILLON'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
     await tester.pumpAndSettle();
     final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
@@ -614,13 +1892,21 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
 
       await tester.scrollUntilVisible(
         find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'),
         200,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'));
+      await agirEtAttendre(
+        tester,
+        find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'),
+        () => find
+            .textContaining('Propositions expérimentales')
+            .evaluate()
+            .isNotEmpty,
+      );
       await tester.pumpAndSettle();
       expect(
         find.textContaining('Propositions expérimentales'),
@@ -665,6 +1951,7 @@ void main() {
           ),
         ),
       );
+      await tester.pumpAndSettle();
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Nom du client *'),
         'Client',
@@ -779,6 +2066,15 @@ void main() {
           await tester.pumpAndSettle();
           if (role == 'PROPRIETAIRE') {
             await tester.scrollUntilVisible(
+              find.byType(DropdownButtonFormField<String>),
+              200,
+              scrollable: find.byType(Scrollable).first,
+            );
+            await tester.tap(find.byType(DropdownButtonFormField<String>));
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Espèces').last);
+            await tester.pumpAndSettle();
+            await tester.scrollUntilVisible(
               find.text('Test Vendeur'),
               200,
               scrollable: find.byType(Scrollable).first,
@@ -847,6 +2143,7 @@ void main() {
             ),
           ),
         );
+        await tester.pumpAndSettle();
         await tester.enterText(
           find.widgetWithText(TextFormField, 'Nom du client *'),
           'Client',
@@ -922,12 +2219,20 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    await tester.tap(find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'));
+    await agirEtAttendre(
+      tester,
+      find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'),
+      () => find
+          .textContaining('Reconnaissance indisponible')
+          .evaluate()
+          .isNotEmpty,
+    );
     await tester.pumpAndSettle();
     expect(find.textContaining('Reconnaissance indisponible'), findsOneWidget);
     await agirEtAttendre(
@@ -938,7 +2243,7 @@ void main() {
     expect(lireCodeBarresPhoto(objets.values.first), '789');
   }, skip: !const bool.fromEnvironment('RECONNAISSANCE_PHOTO'));
 
-  testWidgets('rejects returned photos whose codes are not in the draft', (
+  testWidgets('signale les photos dont le code est absent du catalogue', (
     tester,
   ) async {
     final anciensProduits = Donnees.produits;
@@ -950,11 +2255,20 @@ void main() {
     selecteur.selection = [
       XFile.fromData(photoAvecCodeBarres(photo(), '999'), name: 'autre.jpg'),
     ];
+    expect(
+      lireCodeBarresPhoto(await selecteur.selection!.single.readAsBytes()),
+      '999',
+    );
+    expect(
+      detecterCodeSurPhoto(await selecteur.selection!.single.readAsBytes()),
+      '999',
+    );
     await tester.pumpWidget(
       MaterialApp(
         home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('IMPORTER LES PHOTOS DU CLIENT'),
       200,
@@ -963,20 +2277,27 @@ void main() {
     await agirEtAttendre(
       tester,
       find.text('IMPORTER LES PHOTOS DU CLIENT'),
-      () => find
-          .textContaining('ne figure pas dans le brouillon')
-          .evaluate()
-          .isNotEmpty,
+      () => find.text('Vérifier la sélection du client').evaluate().isNotEmpty,
     );
     expect(
-      find.textContaining('ne figure pas dans le brouillon'),
-      findsWidgets,
+      find.text('1 photo(s) n’ont pas pu être associées.'),
+      findsOneWidget,
     );
-    expect(find.text('Vérifier la sélection du client'), findsNothing);
-    expect(objets, isEmpty);
+    await agirEtAttendre(
+      tester,
+      find.text('CONFIRMER LA SÉLECTION'),
+      () => enregistrement != null,
+    );
+    final donnees = enregistrement!['p_donnees'] as Map<String, dynamic>;
+    final elements = donnees['elements_import_manquants'] as List;
+    expect(elements, hasLength(3));
+    final photoManquante = elements.firstWhere(
+      (element) => element['type'] == 'photoNonAssociee',
+    );
+    expect(objets.keys, contains(photoManquante['photo']));
     await tester.drag(find.byType(Scrollable).first, const Offset(0, 400));
     await tester.pumpAndSettle();
-    expect(find.text('Quantité : 2'), findsWidgets);
+    expect(find.textContaining('Quantité : 2 · Stock : 10'), findsWidgets);
   });
 
   testWidgets(
@@ -1035,7 +2356,13 @@ void main() {
         (enregistrement!['p_donnees'] as Map)['selection_client_confirmee'],
         true,
       );
-      expect(soumissions.single, {'p_id': id, 'p_version': 2});
+      expect(soumissions.single, {
+        'p_id': id,
+        'p_version': 2,
+        'p_photos': [],
+        'p_paiement': null,
+        'p_publicite_id': null,
+      });
       expect(find.textContaining('Soumission non confirmée'), findsOneWidget);
 
       echecSoumission = false;
@@ -1046,7 +2373,13 @@ void main() {
       await tester.tap(find.text('CONFIRMER ET SOUMETTRE'));
       await tester.pumpAndSettle();
       expect(enregistrement!['p_version'], 2);
-      expect(soumissions.last, {'p_id': id, 'p_version': 3});
+      expect(soumissions.last, {
+        'p_id': id,
+        'p_version': 3,
+        'p_photos': [],
+        'p_paiement': null,
+        'p_publicite_id': null,
+      });
       expect(find.text('Ouvrir'), findsOneWidget);
     },
   );
@@ -1065,6 +2398,7 @@ void main() {
         home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('SOUMETTRE LA COMMANDE'),
       200,
@@ -1100,6 +2434,7 @@ void main() {
         home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('SOUMETTRE LA COMMANDE'),
       200,
@@ -1144,6 +2479,7 @@ void main() {
         home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
       ),
     );
+    await tester.pumpAndSettle();
     expect(
       find.textContaining('Importez et confirmez les photos'),
       findsNothing,
@@ -1192,6 +2528,7 @@ void main() {
         home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('SOUMETTRE LA COMMANDE'),
       200,
@@ -1205,7 +2542,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Enregistrement non confirmé'), findsOneWidget);
     expect(
-      find.textContaining('actualisez la liste des brouillons'),
+      find.textContaining('actualisez la liste des catalogues'),
       findsOneWidget,
     );
     expect(enregistrement, isNotNull);

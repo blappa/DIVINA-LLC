@@ -10,6 +10,11 @@ import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:divina_shopping/app.dart';
 import 'article_image.dart';
+import 'galerie_articles.dart';
+import 'indicateurs_article.dart';
+import 'doublons_article.dart';
+import 'reconnaissance_photo.dart';
+import 'recherche_article.dart';
 import 'cadre_liste_vide.dart';
 import 'vendeuse.dart';
 import 'statistiques.dart';
@@ -19,36 +24,56 @@ import 'commandes_fournisseur.dart';
 import 'commandes_vente.dart';
 import 'simulation_objectif.dart';
 import 'notifications_employes.dart';
+import 'liste_cinq_elements.dart';
 import 'ventes_jour.dart';
 import 'ventes_directes.dart';
 import 'articles_stock.dart';
 import 'fournisseurs.dart';
 import 'import_fournisseur_dialog.dart';
+import 'selection_fournisseur.dart';
 import 'montants.dart';
 import 'prix_achat.dart';
+import 'heure_cameroun.dart';
 import 'reimpression_etiquettes.dart';
+import 'publicites.dart';
 import 'livreur.dart';
+import 'configuration_page.dart';
 import 'promotions.dart';
+import 'employes_page.dart';
+import 'groupes.dart';
 import 'xlsx_import.dart';
 
 int _entier(Object? valeur) => valeur is num ? valeur.toInt() : 0;
 
 class ProprietairePage extends StatefulWidget {
-  const ProprietairePage({super.key});
+  const ProprietairePage({
+    super.key,
+    this.reconnaissance,
+    this.cleCadre,
+    this.integreAuCadre = false,
+  });
+
+  final ReconnaissancePhoto? reconnaissance;
+  final GlobalKey<ScaffoldState>? cleCadre;
+  final bool integreAuCadre;
   @override
   State<ProprietairePage> createState() => _P();
 }
 
 class _P extends State<ProprietairePage> with WidgetsBindingObserver {
+  bool get _dansCadre => widget.integreAuCadre || widget.cleCadre != null;
   String filtre = 'TOUS', rech = '';
   bool enLigne = true;
   bool synchronisationEnCours = false;
+  String _rechercheAlertes = '';
   bool notificationsEnCours = false;
   int commandesFournisseursEnAttente = 0;
   int livraisonsEnAttente = 0;
+  Map<String, int> _nombresPhotos = {};
   StreamSubscription<List<ConnectivityResult>>? _connectivite;
   Timer? _suiviObjectifTimer;
   Timer? _notificationsTimer;
+  Timer? _actualisationJourTimer;
   final ScrollController _dashboardScrollController = ScrollController();
   final GlobalKey _employesSectionKey = GlobalKey();
   String derniereSynchro = '29/11/2026 - 14:32';
@@ -59,7 +84,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_actualiserNotifications());
+    if (Donnees.produits.isNotEmpty) unawaited(_chargerNombresPhotos());
     _programmerSuiviObjectif();
+    _programmerActualisationJour();
     _notificationsTimer = Timer.periodic(
       const Duration(minutes: 1),
       (_) => unawaited(verifierNotificationsTelephone()),
@@ -77,19 +104,16 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     unawaited(_connectivite?.cancel());
     _suiviObjectifTimer?.cancel();
     _notificationsTimer?.cancel();
+    _actualisationJourTimer?.cancel();
     _dashboardScrollController.dispose();
     super.dispose();
   }
 
   void _programmerSuiviObjectif() {
     final maintenant = DateTime.now();
-    final prochainJour = DateTime(
-      maintenant.year,
-      maintenant.month,
-      maintenant.day + 1,
-      0,
-      1,
-    );
+    final prochainJour = debutJourCameroun(
+      maintenant,
+    ).add(const Duration(days: 1, minutes: 1));
     _suiviObjectifTimer = Timer(prochainJour.difference(maintenant), () {
       if (!mounted) return;
       unawaited(_actualiserNotifications());
@@ -97,9 +121,24 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     });
   }
 
+  void _programmerActualisationJour() {
+    _actualisationJourTimer?.cancel();
+    final maintenant = DateTime.now();
+    final prochainJour = debutJourCameroun(
+      maintenant,
+    ).add(const Duration(days: 1));
+    _actualisationJourTimer = Timer(prochainJour.difference(maintenant), () {
+      if (!mounted) return;
+      setState(() {});
+      _programmerActualisationJour();
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      setState(() {});
+      _programmerActualisationJour();
       unawaited(_actualiserNotifications());
     }
   }
@@ -126,9 +165,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               (commande) =>
                   commande['statut'] == 'EN_ATTENTE' ||
                   commande['statut'] == 'EN_LIVRAISON' ||
-                  commande['statut'] == 'A_VALIDER' ||
-                  commande['statut'] == 'RETOUR_DEMANDE' ||
-                  commande['statut'] == 'IMPRESSION_CODE_BARRE',
+                  commande['statut'] == 'A_VALIDER',
             )
             .length;
       });
@@ -144,6 +181,22 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       }
     } finally {
       notificationsEnCours = false;
+    }
+  }
+
+  Future<void> _chargerNombresPhotos() async {
+    try {
+      final nombres = await Supa.getNombresPhotosArticles();
+      if (mounted) setState(() => _nombresPhotos = nombres);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Compteurs de photos indisponibles : ${texteErreur(error)}',
+          ),
+        ),
+      );
     }
   }
 
@@ -167,50 +220,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       ),
     );
     if (mounted) await _actualiserNotifications();
-  }
-
-  Future<void> modifierCodeBarres(Produit produit) async {
-    final confirmer = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Générer un nouveau code-barres ?'),
-        content: Text(
-          'Le code actuel de ${produit.nom} sera remplacé et les vendeurs et gestionnaires seront notifiés.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('ANNULER'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('GÉNÉRER'),
-          ),
-        ],
-      ),
-    );
-    if (confirmer != true) return;
-    try {
-      final nouveauCode = await Supa.regenererCodeBarresArticle(produit.code);
-      if (!mounted) return;
-      setState(() => produit.code = nouveauCode);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Nouveau code-barres : $nouveauCode. Les employés ont été notifiés.',
-          ),
-        ),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Impossible de modifier le code-barres : ${texteErreur(error)}',
-          ),
-        ),
-      );
-    }
   }
 
   int get ventesTotal {
@@ -242,7 +251,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   ).fold<int>(0, (total, vente) => total + _entier(vente['total']));
 
   int get profitJour => ventesTotal - coutTotal;
-  int get beneficeNetJour => profitJour - depensesTotal;
+  int get recompensesTotal => recompensesValideesDuJour(Donnees.depenses);
+  int get beneficeNetJour => profitJour - depensesTotal + recompensesTotal;
   double get marge => ventesTotal == 0 ? 0 : profitJour / ventesTotal * 100;
   int get caMoisActuel =>
       Donnees.caMois.isEmpty ? 0 : _entier(Donnees.caMois.last['ca']);
@@ -251,7 +261,22 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       : _entier(Donnees.caMois[Donnees.caMois.length - 2]['ca']);
   double get evolMois =>
       caMoisPrec == 0 ? 0 : (caMoisActuel - caMoisPrec) / caMoisPrec * 100;
-  int get beneficeMois => caMoisActuel - depensesTotal * 30;
+  int get beneficeMois {
+    final maintenant = heureCameroun(DateTime.now());
+    final ventesDuMois = Donnees.ventesJour
+        .where((vente) {
+          final instant = DateTime.tryParse(
+            (vente['date_comptable'] ?? vente['created_at'])?.toString() ?? '',
+          );
+          final date = instant == null ? null : heureCameroun(instant);
+          return vente['is_delivery_fee'] != true &&
+              date != null &&
+              date.year == maintenant.year &&
+              date.month == maintenant.month;
+        })
+        .fold<int>(0, (total, vente) => total + _entier(vente['total']));
+    return ventesDuMois - (depensesTotal - recompensesTotal) * 30;
+  }
 
   String get topProduit {
     final ventes = ventesProduitsDuJour(Donnees.ventesJour);
@@ -284,10 +309,20 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     setState(() => synchronisationEnCours = true);
     try {
       Donnees.produits = await Supa.getArticles();
+      await _chargerNombresPhotos();
       Donnees.ventesJour = await Supa.getVentes();
       Donnees.depenses = await Supa.getDepenses();
       Donnees.approvisionnements = await Supa.getApprovisionnements();
       GestionEmployes.liste = await Supa.getEmployes();
+      try {
+        _libellesGroupes = {
+          for (final g in await Supa.getGroupes())
+            g['id'].toString(): g['label'].toString(),
+        };
+      } catch (_) {}
+
+      await actualiserCaNet();
+
       await _actualiserNotifications();
       if (!mounted) return;
       setState(() {
@@ -319,10 +354,19 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   void depense() => unawaited(_ajouterDepense());
 
   Future<void> _ajouterDepense() async {
-    final saisie = await saisirNouvelleDepense(context);
+    final saisie = await saisirNouvelleDepense(
+      context,
+      autoriserRecompense: true,
+    );
     if (saisie == null) return;
     try {
-      await Supa.ajouterDepense(saisie.libelle, saisie.montant);
+      await Supa.ajouterDepense(
+        saisie.libelle,
+        saisie.montant,
+        saisie.modeRetrait,
+        description: saisie.description,
+        recompensee: saisie.recompensee,
+      );
       Donnees.depenses = await Supa.getDepenses();
       if (!mounted) return;
       setState(() {});
@@ -366,8 +410,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     final code = TextEditingController();
     final description = TextEditingController();
     final prixAchat = TextEditingController();
-    XFile? photo;
-    Uint8List? photoOctets;
+    final photos = <({XFile fichier, Uint8List octets})>[];
 
     try {
       final fournisseurs = await Supa.getFournisseursDetails();
@@ -381,128 +424,251 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           'Définissez le taux global USD/FCFA avant de saisir un prix.',
         );
       }
-      var fournisseurChoisi = fournisseurs.first;
+      var fournisseurChoisi = fournisseurParDefaut(fournisseurs)!;
+      var analyseEnCours = false;
+      var selectionPhotosEnCours = false;
+      double? progressionAnalyse;
+      String? erreurAnalyse;
+      String? erreurPhotos;
+      final reconnaissance = widget.reconnaissance ?? ReconnaissancePhoto();
       final navigator = Navigator.of(context);
       final route = DialogRoute<Map<String, Object?>>(
         context: context,
+        barrierDismissible: false,
         themes: InheritedTheme.capture(from: context, to: navigator.context),
         builder: (dialogContext) => StatefulBuilder(
           builder: (dialogContext, setDialogState) => AlertDialog(
             title: const Text('Créer un article'),
-            content: SizedBox(
-              width: 420,
-              child: Form(
-                key: formulaire,
-                child: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      TextFormField(
-                        controller: code,
-                        decoration: InputDecoration(
-                          labelText: 'Code-barres',
-                          hintText: 'Laisser vide pour générer un code unique',
-                          suffixIcon: IconButton(
-                            onPressed: () => genererCodeBarres(code),
-                            tooltip: 'Générer un code-barres',
-                            icon: const Icon(Icons.qr_code),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          if (photoOctets != null)
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: Image.memory(
-                                photoOctets!,
-                                width: 64,
-                                height: 64,
-                                fit: BoxFit.cover,
-                              ),
-                            )
-                          else
-                            const ArticleImage(chemin: null, taille: 64),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () async {
-                                final nouvellePhoto = await ImagePicker()
-                                    .pickImage(
-                                      source: ImageSource.gallery,
-                                      imageQuality: 85,
-                                      maxWidth: 1400,
-                                    );
-                                if (nouvellePhoto == null) return;
-                                final octets = await nouvellePhoto
-                                    .readAsBytes();
-                                setDialogState(() {
-                                  photo = nouvellePhoto;
-                                  photoOctets = octets;
-                                });
-                              },
-                              icon: const Icon(Icons.image_outlined),
-                              label: const Text('Photo (facultative)'),
+            content: AbsorbPointer(
+              absorbing: analyseEnCours,
+              child: SizedBox(
+                width: 420,
+                child: Form(
+                  key: formulaire,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        TextFormField(
+                          controller: code,
+                          decoration: InputDecoration(
+                            labelText: 'Code-barres',
+                            hintText:
+                                'Laisser vide pour générer un code unique',
+                            suffixIcon: IconButton(
+                              onPressed: () => genererCodeBarres(code),
+                              tooltip: 'Générer un code-barres',
+                              icon: const Icon(Icons.qr_code),
                             ),
                           ),
-                        ],
-                      ),
-                      TextFormField(
-                        controller: description,
-                        decoration: const InputDecoration(
-                          labelText: 'Description de l’article',
                         ),
-                        validator: (value) =>
-                            value == null || value.trim().isEmpty
-                            ? 'La description est obligatoire'
-                            : null,
-                      ),
-                      DropdownButtonFormField<String>(
-                        initialValue: fournisseurChoisi['id'].toString(),
-                        decoration: const InputDecoration(
-                          labelText: 'Fournisseur',
-                        ),
-                        items: fournisseurs
-                            .map(
-                              (fournisseur) => DropdownMenuItem(
-                                value: fournisseur['id'].toString(),
-                                child: Text(fournisseur['nom'].toString()),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            if (photos.isNotEmpty)
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: Image.memory(
+                                  photos.first.octets,
+                                  width: 64,
+                                  height: 64,
+                                  fit: BoxFit.cover,
+                                ),
+                              )
+                            else
+                              const ArticleImage(chemin: null, taille: 64),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: selectionPhotosEnCours
+                                    ? null
+                                    : () async {
+                                        setDialogState(() {
+                                          selectionPhotosEnCours = true;
+                                          erreurPhotos = null;
+                                        });
+                                        try {
+                                          final fichiers = await ImagePicker()
+                                              .pickMultiImage(
+                                                imageQuality: 85,
+                                                maxWidth: 1400,
+                                                requestFullMetadata: false,
+                                              );
+                                          final selection =
+                                              <
+                                                ({
+                                                  XFile fichier,
+                                                  Uint8List octets,
+                                                })
+                                              >[];
+                                          for (final fichier in fichiers) {
+                                            final extension = fichier.name
+                                                .split('.')
+                                                .last
+                                                .toLowerCase();
+                                            if (!const {
+                                              'jpg',
+                                              'jpeg',
+                                              'png',
+                                              'webp',
+                                            }.contains(extension)) {
+                                              throw FormatException(
+                                                '« ${fichier.name} » : choisissez des images JPEG, PNG ou WebP.',
+                                              );
+                                            }
+                                            selection.add((
+                                              fichier: fichier,
+                                              octets: await fichier
+                                                  .readAsBytes(),
+                                            ));
+                                          }
+                                          if (!dialogContext.mounted) return;
+                                          setDialogState(
+                                            () => photos.addAll(selection),
+                                          );
+                                        } catch (error) {
+                                          if (!dialogContext.mounted) return;
+                                          setDialogState(
+                                            () => erreurPhotos =
+                                                'Impossible de sélectionner les photos : ${texteErreur(error)}',
+                                          );
+                                        } finally {
+                                          if (dialogContext.mounted) {
+                                            setDialogState(
+                                              () => selectionPhotosEnCours =
+                                                  false,
+                                            );
+                                          }
+                                        }
+                                      },
+                                icon: const Icon(Icons.image_outlined),
+                                label: const Text('Photo (facultative)'),
                               ),
-                            )
-                            .toList(),
-                        onChanged: (value) {
-                          if (value != null) {
-                            setDialogState(() {
-                              fournisseurChoisi = fournisseurs.firstWhere(
-                                (fournisseur) =>
-                                    fournisseur['id'].toString() == value,
-                              );
-                              prixAchat.clear();
-                            });
-                          }
-                        },
-                        validator: (value) =>
-                            value == null ? 'Sélectionne un fournisseur' : null,
-                      ),
-                      TextFormField(
-                        controller: prixAchat,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
+                            ),
+                          ],
                         ),
-                        decoration: InputDecoration(
-                          labelText:
-                              'Prix d’achat (${fournisseurChoisi['localisation'] == 'ETRANGER' ? 'USD' : 'FCFA'})',
-                          helperText: fournisseurChoisi['localisation'] == null
-                              ? 'Localisation inconnue : prix saisi en FCFA.'
+                        if (photos.isNotEmpty) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              '${photos.length} photo(s) sélectionnée(s) · La première est principale',
+                            ),
+                          ),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              for (
+                                var index = 0;
+                                index < photos.length;
+                                index++
+                              )
+                                Stack(
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.all(8),
+                                      child: Image.memory(
+                                        photos[index].octets,
+                                        width: 56,
+                                        height: 56,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    ),
+                                    Positioned(
+                                      right: 0,
+                                      top: 0,
+                                      child: IconButton.filledTonal(
+                                        tooltip:
+                                            'Retirer la photo ${index + 1}',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () => setDialogState(
+                                          () => photos.removeAt(index),
+                                        ),
+                                        icon: const Icon(Icons.close, size: 16),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                            ],
+                          ),
+                        ],
+                        if (erreurPhotos != null)
+                          Text(
+                            erreurPhotos!,
+                            style: TextStyle(color: Colors.red.shade800),
+                          ),
+                        TextFormField(
+                          controller: description,
+                          decoration: const InputDecoration(
+                            labelText: 'Description de l’article',
+                          ),
+                          validator: (value) =>
+                              value == null || value.trim().isEmpty
+                              ? 'La description est obligatoire'
                               : null,
                         ),
-                        validator: (value) => validerPrixFournisseur(
-                          value,
-                          fournisseurChoisi['localisation']?.toString(),
+                        DropdownButtonFormField<String>(
+                          initialValue: fournisseurChoisi['id'].toString(),
+                          decoration: const InputDecoration(
+                            labelText: 'Fournisseur',
+                          ),
+                          items: fournisseurs
+                              .map(
+                                (fournisseur) => DropdownMenuItem(
+                                  value: fournisseur['id'].toString(),
+                                  child: Text(fournisseur['nom'].toString()),
+                                ),
+                              )
+                              .toList(),
+                          onChanged: (value) {
+                            if (value != null) {
+                              setDialogState(() {
+                                fournisseurChoisi = fournisseurs.firstWhere(
+                                  (fournisseur) =>
+                                      fournisseur['id'].toString() == value,
+                                );
+                                prixAchat.clear();
+                              });
+                            }
+                          },
+                          validator: (value) => value == null
+                              ? 'Sélectionne un fournisseur'
+                              : null,
                         ),
-                      ),
-                    ],
+                        TextFormField(
+                          controller: prixAchat,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          decoration: InputDecoration(
+                            labelText:
+                                'Prix d’achat (${fournisseurChoisi['localisation'] == 'ETRANGER' ? 'USD' : 'FCFA'})',
+                            helperText:
+                                fournisseurChoisi['localisation'] == null
+                                ? 'Localisation inconnue : prix saisi en FCFA.'
+                                : null,
+                          ),
+                          validator: (value) => validerPrixFournisseur(
+                            value,
+                            fournisseurChoisi['localisation']?.toString(),
+                          ),
+                        ),
+                        if (erreurAnalyse != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: Text(
+                              erreurAnalyse!,
+                              style: TextStyle(color: Colors.red.shade800),
+                            ),
+                          ),
+                        if (analyseEnCours)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: LinearProgressIndicator(
+                              value: progressionAnalyse,
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -513,18 +679,102 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 child: const Text('ANNULER'),
               ),
               FilledButton(
-                onPressed: () {
-                  if (!formulaire.currentState!.validate()) return;
-                  Navigator.pop(dialogContext, {
-                    'code': code.text.trim(),
-                    'description': description.text.trim(),
-                    'prixAchat': prixAchat.text.trim(),
-                    'fournisseurId': fournisseurChoisi['id'].toString(),
-                    'localisation': fournisseurChoisi['localisation'],
-                    'photo': photo,
-                  });
-                },
-                child: const Text('ENREGISTRER'),
+                onPressed: analyseEnCours || selectionPhotosEnCours
+                    ? null
+                    : () async {
+                        if (!formulaire.currentState!.validate()) return;
+                        setDialogState(() {
+                          analyseEnCours = true;
+                          progressionAnalyse = null;
+                          erreurAnalyse = null;
+                        });
+                        try {
+                          final actifs = await Supa.getArticlesStock(
+                            archives: false,
+                          );
+                          final archives = await Supa.getArticlesStock(
+                            archives: true,
+                          );
+                          final catalogueActif = actifs
+                              .map((a) => a.produit)
+                              .toList();
+                          final catalogueArchive = archives
+                              .map((a) => a.produit)
+                              .toList();
+                          ResultatReconnaissancePhoto? resultatPhoto;
+                          if (photos.isNotEmpty &&
+                              [
+                                ...catalogueActif,
+                                ...catalogueArchive,
+                              ].any((p) => p.imageUrl?.isNotEmpty == true)) {
+                            resultatPhoto = await reconnaissance.rechercher(
+                              photos.first.octets,
+                              [...catalogueActif, ...catalogueArchive],
+                              limite: null,
+                              progression: (fait, total) {
+                                if (dialogContext.mounted && total > 0) {
+                                  setDialogState(
+                                    () => progressionAnalyse = fait / total,
+                                  );
+                                }
+                              },
+                            );
+                          }
+                          if (!dialogContext.mounted) return;
+                          final correspondances = trouverDoublonsArticles(
+                            nom: description.text,
+                            actifs: catalogueActif,
+                            archives: catalogueArchive,
+                            photos: resultatPhoto?.propositions ?? const [],
+                          );
+                          final indisponibles = photos.isEmpty
+                              ? 0
+                              : resultatPhoto?.imagesIndisponibles ??
+                                    catalogueActif.length +
+                                        catalogueArchive.length;
+                          if (correspondances.isNotEmpty || indisponibles > 0) {
+                            final continuer =
+                                await confirmerCreationMalgreDoublons(
+                                  dialogContext,
+                                  correspondances,
+                                  imagesIndisponibles: indisponibles,
+                                );
+                            if (!dialogContext.mounted) return;
+                            if (!continuer) {
+                              Navigator.pop(dialogContext);
+                              return;
+                            }
+                          }
+                          if (!dialogContext.mounted) return;
+                          Navigator.pop(dialogContext, {
+                            'code': code.text.trim(),
+                            'description': description.text.trim(),
+                            'prixAchat': prixAchat.text.trim(),
+                            'fournisseurId': fournisseurChoisi['id'].toString(),
+                            'localisation': fournisseurChoisi['localisation'],
+                            'photos': photos
+                                .map((photo) => photo.fichier)
+                                .toList(),
+                          });
+                        } catch (error) {
+                          if (!dialogContext.mounted) return;
+                          setDialogState(
+                            () => erreurAnalyse =
+                                'Impossible de vérifier les doublons : ${texteErreur(error)}',
+                          );
+                        } finally {
+                          if (dialogContext.mounted) {
+                            setDialogState(() => analyseEnCours = false);
+                          }
+                        }
+                      },
+                child: analyseEnCours
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('ENREGISTRER'),
               ),
             ],
           ),
@@ -546,40 +796,47 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         localisation: valeurs['localisation'] as String?,
         taux: taux,
       );
-      final usdCree = article.prixAchatUsd;
-      final localisation = article.localisationFournisseur;
-      final image = valeurs['photo'] as XFile?;
-      if (image != null) {
-        String? chemin;
-        try {
-          chemin = await _televerserPhotoArticle(article.code, image);
-          article = await Supa.modifierArticle(
-            code: article.code,
-            nom: article.nom,
-            prixAchat: article.prixAchat,
-            prixVente: article.prixVente,
-            imageUrl: chemin,
+      final images = valeurs['photos']! as List<XFile>;
+      var nombrePhotos = 0;
+      String? cheminEnCours;
+      String? erreurEnregistrementPhotos;
+      try {
+        for (final image in images) {
+          final extension = image.name.split('.').last.toLowerCase();
+          cheminEnCours = nouveauCheminPhotoGalerie(extension);
+          await Supa.televerserImage(
+            chemin: cheminEnCours,
+            contenu: await image.readAsBytes(),
+            typeContenu: switch (extension) {
+              'png' => 'image/png',
+              'webp' => 'image/webp',
+              _ => 'image/jpeg',
+            },
           );
-        } catch (error) {
-          if (chemin != null) await Supa.supprimerImage(chemin);
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Article créé, mais la photo n’a pas été enregistrée : ${texteErreur(error)}',
-                ),
-              ),
-            );
-          }
+          article.imageUrl = await Supa.gererPhotoArticle(
+            code: article.code,
+            chemin: cheminEnCours,
+            action: 'ajouter',
+          );
+          nombrePhotos++;
+          cheminEnCours = null;
         }
+      } catch (error) {
+        erreurEnregistrementPhotos =
+            'Article créé : $nombrePhotos/${images.length} photo(s) confirmée(s). '
+            'Impossible de terminer l’ajout : ${texteErreur(error)}. '
+            'Vérifiez la galerie avant de réessayer'
+            '${cheminEnCours == null ? '.' : ' (fichier : $cheminEnCours).'}';
       }
       if (!mounted) return;
-      article.prixAchatUsd = usdCree;
-      article.localisationFournisseur = localisation;
-      setState(() => Donnees.produits.add(article));
+      setState(() => Donnees.produits.insert(0, article));
+      unawaited(_chargerNombresPhotos());
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Article enregistré avec un code-barres unique.'),
+        SnackBar(
+          content: Text(
+            erreurEnregistrementPhotos ??
+                'Article enregistré avec un code-barres unique.',
+          ),
         ),
       );
     } catch (error) {
@@ -596,23 +853,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       description.dispose();
       prixAchat.dispose();
     }
-  }
-
-  Future<String> _televerserPhotoArticle(String code, XFile photo) async {
-    final extension = photo.name.split('.').last.toLowerCase();
-    final typeContenu = switch (extension) {
-      'png' => 'image/png',
-      'webp' => 'image/webp',
-      _ => 'image/jpeg',
-    };
-    final chemin =
-        'articles/$code/${DateTime.now().microsecondsSinceEpoch}.$extension';
-    await Supa.televerserImage(
-      chemin: chemin,
-      contenu: await photo.readAsBytes(),
-      typeContenu: typeContenu,
-    );
-    return chemin;
   }
 
   Future<void> importerArticlesExcel() async {
@@ -762,23 +1002,42 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   Future<void> modifierArticle(Produit article) async {
     final formulaire = GlobalKey<FormState>();
     final nom = TextEditingController(text: article.nom);
-    final etranger = article.localisationFournisseur == 'ETRANGER';
-    final prixAchat = TextEditingController(
-      text: etranger
-          ? (article.prixAchatUsd == null
-                ? ''
-                : formaterUsd(article.prixAchatUsd!))
-          : '${article.prixAchat}',
-    );
+    final prixAchat = TextEditingController();
     final prixVente = TextEditingController(text: '${article.prixVente}');
     try {
       final taux = await Supa.getTauxChangeUsd();
+      final fournisseurs = await Supa.getFournisseursDetails();
+      final associations = await Supa.getFournisseursArticlesSimulation();
       if (!mounted) return;
       if (taux == null) {
         throw StateError(
           'Définissez le taux global USD/FCFA avant de saisir un prix.',
         );
       }
+      String? fournisseurInitial;
+      for (final association in associations) {
+        if (association['code']?.toString() == article.code) {
+          fournisseurInitial = association['fournisseur_id']?.toString();
+          break;
+        }
+      }
+      String? fournisseurId = fournisseurInitial;
+      Map<String, dynamic>? fournisseurChoisi;
+      for (final fournisseur in fournisseurs) {
+        if (fournisseur['id'].toString() == fournisseurId) {
+          fournisseurChoisi = fournisseur;
+          break;
+        }
+      }
+      if (fournisseurInitial != null && fournisseurChoisi == null) {
+        fournisseurId = null;
+      }
+      final etranger = fournisseurChoisi?['localisation'] == 'ETRANGER';
+      prixAchat.text = etranger
+          ? (article.prixAchatUsd == null
+                ? ''
+                : formaterUsd(article.prixAchatUsd!))
+          : '${article.prixAchat}';
       final navigator = Navigator.of(context);
       final route = DialogRoute<Map<String, Object?>>(
         context: context,
@@ -804,6 +1063,51 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                             ? 'Le nom est obligatoire'
                             : null,
                       ),
+                      DropdownButtonFormField<String>(
+                        initialValue: fournisseurId,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Fournisseur',
+                        ),
+                        hint: Text(
+                          fournisseurInitial == null
+                              ? 'Aucun fournisseur'
+                              : 'Sélectionnez un fournisseur actif',
+                        ),
+                        items: fournisseurs
+                            .map(
+                              (fournisseur) => DropdownMenuItem<String>(
+                                value: fournisseur['id'].toString(),
+                                child: Text(fournisseur['nom'].toString()),
+                              ),
+                            )
+                            .toList(),
+                        onChanged: (value) {
+                          if (value == null) return;
+                          setDialogState(() {
+                            final ancienneLocalisation =
+                                fournisseurChoisi?['localisation']
+                                    ?.toString() ??
+                                (fournisseurId == fournisseurInitial
+                                    ? article.localisationFournisseur
+                                    : null);
+                            fournisseurId = value;
+                            fournisseurChoisi = fournisseurs.firstWhere(
+                              (fournisseur) =>
+                                  fournisseur['id'].toString() == value,
+                            );
+                            if (ancienneLocalisation !=
+                                fournisseurChoisi?['localisation']
+                                    ?.toString()) {
+                              prixAchat.clear();
+                            }
+                          });
+                        },
+                        validator: (value) =>
+                            fournisseurInitial != null && value == null
+                            ? 'Sélectionnez un fournisseur actif'
+                            : null,
+                      ),
                       TextFormField(
                         controller: prixAchat,
                         keyboardType: const TextInputType.numberWithOptions(
@@ -811,16 +1115,19 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         ),
                         decoration: InputDecoration(
                           labelText:
-                              'Prix d’achat (${etranger ? 'USD' : 'FCFA'})',
-                          helperText: etranger && article.prixAchatUsd == null
+                              'Prix d’achat (${fournisseurChoisi?['localisation'] == 'ETRANGER' ? 'USD' : 'FCFA'})',
+                          helperText:
+                              fournisseurId == fournisseurInitial &&
+                                  etranger &&
+                                  article.prixAchatUsd == null
                               ? 'Prix USD manquant ; prix existant : ${article.prixAchat} FCFA. Saisissez le prix USD.'
-                              : article.localisationFournisseur == null
+                              : fournisseurChoisi?['localisation'] == null
                               ? 'Localisation inconnue : prix saisi en FCFA.'
                               : null,
                         ),
                         validator: (value) => validerPrixFournisseur(
                           value,
-                          article.localisationFournisseur,
+                          fournisseurChoisi?['localisation']?.toString(),
                         ),
                       ),
                       TextFormField(
@@ -856,6 +1163,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     'nom': nom.text.trim(),
                     'prixAchat': prixAchat.text.trim(),
                     'prixVente': prixVente.text.trim(),
+                    'fournisseurId': fournisseurId,
+                    'localisation': fournisseurChoisi?['localisation'],
                   });
                 },
                 child: const Text('ENREGISTRER'),
@@ -869,7 +1178,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       if (!mounted) return;
       if (valeurs == null) return;
 
-      final articleModifie = await Supa.modifierDetailsArticle(
+      final articleModifie = await Supa.modifierArticleFournisseur(
         code: article.code,
         nom: valeurs['nom']! as String,
         montant: normaliserDecimal(
@@ -877,7 +1186,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           positif: false,
         )!,
         prixVente: int.parse(valeurs['prixVente']! as String),
-        localisation: article.localisationFournisseur,
+        fournisseurId: valeurs['fournisseurId'] as String?,
+        fournisseurIdAttendu: fournisseurInitial,
+        localisation: valeurs['localisation'] as String?,
         taux: taux,
       );
       if (!mounted) return;
@@ -926,10 +1237,38 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     code.text = _nouveauCodeBarres();
   }
 
+  Future<void> _ouvrirConfiguration() async {
+    if (_dansCadre) Navigator.of(context, rootNavigator: true).pop();
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const ConfigurationPage()),
+    );
+  }
+
+  Future<void> _ouvrirSimulationObjectif() async {
+    final navigator = Navigator.of(context);
+    if (_dansCadre) {
+      Navigator.of(context, rootNavigator: true).pop();
+    } else {
+      navigator.pop();
+    }
+    await navigator.push(
+      MaterialPageRoute<void>(builder: (_) => const SimulationObjectifPage()),
+    );
+  }
+
   Future<void> ouvrirMenuAdmin(String entree) async {
-    Navigator.pop(context);
+    Navigator.of(context, rootNavigator: _dansCadre).pop();
     switch (entree) {
       case 'Tableau de bord':
+        if (_dansCadre && ModalRoute.of(context)?.isCurrent == false) {
+          await Navigator.push(
+            context,
+            MaterialPageRoute<void>(
+              builder: (_) => const ProprietairePage(integreAuCadre: true),
+            ),
+          );
+        }
         return;
       case 'Articles & stock':
         await Navigator.push(
@@ -943,6 +1282,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             ),
           ),
         );
+        if (mounted) await _chargerNombresPhotos();
         return;
       case 'Fournisseurs':
         await Navigator.push(
@@ -959,6 +1299,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             builder: (_) =>
                 const ReimpressionEtiquettesPage(role: 'PROPRIETAIRE'),
           ),
+        );
+        return;
+      case 'Publicité':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const PublicitesPage()),
         );
         return;
       case 'Historique des livraisons':
@@ -978,7 +1324,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ),
         );
         return;
-      case 'Dépenses du jour':
+      case 'Dépenses':
         await Navigator.push(
           context,
           MaterialPageRoute(
@@ -991,6 +1337,14 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           context,
           MaterialPageRoute(
             builder: (_) => const VendeusePage(role: 'PROPRIETAIRE'),
+          ),
+        );
+        return;
+      case 'Mes catalogues':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => const BrouillonsVentePage(role: 'PROPRIETAIRE'),
           ),
         );
         return;
@@ -1010,7 +1364,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       case 'Commandes de vente':
         await ouvrirCommandesVente();
         return;
-      case 'Simulation d’objectif':
+      case 'Simulation d\'objectif':
         await Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const SimulationObjectifPage()),
@@ -1021,6 +1375,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           context,
           MaterialPageRoute(builder: (_) => const StatistiquesPage()),
         );
+        if (mounted) setState(() {});
         return;
       case 'Promotions':
         await Navigator.push(
@@ -1031,20 +1386,49 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         );
         return;
       case 'Créer un profil / Utilisateurs':
-        employe(null);
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => PageEmployes(
+              employes: () => GestionEmployes.liste,
+              libellesGroupes: () => _libellesGroupes,
+              onNouveau: () => employe(null),
+              onModifier: employe,
+              onAction: _actionEmploye,
+            ),
+          ),
+        );
+        return;
+      case 'Groupe':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const GroupesPage()),
+        );
+        try {
+          final groupes = await Supa.getGroupes();
+          if (mounted) {
+            setState(
+              () => _libellesGroupes = {
+                for (final g in groupes)
+                  g['id'].toString(): g['label'].toString(),
+              },
+            );
+          }
+        } catch (_) {}
         return;
       case 'Validation des ventes':
         await Navigator.push(
           context,
-          MaterialPageRoute<void>(
-            builder: (_) => const VentesDirectesPage(),
-          ),
+          MaterialPageRoute<void>(builder: (_) => const VentesDirectesPage()),
         );
         return;
       case 'Taux USD et coefficient de vente':
-        await actualiserPrixArticles(context, onMiseAJour: () {
-          if (mounted) setState(() {});
-        });
+        await actualiserPrixArticles(
+          context,
+          onMiseAJour: () {
+            if (mounted) setState(() {});
+          },
+        );
         return;
       case 'Dimensions Etiquettes':
         await Navigator.push(
@@ -1071,7 +1455,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       builder: (x) => AlertDialog(
         title: const Text('RAPPORT DU JOUR'),
         content: Text(
-          'Ventes produits : $ventesTotal FCFA\nFrais de livraison (livreur) : $fraisLivraisonTotal FCFA\nCout : $coutTotal FCFA\nProfit : $profitJour FCFA\nDepenses : $depensesTotal FCFA\nBenefice Net : $beneficeNetJour FCFA\nNb ventes : ${ventesProduitsDuJour(Donnees.ventesJour).length}',
+          'Ventes produits : $ventesTotal FCFA\nFrais de livraison (livreur) : $fraisLivraisonTotal FCFA\nCout : $coutTotal FCFA\nProfit : $profitJour FCFA\nDepenses : $depensesTotal FCFA\nRécompenses : $recompensesTotal FCFA\nBenefice Net : $beneficeNetJour FCFA\nNb ventes : ${ventesProduitsDuJour(Donnees.ventesJour).length}',
         ),
         actions: [
           ElevatedButton(
@@ -1195,14 +1579,48 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     }
   }
 
-  void employe(Employe? e) {
+  Map<String, String> _libellesGroupes = {};
+  String? _groupeEmployes;
+
+  Future<void> _actionEmploye(String action, Employe personne) async {
+    if (action == 'modifier') {
+      await employe(personne);
+    } else if (action == 'livraisons') {
+      await gererQualificationLivraison(personne);
+    } else if (action == 'basculer_acces') {
+      final ancien = personne.actif;
+      personne.actif = !ancien;
+      try {
+        await Supa.modifierEmploye(personne);
+      } catch (error) {
+        personne.actif = ancien;
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Impossible de modifier l’accès : ')),
+        );
+      }
+      if (!mounted) return;
+      setState(() {});
+    } else {
+      await envoyerLienReinitialisation(personne);
+    }
+  }
+
+  Future<void> employe(Employe? e) async {
+    List<Map<String, dynamic>> groupes = [];
+    try {
+      groupes = await Supa.getGroupes();
+    } catch (_) {}
+    if (!mounted) return;
+    String? groupeId = e?.groupeId;
+    if (!groupes.any((g) => g['id'].toString() == groupeId)) groupeId = null;
     final pr = TextEditingController(text: e?.prenom ?? '');
     final id = TextEditingController(text: e?.nom ?? '');
     final email = TextEditingController(text: e?.email ?? '');
     String role = e?.role ?? 'VENDEUR';
     String? erreurFormulaire;
     bool enregistrement = false;
-    showDialog(
+    await showDialog<void>(
       context: context,
       builder: (x) => StatefulBuilder(
         builder: (x, sd) => AlertDialog(
@@ -1250,8 +1668,32 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     ),
                     DropdownMenuItem(value: 'LIVREUR', child: Text('LIVREUR')),
                   ],
-                  onChanged: (value) => sd(() => role = value ?? 'VENDEUR'),
+                  onChanged: (value) => sd(() {
+                    role = value ?? 'VENDEUR';
+                    if (role == 'PROPRIETAIRE') groupeId = null;
+                  }),
                 ),
+                if (role != 'PROPRIETAIRE' && groupes.isNotEmpty)
+                  DropdownButtonFormField<String?>(
+                    key: const Key('employe-groupe'),
+                    initialValue: groupeId,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Groupe Entité',
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text('Aucun groupe'),
+                      ),
+                      for (final g in groupes)
+                        DropdownMenuItem<String?>(
+                          value: g['id'].toString(),
+                          child: Text(g['label'].toString()),
+                        ),
+                    ],
+                    onChanged: (value) => sd(() => groupeId = value),
+                  ),
               ],
             ),
           ),
@@ -1287,13 +1729,20 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                             email: email.text.trim().toLowerCase(),
                             role: role,
                             actif: true,
-                            dateEntree: DateTime.now()
-                                .toIso8601String()
-                                .substring(0, 10),
+                            dateEntree: heureCameroun(
+                              DateTime.now(),
+                            ).toIso8601String().substring(0, 10),
                           );
                           final employeInvite = await Supa.inviterEmploye(
                             nouvelEmploye,
                           );
+                          if (groupeId != null) {
+                            await Supa.definirGroupeEmploye(
+                              employeInvite.id,
+                              groupeId,
+                            );
+                            employeInvite.groupeId = groupeId;
+                          }
                           if (!mounted) return;
                           setState(
                             () => GestionEmployes.liste.add(employeInvite),
@@ -1309,13 +1758,19 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                               role: role,
                               actif: e.actif,
                               dateEntree: e.dateEntree.isEmpty
-                                  ? DateTime.now().toIso8601String().substring(
-                                      0,
-                                      10,
-                                    )
+                                  ? heureCameroun(
+                                      DateTime.now(),
+                                    ).toIso8601String().substring(0, 10)
                                   : e.dateEntree,
                             ),
                           );
+                          if (groupeId != e.groupeId) {
+                            await Supa.definirGroupeEmploye(
+                              employeInvite.id,
+                              groupeId,
+                            );
+                          }
+                          employeInvite.groupeId = groupeId;
                           if (!mounted) return;
                           final index = GestionEmployes.liste.indexOf(e);
                           if (index >= 0) {
@@ -1334,12 +1789,20 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                             actif: e.actif,
                             dateEntree: e.dateEntree,
                           );
+                          final groupeChange = groupeId != e.groupeId;
+                          if (groupeChange && groupeId == null) {
+                            await Supa.definirGroupeEmploye(e.id, null);
+                          }
                           await Supa.modifierEmploye(modification);
+                          if (groupeChange && groupeId != null) {
+                            await Supa.definirGroupeEmploye(e.id, groupeId);
+                          }
                           if (!mounted) return;
                           setState(() {
                             e.prenom = modification.prenom;
                             e.nom = modification.nom;
                             e.role = modification.role;
+                            e.groupeId = groupeId;
                           });
                         }
                         if (!mounted || !x.mounted) return;
@@ -1407,7 +1870,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       Navigator.push(
         context,
         MaterialPageRoute(builder: (_) => const StatistiquesPage()),
-      );
+      ).then((_) {
+        if (mounted) setState(() {});
+      });
       return;
     }
     setState(() => navIndex = i);
@@ -1443,234 +1908,252 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final ventesAujourdhui = ventesProduitsDuJour(Donnees.ventesJour);
     final depensesAujourdhui = depensesDuJour(Donnees.depenses);
+    final vendeursAvecVentes = GestionEmployes.liste.where(
+      (employe) =>
+          employe.role == 'VENDEUR' &&
+          ventesAujourdhui.any((vente) => vente['vendeuse'] == employe.prenom),
+    );
     List<Employe> lf = GestionEmployes.liste
         .where(
           (e) =>
               (filtre == 'TOUS' || e.role == filtre) &&
+              correspondGroupe(_groupeEmployes, e.groupeId) &&
               (rech.isEmpty ||
                   e.prenom.toLowerCase().contains(rech.toLowerCase())),
         )
         .toList();
-    List<Produit> alertes = Donnees.produits.where((p) => p.stock < 5).toList();
+    final toutesAlertes = Donnees.produits.where((p) => p.stock < 5).toList();
+    final alertes = filtrerArticles(toutesAlertes, _rechercheAlertes);
     return Scaffold(
+      key: widget.cleCadre,
       backgroundColor: fond,
-      appBar: AppBar(
-        backgroundColor: rougeC,
-        foregroundColor: Colors.white,
-        centerTitle: true,
-        title: const Text(
-          'PROPRIETAIRE - Grace - Yaounde',
-          textAlign: TextAlign.center,
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.logout),
-            onPressed: () => fermerSession(context),
-          ),
-        ],
-      ),
+      appBar: _dansCadre
+          ? null
+          : AppBar(
+              backgroundColor: rougeC,
+              foregroundColor: Colors.white,
+              centerTitle: true,
+              title: const Text(
+                'PROPRIETAIRE - Grace - Yaounde',
+                textAlign: TextAlign.center,
+              ),
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.logout),
+                  onPressed: () => fermerSession(context),
+                ),
+              ],
+            ),
       drawer: Drawer(
-        child: ListView(
-          padding: EdgeInsets.zero,
-          children: [
-            const DrawerHeader(
-              decoration: BoxDecoration(color: rougeC),
-              child: Text(
-                'DIVINA LLC\nADMIN',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w900,
+        child: SafeArea(
+          top: false,
+          child: ListView(
+            padding: EdgeInsets.zero,
+            children: [
+              const DrawerHeader(
+                decoration: BoxDecoration(color: rougeC),
+                child: Text(
+                  'DIVINA LLC\nADMIN',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
               ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.dashboard),
-              title: const Text('Tableau de bord'),
-              onTap: () => ouvrirMenuAdmin('Tableau de bord'),
-            ),
-            Divider(),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuAdmin(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Vendre',
-                  child: Row(
-                    children: [
-                      Icon(Icons.point_of_sale),
-                      SizedBox(width: 8),
-                      Text('Vendre'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Commandes de vente',
-                  child: Row(
-                    children: [
-                      Icon(Icons.local_shipping),
-                      SizedBox(width: 8),
-                      Text('Commandes de vente'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Ventes du jour',
-                  child: Row(
-                    children: [
-                      Icon(Icons.receipt_long),
-                      SizedBox(width: 8),
-                      Text('Ventes du jour'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.shopping_cart),
-                title: const Text('Vente'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
-            ),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuAdmin(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Commandes fournisseurs',
-                  child: Row(
-                    children: [
-                      Icon(Icons.pending_actions),
-                      SizedBox(width: 8),
-                      Text('Commandes fournisseurs'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Fournisseurs',
-                  child: Row(
-                    children: [
-                      Icon(Icons.location_city),
-                      SizedBox(width: 8),
-                      Text('Fournisseurs'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.shopping_bag),
-                title: const Text('Achat'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
-            ),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuAdmin(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Articles & stock',
-                  child: Row(
-                    children: [
-                      Icon(Icons.category),
-                      SizedBox(width: 8),
-                      Text('Articles & stock'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Approvisionner le stock',
-                  child: Row(
-                    children: [
-                      Icon(Icons.inventory_2),
-                      SizedBox(width: 8),
-                      Text('Approvisionner le stock'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.inventory),
-                title: const Text('Stock'),
-                trailing: const Icon(Icons.arrow_right),
-              ),
-            ),
-            ListTile(
-              leading: const Icon(Icons.local_printshop),
-              title: const Text('Réimprimer étiquette'),
-              onTap: () => ouvrirMenuAdmin('Réimprimer étiquette'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.history),
-              title: const Text('Historique des livraisons'),
-              onTap: () => ouvrirMenuAdmin('Historique des livraisons'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.payments),
-              title: const Text('Dépenses du jour'),
-              onTap: () => ouvrirMenuAdmin('Dépenses du jour'),
-            ),
-            ListTile(
-              leading: const Icon(Icons.track_changes),
-              title: const Text('Simulation d\'objectif'),
-              onTap: () => ouvrirMenuAdmin('Simulation d\'objectif'),
-            ),
-            Divider(),
-            for (final entree in const [
-              ('Statistiques', Icons.bar_chart),
-              ('Promotions', Icons.local_offer),
-            ])
               ListTile(
-                leading: Icon(entree.$2),
-                title: Text(entree.$1),
-                onTap: () => ouvrirMenuAdmin(entree.$1),
+                leading: const Icon(Icons.dashboard),
+                title: const Text('Tableau de bord'),
+                onTap: () => ouvrirMenuAdmin('Tableau de bord'),
               ),
-            PopupMenuButton(
-              onSelected: (value) => ouvrirMenuAdmin(value),
-              itemBuilder: (BuildContext context) => [
-                const PopupMenuItem(
-                  value: 'Créer un profil / Utilisateurs',
-                  child: Row(
-                    children: [
-                      Icon(Icons.person_add),
-                      SizedBox(width: 8),
-                      Text('Créer un profil / Utilisateurs'),
-                    ],
+              Divider(),
+              PopupMenuButton(
+                onSelected: (value) => ouvrirMenuAdmin(value),
+                itemBuilder: (BuildContext context) => [
+                  const PopupMenuItem(
+                    value: 'Vendre',
+                    child: Row(
+                      children: [
+                        Icon(Icons.point_of_sale),
+                        SizedBox(width: 8),
+                        Text('Vendre'),
+                      ],
+                    ),
                   ),
-                ),
-                const PopupMenuItem(
-                  value: 'Validation des ventes',
-                  child: Row(
-                    children: [
-                      Icon(Icons.verified_user_outlined),
-                      SizedBox(width: 8),
-                      Text('Validation des ventes'),
-                    ],
+                  if (const bool.fromEnvironment('BROUILLONS_VENTE'))
+                    const PopupMenuItem(
+                      value: 'Mes catalogues',
+                      child: Row(
+                        children: [
+                          Icon(Icons.drafts_outlined),
+                          SizedBox(width: 8),
+                          Flexible(child: Text('Mes catalogues')),
+                        ],
+                      ),
+                    ),
+                  const PopupMenuItem(
+                    value: 'Commandes de vente',
+                    child: Row(
+                      children: [
+                        Icon(Icons.local_shipping),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Commandes de vente')),
+                      ],
+                    ),
                   ),
+                ],
+                child: ListTile(
+                  leading: const Icon(Icons.shopping_cart),
+                  title: const Text('Vente'),
+                  trailing: const Icon(Icons.arrow_right),
                 ),
-                const PopupMenuItem(
-                  value: 'Taux USD et coefficient de vente',
-                  child: Row(
-                    children: [
-                      Icon(Icons.currency_exchange),
-                      SizedBox(width: 8),
-                      Text('Taux USD et coefficient de vente'),
-                    ],
-                  ),
-                ),
-                const PopupMenuItem(
-                  value: 'Dimensions Etiquettes',
-                  child: Row(
-                    children: [
-                      Icon(Icons.straighten),
-                      SizedBox(width: 8),
-                      Text('Dimensions Etiquettes'),
-                    ],
-                  ),
-                ),
-              ],
-              child: ListTile(
-                leading: const Icon(Icons.settings),
-                title: const Text('Configuration'),
-                trailing: const Icon(Icons.arrow_right),
               ),
-            ),
-          ],
+              PopupMenuButton(
+                constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
+                onSelected: (value) => ouvrirMenuAdmin(value),
+                itemBuilder: (BuildContext context) => [
+                  const PopupMenuItem(
+                    value: 'Commandes fournisseurs',
+                    child: Row(
+                      children: [
+                        Icon(Icons.pending_actions),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Commandes fournisseurs')),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'Fournisseurs',
+                    child: Row(
+                      children: [
+                        Icon(Icons.location_city),
+                        SizedBox(width: 8),
+                        Text('Fournisseurs'),
+                      ],
+                    ),
+                  ),
+                ],
+                child: ListTile(
+                  leading: const Icon(Icons.shopping_bag),
+                  title: const Text('Achat'),
+                  trailing: const Icon(Icons.arrow_right),
+                ),
+              ),
+              PopupMenuButton(
+                constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
+                onSelected: (value) => ouvrirMenuAdmin(value),
+                itemBuilder: (BuildContext context) => [
+                  const PopupMenuItem(
+                    value: 'Articles & stock',
+                    child: Row(
+                      children: [
+                        Icon(Icons.category),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Articles & stock')),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'Approvisionner le stock',
+                    child: Row(
+                      children: [
+                        Icon(Icons.inventory_2),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Approvisionner le stock')),
+                      ],
+                    ),
+                  ),
+                ],
+                child: ListTile(
+                  leading: const Icon(Icons.inventory),
+                  title: const Text('Stock'),
+                  trailing: const Icon(Icons.arrow_right),
+                ),
+              ),
+              ListTile(
+                leading: const Icon(Icons.local_printshop),
+                title: const Text('Réimprimer étiquette'),
+                onTap: () => ouvrirMenuAdmin('Réimprimer étiquette'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.history),
+                title: const Text('Historique des livraisons'),
+                onTap: () => ouvrirMenuAdmin('Historique des livraisons'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.payments),
+                title: const Text('Dépenses'),
+                onTap: () => ouvrirMenuAdmin('Dépenses'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.track_changes),
+                title: const Text('Simulation d\'objectif'),
+                onTap: () => _ouvrirSimulationObjectif(),
+              ),
+              Divider(),
+              for (final entree in const [
+                ('Statistiques', Icons.bar_chart),
+                ('Promotions', Icons.local_offer),
+                ('Publicité', Icons.campaign),
+              ])
+                ListTile(
+                  leading: Icon(entree.$2),
+                  title: Text(entree.$1),
+                  onTap: () => ouvrirMenuAdmin(entree.$1),
+                ),
+              PopupMenuButton(
+                itemBuilder: (BuildContext context) => [
+                  PopupMenuItem(
+                    value: 'Créer un profil / Utilisateurs',
+                    child: const Row(
+                      children: [
+                        Icon(Icons.person_add),
+                        SizedBox(width: 8),
+                        Expanded(child: Text('Créer un profil / Utilisateurs')),
+                      ],
+                    ),
+                    onTap: () {
+                      ouvrirMenuAdmin('Créer un profil / Utilisateurs');
+                    },
+                  ),
+                  PopupMenuItem(
+                    value: 'Groupe',
+                    child: const Row(
+                      children: [
+                        Icon(Icons.groups),
+                        SizedBox(width: 8),
+                        Expanded(child: Text('Groupe')),
+                      ],
+                    ),
+                    onTap: () {
+                      ouvrirMenuAdmin('Groupe');
+                    },
+                  ),
+                  PopupMenuItem(
+                    value: 'Configuration',
+                    child: const Row(
+                      children: [
+                        Icon(Icons.tune),
+                        SizedBox(width: 8),
+                        Text('Configuration'),
+                      ],
+                    ),
+                    onTap: () async {
+                      // Laisser le PopupMenuButton se fermer naturellement
+                      Future.delayed(Duration.zero, () {
+                        _ouvrirConfiguration();
+                      });
+                    },
+                  ),
+                ],
+                child: const ListTile(
+                  leading: Icon(Icons.settings),
+                  title: Text('Paramètres'),
+                  trailing: Icon(Icons.arrow_right),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
       bottomNavigationBar: BottomNavigationBar(
@@ -1689,10 +2172,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           BottomNavigationBarItem(icon: Icon(Icons.people), label: 'Employés'),
         ],
       ),
-      // ===== CENTRÉ ICI =====
       body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
+        child: SizedBox(
+          width: double.infinity,
           child: SingleChildScrollView(
             controller: _dashboardScrollController,
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
@@ -1757,12 +2239,15 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   width: double.infinity,
                   height: 50,
                   child: ElevatedButton.icon(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const StatistiquesPage(),
-                      ),
-                    ),
+                    onPressed: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const StatistiquesPage(),
+                        ),
+                      );
+                      if (mounted) setState(() {});
+                    },
                     icon: const Icon(Icons.bar_chart),
                     label: const Text('VOIR STATISTIQUES'),
                     style: ElevatedButton.styleFrom(
@@ -1905,7 +2390,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Text(
-                    'BENEFICE NET DU JOUR : $beneficeNetJour FCFA  (Profit - Depenses)',
+                    'BENEFICE NET DU JOUR : $beneficeNetJour FCFA  (Profit - Depenses + Récompenses)',
                     textAlign: TextAlign.center,
                     style: const TextStyle(
                       color: Colors.white,
@@ -1917,80 +2402,51 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 const SizedBox(height: 20),
                 titre('DEPENSES DU JOUR'), const SizedBox(height: 10),
                 if (depensesAujourdhui.isEmpty)
-                  const CadreListeVide('Aucune dépense aujourd’hui.')
+                  const CadreListeVide('Aucune dépense.')
                 else
-                  _listeAvecDefilement(
-                    nombre: depensesAujourdhui.length,
-                    hauteurElement: 74,
-                    construire: (context, index) {
-                      final depense = depensesAujourdhui[index];
-                      return Card(
-                        child: ListTile(
-                          title: Text(
-                            depense['libelle']?.toString() ?? 'Dépense',
-                          ),
-                          subtitle: Text(
-                            libelleStatutDepense(depense['statut_validation']),
-                          ),
-                          trailing: Text(
-                            '-${_entier(depense['montant'])} FCFA',
-                            style: const TextStyle(
-                              color: Colors.red,
-                              fontWeight: FontWeight.bold,
+                  (() {
+                    final groupes = depensesGroupeesParDate(depensesAujourdhui);
+                    final dates = groupes.keys.toList()
+                      ..sort((a, b) => b.compareTo(a));
+                    return ListeCinqElements(
+                      elements: [
+                        for (final date in dates) ...[
+                          for (final (index, depense) in groupes[date]!.indexed)
+                            Column(
+                              children: [
+                                if (index == 0)
+                                  ListTile(
+                                    title: Text(date),
+                                    trailing: Text(
+                                      'Total: ${groupes[date]!.fold<int>(0, (total, depense) => total + _entier(depense['montant']))} FCFA',
+                                    ),
+                                  ),
+                                Card(
+                                  child: ListTile(
+                                    title: Text(
+                                      depense['libelle']?.toString() ??
+                                          'Dépense',
+                                    ),
+                                    subtitle: Text(
+                                      libelleStatutDepense(
+                                        depense['statut_validation'],
+                                      ),
+                                    ),
+                                    trailing: Text(
+                                      '-${_entier(depense['montant'])} FCFA',
+                                      style: const TextStyle(
+                                        color: Colors.red,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                const SizedBox(height: 20),
-                titre('DERNIERES VENTES DU JOUR'), const SizedBox(height: 10),
-                if (ventesAujourdhui.isEmpty)
-                  const CadreListeVide('Aucune vente aujourd’hui.')
-                else
-                  _listeAvecDefilement(
-                    nombre: ventesAujourdhui.length,
-                    hauteurElement: 62,
-                    construire: (context, index) {
-                      final vente = ventesAujourdhui[index];
-                      return Card(
-                        child: ListTile(
-                          title: Text(
-                            vente['produit']?.toString() ?? 'Article',
-                          ),
-                          subtitle: Text(
-                            '${vente['qte'] ?? 0} article(s) - ${vente['client'] ?? 'Client'}',
-                          ),
-                          trailing: Text(
-                            '${_entier(vente['total'])} FCFA',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                const SizedBox(height: 20),
-                titre('TOPS'), const SizedBox(height: 10),
-                Card(
-                  child: ListTile(
-                    leading: const CircleAvatar(
-                      backgroundColor: Colors.amber,
-                      child: Icon(Icons.star, color: Colors.white),
-                    ),
-                    title: const Text('Produit le plus vendu'),
-                    subtitle: Text(topProduit),
-                  ),
-                ),
-                Card(
-                  child: ListTile(
-                    leading: const CircleAvatar(
-                      backgroundColor: bleuC,
-                      child: Icon(Icons.person, color: Colors.white),
-                    ),
-                    title: const Text('Client le plus fidele'),
-                    subtitle: Text(topClient),
-                  ),
-                ),
+                        ],
+                      ],
+                    );
+                  })(),
                 const SizedBox(height: 20),
                 titre('CHIFFRE D AFFAIRES DU MOIS'), const SizedBox(height: 10),
                 Row(
@@ -2037,120 +2493,86 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 ),
                 const SizedBox(height: 20),
                 titre('VENTES PAR VENDEUR'), const SizedBox(height: 10),
-                if (!GestionEmployes.liste.any((e) => e.role == 'VENDEUR'))
-                  const CadreListeVide('Aucun vendeur.'),
-                for (var v in GestionEmployes.liste.where(
-                  (e) => e.role == 'VENDEUR',
-                ))
-                  Card(
-                    child: ListTile(
-                      title: Text(
-                        v.prenom,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      subtitle: Text(
-                        '${ventesAujourdhui.where((e) => e['vendeuse'] == v.prenom).length} ventes',
-                      ),
-                      trailing: Text(
-                        '${ventesAujourdhui.where((e) => e['vendeuse'] == v.prenom).fold<int>(0, (s, e) => s + _entier(e['total']))} FCFA',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w900,
-                          color: vertC,
+                if (vendeursAvecVentes.isEmpty)
+                  const CadreListeVide('Aucune vente'),
+                if (vendeursAvecVentes.isNotEmpty)
+                  ListeCinqElements(
+                    elements: [
+                      for (var v in vendeursAvecVentes)
+                        Card(
+                          child: ListTile(
+                            title: Text(
+                              v.prenom,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            subtitle: Text(
+                              '${ventesAujourdhui.where((e) => e['vendeuse'] == v.prenom).length} ventes',
+                            ),
+                            trailing: Text(
+                              '${ventesAujourdhui.where((e) => e['vendeuse'] == v.prenom).fold<int>(0, (s, e) => s + _entier(e['total']))} FCFA',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                                color: vertC,
+                              ),
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
+                    ],
                   ),
                 const SizedBox(height: 20),
                 titre('ALERTES STOCK'), const SizedBox(height: 10),
-                if (alertes.isEmpty) const CadreListeVide('Aucune alerte'),
+                TextField(
+                  onChanged: (valeur) =>
+                      setState(() => _rechercheAlertes = valeur),
+                  decoration: const InputDecoration(
+                    labelText: 'Rechercher un article ou un code-barres',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                ),
+                if (alertes.isEmpty)
+                  CadreListeVide(
+                    toutesAlertes.isEmpty
+                        ? 'Aucune alerte'
+                        : 'Aucun article trouvé.',
+                  ),
                 if (alertes.isNotEmpty)
                   _listeAvecDefilement(
                     nombre: alertes.length,
-                    hauteurElement: 68,
+                    hauteurElement: 140,
                     construire: (context, index) {
                       final produit = alertes[index];
                       return Card(
                         color: const Color(0xFFFFEBEE),
                         child: ListTile(
-                          leading: const Icon(Icons.warning, color: Colors.red),
-                          title: Text(
-                            '${produit.nom} - Stock bas : ${produit.stock}',
+                          leading: ArticleImage(
+                            chemin: produit.imageUrl,
+                            code: produit.code,
+                            nombrePhotos: _nombresPhotos[produit.code],
+                            taille: 48,
+                          ),
+                          title: Text(produit.nom),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text('Achat : ${prixAchatAffiche(produit)}'),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  BadgeStockArticle(stock: produit.stock),
+                                ],
+                              ),
+                            ],
                           ),
                           trailing: ElevatedButton(
                             onPressed: () =>
                                 _approvisionner(produitInitial: produit),
                             child: const Text('APPRO.'),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                const SizedBox(height: 20),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 10,
-                  runSpacing: 8,
-                  children: [
-                    titre('ARTICLES EN STOCK'),
-                    FilledButton.icon(
-                      onPressed: creerArticle,
-                      icon: const Icon(Icons.add),
-                      label: const Text('NOUVEL ARTICLE'),
-                      style: FilledButton.styleFrom(
-                        backgroundColor: rougeC,
-                        foregroundColor: Colors.white,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                if (Donnees.produits.isEmpty)
-                  const CadreListeVide('Aucun article en stock.')
-                else
-                  _listeAvecDefilement(
-                    nombre: Donnees.produits.length,
-                    hauteurElement: 96,
-                    construire: (context, index) {
-                      final produit = Donnees.produits[index];
-                      return Card(
-                        child: ListTile(
-                          leading: ArticleImage(
-                            chemin: produit.imageUrl,
-                            code: produit.code,
-                          ),
-                          onTap: () => modifierArticle(produit),
-                          title: Text(
-                            produit.nom,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Text(
-                            'Vente : ${produit.prixVente} FCFA - ${produit.categorie} - Code: ${produit.code}'
-                            '\nAchat : ${prixAchatAffiche(produit)}',
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '${produit.stock}',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w900,
-                                  color: produit.stock < 5
-                                      ? Colors.red
-                                      : Colors.green,
-                                ),
-                              ),
-                              IconButton(
-                                tooltip: 'Modifier l’article',
-                                icon: const Icon(Icons.edit_outlined),
-                                onPressed: () => modifierArticle(produit),
-                              ),
-                              IconButton(
-                                tooltip: 'Générer un nouveau code-barres',
-                                icon: const Icon(Icons.qr_code_2),
-                                onPressed: () => modifierCodeBarres(produit),
-                              ),
-                            ],
                           ),
                         ),
                       );
@@ -2171,17 +2593,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  onPressed: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const VentesDirectesPage(),
-                    ),
-                  ),
-                  icon: const Icon(Icons.verified_user_outlined),
-                  label: const Text('VALIDATION DES VENTES'),
                 ),
                 const SizedBox(height: 12),
                 TextField(
@@ -2222,6 +2633,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
+                FiltreGroupe(
+                  valeur: _groupeEmployes,
+                  onChanged: (v) => setState(() => _groupeEmployes = v),
+                ),
                 const SizedBox(height: 12),
                 if (lf.isEmpty)
                   const CadreListeVide('Aucun employé trouvé.')
@@ -2252,6 +2667,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                           ),
                           subtitle: Text(
                             'Nom: ${personne.nom} | ${personne.email}'
+                            '${_libellesGroupes[personne.groupeId] == null ? '' : '\nGroupe : ${_libellesGroupes[personne.groupeId]}'}'
                             '${personne.actif ? '' : '\nAccès bloqué'}',
                           ),
                           trailing: Row(
