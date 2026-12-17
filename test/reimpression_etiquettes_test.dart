@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/reimpression_etiquettes.dart';
@@ -8,8 +9,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image/image.dart' as image;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+import 'package:printing/src/interface.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class _StockageTest extends GotrueAsyncStorage {
@@ -21,6 +25,29 @@ class _StockageTest extends GotrueAsyncStorage {
   Future<void> setItem({required String key, required String value}) async {}
 }
 
+class _ImpressionTest extends PrintingPlatform {
+  Uint8List? bytes;
+
+  @override
+  Future<bool> layoutPdf(
+    Printer? printer,
+    LayoutCallback onLayout,
+    String name,
+    PdfPageFormat format,
+    bool dynamicLayout,
+    bool usePrinterSettings,
+    OutputType outputType,
+    bool forceCustomPrintPaper,
+    bool windowsModernDialog,
+  ) async {
+    bytes = await onLayout(format);
+    return true;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   Produit article(int index) =>
@@ -29,14 +56,37 @@ void main() {
   final demandes = <Map<String, dynamic>>[];
   final suppressions = <Map<String, dynamic>>[];
   final validations = <Map<String, dynamic>>[];
+  final photosChargees = <String>[];
+  final impression = _ImpressionTest();
   var echecSuppression = false;
   setUpAll(() async {
+    PrintingPlatform.instance = impression;
     await Supabase.initialize(
       url: 'https://example.invalid',
       publishableKey: 'test-key',
       accessToken: () async => 'test-token',
       authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
       httpClient: MockClient((request) async {
+        if (request.url.path.startsWith('/storage/v1/object/sign/')) {
+          return http.Response(
+            jsonEncode({'signedURL': '/signed-photo'}),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.method == 'GET' &&
+            request.url.path.startsWith('/storage/v1/object/divina-images/')) {
+          photosChargees.add(request.url.path);
+          if (request.url.path.endsWith('invalide.jpg')) {
+            return http.Response('image invalide', 200, request: request);
+          }
+          return http.Response.bytes(
+            image.encodeJpg(image.Image(width: 8, height: 8)),
+            200,
+            request: request,
+          );
+        }
         Object? result;
         switch (request.url.path) {
           case '/rest/v1/rpc/get_demandes_reimpression_etiquette':
@@ -44,7 +94,9 @@ void main() {
           case '/rest/v1/employes':
             result = [];
           case '/rest/v1/format_etiquettes':
-            result = {'largeur_mm': null, 'hauteur_mm': null};
+            result = [
+              {'largeur_mm': null, 'hauteur_mm': null},
+            ];
           case '/rest/v1/rpc/valider_demande_reimpression':
             validations.add(jsonDecode(request.body) as Map<String, dynamic>);
             result = null;
@@ -78,6 +130,8 @@ void main() {
     demandes.clear();
     suppressions.clear();
     validations.clear();
+    photosChargees.clear();
+    impression.bytes = null;
     echecSuppression = false;
   });
 
@@ -269,6 +323,34 @@ void main() {
     );
   });
 
+  test('intègre les photos en A4 et en format personnalisé', () async {
+    final police = await chargerPolicePdf();
+    final photo = pw.MemoryImage(
+      Uint8List.fromList(image.encodeJpg(image.Image(width: 8, height: 8))),
+    );
+    final produits = [
+      Produit('0400807570766', 'Article avec photo', 100, 1, 'Test', 50),
+      Produit('0459381995151', 'Article sans photo', 100, 1, 'Test', 50),
+    ];
+    for (final format in [
+      null,
+      PdfPageFormat(30 * PdfPageFormat.mm, 58 * PdfPageFormat.mm),
+    ]) {
+      final pdf = creerFichierCodesBarres(
+        produits,
+        police,
+        formatEtiquette: format,
+        photos: {'0400807570766': photo},
+      );
+      expect(pdf.document.pdfPageList.pages.length, format == null ? 1 : 2);
+      final bytes = await pdf.save();
+      expect(
+        RegExp(r'/Subtype\s*/Image').allMatches(latin1.decode(bytes)),
+        hasLength(1),
+      );
+    }
+  });
+
   testWidgets('prints selected articles or the entire catalogue', (
     tester,
   ) async {
@@ -303,6 +385,62 @@ void main() {
     expect(aImprimer, [produits[0], produits[2]]);
     expect(find.text('IMPRIMER TOUS LES CODES'), findsNothing);
     expect(find.byTooltip('Affecter l’impression'), findsNWidgets(3));
+  });
+
+  testWidgets('imprime les photos des articles sélectionnés uniquement', (
+    tester,
+  ) async {
+    Donnees.produits = [
+      Produit('1', 'Article 1', 100, 1, 'Test', 50, imageUrl: 'un.jpg'),
+      Produit('2', 'Article 2', 100, 1, 'Test', 50, imageUrl: 'deux.jpg'),
+      Produit('3', 'Article 3', 100, 1, 'Test', 50, imageUrl: 'trois.jpg'),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: ReimpressionEtiquettesPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox).at(0));
+    await tester.tap(find.byType(Checkbox).at(1));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('IMPRIMER LA SÉLECTION (2)'));
+    await tester.tap(find.text('IMPRIMER LA SÉLECTION (2)'));
+    await tester.pumpAndSettle();
+    expect(
+      photosChargees,
+      hasLength(2),
+      reason: tester
+          .widgetList<Text>(find.byType(Text))
+          .map((t) => t.data)
+          .toList()
+          .toString(),
+    );
+    expect(photosChargees.any((path) => path.endsWith('un.jpg')), isTrue);
+    expect(photosChargees.any((path) => path.endsWith('deux.jpg')), isTrue);
+    expect(impression.bytes, isNotNull);
+    expect(
+      RegExp(
+        r'/Subtype\s*/Image',
+      ).allMatches(latin1.decode(impression.bytes!)).length,
+      2,
+    );
+  });
+
+  testWidgets('signale une photo illisible sans lancer l’impression', (
+    tester,
+  ) async {
+    Donnees.produits = [
+      Produit('1', 'Article 1', 100, 1, 'Test', 50, imageUrl: 'invalide.jpg'),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: ReimpressionEtiquettesPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('IMPRIMER LA SÉLECTION (1)'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Photo de Article 1'), findsOneWidget);
+    expect(impression.bytes, isNull);
   });
 
   testWidgets('validates and saves the shared owner dimensions', (

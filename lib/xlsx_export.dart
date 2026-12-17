@@ -15,10 +15,23 @@ class XlsxEmbeddedImage {
   final String extension;
 }
 
+class XlsxHyperlink {
+  const XlsxHyperlink({
+    required this.rowIndex,
+    required this.columnIndex,
+    required this.url,
+  });
+
+  final int rowIndex;
+  final int columnIndex;
+  final String url;
+}
+
 Uint8List creerClasseurExcel({
   required List<String> headers,
   required List<List<Object?>> rows,
   List<XlsxEmbeddedImage> images = const [],
+  List<XlsxHyperlink> hyperlinks = const [],
 }) {
   if (headers.isEmpty || rows.any((row) => row.length != headers.length)) {
     throw ArgumentError(
@@ -30,6 +43,17 @@ Uint8List creerClasseurExcel({
         image.rowIndex >= rows.length ||
         !const {'png', 'jpg', 'jpeg'}.contains(image.extension.toLowerCase())) {
       throw ArgumentError('Image ou ligne Excel invalide.');
+    }
+  }
+  for (final hyperlink in hyperlinks) {
+    final uri = Uri.tryParse(hyperlink.url);
+    if (hyperlink.rowIndex < 0 ||
+        hyperlink.rowIndex >= rows.length ||
+        hyperlink.columnIndex < 0 ||
+        hyperlink.columnIndex >= headers.length ||
+        uri == null ||
+        !const {'http', 'https'}.contains(uri.scheme)) {
+      throw ArgumentError('Lien ou cellule Excel invalide.');
     }
   }
 
@@ -106,24 +130,49 @@ ${hasImages ? '<Override PartName="/xl/drawings/drawing1.xml" ContentType="appli
     return '<col min="${entry.key + 1}" max="${entry.key + 1}" width="$width" customWidth="1"/>';
   }).join();
   final drawingReference = hasImages ? '<drawing r:id="rId1"/>' : '';
+  final worksheetRelationships = <String>[];
+  if (hasImages) {
+    worksheetRelationships.add(
+      '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>',
+    );
+  }
+  final hyperlinkReferences = <String>[];
+  for (final hyperlink in hyperlinks) {
+    final relationshipId = 'rId${worksheetRelationships.length + 1}';
+    final reference =
+        '${columnName(hyperlink.columnIndex)}${hyperlink.rowIndex + 2}';
+    hyperlinkReferences.add(
+      '<hyperlink ref="$reference" r:id="$relationshipId"/>',
+    );
+    worksheetRelationships.add(
+      '<Relationship Id="$relationshipId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="${_escapeXml(hyperlink.url)}" TargetMode="External"/>',
+    );
+  }
+  final hyperlinksMarkup = hyperlinks.isEmpty
+      ? ''
+      : '<hyperlinks>${hyperlinkReferences.join()}</hyperlinks>';
   addText(
     'xl/worksheets/sheet1.xml',
     '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
 <cols>$columns</cols>
 <sheetData>${sheetRows.join()}</sheetData>
+$hyperlinksMarkup
 $drawingReference
 </worksheet>''',
   );
 
-  if (hasImages) {
+  if (worksheetRelationships.isNotEmpty) {
     addText(
       'xl/worksheets/_rels/sheet1.xml.rels',
       '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
-<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/drawing" Target="../drawings/drawing1.xml"/>
+${worksheetRelationships.join()}
 </Relationships>''',
     );
+  }
+
+  if (hasImages) {
     final drawingRelations = <String>[];
     final drawingPictures = <String>[];
     for (var index = 0; index < images.length; index++) {

@@ -1,14 +1,42 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:divina_shopping/app.dart';
+import 'package:divina_shopping/approvisionnement.dart';
+import 'package:divina_shopping/article_image.dart';
+import 'package:divina_shopping/articles_stock.dart';
+import 'package:divina_shopping/cadre_navigation.dart';
+import 'package:divina_shopping/commandes_fournisseur.dart';
+import 'package:divina_shopping/commandes_vente.dart';
+import 'package:divina_shopping/configuration_page.dart';
+import 'package:divina_shopping/employes_page.dart';
+import 'package:divina_shopping/fournisseurs.dart';
 import 'package:divina_shopping/gestionnaire.dart';
+import 'package:divina_shopping/groupes.dart';
+import 'package:divina_shopping/heure_cameroun.dart';
+import 'package:divina_shopping/indicateurs_article.dart';
+import 'package:divina_shopping/liste_cinq_elements.dart';
+import 'package:divina_shopping/livreur.dart';
+import 'package:divina_shopping/notifications_employes.dart';
+import 'package:divina_shopping/promotions.dart';
 import 'package:divina_shopping/cadre_liste_vide.dart';
 import 'package:divina_shopping/proprietaire.dart';
+import 'package:divina_shopping/publicites.dart';
+import 'package:divina_shopping/reconnaissance_photo.dart';
+import 'package:divina_shopping/reimpression_etiquettes.dart';
+import 'package:divina_shopping/retraits_livraison.dart';
+import 'package:divina_shopping/simulation_objectif.dart';
+import 'package:divina_shopping/statistiques.dart';
+import 'package:divina_shopping/ventes_directes.dart';
+import 'package:divina_shopping/ventes_jour.dart';
+import 'package:divina_shopping/vendeuse.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image/image.dart' as image;
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class _StockageTest extends GotrueAsyncStorage {
@@ -20,9 +48,65 @@ class _StockageTest extends GotrueAsyncStorage {
   Future<void> setItem({required String key, required String value}) async {}
 }
 
+class _SelecteurPhotoTest extends ImagePickerPlatform {
+  _SelecteurPhotoTest()
+    : selection = [
+        XFile.fromData(
+          Uint8List.fromList(image.encodeJpg(image.Image(width: 4, height: 4))),
+          path: 'photo.jpg',
+        ),
+      ];
+
+  List<XFile> selection;
+
+  @override
+  Future<List<XFile>> getMultiImageWithOptions({
+    MultiImagePickerOptions options = const MultiImagePickerOptions(),
+  }) async => selection;
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async => XFile.fromData(
+    Uint8List.fromList(image.encodeJpg(image.Image(width: 4, height: 4))),
+    name: 'photo.jpg',
+  );
+}
+
+class _ReconnaissanceDoublonsTest extends ReconnaissancePhoto {
+  var resultat = Completer<ResultatReconnaissancePhoto>();
+  List<Produit> catalogue = [];
+  int? limite;
+  Uint8List? photo;
+
+  @override
+  Future<ResultatReconnaissancePhoto> rechercher(
+    Uint8List photo,
+    List<Produit> catalogue, {
+    void Function(int, int)? progression,
+    int? limite = 5,
+  }) async {
+    this.photo = photo;
+    this.catalogue = catalogue;
+    this.limite = limite;
+    progression?.call(1, 2);
+    return resultat.future;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   var invitations = 0;
+  Map<String, dynamic>? modificationArticle;
+  final articlesActifs = <Map<String, dynamic>>[];
+  final articlesArchives = <Map<String, dynamic>>[];
+  final articlesCrees = <Map<String, dynamic>>[];
+  final photosTeleversees = <String>[];
+  final photosAjoutees = <String>[];
+  var echecPhotoNumero = 0;
+  Map<String, dynamic>? photoModifiee;
+  var erreurArticles = false;
 
   setUpAll(() async {
     await Supabase.initialize(
@@ -31,6 +115,117 @@ void main() {
       accessToken: () async => 'test-token',
       authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
       httpClient: MockClient((request) async {
+        Object? data;
+        if (request.method == 'POST' &&
+            request.url.path.startsWith('/storage/v1/object/divina-images/')) {
+          final chemin = request.url.path.substring(
+            '/storage/v1/object/divina-images/'.length,
+          );
+          photosTeleversees.add(chemin);
+          return http.Response(
+            jsonEncode({'Key': 'divina-images/$chemin'}),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        switch (request.url.path) {
+          case '/rest/v1/rpc/get_taux_change_usd':
+            data = 600;
+          case '/rest/v1/rpc/get_articles_stock':
+            if (erreurArticles) {
+              return http.Response(
+                jsonEncode({'message': 'Catalogue indisponible'}),
+                500,
+                request: request,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            data = body['p_archives'] == true
+                ? articlesArchives
+                : articlesActifs;
+          case '/rest/v1/rpc/creer_article_devise':
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            articlesCrees.add(body);
+            data = {
+              'code': body['p_code'],
+              'nom': body['p_description'],
+              'prix_vente': 900,
+              'quantite': 0,
+              'categorie': 'Divers',
+              'prix_achat': 400,
+            };
+          case '/rest/v1/rpc/modifier_article':
+            photoModifiee = jsonDecode(request.body) as Map<String, dynamic>;
+            data = {
+              'code': photoModifiee!['p_code'],
+              'nom': photoModifiee!['p_nom'],
+              'prix_vente': photoModifiee!['p_prix_vente'],
+              'quantite': 0,
+              'categorie': 'Divers',
+              'prix_achat': photoModifiee!['p_prix_achat'],
+              'image_url': photoModifiee!['p_image_url'],
+            };
+          case '/rest/v1/rpc/gerer_photo_article':
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            if (echecPhotoNumero == photosAjoutees.length + 1) {
+              return http.Response(
+                jsonEncode({'message': 'Ajout photo refusé'}),
+                500,
+                request: request,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            photosAjoutees.add(body['p_chemin'] as String);
+            data = photosAjoutees.first;
+          case '/rest/v1/fournisseurs':
+            data = [
+              {'id': 'f1', 'nom': 'Local', 'localisation': 'CAMEROUN'},
+              {'id': 'f2', 'nom': 'International', 'localisation': 'ETRANGER'},
+            ];
+          case '/rest/v1/rpc/fournisseurs_articles_simulation_devise':
+            data = [
+              {'code': '001', 'fournisseur_id': 'f1'},
+            ];
+          case '/rest/v1/rpc/modifier_article_fournisseur':
+            modificationArticle =
+                jsonDecode(request.body) as Map<String, dynamic>;
+            data = {
+              'code': '001',
+              'nom': 'Article',
+              'quantite': 10,
+              'categorie': 'Divers',
+              'prix_achat': 1500,
+              'prix_achat_usd': 2.5,
+              'prix_vente': 900,
+              'fournisseur_nom': 'International',
+              'fournisseur_localisation': 'ETRANGER',
+            };
+        }
+        if (data != null) {
+          return http.Response(
+            jsonEncode(data),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/articles') {
+          return http.Response(
+            jsonEncode([
+              {
+                'code': '001',
+                'photos_articles': [
+                  {'count': 5},
+                ],
+              },
+            ]),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path == '/functions/v1/create-employee') {
           invitations++;
           return http.Response(
@@ -53,6 +248,357 @@ void main() {
     );
   });
 
+  for (final (role, page) in <(String, Widget)>[
+    ('propriétaire', const ProprietairePage()),
+    ('gestionnaire', const GestionnairePage()),
+    ('vendeur', const VendeusePage()),
+    ('livreur', const LivreurPage()),
+    ('articles', const ArticlesStockPage(role: 'PROPRIETAIRE')),
+    ('articles archivés', const ArticlesArchivesPage(role: 'PROPRIETAIRE')),
+    ('approvisionnement', const ApprovisionnementPage(role: 'PROPRIETAIRE')),
+    ('bons fournisseurs', const CommandesFournisseurPage(role: 'PROPRIETAIRE')),
+    ('nouveau bon fournisseur', const NouveauBonCommandePage()),
+    ('commandes de vente', const CommandesVentePage(role: 'PROPRIETAIRE')),
+    ('nouvelle vente', const NouvelleCommandeVentePage(role: 'PROPRIETAIRE')),
+    ('catalogues de vente', const BrouillonsVentePage(role: 'PROPRIETAIRE')),
+    ('configuration', const ConfigurationPage()),
+    ('groupes', const GroupesPage()),
+    (
+      'utilisateurs',
+      PageEmployes(
+        employes: () => [],
+        libellesGroupes: () => {},
+        onNouveau: () async {},
+        onModifier: (_) async {},
+        onAction: (_, __) async {},
+      ),
+    ),
+    ('fournisseurs', const FournisseursPage(role: 'PROPRIETAIRE')),
+    ('notifications', const NotificationsEmployePage(role: 'PROPRIETAIRE')),
+    ('promotions', const PromotionsPage(role: 'PROPRIETAIRE')),
+    ('publicités', const PublicitesPage()),
+    ('éditeur de publicité', const PubliciteEditeurPage()),
+    ('réimpressions', const ReimpressionEtiquettesPage(role: 'PROPRIETAIRE')),
+    ('retraits', const RetraitsLivraisonPage()),
+    ('simulation', const SimulationObjectifPage()),
+    ('statistiques', const StatistiquesPage()),
+    ('ventes directes', const VentesDirectesPage()),
+    ('ventes du jour', const VentesJourPage(role: 'PROPRIETAIRE')),
+    ('dépenses du jour', const DepensesJourPage(role: 'PROPRIETAIRE')),
+  ]) {
+    testWidgets('cadre responsive du menu $role', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1800, 1000);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await tester.pumpWidget(
+        MaterialApp(builder: cadreApplication, home: page),
+      );
+      await tester.pumpAndSettle();
+      final scaffold = find.byType(Scaffold).first;
+      expect(tester.getSize(scaffold).width, 1800);
+      expect(tester.getTopLeft(scaffold).dx, 0);
+      final body = tester.widget<Scaffold>(scaffold).body;
+      expect(tester.getSize(find.byWidget(body!)).width, 1800);
+      Widget? contenu;
+      if ([
+        'propriétaire',
+        'gestionnaire',
+        'approvisionnement',
+        'nouvelle vente',
+        'simulation',
+        'statistiques',
+      ].contains(role)) {
+        expect(body, isA<Center>());
+        contenu = (body as Center).child;
+      } else if (role == 'configuration') {
+        expect(body, isA<SingleChildScrollView>());
+        contenu = ((body as SingleChildScrollView).child as Center).child;
+      } else if (role == 'vendeur') {
+        expect(body, isA<IndexedStack>());
+        contenu = ((body as IndexedStack).children.first as Center).child;
+      }
+      if (contenu != null) {
+        expect(contenu, isA<SizedBox>());
+        expect(
+          tester.getSize(find.byWidget(contenu)).width,
+          role == 'configuration' ? 1768 : 1800,
+        );
+      }
+      expect(tester.takeException(), isNull);
+
+      tester.view.physicalSize = const Size(375, 812);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(scaffold).width, 375);
+      expect(tester.getTopLeft(scaffold).dx, 0);
+      expect(
+        tester
+            .getSize(find.byWidget(tester.widget<Scaffold>(scaffold).body!))
+            .width,
+        375,
+      );
+      if (contenu != null) {
+        expect(
+          tester.getSize(find.byWidget(contenu)).width,
+          role == 'configuration' ? 343 : 375,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE']) {
+    testWidgets('menu permanent et retour aux pages pour $role', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(800, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MaterialApp(home: pagePourRole(role)));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CadreNavigation), findsOneWidget);
+      expect(
+        tester.widget<Scaffold>(find.byType(Scaffold).first).drawer,
+        isNotNull,
+      );
+      final menu = find.byTooltip(
+        role == 'PROPRIETAIRE' ? 'Menu propriétaire' : 'Menu gestionnaire',
+      );
+      expect(menu, findsOneWidget);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(Drawer).last,
+          matching: find.text('Statistiques'),
+        ),
+        role == 'PROPRIETAIRE' ? findsOneWidget : findsNothing,
+      );
+      await tester.tap(find.text('Dépenses').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(DepensesJourPage), findsOneWidget);
+      expect(menu, findsOneWidget);
+
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(DepensesJourPage), findsOneWidget);
+      expect(
+        tester.state<ScaffoldState>(find.byType(Scaffold).first).isDrawerOpen,
+        isFalse,
+      );
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Promotions').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(PromotionsPage), findsOneWidget);
+      expect(menu, findsOneWidget);
+
+      await tester.tap(find.byTooltip('Back').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(DepensesJourPage), findsOneWidget);
+
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tableau de bord').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.byType(
+          role == 'PROPRIETAIRE' ? ProprietairePage : GestionnairePage,
+        ),
+        findsOneWidget,
+      );
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.byType(DepensesJourPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('menu permanent conserve la saisie sur mobile pour $role', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(375, 812);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MaterialApp(home: pagePourRole(role)));
+      await tester.pumpAndSettle();
+      final menu = find.byTooltip(
+        role == 'PROPRIETAIRE' ? 'Menu propriétaire' : 'Menu gestionnaire',
+      );
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Vente').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Vendre').last);
+      await tester.pumpAndSettle();
+      final recherche = find.widgetWithText(
+        TextField,
+        'Rechercher : 001, Dentelle...',
+      );
+      await tester.enterText(recherche, 'Saisie conservée');
+      await tester.pumpAndSettle();
+
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Dépenses').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(DepensesJourPage), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Saisie conservée'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final (role, parent, entree, type) in <(String, String?, String, Type)>[
+    ('PROPRIETAIRE', 'Vente', 'Commandes de vente', CommandesVentePage),
+    (
+      'PROPRIETAIRE',
+      'Achat',
+      'Commandes fournisseurs',
+      CommandesFournisseurPage,
+    ),
+    ('PROPRIETAIRE', 'Achat', 'Fournisseurs', FournisseursPage),
+    ('PROPRIETAIRE', 'Stock', 'Articles & stock', ArticlesStockPage),
+    ('PROPRIETAIRE', 'Stock', 'Approvisionner le stock', ApprovisionnementPage),
+    ('PROPRIETAIRE', null, 'Réimprimer étiquette', ReimpressionEtiquettesPage),
+    ('PROPRIETAIRE', null, 'Historique des livraisons', LivreurPage),
+    ('PROPRIETAIRE', null, "Simulation d'objectif", SimulationObjectifPage),
+    ('PROPRIETAIRE', null, 'Statistiques', StatistiquesPage),
+    ('PROPRIETAIRE', null, 'Publicité', PublicitesPage),
+    ('GESTIONNAIRE', 'Vente', 'Livraisons à effectuer', CommandesVentePage),
+    ('GESTIONNAIRE', 'Achat', 'Commandes en attente', CommandesFournisseurPage),
+    ('GESTIONNAIRE', 'Stock', 'Articles & stock', ArticlesStockPage),
+    ('GESTIONNAIRE', 'Stock', 'Approvisionner le stock', ApprovisionnementPage),
+    ('GESTIONNAIRE', null, 'Réimprimer étiquette', ReimpressionEtiquettesPage),
+    ('GESTIONNAIRE', null, 'Publicité', PublicitesPage),
+  ]) {
+    testWidgets('menu permanent $role ouvre $entree sur mobile', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(MaterialApp(home: pagePourRole(role)));
+      await tester.pumpAndSettle();
+      final menu = find.byTooltip(
+        role == 'PROPRIETAIRE' ? 'Menu propriétaire' : 'Menu gestionnaire',
+      );
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      final tiroir = find.byType(Drawer).last;
+      final premier = find.descendant(
+        of: tiroir,
+        matching: find.text(parent ?? entree, skipOffstage: false),
+      );
+      await tester.scrollUntilVisible(
+        premier,
+        150,
+        scrollable: find
+            .descendant(of: tiroir, matching: find.byType(Scrollable))
+            .first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(premier);
+      await tester.pumpAndSettle();
+      if (parent != null) {
+        await tester.tap(find.text(entree).last);
+        await tester.pumpAndSettle();
+      }
+      expect(find.byType(type), findsOneWidget);
+      expect(menu, findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('le menu permanent ne modifie pas le profil vendeur', (
+    tester,
+  ) async {
+    await tester.pumpWidget(MaterialApp(home: pagePourRole('VENDEUR')));
+    await tester.pumpAndSettle();
+    expect(find.byType(CadreNavigation), findsNothing);
+    expect(find.byTooltip('Menu propriétaire'), findsNothing);
+    expect(find.byTooltip('Menu gestionnaire'), findsNothing);
+    expect(find.byType(VendeusePage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('la configuration reste accessible depuis le menu permanent', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: pagePourRole('PROPRIETAIRE')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Menu propriétaire'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Paramètres').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Configuration').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(ConfigurationPage), findsOneWidget);
+    expect(find.byTooltip('Menu propriétaire'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final proprietaire in [true, false]) {
+    testWidgets(
+      'le menu ${proprietaire ? 'propriétaire' : 'gestionnaire'} ouvre Mes catalogues',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: proprietaire
+                ? const ProprietairePage()
+                : const GestionnairePage(),
+          ),
+        );
+        await tester.pumpAndSettle();
+        tester.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Vente'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Mes catalogues'));
+        await tester.pumpAndSettle();
+        expect(find.text('CATALOGUES DE VENTE'), findsOneWidget);
+      },
+      skip: !const bool.fromEnvironment('BROUILLONS_VENTE'),
+    );
+    testWidgets(
+      'le menu ${proprietaire ? 'propriétaire' : 'gestionnaire'} ouvre une seule entrée Publicité',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: proprietaire
+                ? const ProprietairePage()
+                : const GestionnairePage(),
+          ),
+        );
+        await tester.pumpAndSettle();
+        tester.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
+        await tester.pumpAndSettle();
+        expect(find.text('Publicité'), findsOneWidget);
+        await tester.tap(find.text('Publicité'));
+        await tester.pumpAndSettle();
+        expect(find.byType(PublicitesPage), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets('affiche un cadre pour chaque section vide', (tester) async {
     final anciensProduits = Donnees.produits;
     final anciennesVentes = Donnees.ventesJour;
@@ -68,12 +614,7 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: GestionnairePage()));
     await tester.pumpAndSettle();
-    for (final message in [
-      'Aucune vente',
-      'Aucune alerte',
-      'Aucune dépense aujourd’hui.',
-      'Aucune vente aujourd’hui.',
-    ]) {
+    for (final message in ['Aucune vente', 'Aucune alerte']) {
       final texte = find.text(message);
       expect(texte, findsOneWidget);
       expect(
@@ -89,6 +630,64 @@ void main() {
         findsWidgets,
       );
     }
+  });
+
+  testWidgets('dépenses du tableau de bord limitées au jour camerounais', (
+    tester,
+  ) async {
+    final anciennesDepenses = Donnees.depenses;
+    final anciennesVentes = Donnees.ventesJour;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      Donnees.depenses = anciennesDepenses;
+      Donnees.ventesJour = anciennesVentes;
+      Donnees.produits = anciensProduits;
+    });
+    final debut = debutJourCameroun(DateTime.now());
+    Donnees.ventesJour = [];
+    Donnees.produits = [];
+    Donnees.depenses = [
+      {
+        'libelle': 'Dépense hier',
+        'montant': 100,
+        'created_at': debut
+            .subtract(const Duration(seconds: 1))
+            .toIso8601String(),
+      },
+      {
+        'libelle': 'Dépense aujourd’hui',
+        'montant': 200,
+        'created_at': debut.toIso8601String(),
+      },
+      {
+        'libelle': 'Dépense demain',
+        'montant': 300,
+        'created_at': debut.add(const Duration(days: 1)).toIso8601String(),
+      },
+      {
+        'libelle': 'Date comptable hier',
+        'montant': 400,
+        'date_depense': heureCameroun(
+          debut.subtract(const Duration(seconds: 1)),
+        ).toIso8601String().substring(0, 10),
+        'created_at': debut.toIso8601String(),
+      },
+    ];
+
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    expect(find.text('Dépense aujourd’hui'), findsOneWidget);
+    expect(find.text('Dépense hier'), findsNothing);
+    expect(find.text('Dépense demain'), findsNothing);
+    expect(find.text('Date comptable hier'), findsNothing);
+    expect(find.text('200 FCFA'), findsWidgets);
+
+    Donnees.depenses = [Donnees.depenses.first];
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('Dépense aujourd’hui'), findsNothing);
+    expect(find.text('Dépense hier'), findsNothing);
+    expect(find.text('Aucune dépense.'), findsOneWidget);
   });
 
   testWidgets('conserve les listes quand elles contiennent des données', (
@@ -119,13 +718,373 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: GestionnairePage()));
     await tester.pumpAndSettle();
     expect(find.text('Alice'), findsOneWidget);
-    expect(find.textContaining('Article - Stock : 2'), findsOneWidget);
-    expect(find.text('Transport'), findsOneWidget);
-    expect(find.text('Article'), findsOneWidget);
+    expect(find.text('Article - Code 001'), findsOneWidget);
+    expect(find.textContaining('Stock : 2'), findsOneWidget);
+    expect(find.text('Transport'), findsNothing);
+    expect(find.text('DEPENSES DU JOUR'), findsNothing);
+    expect(find.text('Depenses du jour'), findsNothing);
     expect(find.text('Aucune vente'), findsNothing);
     expect(find.text('Aucune alerte'), findsNothing);
-    expect(find.text('Aucune dépense aujourd’hui.'), findsNothing);
-    expect(find.text('Aucune vente aujourd’hui.'), findsNothing);
+    expect(find.text('Aucune dépense.'), findsNothing);
+    tester.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Dépenses du jour'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DepensesJourPage), findsOneWidget);
+  });
+
+  for (final largeur in [320.0, 1200.0]) {
+    testWidgets('alertes rupture : stock et prix de vente à ${largeur}px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(largeur, 800);
+      tester.view.devicePixelRatio = 1;
+      final anciensProduits = Donnees.produits;
+      Donnees.produits = [
+        Produit(
+          '001',
+          'Article avec un nom assez long',
+          900,
+          2,
+          'Divers',
+          400,
+          localisationFournisseur: largeur == 320 ? 'CAMEROUN' : 'ETRANGER',
+          prixAchatUsd: 2.5,
+        ),
+        Produit('002', 'Article disponible', 500, 4, 'Divers', 200),
+      ];
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        Donnees.produits = anciensProduits;
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: GestionnairePage()));
+      await tester.pumpAndSettle();
+      ScaffoldMessenger.of(
+        tester.element(find.byType(GestionnairePage)),
+      ).clearSnackBars();
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(
+        find.text('Article avec un nom assez long - Code 001'),
+      );
+      await tester.pumpAndSettle();
+
+      final stock = find.descendant(
+        of: find.byType(BadgeStockArticle),
+        matching: find.text('Stock : 2'),
+      );
+      final prix = find.text('Vente : 900 FCFA');
+      expect(stock, findsOneWidget);
+      expect(prix, findsOneWidget);
+      expect(find.textContaining('Achat :'), findsNothing);
+      expect(find.textContaining('2.50 USD'), findsNothing);
+      expect(find.text('Achat : 400 FCFA'), findsNothing);
+      expect(tester.widget<Text>(stock).style?.fontWeight, FontWeight.w700);
+      expect(find.byType(BadgePrixVenteArticle), findsNothing);
+      expect(find.text('Article disponible - Code 002'), findsNothing);
+      expect(tester.takeException(), isNull);
+
+      final recherche = find.widgetWithText(
+        TextField,
+        'Rechercher un article ou un code-barres',
+      );
+      await tester.ensureVisible(recherche);
+      await tester.enterText(recherche, 'inconnu');
+      await tester.pumpAndSettle();
+      expect(find.text('Aucun article trouvé.'), findsOneWidget);
+      await tester.enterText(recherche, '001');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Article avec un nom assez long - Code 001'),
+        findsOneWidget,
+      );
+      tester.testTextInput.hide();
+
+      final boutonAppro = find.widgetWithText(TextButton, 'APPRO.');
+      await Scrollable.ensureVisible(
+        tester.element(boutonAppro),
+        alignment: 0.2,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(boutonAppro);
+      await tester.pumpAndSettle();
+      expect(find.byType(ApprovisionnementPage), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final largeur in [320.0, 1200.0]) {
+    testWidgets('alertes stock du propriétaire : indicateurs à ${largeur}px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(largeur, 800);
+      tester.view.devicePixelRatio = 1;
+      final anciensProduits = Donnees.produits;
+      Donnees.produits = [
+        Produit(
+          '001',
+          'Article avec un nom assez long',
+          900,
+          2,
+          'Divers',
+          400,
+          localisationFournisseur: 'CAMEROUN',
+        ),
+      ];
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        Donnees.produits = anciensProduits;
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('ALERTES STOCK'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Stock : 2'), findsWidgets);
+      expect(find.text('900 FCFA'), findsNothing);
+      expect(find.text('Achat : 400 FCFA'), findsWidgets);
+      expect(find.text('ARTICLES EN STOCK'), findsNothing);
+      expect(tester.takeException(), isNull);
+      final recherche = find.widgetWithText(
+        TextField,
+        'Rechercher un article ou un code-barres',
+      );
+      await tester.ensureVisible(recherche);
+      await tester.enterText(recherche, 'inconnu');
+      await tester.pumpAndSettle();
+      expect(find.text('Aucun article trouvé.'), findsOneWidget);
+      await tester.enterText(recherche, '001');
+      await tester.pumpAndSettle();
+      expect(find.text('Article avec un nom assez long'), findsOneWidget);
+    });
+  }
+
+  testWidgets('le tableau propriétaire regroupe les anciennes dépenses', (
+    tester,
+  ) async {
+    final anciennesDepenses = Donnees.depenses;
+    addTearDown(() => Donnees.depenses = anciennesDepenses);
+    final hier = DateTime.now().subtract(const Duration(days: 1));
+    final avantHier = hier.subtract(const Duration(days: 1));
+    String date(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    Donnees.depenses = [
+      {
+        'libelle': 'Transport ancien',
+        'montant': 100,
+        'created_at': hier.toIso8601String(),
+      },
+      {
+        'libelle': 'Fournitures anciennes',
+        'montant': 50,
+        'created_at': hier.toIso8601String(),
+      },
+      {
+        'libelle': 'Loyer ancien',
+        'montant': 200,
+        'created_at': avantHier.toIso8601String(),
+      },
+    ];
+
+    for (final page in [const ProprietairePage()]) {
+      await tester.pumpWidget(MaterialApp(home: page));
+      await tester.pumpAndSettle();
+      expect(find.text('Transport ancien'), findsOneWidget);
+      expect(find.text('Fournitures anciennes'), findsOneWidget);
+      expect(find.text('Loyer ancien'), findsOneWidget);
+      expect(find.text(date(hier)), findsOneWidget);
+      expect(find.text(date(avantHier)), findsOneWidget);
+      expect(find.textContaining('Total: 150'), findsOneWidget);
+      expect(find.textContaining('Total: 200'), findsOneWidget);
+    }
+  });
+
+  testWidgets(
+    'le bénéfice propriétaire tient compte de la compensation réelle',
+    (tester) async {
+      final anciennesDepenses = Donnees.depenses;
+      final anciennesVentes = Donnees.ventesJour;
+      addTearDown(() {
+        Donnees.depenses = anciennesDepenses;
+        Donnees.ventesJour = anciennesVentes;
+      });
+      final maintenant = DateTime.now().toUtc().toIso8601String();
+      Donnees.ventesJour = [
+        {'total': 1000, 'cout': 800, 'created_at': maintenant},
+      ];
+      Donnees.depenses = [
+        {
+          'libelle': 'Dépense récompensée',
+          'montant': 1500,
+          'montant_recompense': 1200,
+          'recompensee': true,
+          'statut_validation': 'VALIDEE',
+          'created_at': maintenant,
+        },
+        {
+          'libelle': 'Dépense normale',
+          'montant': 100,
+          'statut_validation': 'VALIDEE',
+          'created_at': maintenant,
+        },
+      ];
+      await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('BENEFICE NET DU JOUR : -200 FCFA'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('les dépenses supplémentaires défilent chez le propriétaire', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final anciennesDepenses = Donnees.depenses;
+    final anciennesVentes = Donnees.ventesJour;
+    final anciensEmployes = GestionEmployes.liste;
+    addTearDown(() {
+      Donnees.depenses = anciennesDepenses;
+      Donnees.ventesJour = anciennesVentes;
+      GestionEmployes.liste = anciensEmployes;
+    });
+    Donnees.ventesJour = [];
+    GestionEmployes.liste = [];
+    Donnees.depenses = [
+      for (var i = 1; i <= 6; i++)
+        {
+          'libelle': 'Dépense $i',
+          'montant': i,
+          'created_at': DateTime.now().toIso8601String(),
+        },
+    ];
+    for (final page in [const ProprietairePage()]) {
+      await tester.pumpWidget(MaterialApp(home: page));
+      await tester.pumpAndSettle();
+      final liste = find.byType(ListeCinqElements);
+      await tester.ensureVisible(liste);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListeCinqElements>(liste).elements, hasLength(6));
+      final defilement = find.descendant(
+        of: liste,
+        matching: find.byType(ListView),
+      );
+      await tester.ensureVisible(defilement);
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(defilement);
+      final y = (rect.top + 80).clamp(120.0, 650.0);
+      await tester.dragFrom(Offset(rect.left + 40, y), const Offset(0, -300));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<ListView>(defilement).controller!.offset,
+        greaterThan(0),
+      );
+      expect(find.text('Dépense 6'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+  });
+
+  testWidgets('les vendeurs supplémentaires défilent dans les deux tableaux', (
+    tester,
+  ) async {
+    final anciennesVentes = Donnees.ventesJour;
+    final anciennesDepenses = Donnees.depenses;
+    final anciensEmployes = GestionEmployes.liste;
+    addTearDown(() {
+      Donnees.ventesJour = anciennesVentes;
+      Donnees.depenses = anciennesDepenses;
+      GestionEmployes.liste = anciensEmployes;
+    });
+    Donnees.depenses = [];
+    GestionEmployes.liste = [
+      for (var i = 1; i <= 6; i++)
+        Employe(
+          id: '$i',
+          prenom: 'Vendeur $i',
+          nom: 'Test',
+          email: 'test$i@example.invalid',
+          role: 'VENDEUR',
+          actif: true,
+          dateEntree: '',
+        ),
+      Employe(
+        id: '7',
+        prenom: 'Sans vente',
+        nom: 'Test',
+        email: 'test7@example.invalid',
+        role: 'VENDEUR',
+        actif: true,
+        dateEntree: '',
+      ),
+    ];
+    Donnees.ventesJour = [
+      for (var i = 1; i <= 6; i++)
+        {
+          'vendeuse': 'Vendeur $i',
+          'total': 100,
+          'created_at': DateTime.now().toIso8601String(),
+        },
+    ];
+    for (final page in [const GestionnairePage(), const ProprietairePage()]) {
+      await tester.pumpWidget(MaterialApp(home: page));
+      await tester.pumpAndSettle();
+      final liste = find.byType(ListeCinqElements);
+      expect(tester.widget<ListeCinqElements>(liste).elements, hasLength(6));
+      final defilement = find.descendant(
+        of: liste,
+        matching: find.byType(ListView),
+      );
+      await tester.ensureVisible(defilement);
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(defilement);
+      await tester.dragFrom(
+        Offset(rect.left + 40, (rect.top + 80).clamp(120.0, 500.0)),
+        const Offset(0, -250),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<ListView>(defilement).controller!.offset,
+        greaterThan(0),
+      );
+      expect(
+        find.descendant(of: defilement, matching: find.text('Vendeur 6')),
+        findsOneWidget,
+      );
+    }
+  });
+
+  testWidgets('les vendeurs sans vente ne remplissent pas la liste', (
+    tester,
+  ) async {
+    final anciennesVentes = Donnees.ventesJour;
+    final anciensEmployes = GestionEmployes.liste;
+    addTearDown(() {
+      Donnees.ventesJour = anciennesVentes;
+      GestionEmployes.liste = anciensEmployes;
+    });
+    Donnees.ventesJour = [];
+    GestionEmployes.liste = [
+      Employe(
+        id: '1',
+        prenom: 'Vendeur',
+        nom: 'Test',
+        email: 'test@example.invalid',
+        role: 'VENDEUR',
+        actif: true,
+        dateEntree: '',
+      ),
+    ];
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    expect(find.text('Aucune vente'), findsOneWidget);
+    expect(find.text('0 ventes'), findsNothing);
   });
 
   testWidgets('le propriétaire voit aussi les cadres des listes vides', (
@@ -148,11 +1107,9 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
     await tester.pumpAndSettle();
     for (final message in [
-      'Aucune dépense aujourd’hui.',
-      'Aucune vente aujourd’hui.',
-      'Aucun vendeur.',
+      'Aucune dépense.',
+      'Aucune vente',
       'Aucune alerte',
-      'Aucun article en stock.',
       'Aucun employé trouvé.',
     ]) {
       expect(
@@ -164,6 +1121,416 @@ void main() {
       );
     }
   });
+
+  testWidgets('le tableau de bord propriétaire affiche le compteur de photos', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('001', 'Article', 900, 2, 'Divers', 400)];
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    final image = find.byWidgetPredicate(
+      (widget) => widget is ArticleImage && widget.code == '001',
+    );
+    expect(image, findsOneWidget);
+    await tester.ensureVisible(image);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: image, matching: find.text('5 photos')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('modifie le fournisseur et saisit le prix dans sa devise', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    modificationArticle = null;
+    Donnees.produits = [
+      Produit(
+        '001',
+        'Article',
+        900,
+        10,
+        'Divers',
+        400,
+        fournisseur: 'Local',
+        localisationFournisseur: 'CAMEROUN',
+      ),
+    ];
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    final bouton = find.byTooltip('Modifier l’article');
+    await tester.ensureVisible(bouton);
+    await tester.tap(bouton);
+    await tester.pumpAndSettle();
+    expect(find.text('Prix d’achat (FCFA)'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('International').last);
+    await tester.pumpAndSettle();
+    final prix = find.widgetWithText(TextFormField, 'Prix d’achat (USD)');
+    expect(prix, findsOneWidget);
+    expect(tester.widget<TextFormField>(prix).controller!.text, isEmpty);
+    await tester.enterText(prix, '2,5');
+    await tester.ensureVisible(find.text('ENREGISTRER'));
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(modificationArticle?['p_fournisseur_id'], 'f2');
+    expect(modificationArticle?['p_fournisseur_id_attendu'], 'f1');
+    expect(modificationArticle?['p_localisation_attendue'], 'ETRANGER');
+    expect(modificationArticle?['p_montant'], '2.5');
+    expect(Donnees.produits.single.fournisseur, 'International');
+    expect(Donnees.produits.single.prixAchat, 1500);
+  });
+
+  testWidgets('la création vérifie les doublons actifs et archivés', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.produits = anciensProduits;
+      articlesActifs.clear();
+      articlesArchives.clear();
+      articlesCrees.clear();
+    });
+    Donnees.produits = [];
+    articlesActifs.add({
+      'code': 'A',
+      'nom': 'Robe bleue',
+      'prix_vente': 900,
+      'quantite': 3,
+      'nombre_photos': 0,
+    });
+    articlesArchives.add({
+      'code': 'B',
+      'nom': 'Robe bleue',
+      'prix_vente': 900,
+      'quantite': 0,
+      'nombre_photos': 0,
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+
+    Future<void> remplirFormulaire() async {
+      await tester.ensureVisible(find.text('NOUVEL ARTICLE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('NOUVEL ARTICLE'));
+      await tester.pumpAndSettle();
+      expect(find.text('International'), findsOneWidget);
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Code-barres'),
+        'NOUVEAU',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Description de l’article'),
+        'Robe bleu',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Prix d’achat (USD)'),
+        '400',
+      );
+      await tester.tap(find.text('ENREGISTRER'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    await remplirFormulaire();
+    expect(find.text('Articles similaires détectés'), findsOneWidget);
+    expect(find.textContaining('Réf. A'), findsOneWidget);
+    expect(find.textContaining('Stock : 3'), findsOneWidget);
+    expect(find.textContaining('Réf. B · Archivé'), findsOneWidget);
+    expect(find.textContaining('Stock : 0'), findsOneWidget);
+    await tester.tap(find.text('ANNULER LA CRÉATION'));
+    await tester.pumpAndSettle();
+    expect(articlesCrees, isEmpty);
+    expect(Donnees.produits, isEmpty);
+
+    await remplirFormulaire();
+    await tester.tap(find.text('IGNORER ET CONTINUER'));
+    await tester.pumpAndSettle();
+    expect(articlesCrees.single['p_description'], 'Robe bleu');
+    expect(articlesCrees.single['p_code'], 'NOUVEAU');
+    expect(Donnees.produits.single.code, 'NOUVEAU');
+  });
+
+  testWidgets('ne crée pas un article si la recherche de doublons échoue', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1000);
+    tester.view.devicePixelRatio = 1;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.produits = anciensProduits;
+      erreurArticles = false;
+      articlesCrees.clear();
+    });
+    Donnees.produits = [];
+    erreurArticles = true;
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('NOUVEL ARTICLE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('NOUVEL ARTICLE'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Description de l’article'),
+      'Robe bleue',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Prix d’achat (USD)'),
+      '400',
+    );
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Impossible de vérifier les doublons'),
+      findsOneWidget,
+    );
+    expect(articlesCrees, isEmpty);
+    expect(Donnees.produits, isEmpty);
+  });
+
+  testWidgets(
+    'compare la photo aux articles actifs et archivés avant création',
+    (tester) async {
+      tester.view.physicalSize = const Size(1600, 1000);
+      tester.view.devicePixelRatio = 1;
+      final anciensProduits = Donnees.produits;
+      final ancienSelecteur = ImagePickerPlatform.instance;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        ImagePickerPlatform.instance = ancienSelecteur;
+        Donnees.produits = anciensProduits;
+        articlesActifs.clear();
+        articlesArchives.clear();
+        articlesCrees.clear();
+        photosTeleversees.clear();
+        photosAjoutees.clear();
+        photoModifiee = null;
+      });
+      ImagePickerPlatform.instance = _SelecteurPhotoTest();
+      Donnees.produits = [];
+      articlesActifs.add({
+        'code': 'A',
+        'nom': 'Article existant',
+        'prix_vente': 900,
+        'quantite': 3,
+        'image_url': 'https://example.invalid/a.jpg',
+        'nombre_photos': 1,
+      });
+      articlesArchives.add({
+        'code': 'B',
+        'nom': 'Autre article',
+        'prix_vente': 900,
+        'quantite': 0,
+        'image_url': 'https://example.invalid/b.jpg',
+        'nombre_photos': 1,
+      });
+      final reconnaissance = _ReconnaissanceDoublonsTest();
+      await tester.pumpWidget(
+        MaterialApp(home: ProprietairePage(reconnaissance: reconnaissance)),
+      );
+      await tester.pumpAndSettle();
+      final dynamic proprietaire = tester.state(find.byType(ProprietairePage));
+      unawaited(proprietaire.creerArticle() as Future<void>);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Photo (facultative)'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Code-barres'),
+        'NOUVEAU',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Description de l’article'),
+        'Produit différent',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Prix d’achat (USD)'),
+        '400',
+      );
+      await tester.tap(find.text('ENREGISTRER'));
+      await tester.pump();
+      expect(reconnaissance.photo, isNotNull);
+      expect(reconnaissance.catalogue.map((p) => p.code), ['A', 'B']);
+      expect(reconnaissance.limite, isNull);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        0.5,
+      );
+      reconnaissance.resultat.completeError(StateError('Modèle indisponible'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Impossible de vérifier les doublons'),
+        findsOneWidget,
+      );
+      expect(articlesCrees, isEmpty);
+      reconnaissance.resultat = Completer<ResultatReconnaissancePhoto>();
+      await tester.tap(find.text('ENREGISTRER'));
+      await tester.pump();
+      reconnaissance.resultat.complete(
+        ResultatReconnaissancePhoto([
+          PropositionPhoto(reconnaissance.catalogue.last, 0.91),
+        ], 1),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Articles similaires détectés'), findsOneWidget);
+      expect(find.textContaining('Réf. B · Archivé'), findsOneWidget);
+      expect(find.textContaining('Stock : 0'), findsOneWidget);
+      expect(find.textContaining('Photo 91 %'), findsOneWidget);
+      expect(find.text('1 article(s) sans photo comparable.'), findsOneWidget);
+      await tester.tap(find.text('ANNULER LA CRÉATION'));
+      await tester.pumpAndSettle();
+      expect(articlesCrees, isEmpty);
+      expect(Donnees.produits, isEmpty);
+
+      reconnaissance.resultat = Completer<ResultatReconnaissancePhoto>();
+      unawaited(proprietaire.creerArticle() as Future<void>);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Photo (facultative)'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Code-barres'),
+        'NOUVEAU',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Description de l’article'),
+        'Produit différent',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Prix d’achat (USD)'),
+        '400',
+      );
+      await tester.tap(find.text('ENREGISTRER'));
+      await tester.pump();
+      reconnaissance.resultat.complete(
+        ResultatReconnaissancePhoto([
+          PropositionPhoto(reconnaissance.catalogue.last, 0.91),
+        ], 0),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('IGNORER ET CONTINUER'));
+      await tester.pumpAndSettle();
+      expect(articlesCrees.single['p_code'], 'NOUVEAU');
+      expect(photosTeleversees.single, startsWith('articles/galerie/'));
+      expect(photosAjoutees.single, photosTeleversees.single);
+      expect(Donnees.produits.single.imageUrl, photosTeleversees.single);
+    },
+  );
+
+  for (final echec in [false, true]) {
+    testWidgets(
+      'création avec plusieurs photos ${echec ? 'signale un échec partiel' : 'enregistre la galerie'}',
+      (tester) async {
+        tester.view.physicalSize = const Size(800, 1000);
+        tester.view.devicePixelRatio = 1;
+        final anciensProduits = Donnees.produits;
+        final ancienSelecteur = ImagePickerPlatform.instance;
+        final selecteur = _SelecteurPhotoTest();
+        final octets = Uint8List.fromList(
+          image.encodeJpg(image.Image(width: 4, height: 4)),
+        );
+        selecteur.selection = [
+          XFile.fromData(octets, path: 'premiere.jpg'),
+          XFile.fromData(octets, path: 'retirer.jpg'),
+          XFile.fromData(octets, path: 'derniere.jpg'),
+        ];
+        ImagePickerPlatform.instance = selecteur;
+        Donnees.produits = [];
+        photosAjoutees.clear();
+        photosTeleversees.clear();
+        articlesCrees.clear();
+        echecPhotoNumero = echec ? 2 : 0;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          Donnees.produits = anciensProduits;
+          ImagePickerPlatform.instance = ancienSelecteur;
+          photosAjoutees.clear();
+          photosTeleversees.clear();
+          articlesCrees.clear();
+          echecPhotoNumero = 0;
+        });
+        await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+        await tester.pumpAndSettle();
+        final dynamic proprietaire = tester.state(
+          find.byType(ProprietairePage),
+        );
+        unawaited(proprietaire.creerArticle() as Future<void>);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Photo (facultative)'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('3 photo(s) sélectionnée(s)'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byTooltip('Retirer la photo 2'));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('2 photo(s) sélectionnée(s)'),
+          findsOneWidget,
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Code-barres'),
+          'NOUVEAU',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Description de l’article'),
+          'Nouvel article',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Prix d’achat (USD)'),
+          '10',
+        );
+        await tester.tap(find.text('ENREGISTRER'));
+        if (echec) {
+          for (var i = 0; i < 80; i++) {
+            await tester.pump(const Duration(milliseconds: 100));
+            if (find
+                .textContaining('1/2 photo(s) confirmée(s)')
+                .evaluate()
+                .isNotEmpty) {
+              break;
+            }
+          }
+        } else {
+          await tester.pumpAndSettle();
+        }
+        expect(articlesCrees, hasLength(1));
+        expect(photosTeleversees, hasLength(2));
+        expect(photosAjoutees, hasLength(echec ? 1 : 2));
+        expect(Donnees.produits.single.imageUrl, photosAjoutees.first);
+        if (echec) {
+          expect(
+            find.textContaining('1/2 photo(s) confirmée(s)'),
+            findsOneWidget,
+          );
+          expect(find.textContaining('Vérifiez la galerie'), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('affiche l’erreur d’invitation dans le formulaire employé', (
     tester,
@@ -186,16 +1553,16 @@ void main() {
     await tester.tap(find.byTooltip('Open navigation menu'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
-      find.text('CONFIGURATION'),
+      find.text('Paramètres'),
       200,
       scrollable: find.descendant(
         of: find.byType(Drawer),
         matching: find.byType(Scrollable),
       ),
     );
+    await tester.ensureVisible(find.text('Paramètres'));
     await tester.pumpAndSettle();
-    // Configuration is now an ExpansionTile, so we need to tap it to expand
-    await tester.tap(find.text('CONFIGURATION'));
+    await tester.tap(find.text('Paramètres'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Créer un profil / Utilisateurs'));
     await tester.pumpAndSettle();
@@ -208,14 +1575,20 @@ void main() {
       find.widgetWithText(TextField, 'E-mail'),
       'alice@example.invalid',
     );
-    await tester.runAsync(() async {
-      await tester.tap(find.text('ENREGISTRER'));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    });
+    await tester.tap(find.text('ENREGISTRER'));
+    final erreurInvitation = find.textContaining(
+      'Cette adresse e-mail est déjà associée à un compte',
+    );
+    for (var i = 0; i < 150 && erreurInvitation.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump();
+    }
     await tester.pumpAndSettle();
     expect(invitations, 1);
     expect(
-      find.textContaining('Cette adresse e-mail est déjà associée à un compte'),
+      erreurInvitation,
       findsOneWidget,
       reason: tester
           .widgetList<Text>(
@@ -228,5 +1601,7 @@ void main() {
           .join(' | '),
     );
     expect(find.text('Nouvel Employé'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
   });
 }

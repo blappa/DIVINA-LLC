@@ -37,6 +37,46 @@ void main() {
     expect(files, contains('xl/drawings/_rels/drawing1.xml.rels'));
   });
 
+  test('writes external hyperlinks alongside embedded images', () {
+    final bytes = creerClasseurExcel(
+      headers: const ['Image', 'Documents associés'],
+      rows: [
+        ['', 'Justificatif 1 - Ouvrir'],
+      ],
+      images: [
+        XlsxEmbeddedImage(
+          rowIndex: 0,
+          bytes: Uint8List.fromList([0x89, 0x50, 0x4e, 0x47]),
+          extension: 'png',
+        ),
+      ],
+      hyperlinks: const [
+        XlsxHyperlink(
+          rowIndex: 0,
+          columnIndex: 1,
+          url: 'https://example.com/recu.pdf?token=a&download=1',
+        ),
+      ],
+    );
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final files = {for (final file in archive.files) file.name: file};
+    final sheet = utf8.decode(
+      files['xl/worksheets/sheet1.xml']!.content as List<int>,
+    );
+    final relations = utf8.decode(
+      files['xl/worksheets/_rels/sheet1.xml.rels']!.content as List<int>,
+    );
+
+    expect(sheet, contains('<drawing r:id="rId1"/>'));
+    expect(sheet, contains('<hyperlink ref="B2" r:id="rId2"/>'));
+    expect(
+      relations,
+      contains(
+        'Target="https://example.com/recu.pdf?token=a&amp;download=1" TargetMode="External"',
+      ),
+    );
+  });
+
   test('rejects rows with a different number of cells than headers', () {
     expect(
       () => creerClasseurExcel(

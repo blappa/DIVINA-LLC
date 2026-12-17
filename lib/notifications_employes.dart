@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'messages_erreur.dart';
 
@@ -11,6 +12,7 @@ import 'app.dart';
 import 'cadre_liste_vide.dart';
 import 'etiquettes_pdf.dart';
 import 'notification_service.dart';
+import 'push_service.dart';
 import 'police_pdf.dart';
 import 'supabase_service.dart';
 
@@ -24,11 +26,19 @@ Future<void> notifierNouveauxCodesBarres() async {
           demande['notifie_le'] != null) {
         continue;
       }
+      if (await PushService.estCouvert(
+        demande['id'].toString(),
+        'reimpression',
+      )) {
+        continue;
+      }
       await NotificationService.afficher(
         id: demande['id'].toString().hashCode,
+        tag: demande['id'].toString(),
         titre: 'Étiquette à réimprimer',
         message:
             '${demande['produit']} · code-barres ${demande['code']} à imprimer.',
+        payload: jsonEncode({'type': 'reimpression', 'id': demande['id']}),
       );
       await Supa.marquerNotificationReimpression(demande['id'].toString());
     }
@@ -36,10 +46,21 @@ Future<void> notifierNouveauxCodesBarres() async {
 
   final approvisionnements = await Supa.getNotificationsApprovisionnement();
   for (final notification in approvisionnements) {
+    if (await PushService.estCouvert(
+      notification['id'].toString(),
+      'approvisionnement',
+    )) {
+      continue;
+    }
     await NotificationService.afficher(
       id: notification['id'].toString().hashCode,
+      tag: notification['id'].toString(),
       titre: 'Demande de réapprovisionnement',
       message: notification['message'].toString(),
+      payload: jsonEncode({
+        'type': 'approvisionnement',
+        'id': notification['demande_id'],
+      }),
     );
     await Supa.marquerNotificationApprovisionnement(
       notification['id'].toString(),
@@ -49,10 +70,18 @@ Future<void> notifierNouveauxCodesBarres() async {
   final notifications = await Supa.getNotificationsEmploye();
   for (final notification in notifications) {
     if (notification['notifie_le'] != null) continue;
+    if (await PushService.estCouvert(
+      notification['id'].toString(),
+      'code_barres',
+    )) {
+      continue;
+    }
     await NotificationService.afficher(
       id: notification['id'].toString().hashCode,
+      tag: notification['id'].toString(),
       titre: 'Nouveau code-barres',
       message: notification['message'].toString(),
+      payload: jsonEncode({'type': 'code_barres', 'id': notification['id']}),
     );
     await Supa.marquerNotificationEmploye(
       notification['id'].toString(),
@@ -62,6 +91,12 @@ Future<void> notifierNouveauxCodesBarres() async {
 
   final depenses = await Supa.getNotificationsDepenses();
   for (final notification in depenses) {
+    if (await PushService.estCouvert(
+      notification['id'].toString(),
+      'depense',
+    )) {
+      continue;
+    }
     final type = notification['type']?.toString();
     final titre = switch (type) {
       'DEPENSE_A_VALIDER_GESTIONNAIRE' ||
@@ -72,35 +107,63 @@ Future<void> notifierNouveauxCodesBarres() async {
     };
     await NotificationService.afficher(
       id: notification['id'].toString().hashCode,
+      tag: notification['id'].toString(),
       titre: titre,
       message: notification['message'].toString(),
+      payload: jsonEncode({
+        'type': 'depense',
+        'id': notification['depense_id'],
+      }),
     );
     await Supa.marquerNotificationDepense(notification['id'].toString());
   }
 
   final commandes = await Supa.getNotificationsCommandesVenteNonNotifiees();
   for (final notification in commandes) {
+    if (await PushService.estCouvert(
+      notification['id'].toString(),
+      'commande',
+    )) {
+      continue;
+    }
     final type = notification['type'].toString();
     final titre = switch (type) {
       'COMMANDE_A_VALIDER' ||
-      'RETOUR_A_VALIDER' => 'Action propriétaire requise',
+      'RETOUR_A_VALIDER' ||
+      'CONTACT_CLIENT_A_VALIDER' => 'Action propriétaire requise',
       'RETOUR_TERMINE' => 'Vente annulée',
       _ => 'Mise à jour de commande',
     };
     await NotificationService.afficher(
       id: notification['id'].toString().hashCode,
+      tag: notification['id'].toString(),
       titre: titre,
       message: notification['message'].toString(),
+      payload: jsonEncode({
+        'type': 'commande',
+        'id': notification['commande_vente_id'],
+      }),
     );
     await Supa.marquerNotificationCommandeVente(notification['id'].toString());
   }
 
   final livraisons = await Supa.getNotificationsLivraisons();
   for (final notification in livraisons) {
+    if (await PushService.estCouvert(
+      notification['id'].toString(),
+      'livraison',
+    )) {
+      continue;
+    }
     await NotificationService.afficher(
       id: notification['id'].toString().hashCode,
+      tag: notification['id'].toString(),
       titre: 'Mise à jour de livraison',
       message: notification['message'].toString(),
+      payload: jsonEncode({
+        'type': 'livraison',
+        'id': notification['commande_id'],
+      }),
     );
     await Supa.marquerNotificationLivraison(notification['id'].toString());
   }
@@ -115,9 +178,14 @@ Future<void> verifierNotificationsTelephone() async {
 }
 
 class NotificationsEmployePage extends StatefulWidget {
-  const NotificationsEmployePage({super.key, required this.role});
+  const NotificationsEmployePage({
+    super.key,
+    required this.role,
+    this.notificationInitialeId,
+  });
 
   final String role;
+  final String? notificationInitialeId;
 
   @override
   State<NotificationsEmployePage> createState() =>
@@ -152,7 +220,15 @@ class _NotificationsEmployePageState extends State<NotificationsEmployePage> {
           debugPrint('Confirmation d’impression différée : $error');
         }
       }
-      final notifications = await Supa.getNotificationsEmploye();
+      var notifications = await Supa.getNotificationsEmploye();
+      if (widget.notificationInitialeId != null) {
+        notifications = notifications
+            .where((n) => n['id'].toString() == widget.notificationInitialeId)
+            .toList();
+        if (notifications.isEmpty) {
+          throw StateError('Notification introuvable ou inaccessible.');
+        }
+      }
       if (!mounted) return;
       setState(() {
         _notifications = notifications;

@@ -100,6 +100,7 @@ class ReconnaissancePhoto {
     Uint8List photo,
     List<Produit> catalogue, {
     void Function(int, int)? progression,
+    int? limite = 5,
   }) async {
     const cheminModele = 'assets/models/mobilenetv2-features.onnx';
     await preparerRuntimeReconnaissance();
@@ -136,7 +137,7 @@ class ReconnaissancePhoto {
         return ordre != 0 ? ordre : a.produit.code.compareTo(b.produit.code);
       });
       return ResultatReconnaissancePhoto(
-        propositions.take(5).toList(),
+        limite == null ? propositions : propositions.take(limite).toList(),
         indisponibles,
       );
     } finally {

@@ -1,0 +1,31 @@
+const _hotePartage = 'beautiful-sundae-68aea7.netlify.app';
+
+final _identifiantUuid = RegExp(
+  r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
+  caseSensitive: false,
+);
+
+enum TypeLienPartage { commande, depense }
+
+Uri lienPartage(TypeLienPartage type, String id) {
+  if (!_identifiantUuid.hasMatch(id)) {
+    throw const FormatException('Identifiant de partage invalide.');
+  }
+  return Uri.https(_hotePartage, '/${type.name}/$id');
+}
+
+({TypeLienPartage type, String id})? lireLienPartage(Uri uri) {
+  if (uri.hasAuthority && (uri.scheme != 'https' || uri.host != _hotePartage)) {
+    return null;
+  }
+  final segments = uri.pathSegments;
+  if (segments.length != 2 || !_identifiantUuid.hasMatch(segments.last)) {
+    return null;
+  }
+  final type = switch (segments.first) {
+    'commande' => TypeLienPartage.commande,
+    'depense' => TypeLienPartage.depense,
+    _ => null,
+  };
+  return type == null ? null : (type: type, id: segments.last);
+}

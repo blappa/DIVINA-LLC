@@ -6,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'app.dart';
 import 'article_image.dart';
 import 'cadre_liste_vide.dart';
+import 'choix_ligne_scan.dart';
+import 'details_article.dart';
+import 'recherche_article.dart';
 import 'supabase_service.dart';
 import 'vendeuse.dart' show ScannerPage;
 
@@ -161,12 +164,16 @@ class _RetraitsLivraisonPageState extends State<RetraitsLivraisonPage> {
                             'Retour à vérifier · Commande ${retrait['reference']}',
                           ),
                           Text('Remis par : ${retrait['livreur'] ?? '—'}'),
-                          for (final ligne in List<Map<String, dynamic>>.from(
-                            retrait['lignes'] as List? ?? const [],
-                          ))
-                            Text(
+                          ListeArticlesFiltrable<Map<String, dynamic>>(
+                            articles: List<Map<String, dynamic>>.from(
+                              retrait['lignes'] as List? ?? const [],
+                            ),
+                            texteRecherche: (ligne) =>
+                                '${ligne['produit']} ${ligne['code']}',
+                            construire: (context, ligne) => Text(
                               '${ligne['produit']} · ${ligne['quantite']} × ${ligne['code']}',
                             ),
+                          ),
                           FilledButton(
                             onPressed: _retourEnCours != null
                                 ? null
@@ -259,7 +266,29 @@ class _RetraitLivraisonPageState extends State<RetraitLivraisonPage> {
     if (code == null || !mounted) return;
     setState(() => _actionEnCours = true);
     try {
-      await Supa.scannerRetraitLivraison(widget.commandeId, code);
+      final lignes = List<Map<String, dynamic>>.from(
+        _retrait?['lignes'] as List? ?? const [],
+      );
+      final candidates = lignes.where((ligne) {
+        return ligne['code']?.toString() == code.trim() &&
+            (ligne['scannes'] as num) < (ligne['quantite'] as num);
+      }).toList();
+      String? ligneId;
+      if (candidates.length > 1) {
+        ligneId = await choisirLigneScannee(
+          context,
+          lignes: candidates,
+          champPhoto: 'image_url',
+          champTraite: 'scannes',
+          champQuantite: 'quantite',
+        );
+        if (ligneId == null || !mounted) return;
+      }
+      await Supa.scannerRetraitLivraison(
+        widget.commandeId,
+        code,
+        ligneId: ligneId,
+      );
       await _charger();
     } catch (error) {
       await _charger();
@@ -367,8 +396,11 @@ class _RetraitLivraisonPageState extends State<RetraitLivraisonPage> {
                   ),
                   Text('Livreur : ${retrait['livreur'] ?? '—'}'),
                   const SizedBox(height: 12),
-                  for (final ligne in lignes)
-                    Card(
+                  ListeArticlesFiltrable<Map<String, dynamic>>(
+                    articles: lignes,
+                    texteRecherche: (ligne) =>
+                        '${ligne['produit']} ${ligne['code']}',
+                    construire: (context, ligne) => Card(
                       child: ListTile(
                         leading: ArticleImage(
                           chemin: ligne['image_url']?.toString(),
@@ -376,11 +408,28 @@ class _RetraitLivraisonPageState extends State<RetraitLivraisonPage> {
                           conserverPhotoHistorique: true,
                         ),
                         title: Text('${ligne['produit']}'),
-                        subtitle: Text(
-                          'Code ${ligne['code']} · ${ligne['scannes']}/${ligne['quantite']} scannés',
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'Code ${ligne['code']} · ${ligne['scannes']}/${ligne['quantite']} scannés',
+                            ),
+                            if (produitCatalogueParCode(
+                                  ligne['code']?.toString(),
+                                )
+                                case final produit?)
+                              DetailsArticle(
+                                produit: produit,
+                                role: 'LIVREUR',
+                                quantite: (ligne['quantite'] as num?)?.toInt(),
+                              ),
+                          ],
                         ),
                       ),
                     ),
+                  ),
+
                   if (retrait['confirme_le'] != null)
                     const Text('Retrait confirmé : vous pouvez partir livrer.')
                   else ...[

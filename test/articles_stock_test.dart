@@ -1,10 +1,546 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'dart:ui' show ImageFilter;
+
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/articles_stock.dart';
+import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/cadre_liste_vide.dart';
+import 'package:divina_shopping/galerie_articles.dart';
+import 'package:divina_shopping/photo_commande.dart';
+import 'package:divina_shopping/supabase_service.dart';
+import 'package:divina_shopping/vendeuse.dart' show ScannerPage;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class _StockageTest extends GotrueAsyncStorage {
+  @override
+  Future<String?> getItem({required String key}) async => null;
+  @override
+  Future<void> removeItem({required String key}) async {}
+  @override
+  Future<void> setItem({required String key, required String value}) async {}
+}
+
+class _SelecteurPhotoTest extends ImagePickerPlatform {
+  XFile? photo;
+  ImageSource? source;
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async {
+    this.source = source;
+    return photo;
+  }
+}
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  var archivages = 0;
+  var refuserArchivage = false;
+  final infos = <Map<String, dynamic>>[];
+  final archives = <Map<String, dynamic>>[];
+  final actionsArchives = <String>[];
+  final codesRegeneres = <String>[];
+  Uri? requeteCatalogue;
+  Uri? requeteStock;
+  Uri? requetePromotions;
+  setUp(() {
+    archivages = 0;
+    refuserArchivage = false;
+    infos.clear();
+    archives.clear();
+    actionsArchives.clear();
+    codesRegeneres.clear();
+    requeteCatalogue = null;
+    requeteStock = null;
+    requetePromotions = null;
+  });
+  setUpAll(() async {
+    await Supabase.initialize(
+      url: 'https://example.invalid',
+      publishableKey: 'test-key',
+      authOptions: FlutterAuthClientOptions(
+        pkceAsyncStorage: _StockageTest(),
+        persistSession: false,
+        detectSessionInUri: false,
+      ),
+      httpClient: MockClient((request) async {
+        if (request.url.path == '/rest/v1/rpc/regenerer_code_barres_article') {
+          codesRegeneres.add(
+            (jsonDecode(request.body) as Map<String, dynamic>)['p_code_actuel']
+                as String,
+          );
+          return http.Response(
+            jsonEncode('002'),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/get_articles_stock') {
+          requeteStock = request.url;
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          return http.Response(
+            jsonEncode(body['p_archives'] == true ? archives : infos),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/restaurer_article' ||
+            request.url.path ==
+                '/rest/v1/rpc/supprimer_article_definitivement') {
+          actionsArchives.add(request.url.path.split('/').last);
+          return http.Response(
+            'null',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/get_articles_localisation') {
+          requeteCatalogue = request.url;
+          return http.Response(
+            jsonEncode(infos),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/articles' &&
+            request.url.queryParameters['select'] == 'id,code,nom,actif') {
+          requetePromotions = request.url;
+          return http.Response(
+            '[]',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/archiver_article') {
+          archivages++;
+          if (refuserArchivage) {
+            return http.Response(
+              jsonEncode({'message': 'Article lié à une commande en cours'}),
+              400,
+              request: request,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            'null',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        final response = switch (request.url.path) {
+          '/rest/v1/articles' => [
+            {
+              'code': '001',
+              'photos_articles': [
+                {'count': 5},
+              ],
+            },
+          ],
+          '/rest/v1/rpc/get_photos_article' => [
+            for (var i = 1; i <= 5; i++)
+              {
+                'chemin': 'https://example.invalid/$i.jpg',
+                'principale': i == 1,
+              },
+          ],
+          _ => throw StateError('Requête inattendue : ${request.url.path}'),
+        };
+        return http.Response(
+          jsonEncode(response),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+  });
+
+  test(
+    'les catalogues demandent les articles du plus récent au plus ancien',
+    () async {
+      infos.addAll([
+        {
+          'code': 'B',
+          'nom': 'Récent',
+          'prix_vente': 1000,
+          'quantite': 1,
+          'prix_achat': 400,
+          'created_at': '2026-12-15T10:00:00Z',
+          'nombre_photos': 0,
+        },
+        {
+          'code': 'A',
+          'nom': 'Ancien',
+          'prix_vente': 1000,
+          'quantite': 1,
+          'prix_achat': 400,
+          'created_at': '2026-12-14T10:00:00Z',
+          'nombre_photos': 0,
+        },
+      ]);
+
+      final catalogue = await Supa.getArticles();
+      final stock = await Supa.getArticlesStock(archives: false);
+      await Supa.getArticlesPourPromotion();
+
+      expect(catalogue.map((article) => article.code), ['B', 'A']);
+      expect(stock.map((article) => article.produit.code), ['B', 'A']);
+      for (final uri in [requeteCatalogue, requeteStock, requetePromotions]) {
+        expect(uri, isNotNull);
+        final ordre = uri!.queryParameters['order']!;
+        expect(ordre, startsWith('created_at.desc'));
+        expect(ordre, contains('code.asc'));
+      }
+    },
+  );
+
+  testWidgets('régénère le code entre modifier et supprimer', (tester) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('001', 'Article', 900, 2, 'Divers', 400)];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ArticlesStockPage(
+          role: 'PROPRIETAIRE',
+          onEditArticle: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final modifier = find.byTooltip('Modifier l’article');
+    final generer = find.byTooltip('Générer un nouveau code-barres');
+    final supprimer = find.byTooltip('Supprimer l’article');
+    await tester.ensureVisible(generer);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getTopLeft(modifier).dx,
+      lessThan(tester.getTopLeft(generer).dx),
+    );
+    expect(
+      tester.getTopLeft(generer).dx,
+      lessThan(tester.getTopLeft(supprimer).dx),
+    );
+    await tester.tap(generer);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('GÉNÉRER'));
+    await tester.pumpAndSettle();
+    expect(codesRegeneres, ['001']);
+    expect(find.text('Code-barres : 002'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('carte lisible sur écran étroit sans modifier les données', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.produits = anciensProduits;
+    });
+    Donnees.produits = [
+      Produit(
+        '04593819 95151',
+        'Pajamas',
+        19149,
+        24,
+        'Divers',
+        0,
+        fournisseur: 'Alibaba',
+        localisationFournisseur: 'ETRANGER',
+        prixAchatUsd: 10.55,
+      ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: const TextScaler.linear(1.3)),
+          child: child!,
+        ),
+        home: ArticlesStockPage(
+          role: 'PROPRIETAIRE',
+          onEditArticle: (_) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Pajamas'), findsOneWidget);
+    expect(find.text('Code-barres : 04593819 95151'), findsOneWidget);
+    expect(find.text('Fournisseur : Alibaba'), findsOneWidget);
+    expect(find.text('Achat : 10.55 USD'), findsOneWidget);
+    expect(find.text('Stock : 24'), findsOneWidget);
+    expect(find.text('19149 FCFA'), findsOneWidget);
+    expect(find.byTooltip('Modifier l’article'), findsOneWidget);
+    expect(find.byTooltip('Générer un nouveau code-barres'), findsOneWidget);
+    expect(find.byTooltip('Supprimer l’article'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('recherche par nom ou code et conserve les filtres', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [
+      Produit('001', 'Robe bleue', 900, 0, 'Divers', 400),
+      Produit('002', 'Robe rouge', 500, 2, 'Divers', 200),
+    ];
+    for (final produit in Donnees.produits) {
+      infos.add({
+        'code': produit.code,
+        'nom': produit.nom,
+        'prix_vente': produit.prixVente,
+        'quantite': produit.stock,
+        'categorie': produit.categorie,
+        'prix_achat': produit.prixAchat,
+        'nombre_photos': 0,
+      });
+    }
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'GESTIONNAIRE')),
+    );
+    await tester.pumpAndSettle();
+    final recherche = find.widgetWithText(
+      TextField,
+      'Rechercher un article ou un code-barres',
+    );
+    await tester.enterText(recherche, 'ROBE bleue');
+    await tester.pump();
+    expect(find.text('Robe bleue'), findsOneWidget);
+    expect(find.text('Robe rouge'), findsNothing);
+    await tester.enterText(recherche, '002');
+    await tester.pump();
+    expect(find.text('Robe rouge'), findsOneWidget);
+    await tester.tap(find.text('Filtres'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Stock vide'));
+    await tester.tap(find.text('Stock vide'));
+    await tester.pumpAndSettle();
+    expect(find.text('Robe rouge'), findsNothing);
+    expect(
+      find.text('Aucun article ne correspond à la recherche ou aux filtres.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Scanner un article'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(ScannerPage))).pop('002');
+    await tester.pumpAndSettle();
+    expect(find.text('Robe rouge'), findsNothing);
+    await tester.tap(find.byTooltip('Effacer la recherche'));
+    await tester.pumpAndSettle();
+    expect(find.text('Robe bleue'), findsOneWidget);
+    expect(find.text('Robe rouge'), findsNothing);
+  });
+
+  testWidgets(
+    'le scan recherche le code exact et conserve la recherche si annulé',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final anciensProduits = Donnees.produits;
+      addTearDown(() => Donnees.produits = anciensProduits);
+      Donnees.produits = [
+        Produit('001', 'Premier', 900, 2, 'Divers', 400),
+        Produit('0010', 'Second', 500, 2, 'Divers', 200),
+      ];
+      await tester.pumpWidget(
+        const MaterialApp(home: ArticlesStockPage(role: 'GESTIONNAIRE')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Scanner un article'));
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(ScannerPage))).pop('001');
+      await tester.pumpAndSettle();
+      expect(find.text('Premier'), findsOneWidget);
+      expect(find.text('Second'), findsNothing);
+      await tester.tap(find.byTooltip('Scanner un article'));
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(ScannerPage))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('Premier'), findsOneWidget);
+      expect(find.text('Second'), findsNothing);
+      await tester.tap(find.byTooltip('Scanner un article'));
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(ScannerPage))).pop('inconnu');
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Article introuvable pour le code inconnu.'),
+        findsOneWidget,
+      );
+      expect(find.text('Premier'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'la recherche photo filtre le code exact et conserve les filtres',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      final anciensProduits = Donnees.produits;
+      final ancienSelecteur = ImagePickerPlatform.instance;
+      final selecteur = _SelecteurPhotoTest();
+      ImagePickerPlatform.instance = selecteur;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        Donnees.produits = anciensProduits;
+        ImagePickerPlatform.instance = ancienSelecteur;
+      });
+      Donnees.produits = [
+        Produit('001', 'Premier', 900, 2, 'Divers', 400),
+        Produit('0010', 'Second', 500, 0, 'Divers', 200),
+      ];
+      for (final produit in Donnees.produits) {
+        infos.add({
+          'code': produit.code,
+          'nom': produit.nom,
+          'prix_vente': produit.prixVente,
+          'quantite': produit.stock,
+          'categorie': produit.categorie,
+          'prix_achat': produit.prixAchat,
+          'nombre_photos': 0,
+        });
+      }
+      selecteur.photo = XFile.fromData(
+        photoAvecCodeBarres(
+          Uint8List.fromList(img.encodeJpg(img.Image(width: 720, height: 480))),
+          '001',
+        ),
+        name: 'article.jpg',
+      );
+      await tester.pumpWidget(
+        const MaterialApp(home: ArticlesStockPage(role: 'GESTIONNAIRE')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Rechercher par photo'));
+      await tester.pumpAndSettle();
+      expect(find.text('Prendre une photo'), findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Choisir dans la galerie'));
+        for (var i = 0; i < 120; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+          await tester.pump();
+          final champ = tester.widget<TextField>(
+            find.widgetWithText(
+              TextField,
+              'Rechercher un article ou un code-barres',
+            ),
+          );
+          if (champ.controller!.text == '001') break;
+        }
+      });
+      await tester.pumpAndSettle();
+      expect(selecteur.source, ImageSource.gallery);
+      expect(find.text('Premier'), findsOneWidget);
+      expect(find.text('Second'), findsNothing);
+
+      selecteur.photo = null;
+      await tester.tap(find.byTooltip('Rechercher par photo'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choisir dans la galerie'));
+      await tester.pumpAndSettle();
+      expect(find.text('Premier'), findsOneWidget);
+
+      await tester.tap(find.text('Filtres'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Stock vide'));
+      await tester.tap(find.text('Stock vide'));
+      await tester.pumpAndSettle();
+      expect(find.text('Premier'), findsNothing);
+      expect(
+        find.text('Aucun article ne correspond à la recherche ou aux filtres.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Effacer la recherche'));
+      await tester.pumpAndSettle();
+      expect(find.text('Second'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ouvre la galerie de gestion depuis la photo et affiche le nombre',
+    (tester) async {
+      final oldProducts = Donnees.produits;
+      addTearDown(() => Donnees.produits = oldProducts);
+      Donnees.produits = [Produit('001', 'Article', 900, 5, 'Divers', 400)];
+      expect(await Supa.getNombresPhotosArticles(), {'001': 5});
+      await tester.pumpWidget(
+        const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('5 photos'), findsOneWidget);
+      final badge = find.ancestor(
+        of: find.text('5 photos'),
+        matching: find.byType(BackdropFilter),
+      );
+      expect(
+        tester.widget<BackdropFilter>(badge).filter,
+        ImageFilter.blur(sigmaX: 4, sigmaY: 4),
+      );
+      expect(
+        find.descendant(
+          of: badge,
+          matching: find.byIcon(Icons.photo_library_outlined),
+        ),
+        findsOneWidget,
+      );
+      final fond = find.descendant(
+        of: badge,
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is ColoredBox && widget.color == const Color(0xA6000000),
+        ),
+      );
+      expect(fond, findsOneWidget);
+      expect(
+        tester.widget<Text>(find.text('5 photos')).style?.fontWeight,
+        FontWeight.bold,
+      );
+      expect(find.byTooltip('Gérer les photos'), findsNothing);
+      await tester.tap(find.byType(ArticleImage));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<GalerieArticlePage>(find.byType(GalerieArticlePage))
+            .gestion,
+        isTrue,
+      );
+      expect(find.text('1 / 5 · Pincez pour zoomer'), findsOneWidget);
+      await tester.tap(find.byTooltip('Photo suivante'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 / 5 · Pincez pour zoomer'), findsOneWidget);
+    },
+  );
+
   testWidgets('counts registered articles and refreshes after creation', (
     tester,
   ) async {
@@ -43,7 +579,15 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     final oldProducts = Donnees.produits;
     addTearDown(() => Donnees.produits = oldProducts);
-    final article = Produit('001', 'Article', 900, 5, 'Divers', 400);
+    final article = Produit(
+      '001',
+      'Article',
+      900,
+      5,
+      'Divers',
+      400,
+      localisationFournisseur: 'CAMEROUN',
+    );
     Donnees.produits = [article];
     Produit? selected;
 
@@ -68,13 +612,15 @@ void main() {
       ),
     );
     expect(find.textContaining('Achat : 400 FCFA'), findsOneWidget);
-    expect(find.textContaining('Vente : 900 FCFA'), findsOneWidget);
+    expect(find.text('Stock : 5'), findsOneWidget);
+    expect(find.text('900 FCFA'), findsOneWidget);
     await tester.tap(find.text('Article'));
     await tester.pumpAndSettle();
     expect(selected, same(article));
     expect(find.text('Article modifié'), findsOneWidget);
     expect(find.textContaining('Achat : 2.50 USD'), findsOneWidget);
-    expect(find.textContaining('Vente : 1200 FCFA'), findsOneWidget);
+    expect(find.text('1200 FCFA'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('manager cannot edit or see the purchase price', (tester) async {
@@ -90,10 +636,233 @@ void main() {
         ),
       ),
     );
+    expect(find.text('Stock : 5'), findsOneWidget);
     expect(find.text('900 FCFA'), findsOneWidget);
     expect(find.textContaining('Achat :'), findsNothing);
     expect(find.byTooltip('Modifier l’article'), findsNothing);
-    expect(tester.widget<ListTile>(find.byType(ListTile)).onTap, isNull);
+    expect(find.byTooltip('Supprimer l’article'), findsNothing);
+    expect(
+      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Article')).onTap,
+      isNull,
+    );
     expect(edited, isFalse);
+  });
+
+  testWidgets('confirme avant archivage et actualise la liste', (tester) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    Donnees.produits = [Produit('001', 'Article', 900, 0, 'Divers', 400)];
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Supprimer l’article'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ANNULER'));
+    await tester.pumpAndSettle();
+    expect(archivages, 0);
+    expect(find.text('Article'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Supprimer l’article'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SUPPRIMER'));
+    await tester.pumpAndSettle();
+    expect(archivages, 1);
+    expect(find.text('Articles enregistrés : 0'), findsOneWidget);
+    expect(find.text('Article archivé.'), findsOneWidget);
+  });
+
+  testWidgets('affiche l’erreur et conserve l’article si l’archivage échoue', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    Donnees.produits = [Produit('001', 'Article', 900, 0, 'Divers', 400)];
+    refuserArchivage = true;
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Supprimer l’article'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SUPPRIMER'));
+    await tester.pumpAndSettle();
+    expect(find.text('Article'), findsOneWidget);
+    expect(
+      find.textContaining('Impossible de supprimer l’article'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('combine fournisseur, prix USD, stock vide et absence de photo', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    Donnees.produits = [
+      Produit('001', 'Photo', 900, 0, 'Divers', 600),
+      Produit('002', 'Sans photo', 900, 0, 'Divers', 1200),
+      Produit('003', 'Stock', 900, 2, 'Divers', 1800),
+      Produit('004', 'Local', 900, 0, 'Divers', 600),
+    ];
+    for (final produit in Donnees.produits) {
+      infos.add({
+        'code': produit.code,
+        'nom': produit.nom,
+        'prix_vente': produit.prixVente,
+        'quantite': produit.stock,
+        'categorie': produit.categorie,
+        'prix_achat': produit.prixAchat,
+        'prix_achat_usd': produit.prixAchat / 600,
+        'fournisseur_id': produit.code == '004' ? 'f1' : 'f2',
+        'fournisseur_nom': produit.code == '004' ? 'Local' : 'Étranger',
+        'fournisseur_localisation': produit.code == '004'
+            ? 'CAMEROUN'
+            : 'ETRANGER',
+        'created_at': '2026-12-01T10:00:00Z',
+        'nombre_photos': produit.code == '001' ? 1 : 0,
+      });
+    }
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Filtres'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Étranger').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Local'), findsNothing);
+    await tester.ensureVisible(find.text('Stock vide'));
+    await tester.tap(find.text('Stock vide'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock'), findsNothing);
+    await tester.ensureVisible(find.text('Sans photo dans la galerie'));
+    await tester.tap(find.text('Sans photo dans la galerie'));
+    await tester.pumpAndSettle();
+    expect(find.text('Photo'), findsNothing);
+    expect(find.text('Sans photo'), findsOneWidget);
+    final min = find.widgetWithText(TextFormField, 'Achat min (USD)');
+    await tester.ensureVisible(min);
+    await tester.enterText(min, '2,5');
+    await tester.ensureVisible(find.text('APPLIQUER LES PRIX'));
+    await tester.tap(find.text('APPLIQUER LES PRIX'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sans photo'), findsNothing);
+  });
+
+  testWidgets('archive permet de restaurer ou supprimer après confirmation', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    Donnees.produits = [];
+    final article = {
+      'code': '001',
+      'nom': 'Archivé',
+      'prix_vente': 900,
+      'quantite': 0,
+      'categorie': 'Divers',
+      'prix_achat': 400,
+      'prix_achat_usd': 1.0,
+      'fournisseur_id': 'f1',
+      'fournisseur_nom': 'Local',
+      'fournisseur_localisation': 'CAMEROUN',
+      'created_at': '2026-12-01T10:00:00Z',
+      'nombre_photos': 0,
+    };
+    archives.add(article);
+    infos.add(article);
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.tap(find.byTooltip('Archivage'));
+    await tester.pumpAndSettle();
+    expect(find.text('Archivé'), findsOneWidget);
+    await tester.tap(find.byTooltip('Supprimer définitivement'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ANNULER'));
+    await tester.pumpAndSettle();
+    expect(actionsArchives, isEmpty);
+    await tester.tap(find.byTooltip('Réactiver l’article'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RÉACTIVER'));
+    await tester.pumpAndSettle();
+    expect(actionsArchives, ['restaurer_article']);
+    expect(Donnees.produits.single.nom, 'Archivé');
+    expect(find.text('Aucun article archivé.'), findsOneWidget);
+  });
+
+  testWidgets('recherche les articles archivés par nom et code', (
+    tester,
+  ) async {
+    archives.addAll([
+      {
+        'code': '001',
+        'nom': 'Robe bleue',
+        'prix_vente': 900,
+        'quantite': 0,
+        'categorie': 'Divers',
+        'prix_achat': 400,
+        'nombre_photos': 0,
+      },
+      {
+        'code': '002',
+        'nom': 'Robe rouge',
+        'prix_vente': 900,
+        'quantite': 0,
+        'categorie': 'Divers',
+        'prix_achat': 400,
+        'nombre_photos': 0,
+      },
+    ]);
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesArchivesPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    final recherche = find.widgetWithText(
+      TextField,
+      'Rechercher un article ou un code-barres',
+    );
+    await tester.enterText(recherche, '002 ROUGE');
+    await tester.pumpAndSettle();
+    expect(find.text('Robe rouge'), findsOneWidget);
+    expect(find.text('Robe bleue'), findsNothing);
+    await tester.enterText(recherche, 'inconnu');
+    await tester.pumpAndSettle();
+    expect(find.text('Aucun article trouvé.'), findsOneWidget);
+    await tester.enterText(recherche, '');
+    await tester.pumpAndSettle();
+    expect(find.text('Robe bleue'), findsOneWidget);
+    expect(find.text('Robe rouge'), findsOneWidget);
+  });
+
+  testWidgets('suppression définitive retire uniquement de la vue archive', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    addTearDown(() => Donnees.produits = oldProducts);
+    Donnees.produits = [];
+    archives.add({
+      'code': '001',
+      'nom': 'Archivé',
+      'prix_vente': 900,
+      'quantite': 0,
+      'categorie': 'Divers',
+      'prix_achat': 400,
+      'nombre_photos': 0,
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.tap(find.byTooltip('Archivage'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Supprimer définitivement'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SUPPRIMER DÉFINITIVEMENT'));
+    await tester.pumpAndSettle();
+    expect(actionsArchives, ['supprimer_article_definitivement']);
+    expect(find.text('Aucun article archivé.'), findsOneWidget);
   });
 }

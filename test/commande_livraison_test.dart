@@ -1,10 +1,17 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
+import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/commandes_vente.dart';
+import 'package:divina_shopping/ventes_jour.dart';
+import 'package:divina_shopping/whatsapp.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart'
+    show XFile;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class _StockageTest extends GotrueAsyncStorage {
@@ -16,16 +23,91 @@ class _StockageTest extends GotrueAsyncStorage {
   Future<void> setItem({required String key, required String value}) async {}
 }
 
+base class _DocumentTest extends PlatformFile {
+  final contenu = Uint8List.fromList('%PDF-test'.codeUnits);
+  @override
+  String get name => 'document.pdf';
+  @override
+  Uri get uri => Uri.parse('file:///document.pdf');
+  @override
+  XFile get xFile => XFile.fromData(contenu, name: name);
+  @override
+  int? lengthSync() => contenu.length;
+  @override
+  Future<int?> length() async => contenu.length;
+  @override
+  Future<Uint8List> readAsBytes() async => contenu;
+  @override
+  Stream<Uint8List> readAsByteStream() => Stream.value(contenu);
+}
+
+class _SelecteurDocumentTest extends FilePickerPlatform {
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    void Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => _DocumentTest();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('affiche le statut retournée', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(body: StatutCommandeVente(statut: 'RETOURNEE')),
+      ),
+    );
+    expect(find.text('Retournée'), findsOneWidget);
+  });
+  test('le délai de demande de retour est strictement de 48 heures', () {
+    final livraison = DateTime.utc(2026, 12, 1, 10);
+    expect(retourDansDelai(livraison, livraison), isTrue);
+    expect(
+      retourDansDelai(
+        livraison,
+        livraison.add(const Duration(hours: 47, minutes: 59)),
+      ),
+      isTrue,
+    );
+    expect(
+      retourDansDelai(livraison, livraison.add(const Duration(days: 2))),
+      isFalse,
+    );
+    expect(
+      retourDansDelai(
+        livraison,
+        livraison.subtract(const Duration(seconds: 1)),
+      ),
+      isFalse,
+    );
+    expect(retourDansDelai(null, livraison), isFalse);
+  });
   var retraitConfirme = false;
   var offreDisponible = false;
   var livraisonDirectePermise = false;
+  var testEdition = false;
+  String? typeDocument;
+  var corpsImport = '';
+  final historiqueModifications = <Map<String, dynamic>>[];
   final confirmationsDirectes = <Map<String, dynamic>>[];
+  final modificationsContact = <Map<String, dynamic>>[];
+  final autorisationsContact = <Map<String, dynamic>>[];
+  final decisionsContact = <Map<String, dynamic>>[];
+  Map<String, dynamic> demandeContact = {'en_attente': false};
   const utilisateur = '00000000-0000-4000-8000-000000000101';
   const employe = '00000000-0000-4000-8000-000000000201';
 
   setUpAll(() async {
+    FilePickerPlatform.instance = _SelecteurDocumentTest();
     await Supabase.initialize(
       url: 'https://example.invalid',
       publishableKey: 'test-key',
@@ -36,6 +118,34 @@ void main() {
       ),
       httpClient: MockClient((request) async {
         Object? response;
+        if (request.url.path ==
+            '/storage/v1/object/preuves-paiement-commandes/commande/preuve') {
+          if (request.method == 'GET') {
+            return http.Response.bytes('%PDF-test'.codeUnits, 200);
+          }
+          if (request.method == 'POST') {
+            corpsImport = request.body;
+            typeDocument = 'facture';
+            return http.Response(
+              jsonEncode({'Key': 'preuves-paiement-commandes/commande/preuve'}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+        }
+        if (request.url.path ==
+                '/storage/v1/object/preuves-paiement-commandes' &&
+            request.method == 'DELETE') {
+          typeDocument = null;
+          response = [
+            {'name': 'commande/preuve'},
+          ];
+          return http.Response(
+            jsonEncode(response),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         switch (request.url.path) {
           case '/auth/v1/token':
             final payload = base64Url
@@ -64,10 +174,96 @@ void main() {
               },
             };
           case '/rest/v1/commandes_vente_lignes':
-          case '/rest/v1/rpc/get_suivi_commandes_vente':
-            response = [];
-          case '/rest/v1/employes':
+            response = testEdition
+                ? [
+                    {
+                      'id': 'ligne',
+                      'article_id': 'article',
+                      'code': '123',
+                      'produit': 'Article',
+                      'quantite': 2,
+                      'prix_unitaire': 600,
+                      'total': 1200,
+                      'quantite_confirmee': 0,
+                    },
+                  ]
+                : [];
+          case '/rest/v1/commandes_vente':
             response = {
+              'id': 'commande',
+              'reference': 'CV-TEST',
+              'cree_par': employe,
+              'client': 'Alice',
+              'client_telephone': '123',
+              'adresse_livraison': 'Adresse',
+              'statut': 'EN_ATTENTE',
+              'frais_livraison': 50,
+              'total': 1250,
+              'montant_marchandise': 1200,
+              'updated_at': '2026-12-07T10:00:00Z',
+            };
+          case '/rest/v1/rpc/modifier_commande_vente_en_attente':
+            confirmationsDirectes.add(
+              jsonDecode(request.body) as Map<String, dynamic>,
+            );
+            response = null;
+          case '/rest/v1/rpc/modifier_contact_commande_vente':
+            modificationsContact.add(
+              jsonDecode(request.body) as Map<String, dynamic>,
+            );
+            response = null;
+          case '/rest/v1/rpc/autoriser_contact_commande_vente':
+            autorisationsContact.add(
+              jsonDecode(request.body) as Map<String, dynamic>,
+            );
+            response = null;
+          case '/rest/v1/rpc/get_demande_contact_commande_vente':
+            response = demandeContact;
+          case '/rest/v1/rpc/traiter_demande_contact_commande_vente':
+            decisionsContact.add(
+              jsonDecode(request.body) as Map<String, dynamic>,
+            );
+            response = null;
+          case '/rest/v1/commandes_vente_modifications':
+            response = historiqueModifications;
+          case '/rest/v1/rpc/document_associe_commande':
+            response = typeDocument == null
+                ? []
+                : [
+                    {'type_document': typeDocument},
+                  ];
+          case '/rest/v1/articles':
+          case '/rest/v1/rpc/obtenir_groupes_entites':
+          case '/rest/v1/rpc/get_suivi_commandes_vente':
+          case '/rest/v1/rpc/get_livreurs_actifs':
+          case '/rest/v1/rpc/get_remises_articles':
+            response = [];
+          case '/rest/v1/rpc/get_facture_commande_vente':
+            response = {
+              'commande': {
+                'reference': 'CV-TEST',
+                'client': 'Alice',
+                'client_telephone': '123',
+                'adresse_livraison': 'Adresse',
+                'cree_le': '2026-12-07T10:00:00Z',
+                'paiement': 'MOMO',
+                'montant_marchandise': 1200,
+                'frais_livraison': 50,
+                'total': 1250,
+              },
+              'lignes': [
+                {
+                  'produit': 'Article',
+                  'code': '123',
+                  'quantite': 2,
+                  'prix_unitaire': 600,
+                  'total': 1200,
+                  'prix_achat': 12345,
+                },
+              ],
+            };
+          case '/rest/v1/employes':
+            final employeTest = {
               'id': employe,
               'prenom': 'Test',
               'nom': 'Vendeur',
@@ -76,6 +272,9 @@ void main() {
               'actif': true,
               'date_entree': '',
             };
+            response = request.url.queryParameters.containsKey('auth_user_id')
+                ? employeTest
+                : [employeTest];
           case '/rest/v1/rpc/get_livraison_commande_vente':
             response = offreDisponible
                 ? {
@@ -116,6 +315,538 @@ void main() {
     );
   });
 
+  setUp(() {
+    typeDocument = null;
+    corpsImport = '';
+    modificationsContact.clear();
+    autorisationsContact.clear();
+    decisionsContact.clear();
+    demandeContact = {'en_attente': false};
+  });
+
+  for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR']) {
+    testWidgets('coordonnées du client visibles selon le rôle $role', (
+      tester,
+    ) async {
+      demandeContact = {
+        'en_attente': false,
+        'telephone_present': true,
+        'telephone_actuel': role == 'PROPRIETAIRE' ? '123456789' : null,
+        'autorise': false,
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DetailCommandeVentePage(
+            role: role,
+            commande: const {
+              'id': 'commande',
+              'reference': 'CV-TEST',
+              'client': 'Alice',
+              'client_telephone': '123456789',
+              'adresse_livraison': 'Adresse',
+              'statut': 'EN_ATTENTE',
+              'total': 1250,
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final attendu = role == 'PROPRIETAIRE' ? findsOneWidget : findsNothing;
+      expect(find.text('Téléphone : 123456789'), attendu);
+      expect(find.byType(BoutonWhatsApp), attendu);
+      expect(find.text('Adresse : Adresse'), findsOneWidget);
+      if (role == 'GESTIONNAIRE') {
+        expect(
+          tester
+              .widget<OutlinedButton>(
+                find.widgetWithText(OutlinedButton, 'ÉCRIRE SUR WHATSAPP'),
+              )
+              .onPressed,
+          isNull,
+        );
+      }
+      if (role == 'VENDEUR') {
+        expect(find.text('MODIFIER LE NUMÉRO DU CLIENT'), findsNothing);
+        expect(find.byType(CheckboxListTile), findsNothing);
+      }
+    });
+  }
+
+  testWidgets(
+    'le propriétaire autorise puis retire le contact du gestionnaire',
+    (tester) async {
+      demandeContact = {
+        'en_attente': false,
+        'telephone_present': true,
+        'telephone_actuel': '123456789',
+        'autorise': false,
+      };
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: DetailCommandeVentePage(
+            role: 'PROPRIETAIRE',
+            commande: {
+              'id': 'commande',
+              'reference': 'CV-TEST',
+              'client': 'Alice',
+              'client_telephone': '123456789',
+              'adresse_livraison': 'Adresse',
+              'statut': 'LIVREE',
+              'total': 1250,
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      expect(autorisationsContact.single['p_autorise'], true);
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        true,
+      );
+      await tester.tap(find.byType(CheckboxListTile));
+      await tester.pumpAndSettle();
+      expect(autorisationsContact.last['p_autorise'], false);
+    },
+  );
+
+  testWidgets('le gestionnaire renseigne un numéro sur une commande livrée', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'GESTIONNAIRE',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'adresse_livraison': 'Adresse',
+            'statut': 'LIVREE',
+            'total': 1250,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(CheckboxListTile), findsNothing);
+    await tester.tap(find.byType(PopupMenuButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Contact client'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Téléphone'),
+      '612345678',
+    );
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(modificationsContact.single['p_telephone'], '612345678');
+    expect(
+      find.text('Contact en attente de validation du propriétaire.'),
+      findsOneWidget,
+    );
+    expect(find.text('Téléphone : 612345678'), findsNothing);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'ÉCRIRE SUR WHATSAPP'),
+          )
+          .onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('le propriétaire valide une demande sans changer le statut', (
+    tester,
+  ) async {
+    demandeContact = {'en_attente': true, 'telephone': '612345678'};
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'PROPRIETAIRE',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'adresse_livraison': 'Adresse',
+            'statut': 'LIVREE',
+            'total': 1250,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Numéro proposé : 612345678'), findsOneWidget);
+    await tester.tap(find.text('VALIDER LE CONTACT'));
+    await tester.pumpAndSettle();
+    expect(decisionsContact.single['p_accepter'], true);
+    expect(find.text('Téléphone : 612345678'), findsOneWidget);
+    expect(find.text('Numéro proposé : 612345678'), findsNothing);
+    expect(
+      tester
+          .widget<DetailCommandeVentePage>(find.byType(DetailCommandeVentePage))
+          .commande['statut'],
+      'LIVREE',
+    );
+    expect(
+      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+      false,
+    );
+  });
+
+  testWidgets('le gestionnaire autorisé voit le contact et WhatsApp', (
+    tester,
+  ) async {
+    demandeContact = {
+      'en_attente': false,
+      'telephone_present': true,
+      'telephone_actuel': '123456789',
+      'autorise': true,
+    };
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'GESTIONNAIRE',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'client_telephone': '123456789',
+            'contact_gestionnaire_autorise': true,
+            'adresse_livraison': 'Adresse',
+            'statut': 'LIVREE',
+            'total': 1250,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Téléphone : 123456789'), findsOneWidget);
+    expect(find.byType(BoutonWhatsApp), findsOneWidget);
+    expect(find.byType(CheckboxListTile), findsNothing);
+  });
+
+  testWidgets('un seul document : choix du type et suppression propriétaire', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'PROPRIETAIRE',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'statut': 'LIVREE',
+            'total': 1250,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Documents associés'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Aucun document.'), findsOneWidget);
+    await tester.tap(find.text('IMPORTER UN DOCUMENT'));
+    await tester.pumpAndSettle();
+    expect(find.text('Preuve de paiement'), findsOneWidget);
+    await tester.tap(find.text('Facture'));
+    await tester.pumpAndSettle();
+    expect(corpsImport, contains('"type_document":"facture"'));
+    expect(find.text('Facture'), findsOneWidget);
+    final importer = tester.widget<OutlinedButton>(
+      find.widgetWithText(OutlinedButton, 'IMPORTER UN DOCUMENT'),
+    );
+    expect(importer.onPressed, isNull);
+    await tester.tap(find.text('SUPPRIMER LE DOCUMENT'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SUPPRIMER').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Aucun document.'), findsOneWidget);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'IMPORTER UN DOCUMENT'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+  });
+
+  testWidgets('le vendeur ne peut pas supprimer un ancien justificatif', (
+    tester,
+  ) async {
+    typeDocument = 'paiement';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'VENDEUR',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'statut': 'LIVREE',
+            'total': 1250,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Documents associés'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Preuve de paiement'), findsOneWidget);
+    expect(find.text('SUPPRIMER LE DOCUMENT'), findsNothing);
+    expect(
+      tester
+          .widget<OutlinedButton>(
+            find.widgetWithText(OutlinedButton, 'IMPORTER UN DOCUMENT'),
+          )
+          .onPressed,
+      isNull,
+    );
+  });
+
+  testWidgets('le reçu est absent du détail de commande', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'VENDEUR',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'adresse_livraison': 'Adresse',
+            'statut': 'EN_ATTENTE',
+            'frais_livraison': 50,
+            'total': 1250,
+            'montant_marchandise': 1200,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('reçu'), findsNothing);
+  });
+
+  testWidgets('recherche les articles dans l’historique des modifications', (
+    tester,
+  ) async {
+    final lignes = [
+      {'produit': 'Robe', 'code': '123', 'quantite': 1, 'prix_unitaire': 500},
+      {'produit': 'Jupe', 'code': '456', 'quantite': 2, 'prix_unitaire': 600},
+    ];
+    historiqueModifications.add({
+      'acteur_nom': 'Employé',
+      'created_at': '2026-12-07T10:00:00Z',
+      'action': 'MODIFICATION',
+      'avant': {'lignes': lignes, 'frais_livraison': 0},
+      'apres': {'lignes': lignes, 'frais_livraison': 0},
+    });
+    addTearDown(historiqueModifications.clear);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'GESTIONNAIRE',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'adresse_livraison': 'Adresse',
+            'statut': 'EN_ATTENTE',
+            'frais_livraison': 50,
+            'total': 1250,
+            'montant_marchandise': 1200,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Historique des modifications'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Historique des modifications'));
+    await tester.pumpAndSettle();
+    final recherche = find.widgetWithText(
+      TextField,
+      'Rechercher un article ou un code-barres',
+    );
+    await tester.enterText(recherche.first, '456');
+    await tester.pump();
+    expect(find.text('Robe (123) · 1 × 500 FCFA'), findsOneWidget);
+    expect(find.text('Jupe (456) · 2 × 600 FCFA'), findsNWidgets(2));
+  });
+
+  testWidgets('affiche l’annulation à l’heure du Cameroun', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'VENDEUR',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'adresse_livraison': 'Adresse',
+            'statut': 'ANNULEE',
+            'annulee_le': '2026-12-10T23:15:00Z',
+            'frais_livraison': 50,
+            'total': 1250,
+            'montant_marchandise': 1200,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Annulée le : 11/12/2026 à 00:15'), findsOneWidget);
+  });
+
+  test('archivage et suppression selon l’ancienneté', () {
+    final now = DateTime(2026, 12, 11);
+    expect(commandeArchivee({'cree_le': '2026-11-01T00:00:00Z'}, now), isTrue);
+    expect(commandeArchivee({'cree_le': '2026-12-01T00:00:00Z'}, now), isFalse);
+    expect(
+      commandeSupprimable({'cree_le': '2026-01-01T00:00:00Z'}, now),
+      isFalse,
+    );
+    expect(
+      commandeSupprimable({'cree_le': '2025-12-01T00:00:00Z'}, now),
+      isTrue,
+    );
+    final depense = {'date_depense': '2026-06-01'};
+    expect(depenseSupprimable(depense, now), isTrue);
+    expect(depenseSupprimable({'date_depense': '2026-07-01'}, now), isFalse);
+    expect(depenseArchivee({'date_depense': '2026-11-01'}, now), isTrue);
+  });
+
+  for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR']) {
+    testWidgets('suppression dans le détail pour $role', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DetailCommandeVentePage(
+            role: role,
+            commande: const {
+              'id': 'commande',
+              'reference': 'CV-TEST',
+              'client': 'Alice',
+              'adresse_livraison': 'Adresse',
+              'statut': 'EN_ATTENTE',
+              'cree_le': '2020-01-01T00:00:00Z',
+              'frais_livraison': 50,
+              'total': 1250,
+              'montant_marchandise': 1200,
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('CV-TEST'), findsAtLeastNWidgets(2));
+      if (find.byType(PopupMenuButton).evaluate().isNotEmpty) {
+        await tester.tap(find.byType(PopupMenuButton));
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Supprimer'),
+          role == 'PROPRIETAIRE' ? findsOneWidget : findsNothing,
+        );
+        if (role == 'GESTIONNAIRE') {
+          expect(find.text('Annuler'), findsOneWidget);
+        }
+      } else {
+        expect(role, 'VENDEUR');
+      }
+    });
+  }
+
+  testWidgets('la facture est masquée avant validation', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'VENDEUR',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'adresse_livraison': 'Adresse',
+            'statut': 'A_VALIDER',
+            'frais_livraison': 50,
+            'total': 1250,
+            'montant_marchandise': 1200,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('IMPRIMER LE REÇU PDF'), findsNothing);
+  });
+
+  testWidgets('le bouton Modifier ouvre la commande et la conserve', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    Donnees.produits = [Produit('123', 'Article', 900, 10, 'Divers', 200)];
+    testEdition = true;
+    offreDisponible = true;
+    confirmationsDirectes.clear();
+    addTearDown(() {
+      Donnees.produits = oldProducts;
+      testEdition = false;
+      offreDisponible = false;
+      confirmationsDirectes.clear();
+    });
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'VENDEUR',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'cree_par': employe,
+            'client': 'Alice',
+            'client_telephone': '123',
+            'adresse_livraison': 'Adresse',
+            'statut': 'EN_ATTENTE',
+            'frais_livraison': 50,
+            'total': 1250,
+            'montant_marchandise': 1200,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton<dynamic>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Modifier'));
+    await tester.pumpAndSettle();
+    expect(find.text('MODIFIER LA COMMANDE'), findsOneWidget);
+    expect(find.textContaining('Quantité : 2 · Stock : 10'), findsOneWidget);
+    expect(find.text('Prix : 600 FCFA'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('ENREGISTRER LES MODIFICATIONS'),
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.ensureVisible(find.text('ENREGISTRER LES MODIFICATIONS'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ENREGISTRER LES MODIFICATIONS'));
+    await tester.pumpAndSettle();
+    expect(confirmationsDirectes.single['p_commande_id'], 'commande');
+    expect(
+      find.textContaining('Impossible de charger la commande'),
+      findsNothing,
+    );
+  });
+
   testWidgets('le vendeur voit Non livrée seulement après le retrait', (
     tester,
   ) async {
@@ -140,69 +871,113 @@ void main() {
     await tester.pumpWidget(page());
     await tester.pumpAndSettle();
     expect(find.text('NON LIVRÉE'), findsNothing);
-    expect(find.text('REJETER LA LIVRAISON'), findsOneWidget);
+    expect(
+      find.text('REJETER LA LIVRAISON', skipOffstage: false),
+      findsOneWidget,
+    );
 
     retraitConfirme = true;
     await tester.pumpWidget(page());
     await tester.pumpAndSettle();
-    expect(find.text('NON LIVRÉE'), findsOneWidget);
-    expect(find.text('REJETER LA LIVRAISON'), findsOneWidget);
+    expect(find.text('NON LIVRÉE', skipOffstage: false), findsOneWidget);
+    expect(
+      find.text('REJETER LA LIVRAISON', skipOffstage: false),
+      findsOneWidget,
+    );
   });
 
-  testWidgets('la livraison directe exige un paiement et une confirmation', (
-    tester,
-  ) async {
-    offreDisponible = true;
-    livraisonDirectePermise = true;
-    confirmationsDirectes.clear();
-    addTearDown(() {
-      offreDisponible = false;
-      livraisonDirectePermise = false;
-    });
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: DetailCommandeVentePage(
-          role: 'VENDEUR',
-          commande: {
-            'id': 'commande',
-            'reference': 'CV-TEST',
-            'client': 'Client',
-            'adresse_livraison': 'Adresse',
-            'statut': 'EN_ATTENTE',
-            'montant_marchandise': 500,
-            'frais_livraison': 100,
-            'total': 600,
-          },
-        ),
+  testWidgets('le retour gestionnaire expire après deux jours', (tester) async {
+    Widget page(DateTime livraison) => MaterialApp(
+      home: DetailCommandeVentePage(
+        key: UniqueKey(),
+        role: 'GESTIONNAIRE',
+        commande: {
+          'id': 'commande',
+          'reference': 'CV-TEST',
+          'client': 'Client',
+          'adresse_livraison': 'Adresse',
+          'statut': 'LIVREE',
+          'livree_le': livraison.toIso8601String(),
+          'montant_marchandise': 500,
+          'frais_livraison': 100,
+          'total': 600,
+        },
       ),
     );
-    await tester.pumpAndSettle();
-    final bouton = find.text('ENREGISTRER LE PAIEMENT ET LA LIVRAISON DIRECTE');
-    await tester.ensureVisible(bouton);
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.ancestor(of: bouton, matching: find.byType(FilledButton)),
-          )
-          .onPressed,
-      isNull,
+
+    await tester.pumpWidget(
+      page(DateTime.now().subtract(const Duration(hours: 1))),
     );
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Espèces').last);
+    final bouton = find.ancestor(
+      of: find.text('DEMANDER LE RETOUR DE LA VENTE', skipOffstage: false),
+      matching: find.byType(OutlinedButton, skipOffstage: false),
+    );
+    expect(tester.widget<OutlinedButton>(bouton).onPressed, isNotNull);
+    expect(find.byType(PopupMenuButton), findsNothing);
+
+    await tester.pumpWidget(
+      page(DateTime.now().subtract(const Duration(days: 3))),
+    );
     await tester.pumpAndSettle();
-    await tester.tap(bouton);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('RETOUR'));
-    await tester.pumpAndSettle();
-    expect(confirmationsDirectes, isEmpty);
-    await tester.tap(bouton);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('CONFIRMER'));
-    await tester.pumpAndSettle();
-    expect(confirmationsDirectes.single, {
-      'p_commande_id': 'commande',
-      'p_paiement': 'ESPECES',
-    });
+    expect(tester.widget<OutlinedButton>(bouton).onPressed, isNull);
   });
+
+  testWidgets(
+    'la livraison directe utilise le paiement choisi par le propriétaire',
+    (tester) async {
+      offreDisponible = true;
+      livraisonDirectePermise = true;
+      confirmationsDirectes.clear();
+      addTearDown(() {
+        offreDisponible = false;
+        livraisonDirectePermise = false;
+      });
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: DetailCommandeVentePage(
+            role: 'VENDEUR',
+            commande: {
+              'id': 'commande',
+              'reference': 'CV-TEST',
+              'client': 'Client',
+              'adresse_livraison': 'Adresse',
+              'statut': 'EN_ATTENTE',
+              'paiement': 'ESPECES',
+              'montant_marchandise': 500,
+              'frais_livraison': 100,
+              'total': 600,
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bouton = find.text(
+        'ENREGISTRER LE PAIEMENT ET LA LIVRAISON DIRECTE',
+      );
+      await tester.scrollUntilVisible(
+        bouton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Mode de paiement : Espèces'), findsOneWidget);
+      expect(find.byType(DropdownButtonFormField<String>), findsNothing);
+      await tester.tap(bouton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('RETOUR'));
+      await tester.pumpAndSettle();
+      expect(confirmationsDirectes, isEmpty);
+      await tester.ensureVisible(bouton);
+      await tester.pumpAndSettle();
+      await tester.tap(bouton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('CONFIRMER'));
+      await tester.pumpAndSettle();
+      expect(confirmationsDirectes.single, {
+        'p_commande_id': 'commande',
+        'p_paiement': 'ESPECES',
+      });
+    },
+  );
 }

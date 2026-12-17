@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'messages_erreur.dart';
@@ -11,32 +12,62 @@ import 'package:printing/printing.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'app.dart';
+import 'groupes.dart';
+import 'heure_cameroun.dart';
 import 'article_image.dart';
+import 'galerie_articles.dart';
+import 'details_article.dart';
 import 'commandes_fournisseur.dart';
 import 'montants.dart';
 import 'notification_service.dart';
+import 'recherche_article.dart';
 import 'rapport_simulation_export.dart';
 import 'supabase_service.dart';
 
 Future<void> synchroniserObjectifEtNotifier() async {
   final objectifs = await Supa.getObjectifsActifs();
   if (objectifs.isEmpty) return;
+  final simulations = await Supa.getSimulationsObjectif();
+  final simulationsParObjectif = {
+    for (final simulation in simulations)
+      if (simulation['objectif_id'] != null)
+        simulation['objectif_id'].toString(): simulation,
+  };
   final ventes = await Supa.getVentes();
   Donnees.ventesJour = ventes;
+  await actualiserCaNet();
   for (final objectif in objectifs) {
-    await _evaluerNotificationsObjectif(objectif, ventes);
+    final simulation = simulationsParObjectif[objectif['id'].toString()];
+    if (simulation != null &&
+        !{
+          'EN_COURS',
+          'REUSSIE',
+          'REUSSIE_EN_RETARD',
+          'ECHOUEE',
+        }.contains(simulation['statut_calcul'])) {
+      continue;
+    }
+    await _evaluerNotificationsObjectif(
+      objectif,
+      ventes,
+      Donnees.mouvementsCa,
+      realiseSimulation: simulation?['ca_realise'] as num?,
+    );
   }
 }
 
 Future<void> _evaluerNotificationsObjectif(
   Map<String, dynamic> objectif,
   List<Map<String, dynamic>> ventes,
-) async {
+  List<Map<String, dynamic>> mouvementsCa, {
+  num? realiseSimulation,
+}) async {
   final debut = _dateLocale(objectif['debut']);
   final fin = _dateLocale(objectif['fin']);
-  final aujourdhui = _dateLocale(DateTime.now());
+  final aujourdhui = _dateLocale(heureCameroun(DateTime.now()));
   final cible = (objectif['montant_cible'] as num).toInt();
-  final actuel = _chiffreAffaires(ventes, debut, fin);
+  final actuel =
+      realiseSimulation?.toInt() ?? _chiffreAffaires(mouvementsCa, debut, fin);
   final id = objectif['id'].toString();
   final finIncluse = fin.add(const Duration(days: 1));
   final nombreJours = finIncluse.difference(debut).inDays;
@@ -63,8 +94,10 @@ Future<void> _evaluerNotificationsObjectif(
     if (nouvelle) {
       await NotificationService.afficher(
         id: '$id-$type-${_dateTexte(periode)}'.hashCode,
+        tag: 'objectif-$id-$type-${_dateTexte(periode)}',
         titre: 'Suivi de l’objectif',
         message: message,
+        payload: jsonEncode({'type': 'objectif', 'id': id}),
       );
     }
   }
@@ -114,6 +147,47 @@ DateTime _dateLocale(Object? valeur) {
 String _dateTexte(DateTime date) =>
     '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 
+String _montantFcfa(Object? valeur) {
+  if (valeur is! num) return '—';
+  return '${valeur.round().toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]} ')} FCFA';
+}
+
+Color _couleurProgressionSimulation(
+  Map<String, dynamic> simulation,
+  DateTime aujourdhui,
+) {
+  final statut = simulation['statut_calcul'];
+  if (statut == 'ECHOUEE') return Colors.red.shade700;
+  if (statut == 'REUSSIE' || statut == 'REUSSIE_EN_RETARD') {
+    return const Color(0xFF00B89C);
+  }
+  if (statut != 'EN_COURS' && statut != 'A_VENIR') {
+    return Colors.grey.shade600;
+  }
+  final cible = simulation['montant_cible'];
+  final realise = simulation['ca_realise'];
+  final debut = DateTime.tryParse('${simulation['debut']}');
+  final fin = DateTime.tryParse('${simulation['fin']}');
+  if (cible is! num ||
+      cible <= 0 ||
+      realise is! num ||
+      debut == null ||
+      fin == null ||
+      fin.isBefore(debut)) {
+    return Colors.grey.shade600;
+  }
+  final jour = DateTime.utc(aujourdhui.year, aujourdhui.month, aujourdhui.day);
+  final debutCivil = DateTime.utc(debut.year, debut.month, debut.day);
+  final finCivil = DateTime.utc(fin.year, fin.month, fin.day);
+  final nombreJours = finCivil.difference(debutCivil).inDays + 1;
+  final joursEcoules = jour.isBefore(debutCivil)
+      ? 0
+      : math.min(nombreJours, jour.difference(debutCivil).inDays + 1);
+  return realise < cible * joursEcoules / nombreJours
+      ? Colors.amber.shade800
+      : const Color(0xFF00B89C);
+}
+
 int _chiffreAffaires(
   List<Map<String, dynamic>> ventes,
   DateTime debut,
@@ -121,10 +195,14 @@ int _chiffreAffaires(
 ) {
   return ventes
       .where((vente) {
-        final date = DateTime.tryParse(vente['created_at']?.toString() ?? '');
+        final date = DateTime.tryParse(
+          (vente['date_comptable'] ?? vente['created_at'])?.toString() ?? '',
+        );
         return date != null &&
-            !date.toLocal().isBefore(debut) &&
-            date.toLocal().isBefore(fin.add(const Duration(days: 1))) &&
+            !date.isBefore(debutDateCameroun(debut)) &&
+            date.isBefore(
+              debutDateCameroun(fin).add(const Duration(days: 1)),
+            ) &&
             vente['is_delivery_fee'] != true;
       })
       .fold<int>(
@@ -141,10 +219,12 @@ List<String> _topProduits(
   final parProduit = <String, int>{};
   for (final vente in ventes) {
     if (vente['is_delivery_fee'] == true) continue;
-    final date = DateTime.tryParse(vente['created_at']?.toString() ?? '');
+    final date = DateTime.tryParse(
+      (vente['date_comptable'] ?? vente['created_at'])?.toString() ?? '',
+    );
     if (date == null ||
-        date.toLocal().isBefore(debut) ||
-        !date.toLocal().isBefore(fin.add(const Duration(days: 1)))) {
+        date.isBefore(debutDateCameroun(debut)) ||
+        !date.isBefore(debutDateCameroun(fin).add(const Duration(days: 1)))) {
       continue;
     }
     final produit = vente['produit']?.toString() ?? 'Article';
@@ -166,26 +246,40 @@ class SimulationObjectifPage extends StatefulWidget {
 }
 
 class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
+  String _rechercheRapport = '';
   final _montantCtrl = TextEditingController();
   final _prixMinCtrl = TextEditingController();
   final _prixMaxCtrl = TextEditingController();
   final _nombreArticlesCtrl = TextEditingController();
   final _defilement = ScrollController();
-  DateTime _debut = _dateLocale(DateTime.now());
-  DateTime _fin = _dateLocale(DateTime.now().add(const Duration(days: 30)));
+  final _historiqueKey = GlobalKey();
+  DateTime _debut = _dateLocale(heureCameroun(DateTime.now()));
+  DateTime _fin = _dateLocale(
+    heureCameroun(DateTime.now()).add(const Duration(days: 30)),
+  );
   String _frequence = 'QUOTIDIENNE';
   bool _suivre = true;
   String? _fournisseurSimulationId;
   List<Map<String, dynamic>> _fournisseursSimulation = [];
+  List<Map<String, dynamic>> _groupes = [];
+  String? _groupeSimulationId;
   bool _chargement = false;
+  bool _calculEnCours = false;
+  double? _progressionCalcul;
   bool _initialisation = true;
   List<LigneRapportSimulation> _lignes = [];
   List<Map<String, dynamic>> _simulations = [];
+  String? _groupeFiltreListe;
+  List<Map<String, dynamic>> get _simulationsAffichees => _simulations
+      .where((s) => correspondGroupe(_groupeFiltreListe, s['groupe_id']))
+      .toList();
   String? _simulationSelectionneeId;
   bool _ouvertureSimulationEnCours = false;
+  bool _ouverteDepuisListe = false;
   bool _rapportModifie = false;
   bool _structureModifiee = false;
   bool _lignesModifiees = false;
+  final Map<String, String> _photosLignesModifiees = {};
   bool _formulaireModifie = false;
   bool _recalculFormulaire = false;
   bool _suiviInconnu = false;
@@ -196,9 +290,13 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   String? _objectifSimulationId;
   bool _simulationVerrouillee = false;
   bool? _verrouillageEffectif;
+  Timer? _actualisationDebut;
   String? _versionSimulation;
   String? _bonId;
   String? _versionBon;
+  Map<String, dynamic>? _bonSimulation;
+  List<Map<String, dynamic>> _sousBonsSimulation = [];
+  List<Map<String, dynamic>> _lignesBonSimulation = [];
   Map<String, int> _stocksRecus = {};
   int _caMoisPrecedent = 0;
   String? _erreurHistorique;
@@ -228,6 +326,46 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     super.initState();
     unawaited(_chargerObjectif());
     unawaited(_chargerFournisseursSimulation());
+    unawaited(_chargerGroupes());
+    _programmerActualisationDebut();
+  }
+
+  void _programmerActualisationDebut() {
+    final maintenant = DateTime.now();
+    final prochainJour = debutJourCameroun(
+      maintenant,
+    ).add(const Duration(days: 1));
+    _actualisationDebut = Timer(
+      prochainJour.difference(maintenant.toUtc()),
+      () async {
+        try {
+          await _chargerHistorique();
+          if (!mounted) return;
+          final selection = _simulations
+              .where((s) => s['id'].toString() == _simulationSelectionneeId)
+              .firstOrNull;
+          if (selection != null) {
+            setState(() {
+              _simulationVerrouillee = selection['bon_commande_cree'] == true;
+              _verrouillageEffectif = selection['verrouillee'] == true;
+            });
+          }
+        } catch (error) {
+          if (mounted) {
+            setState(() => _erreurHistorique = texteErreur(error));
+          }
+        } finally {
+          if (mounted) _programmerActualisationDebut();
+        }
+      },
+    );
+  }
+
+  Future<void> _chargerGroupes() async {
+    try {
+      final groupes = await Supa.getGroupes();
+      if (mounted) setState(() => _groupes = groupes);
+    } catch (_) {}
   }
 
   Future<void> _chargerFournisseursSimulation() async {
@@ -272,6 +410,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
 
   @override
   void dispose() {
+    _actualisationDebut?.cancel();
     _montantCtrl.dispose();
     _prixMinCtrl.dispose();
     _prixMaxCtrl.dispose();
@@ -313,16 +452,20 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     _prixMinCtrl.clear();
     _prixMaxCtrl.clear();
     _nombreArticlesCtrl.clear();
-    _debut = _dateLocale(DateTime.now());
-    _fin = _dateLocale(DateTime.now().add(const Duration(days: 30)));
+    _debut = _dateLocale(heureCameroun(DateTime.now()));
+    _fin = _dateLocale(
+      heureCameroun(DateTime.now()).add(const Duration(days: 30)),
+    );
     _frequence = 'QUOTIDIENNE';
     _suivre = true;
     _fournisseurSimulationId = null;
+    _groupeSimulationId = null;
     _lignes = [];
     _simulationSelectionneeId = null;
     _rapportModifie = false;
     _structureModifiee = false;
     _lignesModifiees = false;
+    _photosLignesModifiees.clear();
     _formulaireModifie = false;
     _recalculFormulaire = false;
     _suiviInconnu = false;
@@ -336,6 +479,10 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     _versionSimulation = null;
     _bonId = null;
     _versionBon = null;
+    _bonSimulation = null;
+    _sousBonsSimulation = [];
+    _ouverteDepuisListe = false;
+    _lignesBonSimulation = [];
     _stocksRecus = {};
     _erreur = null;
   }
@@ -419,22 +566,43 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
         (max == null || prix <= decimalEnMicros(max));
   }
 
-  List<LigneRapportSimulation> _calculerLignes(
+  Future<List<LigneRapportSimulation>> _calculerLignes(
     int cible,
     DateTime debut,
     DateTime fin,
     Map<String, Map<String, dynamic>> fournisseurs,
     String? tauxUsd,
     Map<String, dynamic> criteres,
-  ) {
-    final produitsActifs = Donnees.produits
-        .where((p) => _articleEligible(p, fournisseurs, criteres))
-        .toList();
+    List<Produit> catalogue, {
+    bool conserverSelection = false,
+  }) async {
+    final stocksRecus = Map<String, int>.of(_stocksRecus);
+    final produitsActifs = <Produit>[];
+    for (var index = 0; index < catalogue.length; index++) {
+      final produit = catalogue[index];
+      if (_articleEligible(produit, fournisseurs, criteres)) {
+        produitsActifs.add(produit);
+      }
+      if ((index + 1) % 32 == 0 || index + 1 == catalogue.length) {
+        if (mounted) {
+          setState(
+            () => _progressionCalcul = (index + 1) / catalogue.length * 0.5,
+          );
+        }
+        await Future<void>.delayed(Duration.zero);
+        if (!mounted) return [];
+      }
+    }
     if (produitsActifs.isEmpty) {
       throw StateError(
         criteres['fournisseur_id'] == null
             ? 'Aucun article actif à inclure dans la simulation.'
             : 'Aucun article admissible pour ce fournisseur et ces prix. Les articles sans prix USD sont exclus des filtres USD.',
+      );
+    }
+    if (conserverSelection && produitsActifs.length != catalogue.length) {
+      throw StateError(
+        'Certains articles ne correspondent plus aux filtres. Modifiez les critères avant de relancer.',
       );
     }
     final nombre = criteres['nombre'] as int?;
@@ -444,8 +612,14 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           'Seulement ${produitsActifs.length} références admissibles pour $nombre demandées. Les articles sans prix USD sont exclus des filtres USD.',
         );
       }
-      produitsActifs.shuffle();
-      produitsActifs.removeRange(nombre, produitsActifs.length);
+      if (!conserverSelection) {
+        produitsActifs.shuffle();
+        produitsActifs.removeRange(nombre, produitsActifs.length);
+      } else if (nombre != produitsActifs.length) {
+        throw StateError(
+          'Les articles de la simulation ne correspondent plus aux filtres. Modifiez les critères avant de relancer.',
+        );
+      }
     }
 
     final jours = fin.add(const Duration(days: 1)).difference(debut).inDays;
@@ -456,7 +630,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     final lignes = <LigneRapportSimulation>[];
     for (var index = 0; index < produitsActifs.length; index++) {
       final catalogue = produitsActifs[index];
-      final stockRecu = _stocksRecus[catalogue.code];
+      final stockRecu = stocksRecus[catalogue.code];
       final produit = stockRecu == null
           ? catalogue
           : Produit(
@@ -499,21 +673,31 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           aCommander: math.max(0, quantite - produit.stock),
         ),
       );
+      if ((index + 1) % 32 == 0 || index + 1 == produitsActifs.length) {
+        if (mounted) {
+          setState(
+            () => _progressionCalcul =
+                0.5 + (index + 1) / produitsActifs.length * 0.5,
+          );
+        }
+        await Future<void>.delayed(Duration.zero);
+        if (!mounted) return [];
+      }
     }
     return lignes;
   }
 
   void _calculerCaMoisPrecedent(List<Map<String, dynamic>> ventes) {
-    final now = DateTime.now();
-    final debut = DateTime(now.year, now.month - 1, 1);
-    final fin = DateTime(now.year, now.month, 1);
+    final now = heureCameroun(DateTime.now());
+    final debut = debutDateCameroun(DateTime(now.year, now.month - 1, 1));
+    final fin = debutDateCameroun(DateTime(now.year, now.month, 1));
     _caMoisPrecedent = ventes
         .where((vente) {
           if (vente['is_delivery_fee'] == true) return false;
-          final date = DateTime.tryParse(vente['created_at']?.toString() ?? '');
-          return date != null &&
-              !date.toLocal().isBefore(debut) &&
-              date.toLocal().isBefore(fin);
+          final date = DateTime.tryParse(
+            (vente['date_comptable'] ?? vente['created_at'])?.toString() ?? '',
+          );
+          return date != null && !date.isBefore(debut) && date.isBefore(fin);
         })
         .fold<int>(
           0,
@@ -556,16 +740,36 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     }
     setState(() {
       _chargement = true;
+      _calculEnCours = true;
+      _progressionCalcul = null;
       _erreur = null;
     });
     try {
       final criteres = _lireCriteres();
-      final ventes = Donnees.ventesJour;
+      final ventes = Donnees.mouvementsCa;
       final fournisseurs = await Supa.getFournisseursArticlesSimulation();
+      final catalogue = await Supa.getArticles();
+      final conserverSelection =
+          _simulationSelectionneeId != null && !_formulaireModifie;
+      var articles = catalogue;
+      if (conserverSelection) {
+        final parCode = {
+          for (final produit in catalogue) produit.code: produit,
+        };
+        articles = [
+          for (final ligne in _lignes)
+            if (parCode[ligne.produit.code] case final produit?)
+              produit
+            else
+              throw StateError(
+                'L’article ${ligne.produit.nom} est indisponible dans le catalogue. Modifiez les critères avant de relancer.',
+              ),
+        ];
+      }
       final taux = fournisseurs.any((f) => f['localisation'] == 'ETRANGER')
           ? await Supa.getTauxChangeUsd()
           : null;
-      final lignes = _calculerLignes(
+      final lignes = await _calculerLignes(
         cible,
         _debut,
         _fin,
@@ -575,9 +779,11 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
         },
         taux,
         criteres,
+        articles,
+        conserverSelection: conserverSelection,
       );
-      _calculerCaMoisPrecedent(ventes);
       if (!mounted) return;
+      _calculerCaMoisPrecedent(ventes);
       setState(() {
         _lignes = lignes;
         _rapportModifie = _simulationSelectionneeId != null;
@@ -588,12 +794,14 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
         _criteresInconnus = false;
         _criteresRapport = criteres;
         _chargement = false;
+        _calculEnCours = false;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
         _erreur = texteErreur(error);
         _chargement = false;
+        _calculEnCours = false;
       });
     }
   }
@@ -620,40 +828,112 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
       )
       .toList();
 
+  Future<void> _changerGroupeSimulation(String? groupeId) async {
+    final simulationId = _simulationSelectionneeId;
+    if (simulationId == null) {
+      setState(() => _groupeSimulationId = groupeId);
+      return;
+    }
+    try {
+      final version = _versionSimulation;
+      if (version == null || (_bonId != null && _versionBon == null)) {
+        throw StateError('Version de la simulation ou du bon indisponible.');
+      }
+      final resultat = await Supa.definirGroupeSimulation(
+        simulationId,
+        groupeId,
+        version: version,
+        bonId: _bonId,
+        versionBon: _versionBon,
+      );
+      if (_bonId != null && resultat['bon_version'] is! String) {
+        throw StateError('Nouvelle version du bon indisponible.');
+      }
+      if (mounted) {
+        setState(() {
+          _groupeSimulationId = groupeId;
+          _versionSimulation = resultat['version'] as String;
+          _versionBon = resultat['bon_version'] as String?;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _erreur =
+              'Impossible de changer le groupe : ${texteErreur(error)}',
+        );
+      }
+    }
+  }
+
   Future<void> _enregistrerSimulation() async {
     if (_lignes.isEmpty ||
         _chargement ||
         _formulaireModifie ||
-        _formulaireVerrouille)
+        _formulaireVerrouille) {
       return;
+    }
     final simulationId = _simulationSelectionneeId;
+    final photos = [
+      for (final entry in _photosLignesModifiees.entries)
+        {'code': entry.key, 'photo_url': entry.value},
+    ];
+    if (simulationId != null &&
+        photos.isNotEmpty &&
+        !_recalculFormulaire &&
+        !_structureModifiee &&
+        !_lignesModifiees) {
+      setState(() {
+        _chargement = true;
+        _erreur = null;
+      });
+      try {
+        await Supa.modifierPhotosLignesSimulation(
+          simulationId: simulationId,
+          photos: photos,
+        );
+        if (!mounted) return;
+        setState(() {
+          _photosLignesModifiees.clear();
+          _rapportModifie = false;
+          _chargement = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Photo mise à jour pour cette simulation.'),
+          ),
+        );
+      } catch (error) {
+        if (!mounted) return;
+        setState(() => _chargement = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible de mettre à jour la photo : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (simulationId == null &&
+        _groupes.isNotEmpty &&
+        _groupeSimulationId == null) {
+      setState(() => _erreur = 'Choisissez le groupe de la simulation.');
+      return;
+    }
     setState(() {
       _chargement = true;
       _erreur = null;
     });
 
-    Object? erreurObjectif;
     try {
       if (simulationId == null) {
-        var objectifId = _objectifSimulationId;
-        if (objectifId == null) {
-          try {
-            final objectif = await Supa.creerObjectifCa(
-              montant: _cible,
-              debut: _debut,
-              fin: _fin,
-              frequence: _frequence,
-              suivre: _suivre,
-            );
-            objectifId = objectif['id'].toString();
-            await _evaluerNotificationsObjectif(objectif, Donnees.ventesJour);
-          } catch (error) {
-            erreurObjectif = error;
-          }
-        }
-
         await Supa.enregistrerSimulationObjectif(
-          objectifId: objectifId,
+          objectifId: _objectifSimulationId,
+          groupeId: _groupeSimulationId,
+          frequence: _frequence,
+          suivre: _suivre,
           montant: _cible,
           debut: _debut,
           fin: _fin,
@@ -664,10 +944,10 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           criteres: _criteresRapport,
         );
       } else {
-        if (_recalculFormulaire) {
+        if (_recalculFormulaire || _bonId != null) {
           final version = _versionSimulation;
-          final criteres = _criteresRapport;
-          if (version == null || criteres == null) {
+          final criteres = _criteresRapport ?? <String, dynamic>{};
+          if (version == null || _frequenceInconnue || _suiviInconnu) {
             throw StateError('Actualisez la simulation avant de la modifier.');
           }
           await Supa.modifierFormulaireSimulation(
@@ -706,6 +986,36 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
         }
       }
 
+      if (simulationId != null && photos.isNotEmpty) {
+        try {
+          await Supa.modifierPhotosLignesSimulation(
+            simulationId: simulationId,
+            photos: photos,
+          );
+        } catch (error) {
+          Object? erreurVersion;
+          try {
+            final edition = await Supa.getSimulationEdition(simulationId);
+            _versionSimulation = edition['version']?.toString();
+            _versionBon = edition['bon_version']?.toString();
+          } catch (refreshError) {
+            erreurVersion = refreshError;
+          }
+          if (!mounted) return;
+          setState(() => _chargement = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Simulation enregistrée, mais la photo n’a pas été mise à jour : '
+                '${texteErreur(error)}'
+                '${erreurVersion == null ? '' : ' Actualisez la simulation avant de réessayer.'}',
+              ),
+            ),
+          );
+          return;
+        }
+      }
+
       List<Map<String, dynamic>>? simulations;
       Object? erreurChargement;
       try {
@@ -723,15 +1033,11 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
 
       final message = erreurChargement != null
           ? 'Simulation enregistrée, mais l’historique n’a pas pu être actualisé : $erreurChargement'
-          : erreurObjectif != null
-          ? 'Simulation enregistrée, mais le suivi de l’objectif a échoué : $erreurObjectif'
           : 'Simulation enregistrée.';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(message),
-          backgroundColor: erreurChargement == null && erreurObjectif == null
-              ? vertC
-              : null,
+          backgroundColor: erreurChargement == null ? vertC : null,
         ),
       );
     } catch (error) {
@@ -777,7 +1083,9 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
 
   Future<void> _relancerSimulation(Map<String, dynamic> simulation) async {
     final ancienneFin = _dateLocale(simulation['fin']);
-    final demain = _dateLocale(DateTime.now()).add(const Duration(days: 1));
+    final demain = _dateLocale(
+      heureCameroun(DateTime.now()),
+    ).add(const Duration(days: 1));
     final apresFin = ancienneFin.add(const Duration(days: 1));
     final premiereDate = apresFin.isAfter(demain) ? apresFin : demain;
     final nouvelleFin = await showDatePicker(
@@ -856,6 +1164,49 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
       final lignes = await Supa.getLignesSimulationObjectif(
         simulation['id'].toString(),
       );
+      final bonId = edition['bon_id']?.toString();
+      Map<String, dynamic>? bon;
+      var sousBons = <Map<String, dynamic>>[];
+      var lignesBon = <Map<String, dynamic>>[];
+      if (bonId != null) {
+        if (edition['bon_payee'] is! bool) {
+          throw StateError('Le statut de paiement du bon est indisponible.');
+        }
+        final bons = await Supa.getCommandesFournisseurs();
+        bon = bons
+            .where((element) => element['id']?.toString() == bonId)
+            .firstOrNull;
+        if (bon == null) {
+          throw StateError('Le bon fournisseur associé est indisponible.');
+        }
+        sousBons = bons
+            .where(
+              (element) =>
+                  element['bon_principal_id']?.toString() == bonId &&
+                  element['statut'] != 'ANNULEE',
+            )
+            .toList();
+        for (final membre in bons.where(
+          (element) =>
+              (element['id']?.toString() == bonId ||
+                  element['bon_principal_id']?.toString() == bonId) &&
+              element['statut'] != 'ANNULEE',
+        )) {
+          final membreId = membre['id'].toString();
+          final lignesMembre = await Supa.getLignesCommandeFournisseur(
+            membreId,
+          );
+          lignesBon.addAll([
+            for (final ligne in lignesMembre)
+              {
+                ...ligne,
+                '_bon_id': membreId,
+                '_bon_reference': membre['reference']?.toString() ?? membreId,
+                '_bon_version': membre['updated_at']?.toString(),
+              },
+          ]);
+        }
+      }
       final debut = _dateLocale(actuelle['debut']);
       final fin = _dateLocale(actuelle['fin']);
       if (lignes.isEmpty) {
@@ -891,6 +1242,10 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           ? Map<String, dynamic>.from(actuelle['criteres_selection'] as Map)
           : null;
       final fournisseurId = criteres?['fournisseur_id']?.toString();
+      String? groupeId;
+      try {
+        groupeId = await Supa.getGroupeSimulation(simulation['id'].toString());
+      } catch (_) {}
       final frequence = edition['frequence']?.toString();
       final suivi = edition['suivre'];
       final stocks = edition['stocks_recus'];
@@ -901,6 +1256,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
         _prixMaxCtrl.text = criteres?['prix_max']?.toString() ?? '';
         _nombreArticlesCtrl.text = criteres?['nombre']?.toString() ?? '';
         _fournisseurSimulationId = fournisseurId;
+        _groupeSimulationId = groupeId;
         if (fournisseurId != null &&
             !_fournisseursSimulation.any(
               (f) => f['fournisseur_id']?.toString() == fournisseurId,
@@ -938,6 +1294,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
         _rapportModifie = false;
         _structureModifiee = false;
         _lignesModifiees = false;
+        _photosLignesModifiees.clear();
         _formulaireModifie = false;
         _recalculFormulaire = false;
         _criteresRapport = criteres;
@@ -945,6 +1302,9 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
         _simulationVerrouillee = actuelle['bon_commande_cree'] == true;
         _bonId = edition['bon_id']?.toString();
         _versionBon = edition['bon_version']?.toString();
+        _bonSimulation = bon;
+        _sousBonsSimulation = sousBons;
+        _lignesBonSimulation = lignesBon;
         _versionSimulation = edition['version'].toString();
         _stocksRecus = stocks is Map
             ? {
@@ -953,10 +1313,9 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                     entry.key.toString(): (entry.value as num).toInt(),
               }
             : {};
-        _verrouillageEffectif = _bonId == null
-            ? (simulation['verrouillee'] as bool? ?? _simulationVerrouillee)
-            : edition['bon_payee'] == true ||
-                  edition['bon_verrouillage_anticipe'] == true;
+        _verrouillageEffectif = bonId == null
+            ? simulation['verrouillee'] == true
+            : edition['bon_payee'] == true;
         _erreur = null;
       });
       if (_defilement.hasClients) {
@@ -982,10 +1341,79 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     }
   }
 
+  Future<void> _modifierQuantitesBonSimulation() async {
+    final bon = _bonSimulation;
+    if (bon == null) return;
+    var enregistre = false;
+    void noterEnregistrement() => enregistre = true;
+    Future<void> modifierSousBon(Map<String, dynamic> sousBon) async {
+      await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          builder: (_) => ModifierBonCommandePage(
+            commande: sousBon,
+            actualiserBons: Supa.getCommandesFournisseurs,
+            onEnregistre: noterEnregistrement,
+          ),
+        ),
+      );
+    }
+
+    Future<void> consulterSousBon(Map<String, dynamic> sousBon) async {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ReceptionCommandePage(
+            commande: sousBon,
+            role: 'PROPRIETAIRE',
+            lectureSeule: true,
+            consultation: true,
+          ),
+        ),
+      );
+    }
+
+    final modifie = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ModifierBonCommandePage(
+          commande: bon,
+          sousBons: _sousBonsSimulation,
+          ouvrirSousBon: consulterSousBon,
+          modifierSousBon: modifierSousBon,
+          actualiserBons: Supa.getCommandesFournisseurs,
+          onEnregistre: noterEnregistrement,
+        ),
+      ),
+    );
+    if ((!enregistre && modifie != true) || !mounted) return;
+    try {
+      await _chargerHistorique();
+      if (!mounted) return;
+      final simulation = _simulations
+          .where(
+            (element) => element['id']?.toString() == _simulationSelectionneeId,
+          )
+          .firstOrNull;
+      if (simulation == null) {
+        throw StateError('Simulation associée introuvable.');
+      }
+      await _ouvrirSimulation(simulation);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Bon modifié, mais actualisation impossible : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _basculerSimulation(Map<String, dynamic> simulation) async {
     final autre = _simulationSelectionneeId != simulation['id'].toString();
     if (autre && !_rapportModifie) {
-      await _ouvrirSimulation(simulation);
+      if (await _ouvrirSimulation(simulation) && mounted) {
+        setState(() => _ouverteDepuisListe = true);
+      }
       return;
     }
     if (_rapportModifie) {
@@ -1011,9 +1439,36 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
       if (fermer != true || !mounted) return;
     }
     if (autre) {
-      await _ouvrirSimulation(simulation);
+      if (await _ouvrirSimulation(simulation) && mounted) {
+        setState(() => _ouverteDepuisListe = true);
+      }
     } else {
       setState(_reinitialiserFormulaire);
+    }
+  }
+
+  Future<void> _retourListeSimulations() async {
+    final simulation = _simulations
+        .where(
+          (element) => element['id']?.toString() == _simulationSelectionneeId,
+        )
+        .firstOrNull;
+    if (simulation == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Simulation associée introuvable.')),
+        );
+      }
+      return;
+    }
+    await _basculerSimulation(simulation);
+    if (!mounted || _simulationSelectionneeId != null) return;
+    final cible = _historiqueKey.currentContext;
+    if (cible != null && cible.mounted) {
+      await Scrollable.ensureVisible(
+        cible,
+        duration: const Duration(milliseconds: 200),
+      );
     }
   }
 
@@ -1038,7 +1493,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   }
 
   void _supprimerLigneRapport(LigneRapportSimulation ligne) {
-    if (_simulationVerrouillee || _chargement) return;
+    if (_formulaireVerrouille || _chargement) return;
     if (_lignes.length == 1) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -1050,13 +1505,22 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     final cible = _lignes.fold<int>(0, (total, l) => total + l.partCible);
     final restantes = _lignes.where((l) => l != ligne).toList();
     setState(() {
-      _lignes = [
-        for (var i = 0; i < restantes.length; i++)
-          _avecPartCible(
-            restantes[i],
-            cible ~/ restantes.length + (i < cible % restantes.length ? 1 : 0),
-          ),
-      ];
+      _photosLignesModifiees.remove(ligne.produit.code);
+      _lignes = _bonId != null
+          ? restantes
+          : [
+              for (var i = 0; i < restantes.length; i++)
+                _avecPartCible(
+                  restantes[i],
+                  cible ~/ restantes.length +
+                      (i < cible % restantes.length ? 1 : 0),
+                ),
+            ];
+      if (_bonId != null) {
+        _montantCtrl.text = _lignes
+            .fold<int>(0, (total, l) => total + l.partCible)
+            .toString();
+      }
       _rapportModifie = true;
       _structureModifiee = true;
       _lignesModifiees = true;
@@ -1064,7 +1528,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   }
 
   Future<void> _remplacerLigneRapport(LigneRapportSimulation ligne) async {
-    if (_simulationVerrouillee || _chargement) return;
+    if (_formulaireVerrouille || _chargement) return;
     try {
       final liste = await Supa.getFournisseursArticlesSimulation();
       final fournisseurs = {for (final f in liste) f['code'].toString(): f};
@@ -1096,12 +1560,40 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
             child: ListView(
               shrinkWrap: true,
               children: [
-                for (final p in choix)
-                  ListTile(
+                ListTile(
+                  leading: IgnorePointer(
+                    child: ArticleImage(
+                      chemin: ligne.produit.imageUrl,
+                      code: ligne.produit.code,
+                      taille: 48,
+                      conserverPhotoHistorique: true,
+                    ),
+                  ),
+                  title: Text(ligne.produit.nom),
+                  subtitle: const Text('Article à remplacer'),
+                ),
+                ListeArticlesFiltrable<Produit>(
+                  articles: choix,
+                  texteRecherche: (produit) => '${produit.nom} ${produit.code}',
+                  construire: (context, p) => ListTile(
+                    leading: IgnorePointer(
+                      child: ArticleImage(
+                        chemin: p.imageUrl,
+                        code: p.code,
+                        taille: 48,
+                      ),
+                    ),
                     title: Text(p.nom),
-                    subtitle: Text(p.code),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.code),
+                        DetailsArticle(produit: p, role: 'PROPRIETAIRE'),
+                      ],
+                    ),
                     onTap: () => Navigator.pop(dialogContext, p),
                   ),
+                ),
               ],
             ),
           ),
@@ -1135,6 +1627,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
         ligne.partCible,
       );
       setState(() {
+        _photosLignesModifiees.remove(ligne.produit.code);
         _lignes = [
           for (final l in _lignes)
             if (l == ligne) nouveau else l,
@@ -1155,8 +1648,156 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     }
   }
 
+  Future<void> _choisirPhotoLigneSimulation(
+    LigneRapportSimulation ligne,
+  ) async {
+    if (_formulaireVerrouille || _chargement) return;
+    if (_bonSimulation != null) {
+      final correspondances = _lignesBonSimulation
+          .where((element) => element['code'] == ligne.produit.code)
+          .toList();
+      if (correspondances.isNotEmpty) {
+        final selection = await showDialog<Map<String, dynamic>>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Choisir la ligne à modifier'),
+            content: SizedBox(
+              width: 440,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final element in correspondances)
+                      ListTile(
+                        leading: ArticleImage(
+                          chemin: element['photo_commande_url']?.toString(),
+                          code: ligne.produit.code,
+                          taille: 48,
+                          conserverPhotoHistorique: true,
+                        ),
+                        title: Text(element['_bon_reference'].toString()),
+                        subtitle: Text(
+                          'Commandé : ${element['qte_commandee']} · Reçu : ${element['qte_recue']}',
+                        ),
+                        onTap: () => Navigator.pop(dialogContext, element),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('ANNULER'),
+              ),
+            ],
+          ),
+        );
+        if (!mounted || selection == null) return;
+        final chemin = await Navigator.of(context).push<String>(
+          MaterialPageRoute(
+            builder: (_) => GalerieArticlePage(
+              code: ligne.produit.code,
+              photoInitiale: selection['photo_commande_url']?.toString(),
+              selectionCommande: true,
+            ),
+          ),
+        );
+        if (!mounted || chemin == null) return;
+        setState(() => _chargement = true);
+        try {
+          final version = selection['_bon_version'];
+          if (version is! String) {
+            throw StateError('Actualisez la simulation avant de la modifier.');
+          }
+          final nouvelleVersion = await Supa.modifierPhotosBonFournisseur(
+            bonId: selection['_bon_id'].toString(),
+            version: version,
+            photos: [
+              {'ligne_id': selection['id'].toString(), 'photo_url': chemin},
+            ],
+          );
+          if (!mounted) return;
+          setState(() {
+            selection['photo_commande_url'] = chemin;
+            for (final element in _lignesBonSimulation) {
+              if (element['_bon_id'] == selection['_bon_id']) {
+                element['_bon_version'] = nouvelleVersion;
+              }
+            }
+            if (_bonId == selection['_bon_id']) {
+              _versionBon = nouvelleVersion;
+              _bonSimulation!['updated_at'] = nouvelleVersion;
+            }
+            _chargement = false;
+          });
+        } catch (error) {
+          if (!mounted) return;
+          setState(() => _chargement = false);
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Impossible de mettre à jour la photo : ${texteErreur(error)}',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+    }
+    final chemin = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => GalerieArticlePage(
+          code: ligne.produit.code,
+          photoInitiale: ligne.produit.imageUrl,
+          selectionCommande: true,
+        ),
+      ),
+    );
+    if (!mounted || chemin == null || !_lignes.contains(ligne)) return;
+    if (chemin == ligne.produit.imageUrl) return;
+    final produit = Produit(
+      ligne.produit.code,
+      ligne.produit.nom,
+      ligne.produit.prixVente,
+      ligne.produit.stock,
+      ligne.produit.categorie,
+      ligne.produit.prixAchat,
+      imageUrl: chemin,
+    );
+    final nouvelleLigne = LigneRapportSimulation(
+      produit: produit,
+      fournisseurId: ligne.fournisseurId,
+      fournisseurNom: ligne.fournisseurNom,
+      deviseAchat: ligne.deviseAchat,
+      prixAchatUsd: ligne.prixAchatUsd,
+      tauxUsd: ligne.tauxUsd,
+      partCible: ligne.partCible,
+      quantite: ligne.quantite,
+      parSemaine: ligne.parSemaine,
+      aCommander: ligne.aCommander,
+    );
+    setState(() {
+      _lignes = [
+        for (final actuelle in _lignes)
+          if (actuelle == ligne) nouvelleLigne else actuelle,
+      ];
+      _photosLignesModifiees[ligne.produit.code] = chemin;
+      _rapportModifie = true;
+    });
+  }
+
+  String? _photoRapportSimulation(LigneRapportSimulation ligne) {
+    final lignes = _lignesBonSimulation.where(
+      (element) => element['code'] == ligne.produit.code,
+    );
+    if (lignes.isEmpty) return ligne.produit.imageUrl;
+    return lignes.first['photo_commande_url']?.toString() ??
+        ligne.produit.imageUrl;
+  }
+
   Future<void> _modifierLigneSimulation(LigneRapportSimulation ligne) async {
-    if (_simulationVerrouillee) return;
+    if (_formulaireVerrouille) return;
     final usd = ligne.deviseAchat == 'USD';
     final achatCtrl = TextEditingController(
       text: usd
@@ -1294,9 +1935,13 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
         aCommander == null) {
       return;
     }
-    final quantite = ligne.partCible == 0
-        ? 0
-        : (ligne.partCible / prixVente).ceil();
+    final partCible =
+        _bonId != null &&
+            (prixVente != ligne.produit.prixVente ||
+                aCommander != ligne.aCommander)
+        ? (ligne.produit.stock + aCommander) * prixVente
+        : ligne.partCible;
+    final quantite = partCible == 0 ? 0 : (partCible / prixVente).ceil();
     final jours = _fin.add(const Duration(days: 1)).difference(_debut).inDays;
     final produit = Produit(
       ligne.produit.code,
@@ -1326,17 +1971,25 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
               ? double.parse(montantUsd)
               : ligne.prixAchatUsd,
           tauxUsd: ligne.tauxUsd,
-          partCible: ligne.partCible,
+          partCible: partCible,
           quantite: quantite,
           parSemaine: jours <= 0 ? 0 : quantite * 7 / jours,
           aCommander: aCommander,
         );
+        if (_bonId != null) {
+          _montantCtrl.text = _lignes
+              .fold<int>(0, (total, l) => total + l.partCible)
+              .toString();
+        }
       }
     });
   }
 
   Future<void> _supprimerSimulation(Map<String, dynamic> simulation) async {
-    if (simulation['bon_commande_cree'] == true) return;
+    if (simulation['verrouillee'] == true ||
+        simulation['bon_commande_cree'] == true) {
+      return;
+    }
     final confirmer = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -1417,7 +2070,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   Future<void> _choisirDate({required bool debut}) async {
     if (_formulaireVerrouille || _chargement) return;
     final valeur = debut ? _debut : _fin;
-    final premiereDate = _dateLocale(DateTime.now());
+    final premiereDate = _dateLocale(heureCameroun(DateTime.now()));
     final derniereDate = premiereDate.add(const Duration(days: 730));
     final date = await showDatePicker(
       context: context,
@@ -1446,7 +2099,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   ) async {
     final images = <String, Uint8List>{};
     for (final ligne in lignes) {
-      final chemin = ligne.produit.imageUrl?.trim();
+      final chemin = _photoRapportSimulation(ligne)?.trim();
       if (chemin == null || chemin.isEmpty) continue;
       try {
         final uri = Uri.tryParse(chemin);
@@ -1547,7 +2200,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
 
   Future<void> _creerBonCommande() async {
     final simulationId = _simulationSelectionneeId;
-    if (simulationId == null || _simulationVerrouillee || _rapportModifie) {
+    if (simulationId == null || _formulaireVerrouille || _rapportModifie) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text(
@@ -1572,6 +2225,11 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
       MaterialPageRoute(
         builder: (_) => NouveauBonCommandePage(
           initialQuantites: quantites,
+          initialPhotos: {
+            for (final ligne in _lignes)
+              if (ligne.aCommander > 0 && ligne.produit.imageUrl != null)
+                ligne.produit.code: ligne.produit.imageUrl!,
+          },
           simulationId: simulationId,
         ),
       ),
@@ -1632,497 +2290,759 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: fond,
-      appBar: AppBar(
-        title: const Text('SIMULATION D’OBJECTIF'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
-      ),
-      body: _initialisation
-          ? const Center(child: CircularProgressIndicator())
-          : Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 900),
-                child: ListView(
-                  controller: _defilement,
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Objectif de chiffre d’affaires',
-                              style: TextStyle(fontWeight: FontWeight.w900),
-                            ),
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: _montantCtrl,
-                              enabled: !_formulaireVerrouille && !_chargement,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                labelText: 'Montant visé (FCFA)',
-                                border: OutlineInputBorder(),
-                              ),
-                              onChanged: (_) =>
-                                  setState(_marquerFormulaireModifie),
-                            ),
-                            const SizedBox(height: 14),
-                            ListTile(
-                              enabled: !_formulaireVerrouille && !_chargement,
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.calendar_month),
-                              title: const Text('Début de période'),
-                              subtitle: Text(_dateTexte(_debut)),
-                              onTap: _formulaireVerrouille || _chargement
-                                  ? null
-                                  : () => _choisirDate(debut: true),
-                            ),
-                            ListTile(
-                              enabled: !_formulaireVerrouille && !_chargement,
-                              contentPadding: EdgeInsets.zero,
-                              leading: const Icon(Icons.event),
-                              title: const Text('Fin de période'),
-                              subtitle: Text(_dateTexte(_fin)),
-                              onTap: _formulaireVerrouille || _chargement
-                                  ? null
-                                  : () => _choisirDate(debut: false),
-                            ),
-                            DropdownButtonFormField<String?>(
-                              key: ValueKey(_fournisseurSimulationId),
-                              initialValue: _fournisseurSimulationId,
-                              isExpanded: true,
-                              decoration: InputDecoration(
-                                labelText: 'Fournisseur',
-                                suffixIcon: IconButton(
-                                  tooltip: 'Filtres facultatifs',
-                                  onPressed: () => setState(
-                                    () => _filtresVisibles = !_filtresVisibles,
-                                  ),
-                                  icon: const Icon(Icons.filter_list),
-                                ),
-                              ),
-                              items: [
-                                const DropdownMenuItem<String?>(
-                                  value: null,
-                                  child: Text('Tous les fournisseurs'),
-                                ),
-                                for (final f in _fournisseursSimulation)
-                                  DropdownMenuItem<String?>(
-                                    value: f['fournisseur_id'].toString(),
-                                    child: Text(
-                                      '${f['fournisseur_nom']} · ${f['localisation'] == 'CAMEROUN'
-                                          ? 'FCFA'
-                                          : f['localisation'] == 'ETRANGER'
-                                          ? 'USD'
-                                          : 'devise inconnue'}',
-                                    ),
-                                  ),
-                              ],
-                              onChanged: _formulaireVerrouille || _chargement
-                                  ? null
-                                  : (value) => setState(() {
-                                      _marquerFormulaireModifie();
-                                      _fournisseurSimulationId = value;
-                                      _prixMinCtrl.clear();
-                                      _prixMaxCtrl.clear();
-                                    }),
-                            ),
-                            if (_criteresInconnus)
+    return PopScope<Object?>(
+      canPop: !_ouverteDepuisListe || _simulationSelectionneeId == null,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop &&
+            _ouverteDepuisListe &&
+            _simulationSelectionneeId != null) {
+          unawaited(_retourListeSimulations());
+        }
+      },
+      child: Scaffold(
+        backgroundColor: fond,
+        appBar: AppBar(
+          leading: _ouverteDepuisListe && _simulationSelectionneeId != null
+              ? BackButton(onPressed: _retourListeSimulations)
+              : null,
+          title: const Text('SIMULATION D’OBJECTIF'),
+          backgroundColor: bleuNuit,
+          foregroundColor: Colors.white,
+        ),
+        body: _initialisation
+            ? const Center(child: CircularProgressIndicator())
+            : Center(
+                child: SizedBox(
+                  width: double.infinity,
+                  child: ListView(
+                    controller: _defilement,
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
                               const Text(
-                                'Les anciens critères de sélection n’ont pas été enregistrés.',
+                                'Objectif de chiffre d’affaires',
+                                style: TextStyle(fontWeight: FontWeight.w900),
                               ),
-                            if (_filtresVisibles) ...[
-                              if (_fournisseursSimulation.any(
-                                (f) =>
-                                    f['fournisseur_id']?.toString() ==
-                                        _fournisseurSimulationId &&
-                                    f['localisation'] == 'ETRANGER',
-                              ))
-                                const Text(
-                                  'Les filtres USD excluent les articles sans prix d’achat USD.',
-                                ),
+                              const SizedBox(height: 12),
                               TextField(
-                                controller: _prixMinCtrl,
+                                controller: _montantCtrl,
                                 enabled: !_formulaireVerrouille && !_chargement,
-                                onChanged: (_) =>
-                                    setState(_marquerFormulaireModifie),
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                decoration: const InputDecoration(
-                                  labelText: 'Prix d’achat minimum',
-                                  helperText:
-                                      'Dans la devise du fournisseur sélectionné',
-                                ),
-                              ),
-                              TextField(
-                                controller: _prixMaxCtrl,
-                                enabled: !_formulaireVerrouille && !_chargement,
-                                onChanged: (_) =>
-                                    setState(_marquerFormulaireModifie),
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                decoration: const InputDecoration(
-                                  labelText: 'Prix d’achat maximum',
-                                  helperText:
-                                      'Dans la devise du fournisseur sélectionné',
-                                ),
-                              ),
-                              TextField(
-                                controller: _nombreArticlesCtrl,
-                                enabled: !_formulaireVerrouille && !_chargement,
-                                onChanged: (_) =>
-                                    setState(_marquerFormulaireModifie),
                                 keyboardType: TextInputType.number,
                                 decoration: const InputDecoration(
-                                  labelText: 'Nombre de références',
-                                  helperText:
-                                      'Sélection aléatoire parmi les articles admissibles',
+                                  labelText: 'Montant visé (FCFA)',
+                                  border: OutlineInputBorder(),
                                 ),
+                                onChanged: (_) =>
+                                    setState(_marquerFormulaireModifie),
                               ),
-                            ],
-                            DropdownButtonFormField<String>(
-                              isExpanded: true,
-                              key: ValueKey('$_frequenceInconnue-$_frequence'),
-                              initialValue: _frequenceInconnue
-                                  ? null
-                                  : _frequence,
-                              decoration: const InputDecoration(
-                                labelText: 'Fréquence de suivi',
+                              const SizedBox(height: 14),
+                              ListTile(
+                                enabled: !_formulaireVerrouille && !_chargement,
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.calendar_month),
+                                title: const Text('Début de période'),
+                                subtitle: Text(_dateTexte(_debut)),
+                                onTap: _formulaireVerrouille || _chargement
+                                    ? null
+                                    : () => _choisirDate(debut: true),
                               ),
-                              hint: const Text('Non enregistrée'),
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'QUOTIDIENNE',
-                                  child: Text('Quotidienne'),
+                              ListTile(
+                                enabled: !_formulaireVerrouille && !_chargement,
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.event),
+                                title: const Text('Fin de période'),
+                                subtitle: Text(_dateTexte(_fin)),
+                                onTap: _formulaireVerrouille || _chargement
+                                    ? null
+                                    : () => _choisirDate(debut: false),
+                              ),
+                              DropdownButtonFormField<String?>(
+                                key: ValueKey(_fournisseurSimulationId),
+                                initialValue: _fournisseurSimulationId,
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  labelText: 'Fournisseur',
+                                  suffixIcon: IconButton(
+                                    tooltip: 'Filtres facultatifs',
+                                    onPressed: () => setState(
+                                      () =>
+                                          _filtresVisibles = !_filtresVisibles,
+                                    ),
+                                    icon: const Icon(Icons.filter_list),
+                                  ),
                                 ),
-                                DropdownMenuItem(
-                                  value: 'HEBDOMADAIRE',
-                                  child: Text('Hebdomadaire'),
+                                items: [
+                                  const DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text('Tous les fournisseurs'),
+                                  ),
+                                  for (final f in _fournisseursSimulation)
+                                    DropdownMenuItem<String?>(
+                                      value: f['fournisseur_id'].toString(),
+                                      child: Text(
+                                        '${f['fournisseur_nom']} · ${f['localisation'] == 'CAMEROUN'
+                                            ? 'FCFA'
+                                            : f['localisation'] == 'ETRANGER'
+                                            ? 'USD'
+                                            : 'devise inconnue'}',
+                                      ),
+                                    ),
+                                ],
+                                onChanged: _formulaireVerrouille || _chargement
+                                    ? null
+                                    : (value) => setState(() {
+                                        _marquerFormulaireModifie();
+                                        _fournisseurSimulationId = value;
+                                        _prixMinCtrl.clear();
+                                        _prixMaxCtrl.clear();
+                                      }),
+                              ),
+                              if (_groupes.isNotEmpty ||
+                                  _groupeSimulationId != null)
+                                DropdownButtonFormField<String?>(
+                                  key: ValueKey('groupe-$_groupeSimulationId'),
+                                  initialValue: _groupeSimulationId,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Groupe',
+                                  ),
+                                  items: [
+                                    const DropdownMenuItem<String?>(
+                                      value: null,
+                                      child: Text('Aucun groupe'),
+                                    ),
+                                    for (final g in _groupes)
+                                      DropdownMenuItem<String?>(
+                                        value: g['id'].toString(),
+                                        child: Text(g['label'].toString()),
+                                      ),
+                                  ],
+                                  onChanged:
+                                      _formulaireVerrouille || _chargement
+                                      ? null
+                                      : _changerGroupeSimulation,
+                                ),
+                              if (_criteresInconnus)
+                                const Text(
+                                  'Les anciens critères de sélection n’ont pas été enregistrés.',
+                                ),
+                              if (_filtresVisibles) ...[
+                                if (_fournisseursSimulation.any(
+                                  (f) =>
+                                      f['fournisseur_id']?.toString() ==
+                                          _fournisseurSimulationId &&
+                                      f['localisation'] == 'ETRANGER',
+                                ))
+                                  const Text(
+                                    'Les filtres USD excluent les articles sans prix d’achat USD.',
+                                  ),
+                                TextField(
+                                  controller: _prixMinCtrl,
+                                  enabled:
+                                      !_formulaireVerrouille && !_chargement,
+                                  onChanged: (_) =>
+                                      setState(_marquerFormulaireModifie),
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Prix d’achat minimum',
+                                    helperText:
+                                        'Dans la devise du fournisseur sélectionné',
+                                  ),
+                                ),
+                                TextField(
+                                  controller: _prixMaxCtrl,
+                                  enabled:
+                                      !_formulaireVerrouille && !_chargement,
+                                  onChanged: (_) =>
+                                      setState(_marquerFormulaireModifie),
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  decoration: const InputDecoration(
+                                    labelText: 'Prix d’achat maximum',
+                                    helperText:
+                                        'Dans la devise du fournisseur sélectionné',
+                                  ),
+                                ),
+                                TextField(
+                                  controller: _nombreArticlesCtrl,
+                                  enabled:
+                                      !_formulaireVerrouille && !_chargement,
+                                  onChanged: (_) =>
+                                      setState(_marquerFormulaireModifie),
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Nombre de références',
+                                    helperText:
+                                        'Sélection aléatoire parmi les articles admissibles',
+                                  ),
                                 ),
                               ],
-                              onChanged: _formulaireVerrouille || _chargement
-                                  ? null
-                                  : (value) => setState(() {
-                                      if (value == null) return;
-                                      _marquerFormulaireModifie();
-                                      _frequence = value;
-                                      _frequenceInconnue = false;
-                                    }),
-                            ),
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const Text(
-                                'Suivre l’objectif et notifier',
-                              ),
-                              subtitle: _suiviInconnu
-                                  ? const Text(
-                                      'Valeur non enregistrée : choisissez le suivi.',
-                                    )
-                                  : null,
-                              value: _suivre,
-                              onChanged: _formulaireVerrouille || _chargement
-                                  ? null
-                                  : (value) => setState(() {
-                                      _marquerFormulaireModifie();
-                                      _suivre = value;
-                                      _suiviInconnu = false;
-                                    }),
-                            ),
-                            SizedBox(
-                              width: double.infinity,
-                              child: FilledButton(
-                                onPressed: _chargement || _formulaireVerrouille
+                              DropdownButtonFormField<String>(
+                                isExpanded: true,
+                                key: ValueKey(
+                                  '$_frequenceInconnue-$_frequence',
+                                ),
+                                initialValue: _frequenceInconnue
                                     ? null
-                                    : _lancerSimulation,
-                                child: _chargement
-                                    ? const CircularProgressIndicator()
-                                    : const Text('LANCER LA SIMULATION'),
+                                    : _frequence,
+                                decoration: const InputDecoration(
+                                  labelText: 'Fréquence de suivi',
+                                ),
+                                hint: const Text('Non enregistrée'),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'QUOTIDIENNE',
+                                    child: Text('Quotidienne'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'HEBDOMADAIRE',
+                                    child: Text('Hebdomadaire'),
+                                  ),
+                                ],
+                                onChanged: _formulaireVerrouille || _chargement
+                                    ? null
+                                    : (value) => setState(() {
+                                        if (value == null) return;
+                                        _marquerFormulaireModifie();
+                                        _frequence = value;
+                                        _frequenceInconnue = false;
+                                      }),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (_erreur != null)
-                      Card(
-                        color: Colors.red.shade50,
-                        child: Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Text(_erreur!),
-                        ),
-                      ),
-                    if (_formulaireModifie)
-                      const Card(
-                        child: Padding(
-                          padding: EdgeInsets.all(12),
-                          child: Text(
-                            'Relancez la simulation pour recalculer le rapport avant de l’enregistrer.',
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text(
+                                  'Suivre l’objectif et notifier',
+                                ),
+                                subtitle: _suiviInconnu
+                                    ? const Text(
+                                        'Valeur non enregistrée : choisissez le suivi.',
+                                      )
+                                    : null,
+                                value: _suivre,
+                                onChanged: _formulaireVerrouille || _chargement
+                                    ? null
+                                    : (value) => setState(() {
+                                        _marquerFormulaireModifie();
+                                        _suivre = value;
+                                        _suiviInconnu = false;
+                                      }),
+                              ),
+                              SizedBox(
+                                width: double.infinity,
+                                child: FilledButton(
+                                  onPressed:
+                                      _chargement || _formulaireVerrouille
+                                      ? null
+                                      : _lancerSimulation,
+                                  child: _chargement && !_calculEnCours
+                                      ? const CircularProgressIndicator()
+                                      : const Text('LANCER LA SIMULATION'),
+                                ),
+                              ),
+                              if (_calculEnCours) ...[
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: LinearProgressIndicator(
+                                        value: _progressionCalcul,
+                                      ),
+                                    ),
+                                    if (_progressionCalcul != null) ...[
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        '${(_progressionCalcul! * 100).round()} %',
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ],
+                            ],
                           ),
                         ),
                       ),
-                    if (_lignes.isNotEmpty && !_formulaireModifie) ...[
-                      const SizedBox(height: 12),
-                      _rapport(),
-                    ],
-                    const SizedBox(height: 12),
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            const Text(
-                              'SIMULATIONS ENREGISTRÉES',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w900,
-                                color: bleuNuit,
-                              ),
+                      if (_erreur != null)
+                        Card(
+                          color: Colors.red.shade50,
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text(_erreur!),
+                          ),
+                        ),
+                      if (_formulaireModifie)
+                        const Card(
+                          child: Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Text(
+                              'Relancez la simulation pour recalculer le rapport avant de l’enregistrer.',
                             ),
-                            if (_erreurHistorique != null)
-                              Text(
-                                'Historique indisponible : $_erreurHistorique',
-                                style: const TextStyle(color: Colors.red),
-                              ),
-                            if (_simulations.isEmpty &&
-                                _erreurHistorique == null)
-                              const Padding(
-                                padding: EdgeInsets.all(12),
-                                child: CadreListeVide(
-                                  'Aucune simulation enregistrée.',
+                          ),
+                        ),
+                      if (_lignes.isNotEmpty && !_formulaireModifie) ...[
+                        const SizedBox(height: 12),
+                        _rapport(),
+                      ],
+                      const SizedBox(height: 12),
+                      Card(
+                        key: _historiqueKey,
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Text(
+                                'SIMULATIONS ENREGISTRÉES',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                  color: bleuNuit,
                                 ),
-                              )
-                            else if (_simulations.isNotEmpty)
-                              SizedBox(
-                                height: _simulations.length > 5 ? 360 : null,
-                                child: Scrollbar(
-                                  thumbVisibility: _simulations.length > 5,
-                                  child: ListView.builder(
-                                    shrinkWrap: _simulations.length <= 5,
-                                    physics: _simulations.length > 5
-                                        ? const ClampingScrollPhysics()
-                                        : const NeverScrollableScrollPhysics(),
-                                    itemCount: _simulations.length,
-                                    itemBuilder: (context, index) {
-                                      final simulation = _simulations[index];
-                                      final ouverte =
-                                          _simulationSelectionneeId ==
-                                          simulation['id'].toString();
-                                      final date = DateTime.tryParse(
-                                        simulation['created_at'].toString(),
-                                      )?.toLocal();
-                                      final dateTexte = date == null
-                                          ? 'Date inconnue'
-                                          : '${date.day}/${date.month}/${date.year}';
-                                      final statut =
-                                          simulation['statut_calcul'];
-                                      final libelleStatut = switch (statut) {
-                                        'A_VENIR' => 'À venir',
-                                        'EN_COURS' => 'En cours',
-                                        'ECHOUEE' => 'Échouée',
-                                        'REUSSIE' => 'Réussie',
-                                        'REUSSIE_EN_RETARD' =>
-                                          'Réussie mais en retard',
-                                        'ANNULEE' => 'Annulée',
-                                        _ => 'Statut indisponible',
-                                      };
-                                      final achatTexte = formaterTotalAchat(
-                                        decimalEnMicros(
-                                          '${simulation['cout_achat_usd'] ?? 0}',
-                                        ),
-                                        ((simulation['cout_achat_fcfa'] ??
-                                                    simulation['cout_achat_total'] ??
-                                                    0)
-                                                as num)
-                                            .round(),
-                                      );
-                                      Widget ligneInfo(
-                                        String libelle,
-                                        String valeur,
-                                      ) => Padding(
-                                        padding: const EdgeInsets.only(top: 2),
-                                        child: Text.rich(
-                                          TextSpan(
-                                            children: [
-                                              TextSpan(text: '$libelle : '),
-                                              TextSpan(
-                                                text: valeur,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w600,
-                                                  color: Colors.black87,
+                              ),
+                              if (_erreurHistorique != null)
+                                Text(
+                                  'Historique indisponible : $_erreurHistorique',
+                                  style: const TextStyle(color: Colors.red),
+                                ),
+                              FiltreGroupe(
+                                valeur: _groupeFiltreListe,
+                                onChanged: (v) =>
+                                    setState(() => _groupeFiltreListe = v),
+                              ),
+                              if (_simulationsAffichees.isEmpty &&
+                                  _erreurHistorique == null)
+                                const Padding(
+                                  padding: EdgeInsets.all(12),
+                                  child: CadreListeVide(
+                                    'Aucune simulation enregistrée.',
+                                  ),
+                                )
+                              else if (_simulationsAffichees.isNotEmpty)
+                                SizedBox(
+                                  height: _simulationsAffichees.length > 5
+                                      ? 360
+                                      : null,
+                                  child: Scrollbar(
+                                    thumbVisibility:
+                                        _simulationsAffichees.length > 5,
+                                    child: ListView.builder(
+                                      shrinkWrap:
+                                          _simulationsAffichees.length <= 5,
+                                      physics: _simulationsAffichees.length > 5
+                                          ? const ClampingScrollPhysics()
+                                          : const NeverScrollableScrollPhysics(),
+                                      itemCount: _simulationsAffichees.length,
+                                      itemBuilder: (context, index) {
+                                        final simulation =
+                                            _simulationsAffichees[index];
+                                        final ouverte =
+                                            _simulationSelectionneeId ==
+                                            simulation['id'].toString();
+                                        final date = lireHeureCameroun(
+                                          simulation['created_at'],
+                                        );
+                                        final dateTexte = date == null
+                                            ? 'Date inconnue'
+                                            : '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+                                        final statut =
+                                            simulation['statut_calcul'];
+                                        final libelleStatut = switch (statut) {
+                                          'A_VENIR' => 'À venir',
+                                          'EN_RETARD' => 'EN RETARD',
+                                          'EN_COURS' => 'En cours',
+                                          'ECHOUEE' => 'Échouée',
+                                          'REUSSIE' => 'Réussie',
+                                          'REUSSIE_EN_RETARD' =>
+                                            'Réussie mais en retard',
+                                          'ANNULEE' => 'Annulée',
+                                          _ => 'Statut indisponible',
+                                        };
+                                        final devises =
+                                            (simulation['devises_achat']
+                                                    as List?)
+                                                ?.whereType<String>()
+                                                .toSet() ??
+                                            <String>{};
+                                        if (devises.isEmpty &&
+                                            simulation['criteres_selection']
+                                                is Map) {
+                                          final devise =
+                                              (simulation['criteres_selection']
+                                                  as Map)['devise'];
+                                          if (devise is String &&
+                                              (devise == 'USD' ||
+                                                  devise == 'FCFA')) {
+                                            devises.add(devise);
+                                          }
+                                        }
+                                        final achat = formaterTotalAchat(
+                                          decimalEnMicros(
+                                            '${simulation['cout_achat_usd'] ?? 0}',
+                                          ),
+                                          ((simulation['cout_achat_fcfa'] ??
+                                                      simulation['cout_achat_total'] ??
+                                                      0)
+                                                  as num)
+                                              .round(),
+                                          inclureUsd: devises.contains('USD'),
+                                          inclureFcfa: devises.contains('FCFA'),
+                                        );
+                                        final achatTexte =
+                                            simulation['cout_achat_incomplet'] ==
+                                                true
+                                            ? '$achat (incomplet : prix ou devise manquant)'
+                                            : achat;
+                                        Widget ligneInfo(
+                                          String libelle,
+                                          String valeur,
+                                        ) => Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 5,
+                                          ),
+                                          child: Text.rich(
+                                            TextSpan(
+                                              children: [
+                                                TextSpan(text: '$libelle : '),
+                                                TextSpan(
+                                                  text: valeur,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    color: Color(0xFF0B1230),
+                                                  ),
                                                 ),
+                                              ],
+                                            ),
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              color: Color(0xFF4B5563),
+                                            ),
+                                          ),
+                                        );
+                                        final groupeId =
+                                            simulation['groupe_id'];
+                                        final groupeLabel = groupeId == null
+                                            ? null
+                                            : _groupes
+                                                  .where(
+                                                    (g) =>
+                                                        g['id'].toString() ==
+                                                        groupeId.toString(),
+                                                  )
+                                                  .map(
+                                                    (g) =>
+                                                        g['label'].toString(),
+                                                  )
+                                                  .firstOrNull;
+                                        final cible =
+                                            simulation['montant_cible'];
+                                        final realise =
+                                            simulation['ca_realise'];
+                                        final progression =
+                                            cible is num &&
+                                                cible > 0 &&
+                                                realise is num
+                                            ? realise / cible
+                                            : null;
+                                        final afficherBadgeAVenir =
+                                            simulation['sans_commande'] == true
+                                            ? statut == 'A_VENIR'
+                                            : statut != 'EN_RETARD' &&
+                                                  (progression == 0 ||
+                                                      realise == 0);
+                                        final verrouillee =
+                                            simulation['verrouillee'] == true;
+                                        final couleurProgression =
+                                            _couleurProgressionSimulation(
+                                              simulation,
+                                              heureCameroun(DateTime.now()),
+                                            );
+                                        return Container(
+                                          margin: const EdgeInsets.only(
+                                            top: 10,
+                                          ),
+                                          padding: const EdgeInsets.all(16),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white,
+                                            borderRadius: BorderRadius.circular(
+                                              16,
+                                            ),
+                                            boxShadow: [
+                                              BoxShadow(
+                                                color: Colors.black.withValues(
+                                                  alpha: 0.06,
+                                                ),
+                                                blurRadius: 10,
+                                                offset: const Offset(0, 3),
                                               ),
                                             ],
                                           ),
-                                          style: const TextStyle(fontSize: 13),
-                                        ),
-                                      );
-                                      return ListTile(
-                                        contentPadding: EdgeInsets.zero,
-                                        isThreeLine: true,
-                                        title: Text(
-                                          'Simulation n° ${simulation['numero']} · $dateTexte',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 15,
-                                          ),
-                                        ),
-                                        subtitle: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text.rich(
-                                              TextSpan(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
                                                 children: [
-                                                  TextSpan(
-                                                    text:
-                                                        '${simulation['debut']} → ${simulation['fin']} · ',
+                                                  Expanded(
+                                                    child: Wrap(
+                                                      spacing: 6,
+                                                      runSpacing: 4,
+                                                      crossAxisAlignment:
+                                                          WrapCrossAlignment
+                                                              .center,
+                                                      children: [
+                                                        Text(
+                                                          'Simulation n° ${simulation['numero']}',
+                                                          style:
+                                                              const TextStyle(
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                                color: Color(
+                                                                  0xFF0B1230,
+                                                                ),
+                                                                fontSize: 16,
+                                                              ),
+                                                        ),
+                                                        if (afficherBadgeAVenir)
+                                                          Container(
+                                                            padding:
+                                                                const EdgeInsets.symmetric(
+                                                                  horizontal: 8,
+                                                                  vertical: 3,
+                                                                ),
+                                                            decoration: BoxDecoration(
+                                                              color:
+                                                                  const Color(
+                                                                    0xFFE7EFFA,
+                                                                  ),
+                                                              borderRadius:
+                                                                  BorderRadius.circular(
+                                                                    12,
+                                                                  ),
+                                                            ),
+                                                            child: const Text(
+                                                              'À venir',
+                                                              style: TextStyle(
+                                                                color: Color(
+                                                                  0xFF4168A9,
+                                                                ),
+                                                                fontSize: 12,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w600,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        Text(
+                                                          '· $dateTexte',
+                                                          style:
+                                                              const TextStyle(
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                                color: Color(
+                                                                  0xFF0B1230,
+                                                                ),
+                                                                fontSize: 16,
+                                                              ),
+                                                        ),
+                                                      ],
+                                                    ),
                                                   ),
-                                                  TextSpan(
-                                                    text: libelleStatut,
-                                                    style: TextStyle(
-                                                      fontWeight:
-                                                          FontWeight.bold,
-                                                      color: switch (statut) {
-                                                        'ECHOUEE' ||
-                                                        'ANNULEE' =>
-                                                          Colors.red.shade700,
-                                                        'EN_COURS' =>
-                                                          Colors.amber.shade800,
-                                                        'REUSSIE' ||
-                                                        'REUSSIE_EN_RETARD' =>
-                                                          Colors.green.shade700,
-                                                        _ => null,
-                                                      },
+                                                  IconButton(
+                                                    tooltip: ouverte
+                                                        ? 'Fermer le résultat'
+                                                        : 'Voir le résultat',
+                                                    onPressed:
+                                                        _chargement ||
+                                                            _ouvertureSimulationEnCours ||
+                                                            (_simulationSelectionneeId !=
+                                                                    null &&
+                                                                !ouverte)
+                                                        ? null
+                                                        : () =>
+                                                              _basculerSimulation(
+                                                                simulation,
+                                                              ),
+                                                    icon: Icon(
+                                                      ouverte
+                                                          ? Icons.visibility
+                                                          : Icons
+                                                                .visibility_outlined,
+                                                    ),
+                                                  ),
+                                                  IconButton(
+                                                    tooltip: verrouillee
+                                                        ? 'Simulation verrouillée'
+                                                        : 'Supprimer',
+                                                    onPressed: verrouillee
+                                                        ? null
+                                                        : () =>
+                                                              _supprimerSimulation(
+                                                                simulation,
+                                                              ),
+                                                    icon: Icon(
+                                                      Icons.delete_outline,
+                                                      color: verrouillee
+                                                          ? Colors.grey
+                                                          : Colors.red,
                                                     ),
                                                   ),
                                                 ],
                                               ),
-                                              style: const TextStyle(
-                                                fontSize: 13,
-                                              ),
-                                            ),
-                                            ligneInfo(
-                                              'Objectif',
-                                              '${simulation['montant_cible']} FCFA',
-                                            ),
-                                            ligneInfo(
-                                              'Réalisé',
-                                              '${simulation['ca_realise']} FCFA',
-                                            ),
-                                            ligneInfo('Achat', achatTexte),
-                                            ligneInfo(
-                                              'Revenu prévu',
-                                              '${simulation['revenu_prevu_total']} FCFA',
-                                            ),
-                                            if (simulation['bon_commande_cree'] ==
-                                                true)
-                                              const Padding(
-                                                padding: EdgeInsets.only(
-                                                  top: 2,
+                                              Text(
+                                                '${simulation['debut']} → ${simulation['fin']}',
+                                                style: const TextStyle(
+                                                  color: Color(0xFF4B5563),
                                                 ),
+                                              ),
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(
+                                                      statut == 'A_VENIR'
+                                                          ? ''
+                                                          : libelleStatut,
+                                                      style: TextStyle(
+                                                        color:
+                                                            statut ==
+                                                                'EN_RETARD'
+                                                            ? Colors
+                                                                  .red
+                                                                  .shade700
+                                                            : couleurProgression,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (statut == 'ANNULEE')
+                                                    IconButton(
+                                                      tooltip: 'Re-simuler',
+                                                      onPressed: () =>
+                                                          _resimulerSimulation(
+                                                            simulation,
+                                                          ),
+                                                      icon: const Icon(
+                                                        Icons.restart_alt,
+                                                      ),
+                                                    ),
+                                                  if (statut == 'ECHOUEE' ||
+                                                      statut == 'REUSSIE' ||
+                                                      statut ==
+                                                          'REUSSIE_EN_RETARD')
+                                                    IconButton(
+                                                      tooltip:
+                                                          'Relancer la simulation',
+                                                      onPressed: () =>
+                                                          _relancerSimulation(
+                                                            simulation,
+                                                          ),
+                                                      icon: const Icon(
+                                                        Icons.restart_alt,
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 8),
+                                              Align(
+                                                alignment:
+                                                    Alignment.centerRight,
                                                 child: Text(
-                                                  'Bon créé, verrouillée',
-                                                  style: TextStyle(
-                                                    fontSize: 13,
-                                                    fontStyle: FontStyle.italic,
+                                                  progression == null
+                                                      ? '—'
+                                                      : '${(progression * 100).round()} %',
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.bold,
+                                                    color: Color(0xFF0B1230),
                                                   ),
                                                 ),
                                               ),
-                                          ],
-                                        ),
-                                        trailing: Wrap(
-                                          spacing: 0,
-                                          children: [
-                                            if (statut == 'ANNULEE')
-                                              IconButton(
-                                                tooltip: 'Re-simuler',
-                                                onPressed: () =>
-                                                    _resimulerSimulation(
-                                                      simulation,
-                                                    ),
-                                                icon: const Icon(
-                                                  Icons.restart_alt,
+                                              const SizedBox(height: 4),
+                                              ClipRRect(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                child: LinearProgressIndicator(
+                                                  value:
+                                                      progression?.clamp(
+                                                        0.0,
+                                                        1.0,
+                                                      ) ??
+                                                      0,
+                                                  minHeight: 8,
+                                                  color: couleurProgression,
+                                                  backgroundColor: const Color(
+                                                    0xFFE5E7EB,
+                                                  ),
                                                 ),
                                               ),
-                                            if (statut == 'ECHOUEE' ||
-                                                statut == 'REUSSIE' ||
-                                                statut == 'REUSSIE_EN_RETARD')
-                                              IconButton(
-                                                tooltip:
-                                                    'Relancer la simulation',
-                                                onPressed: () =>
-                                                    _relancerSimulation(
-                                                      simulation,
-                                                    ),
-                                                icon: const Icon(
-                                                  Icons.restart_alt,
+                                              const SizedBox(height: 12),
+                                              ligneInfo(
+                                                'Groupe',
+                                                groupeLabel ??
+                                                    (groupeId == null
+                                                        ? 'Non attribué'
+                                                        : 'Indisponible'),
+                                              ),
+                                              ligneInfo(
+                                                'Objectif',
+                                                _montantFcfa(cible),
+                                              ),
+                                              ligneInfo(
+                                                'Réalisé',
+                                                _montantFcfa(realise),
+                                              ),
+                                              ligneInfo(
+                                                'Total coût d’achat',
+                                                achatTexte,
+                                              ),
+                                              ligneInfo(
+                                                'Revenu prévu',
+                                                _montantFcfa(
+                                                  simulation['revenu_prevu_total'],
                                                 ),
                                               ),
-                                            IconButton(
-                                              tooltip: ouverte
-                                                  ? 'Fermer le résultat'
-                                                  : 'Voir le résultat',
-                                              onPressed:
-                                                  _chargement ||
-                                                      _ouvertureSimulationEnCours ||
-                                                      (_simulationSelectionneeId !=
-                                                              null &&
-                                                          !ouverte)
-                                                  ? null
-                                                  : () => _basculerSimulation(
-                                                      simulation,
+                                              if (simulation['bon_commande_cree'] ==
+                                                  true)
+                                                const Padding(
+                                                  padding: EdgeInsets.only(
+                                                    top: 2,
+                                                  ),
+                                                  child: Text(
+                                                    'Bon créé · modifiable jusqu’au paiement complet',
+                                                    style: TextStyle(
+                                                      fontSize: 13,
+                                                      fontStyle:
+                                                          FontStyle.italic,
                                                     ),
-                                              icon: Icon(
-                                                ouverte
-                                                    ? Icons.visibility
-                                                    : Icons.visibility_outlined,
-                                              ),
-                                            ),
-                                            IconButton(
-                                              tooltip:
-                                                  simulation['bon_commande_cree'] ==
-                                                      true
-                                                  ? 'Simulation verrouillée'
-                                                  : 'Supprimer',
-                                              onPressed:
-                                                  simulation['bon_commande_cree'] ==
-                                                      true
-                                                  ? null
-                                                  : () => _supprimerSimulation(
-                                                      simulation,
-                                                    ),
-                                              icon: Icon(
-                                                Icons.delete_outline,
-                                                color:
-                                                    simulation['bon_commande_cree'] ==
-                                                        true
-                                                    ? Colors.grey
-                                                    : Colors.red,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                    },
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        );
+                                      },
+                                    ),
                                   ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
+      ),
     );
   }
 
@@ -2130,6 +3050,22 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     final ambitieux = _caMoisPrecedent > 0 && _variationVsMois >= 20;
     final jours = _fin.add(const Duration(days: 1)).difference(_debut).inDays;
     final parJour = jours <= 0 ? 0 : _revenuPrevuTotal / jours;
+    final produitsSimulation = {
+      for (final ligne in _lignes) ligne.produit.code: ligne.produit,
+    };
+    final quantitesParCode =
+        <String, ({Map<String, dynamic> ligne, int commandee, int recue})>{};
+    for (final ligne in _lignesBonSimulation) {
+      final code = ligne['code'].toString();
+      final precedente = quantitesParCode[code];
+      quantitesParCode[code] = (
+        ligne: precedente?.ligne ?? ligne,
+        commandee:
+            (precedente?.commandee ?? 0) +
+            (ligne['qte_commandee'] as num).toInt(),
+        recue: (precedente?.recue ?? 0) + (ligne['qte_recue'] as num).toInt(),
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -2146,13 +3082,11 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                     fontWeight: FontWeight.w900,
                   ),
                 ),
-                if (_simulationVerrouillee)
+                if (_formulaireVerrouille)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
                     child: Text(
-                      _verrouillageEffectif == true
-                          ? 'Cette simulation est verrouillée. Modifiez son bon pour mettre le rapport à jour.'
-                          : 'Cette simulation est liée à un bon non payé. Relancez le formulaire pour synchroniser le bon.',
+                      'Cette simulation est verrouillée car tous ses bons sont payés.',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -2211,7 +3145,64 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
             ),
           ),
         ),
-        for (final groupe in grouperSimulation(_lignes))
+        TextField(
+          onChanged: (valeur) => setState(() => _rechercheRapport = valeur),
+          decoration: const InputDecoration(
+            labelText: 'Rechercher un article ou un code-barres',
+            prefixIcon: Icon(Icons.search),
+          ),
+        ),
+        if (_bonSimulation != null)
+          Card(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Text(
+                    'Quantités commandées par photo',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+                for (final entree in quantitesParCode.entries)
+                  ListTile(
+                    leading: ArticleImage(
+                      chemin:
+                          produitsSimulation[entree.key]?.imageUrl ??
+                          entree.value.ligne['photo_commande_url']?.toString(),
+                      code: entree.key,
+                      taille: 48,
+                      conserverPhotoHistorique: true,
+                    ),
+                    title: Text(
+                      '${produitsSimulation[entree.key]?.nom ?? entree.value.ligne['produit']} · ${entree.key}',
+                    ),
+                    subtitle: Text(
+                      'Commandé : ${entree.value.commandee} · Reçu : ${entree.value.recue}',
+                    ),
+                  ),
+                if (_bonSimulation!['statut'] != 'RECUE' &&
+                    !_formulaireVerrouille)
+                  TextButton.icon(
+                    onPressed: _chargement
+                        ? null
+                        : _modifierQuantitesBonSimulation,
+                    icon: const Icon(Icons.edit_outlined),
+                    label: const Text('MODIFIER LES QUANTITÉS PAR PHOTO'),
+                  ),
+              ],
+            ),
+          ),
+        for (final groupe in grouperSimulation(
+          _lignes
+              .where(
+                (ligne) => correspondRechercheArticle(
+                  '${ligne.produit.nom} ${ligne.produit.code}',
+                  _rechercheRapport,
+                ),
+              )
+              .toList(),
+        ))
           Card(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2248,11 +3239,20 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                           (ligne) => DataRow(
                             cells: [
                               DataCell(
-                                ArticleImage(
-                                  chemin: ligne.produit.imageUrl,
-                                  code: ligne.produit.code,
-                                  taille: 42,
-                                  conserverPhotoHistorique: true,
+                                Tooltip(
+                                  message:
+                                      'Choisir une autre photo dans la galerie de cet article',
+                                  child: ArticleImage(
+                                    chemin: _photoRapportSimulation(ligne),
+                                    code: ligne.produit.code,
+                                    taille: 42,
+                                    conserverPhotoHistorique: true,
+                                    onTap: _formulaireVerrouille || _chargement
+                                        ? null
+                                        : () => _choisirPhotoLigneSimulation(
+                                            ligne,
+                                          ),
+                                  ),
                                 ),
                               ),
                               DataCell(Text(ligne.produit.nom)),
@@ -2282,7 +3282,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                       tooltip:
                                           'Modifier les prix et la quantité à commander',
                                       onPressed:
-                                          _chargement || _simulationVerrouillee
+                                          _chargement || _formulaireVerrouille
                                           ? null
                                           : () =>
                                                 _modifierLigneSimulation(ligne),
@@ -2291,7 +3291,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                     IconButton(
                                       tooltip: 'Remplacer cet article',
                                       onPressed:
-                                          _chargement || _simulationVerrouillee
+                                          _chargement || _formulaireVerrouille
                                           ? null
                                           : () => _remplacerLigneRapport(ligne),
                                       icon: const Icon(Icons.swap_horiz),
@@ -2299,7 +3299,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                     IconButton(
                                       tooltip: 'Supprimer cet article',
                                       onPressed:
-                                          _chargement || _simulationVerrouillee
+                                          _chargement || _formulaireVerrouille
                                           ? null
                                           : () => _supprimerLigneRapport(ligne),
                                       icon: const Icon(Icons.delete_outline),
@@ -2362,10 +3362,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                       label: const Text('EXPORTER EXCEL'),
                     ),
                     FilledButton.icon(
-                      onPressed:
-                          _chargement ||
-                              _formulaireVerrouille ||
-                              (_simulationVerrouillee && !_recalculFormulaire)
+                      onPressed: _chargement || _formulaireVerrouille
                           ? null
                           : _enregistrerSimulation,
                       icon: const Icon(Icons.save_outlined),
@@ -2379,8 +3376,10 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                       onPressed:
                           _chargement ||
                               _simulationSelectionneeId == null ||
+                              _simulationVerrouillee ||
                               _rapportModifie ||
-                              _simulationVerrouillee
+                              _formulaireVerrouille ||
+                              _aCommander == 0
                           ? null
                           : _creerBonCommande,
                       icon: const Icon(Icons.shopping_cart),

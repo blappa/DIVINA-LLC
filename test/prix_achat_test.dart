@@ -18,11 +18,11 @@ void main() {
       );
       expect(prixAchatAffiche(produit), '1.25 USD');
       produit.prixAchatUsd = null;
-      expect(prixAchatAffiche(produit), '600 FCFA (prix USD manquant)');
+      expect(prixAchatAffiche(produit), 'Prix USD manquant');
       produit.localisationFournisseur = 'CAMEROUN';
       expect(prixAchatAffiche(produit), '600 FCFA');
       produit.localisationFournisseur = null;
-      expect(prixAchatAffiche(produit), '600 FCFA (localisation inconnue)');
+      expect(prixAchatAffiche(produit), 'Devise fournisseur inconnue');
     },
   );
 

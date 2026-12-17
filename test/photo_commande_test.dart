@@ -74,6 +74,15 @@ void main() {
       img.encodeJpg(img.decodeJpg(marquee)!, quality: 75),
     );
     expect(lireCodeBarresPhoto(recomprimee), '001234567890');
+    expect(detecterCodeSurPhoto(recomprimee), '001234567890');
+    expect(detecterCodeSurPhoto(photo), isNull);
+  });
+
+  test('does not detect a barcode in a uniformly colored photo', () {
+    final image = img.Image(width: 720, height: 480);
+    img.fill(image, color: img.ColorRgb8(90, 120, 160));
+    final photo = Uint8List.fromList(img.encodeJpg(image));
+    expect(detecterCodeSurPhoto(photo), isNull);
   });
 
   test('reads different article codes after resizing and JPEG compression', () {
@@ -121,6 +130,7 @@ void main() {
     }
     final photo = Uint8List.fromList(img.encodeJpg(image, quality: 95));
     expect(() => lireCodeBarresPhoto(photo), throwsFormatException);
+    expect(detecterCodeSurPhoto(photo), '1234567890128');
   });
 
   test('matches returned photos only to their codes in the draft', () {

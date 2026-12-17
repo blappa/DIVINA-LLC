@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'app.dart';
+import 'liste_cinq_elements.dart';
 import 'messages_erreur.dart';
 import 'supabase_service.dart';
 
@@ -114,23 +115,28 @@ class FormulaireValidationVentesState
             child: Text('Aucun vendeur ou gestionnaire.'),
           )
         else
-          for (final employe in _employes)
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text('${employe.prenom} ${employe.nom}'),
-              subtitle: Text(
-                '${employe.role}${employe.actif ? '' : ' · inactif'}\n'
-                '${_exclusions.contains(employe.id) ? 'Validation obligatoire' : 'Autorisé si le réglage général est activé'}',
-              ),
-              value: !_exclusions.contains(employe.id),
-              onChanged: (value) => setState(() {
-                if (value) {
-                  _exclusions.remove(employe.id);
-                } else {
-                  _exclusions.add(employe.id);
-                }
-              }),
-            ),
+          ListeCinqElements(
+            nombreVisible: 4,
+            elements: [
+              for (final employe in _employes)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${employe.prenom} ${employe.nom}'),
+                  subtitle: Text(
+                    '${employe.role}${employe.actif ? '' : ' · inactif'}\n'
+                    '${_exclusions.contains(employe.id) ? 'Validation obligatoire' : 'Autorisé si le réglage général est activé'}',
+                  ),
+                  value: !_exclusions.contains(employe.id),
+                  onChanged: (value) => setState(() {
+                    if (value) {
+                      _exclusions.remove(employe.id);
+                    } else {
+                      _exclusions.add(employe.id);
+                    }
+                  }),
+                ),
+            ],
+          ),
       ],
     );
   }

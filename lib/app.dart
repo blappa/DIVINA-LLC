@@ -1,11 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, kIsWeb, TargetPlatform;
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'biometric_service.dart';
+import 'cadre_navigation.dart';
+import 'heure_cameroun.dart';
 import 'proprietaire.dart';
 import 'gestionnaire.dart';
 import 'vendeuse.dart';
@@ -13,12 +17,17 @@ import 'livreur.dart';
 import 'supabase_service.dart';
 import 'messages_erreur.dart';
 import 'notification_service.dart';
+import 'navigation_notifications.dart';
+import 'liens_partage.dart';
 
 const _supabaseUrl = 'https://ufamochcgwxqwhbzetnz.supabase.co';
 const _supabasePublishableKey =
     'sb_publishable_SWmMAtA3YcZ707QTQJK4ww_xtqdCAuZ';
 
 Future<void> initializeDivina() async {
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    await Firebase.initializeApp();
+  }
   await Supabase.initialize(
     url: _supabaseUrl,
     publishableKey: _supabasePublishableKey,
@@ -69,6 +78,7 @@ Future<void> chargerDonneesDivina(String role) async {
     Donnees.depenses = [];
     Donnees.approvisionnements = [];
     Donnees.caMois = [];
+    Donnees.mouvementsCa = [];
     GestionEmployes.liste = [];
     return;
   }
@@ -79,42 +89,129 @@ Future<void> chargerDonneesDivina(String role) async {
     Donnees.approvisionnements = await Supa.getApprovisionnements();
     GestionEmployes.liste = await Supa.getEmployes();
   }
-  final Map<String, int> caParMois = {};
-  for (final vente in Donnees.ventesJour) {
-    if (vente['is_delivery_fee'] == true) continue;
-    final createdAt = DateTime.tryParse(
-      vente['created_at']?.toString() ?? '',
-    )?.toLocal();
+  if (role == 'PROPRIETAIRE') {
+    await actualiserCaNet();
+  } else {
+    Donnees.mouvementsCa = [];
+    Donnees.caMois = [];
+  }
+}
+
+Future<void> actualiserCaNet() async {
+  final mouvements = await Supa.getMouvementsCa();
+  final caParMois = <String, int>{};
+  for (final vente in mouvements) {
+    final createdAt = DateTime.tryParse(vente['created_at']?.toString() ?? '');
     if (createdAt == null) continue;
+    final dateCameroun = heureCameroun(createdAt);
     final mois =
-        '${createdAt.year}-${createdAt.month.toString().padLeft(2, '0')}';
+        '${dateCameroun.year}-${dateCameroun.month.toString().padLeft(2, '0')}';
     caParMois[mois] =
         (caParMois[mois] ?? 0) + ((vente['total'] as num).toInt());
   }
+  final now = heureCameroun(DateTime.now());
+  for (final date in [
+    DateTime(now.year, now.month - 1),
+    DateTime(now.year, now.month),
+  ]) {
+    final mois = '${date.year}-${date.month.toString().padLeft(2, '0')}';
+    caParMois.putIfAbsent(mois, () => 0);
+  }
+  Donnees.mouvementsCa = mouvements;
   Donnees.caMois =
       caParMois.entries.map((e) => {'mois': e.key, 'ca': e.value}).toList()
         ..sort((a, b) => (a['mois'] as String).compareTo(b['mois'] as String));
 }
 
-Widget pagePourRole(String role) => switch (role) {
-  'PROPRIETAIRE' => const ProprietairePage(),
-  'GESTIONNAIRE' => const GestionnairePage(),
-  'VENDEUR' => const VendeusePage(),
-  'LIVREUR' => const LivreurPage(),
-  _ => throw StateError('Aucun profil applicatif pour le rôle $role.'),
-};
+Widget pagePourRole(String role) {
+  if (role == 'PROPRIETAIRE' || role == 'GESTIONNAIRE') {
+    final proprietaire = role == 'PROPRIETAIRE';
+    return Builder(
+      builder: (context) => CadreNavigation(
+        barre: AppBar(
+          backgroundColor: proprietaire ? rougeC : vertC,
+          foregroundColor: Colors.white,
+          centerTitle: true,
+          leading: Builder(
+            builder: (context) => IconButton(
+              icon: const Icon(Icons.menu),
+              tooltip: proprietaire ? 'Menu propriétaire' : 'Menu gestionnaire',
+              onPressed: () => Scaffold.of(context).openDrawer(),
+            ),
+          ),
+          title: proprietaire
+              ? const Text(
+                  'PROPRIETAIRE - Grace - Yaounde',
+                  textAlign: TextAlign.center,
+                )
+              : const Column(
+                  children: [
+                    Text(
+                      'Gestionnaire',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 18,
+                      ),
+                    ),
+                    Text(
+                      'Boutique Divina LLC - Aujourd hui',
+                      style: TextStyle(fontSize: 11, color: Colors.white70),
+                    ),
+                  ],
+                ),
+          actions: [
+            IconButton(
+              icon: const Icon(Icons.logout),
+              tooltip: 'Déconnexion',
+              onPressed: () => fermerSession(context),
+            ),
+          ],
+        ),
+        pageInitiale: (cle) => NavigationNotifications(
+          role: role,
+          child: proprietaire
+              ? ProprietairePage(cleCadre: cle)
+              : GestionnairePage(cleCadre: cle),
+        ),
+      ),
+    );
+  }
+  return NavigationNotifications(
+    role: role,
+    child: switch (role) {
+      'VENDEUR' => const VendeusePage(),
+      'LIVREUR' => const LivreurPage(),
+      _ => throw StateError('Aucun profil applicatif pour le rôle $role.'),
+    },
+  );
+}
 
 Future<void> fermerSession(BuildContext context) async {
-  await Supa.deconnecter();
+  try {
+    await Supa.deconnecter();
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Déconnexion impossible : ${texteErreur(error)}. '
+            'Vérifiez votre connexion et réessayez.',
+          ),
+        ),
+      );
+    }
+    return;
+  }
   Donnees.produits = [];
   Donnees.ventesJour = [];
   Donnees.depenses = [];
   Donnees.approvisionnements = [];
   Donnees.caMois = [];
+  Donnees.mouvementsCa = [];
   GestionEmployes.liste = [];
   Donnees.vendeuseActive = '';
   if (!context.mounted) return;
-  Navigator.of(context).pushAndRemoveUntil(
+  Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
     MaterialPageRoute(builder: (_) => const MobileStyleWelcomePage()),
     (_) => false,
   );
@@ -128,8 +225,53 @@ const vertC = Color(0xFF2E7D32);
 const rougeC = Color(0xFFC62828);
 const bleuC = Color(0xFF1565C0);
 
-class DivinaApp extends StatelessWidget {
+Widget cadreApplication(BuildContext context, Widget? child) {
+  return child ?? const SizedBox.shrink();
+}
+
+class DivinaApp extends StatefulWidget {
   const DivinaApp({super.key});
+
+  @override
+  State<DivinaApp> createState() => _DivinaAppState();
+}
+
+class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    final initial = Uri.tryParse(
+      WidgetsBinding.instance.platformDispatcher.defaultRouteName,
+    );
+    final lien =
+        (initial == null ? null : lireLienPartage(initial)) ??
+        (kIsWeb ? lireLienPartage(Uri.base) : null);
+    if (lien != null) _ouvrirLien(lien);
+  }
+
+  void _ouvrirLien(({TypeLienPartage type, String id}) lien) {
+    NotificationService.ouvrirDepuisNotification(
+      jsonEncode({'type': '${lien.type.name}_partagee', 'id': lien.id}),
+    );
+  }
+
+  @override
+  Future<bool> didPushRouteInformation(
+    RouteInformation routeInformation,
+  ) async {
+    final lien = lireLienPartage(routeInformation.uri);
+    if (lien == null) return false;
+    _ouvrirLien(lien);
+    return true;
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -140,7 +282,12 @@ class DivinaApp extends StatelessWidget {
         scaffoldBackgroundColor: fond,
         useMaterial3: true,
       ),
-      home: const DivinaEntryPage(),
+      builder: cadreApplication,
+      initialRoute: '/',
+      routes: {'/': (_) => const DivinaEntryPage()},
+      onGenerateInitialRoutes: (_) => [
+        MaterialPageRoute<void>(builder: (_) => const DivinaEntryPage()),
+      ],
     );
   }
 }
@@ -759,43 +906,6 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
     }
   }
 
-  Future<void> desactiverBiometrie() async {
-    final confirmer = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Désactiver la biométrie'),
-        content: const Text(
-          'Les identifiants enregistrés sur cet appareil seront supprimés.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('ANNULER'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('SUPPRIMER'),
-          ),
-        ],
-      ),
-    );
-    if (confirmer != true) return;
-    try {
-      await biometrie.clearCredentials();
-      if (mounted) {
-        setState(() => identifiantsBiometriques = null);
-      }
-    } catch (error) {
-      debugPrint('Échec de suppression des identifiants biométriques : $error');
-      if (mounted) {
-        setState(
-          () => erreurBiometrique =
-              'Impossible de supprimer les identifiants biométriques.',
-        );
-      }
-    }
-  }
-
   @override
   void dispose() {
     emailController.dispose();
@@ -959,6 +1069,7 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
       Donnees.depenses = [];
       Donnees.approvisionnements = [];
       Donnees.caMois = [];
+      Donnees.mouvementsCa = [];
       GestionEmployes.liste = [];
       debugPrint('Échec de connexion Divina : $error');
       if (mounted) {
@@ -1018,25 +1129,7 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
           color: const Color(0xFF0A1A4A),
           child: Column(
             children: [
-              Container(
-                width: 72,
-                height: 72,
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                ),
-                child: const Center(
-                  child: Text(
-                    'D',
-                    style: TextStyle(
-                      color: Color(0xFF0A1A4A),
-                      fontSize: 36,
-                      fontWeight: FontWeight.w900,
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 44),
               const Text(
                 'DIVINA LLC',
                 style: TextStyle(
@@ -1056,6 +1149,7 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
                   fontWeight: FontWeight.w900,
                 ),
               ),
+              const SizedBox(height: 40),
             ],
           ),
         ),
@@ -1212,13 +1306,7 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
                       ),
                   ],
                 ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton(
-                    onPressed: connexionEnCours ? null : desactiverBiometrie,
-                    child: const Text('Désactiver'),
-                  ),
-                ),
+                const SizedBox(height: 48),
               ],
               if (erreurBiometrique != null) ...[
                 const SizedBox(height: 8),
@@ -1376,6 +1464,7 @@ class Employe {
   final String id;
   String prenom, nom, email, role, dateEntree;
   bool actif;
+  String? groupeId;
   Employe({
     required this.id,
     required this.prenom,
@@ -1384,6 +1473,7 @@ class Employe {
     required this.role,
     required this.actif,
     required this.dateEntree,
+    this.groupeId,
   });
 }
 
@@ -1396,18 +1486,18 @@ class Donnees {
   static List<Map<String, dynamic>> ventesJour = [];
   static List<Map<String, dynamic>> depenses = [];
   static List<Map<String, dynamic>> caMois = [];
+  static List<Map<String, dynamic>> mouvementsCa = [];
   static List<Map<String, dynamic>> approvisionnements = [];
   static String vendeuseActive = '';
 }
 
 DateTime? _dateLocale(Object? valeur) {
-  final date = DateTime.tryParse(valeur?.toString() ?? '');
-  return date?.toLocal();
+  return lireHeureCameroun(valeur);
 }
 
 bool _estDateAujourdhui(DateTime? date) {
   if (date == null) return false;
-  final maintenant = DateTime.now();
+  final maintenant = heureCameroun(DateTime.now());
   return date.year == maintenant.year &&
       date.month == maintenant.month &&
       date.day == maintenant.day;
@@ -1419,24 +1509,23 @@ List<Map<String, dynamic>> ventesProduitsDuJour(
     .where(
       (vente) =>
           vente['is_delivery_fee'] != true &&
-          _estDateAujourdhui(_dateLocale(vente['created_at'])),
+          _estDateAujourdhui(
+            _dateLocale(vente['date_comptable'] ?? vente['created_at']),
+          ),
     )
     .toList();
 
 List<Map<String, dynamic>> ventesProduitsDernier30Jours(
-  List<Map<String, dynamic>> ventes,
-) {
-  final maintenant = DateTime.now();
-  final il30JoursAgo = maintenant.subtract(const Duration(days: 30));
-  return ventes
-      .where(
-        (vente) {
-          if (vente['is_delivery_fee'] == true) return false;
-          final date = _dateLocale(vente['created_at']);
-          return date != null && date.isAfter(il30JoursAgo);
-        },
-      )
-      .toList();
+  List<Map<String, dynamic>> ventes, {
+  DateTime? maintenant,
+}) {
+  final fin = heureCameroun(maintenant ?? DateTime.now());
+  final il30JoursAgo = fin.subtract(const Duration(days: 30));
+  return ventes.where((vente) {
+    if (vente['is_delivery_fee'] == true) return false;
+    final date = _dateLocale(vente['date_comptable'] ?? vente['created_at']);
+    return date != null && !date.isBefore(il30JoursAgo) && !date.isAfter(fin);
+  }).toList();
 }
 
 List<Map<String, dynamic>> fraisLivraisonDuJour(
@@ -1465,6 +1554,16 @@ List<Map<String, dynamic>> depensesValideesDuJour(
   final statut = depense['statut_validation']?.toString();
   return statut == null || statut == 'VALIDEE';
 }).toList();
+
+int recompensesValideesDuJour(List<Map<String, dynamic>> depenses) =>
+    depensesValideesDuJour(depenses).fold<int>(0, (total, depense) {
+      if (depense['recompensee'] != true) return total;
+      final montant = depense['montant_recompense'];
+      if (montant is! num) {
+        throw StateError('Montant de récompense indisponible.');
+      }
+      return total + montant.toInt();
+    });
 
 Map<String, List<Map<String, dynamic>>> depensesGroupeesParDate(
   List<Map<String, dynamic>> depenses,

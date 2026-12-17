@@ -27,7 +27,15 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final receptions = <Map<String, dynamic>>[];
   final associations = <Map<String, dynamic>>[];
-  setUp(associations.clear);
+  final demandes = <Map<String, dynamic>>[];
+  final archives = <Map<String, dynamic>>[];
+  final actionsDemandes = <String>[];
+  setUp(() {
+    associations.clear();
+    demandes.clear();
+    archives.clear();
+    actionsDemandes.clear();
+  });
   setUpAll(() async {
     await Supabase.initialize(
       url: 'https://example.invalid',
@@ -35,7 +43,7 @@ void main() {
       accessToken: () async => 'test-token',
       authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
       httpClient: MockClient((request) async {
-        Object response;
+        Object? response;
         switch (request.url.path) {
           case '/rest/v1/fournisseurs':
             response = [
@@ -45,6 +53,25 @@ void main() {
           case '/rest/v1/rpc/get_taux_change_usd':
             response = 600;
           case '/rest/v1/rpc/get_demandes_approvisionnement':
+            response = demandes;
+          case '/rest/v1/rpc/get_demandes_approvisionnement_archivees':
+            response = archives;
+          case '/rest/v1/rpc/archiver_demande_approvisionnement':
+            actionsDemandes.add('archiver');
+            final id =
+                (jsonDecode(request.body)
+                    as Map<String, dynamic>)['p_demande_id'];
+            final demande = demandes.firstWhere((item) => item['id'] == id);
+            demandes.remove(demande);
+            archives.add(demande);
+            response = null;
+          case '/rest/v1/rpc/supprimer_demande_approvisionnement_archivee':
+            actionsDemandes.add('supprimer');
+            final id =
+                (jsonDecode(request.body)
+                    as Map<String, dynamic>)['p_demande_id'];
+            archives.removeWhere((item) => item['id'] == id);
+            response = null;
           case '/rest/v1/rpc/get_commandes_fournisseurs':
             response = [];
           case '/rest/v1/rpc/fournisseurs_articles_simulation_devise':
@@ -94,8 +121,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Fournisseur'));
-    await tester.tap(find.text('Fournisseur'));
+    expect(find.text('International'), findsOneWidget);
+    await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Local').last);
     await tester.pumpAndSettle();
@@ -128,11 +156,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Fournisseur'));
-    await tester.tap(find.text('Fournisseur'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('International').last);
-    await tester.pumpAndSettle();
+    expect(find.text('International'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextField, 'Quantité reçue *'),
       '3',
@@ -165,8 +189,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Fournisseur'));
-    await tester.tap(find.text('Fournisseur'));
+    await tester.ensureVisible(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Local').last);
     await tester.pumpAndSettle();
@@ -191,6 +215,42 @@ void main() {
     expect(receptions.single['p_montant'], '1.25');
     expect(receptions.single['p_localisation_attendue'], 'ETRANGER');
     expect(article.prixAchat, 750);
+  });
+
+  testWidgets('archives puis supprime définitivement une demande refusée', (
+    tester,
+  ) async {
+    demandes.add({
+      'id': 'demande-1',
+      'reference': 'APP-TEST',
+      'produit': 'Article refusé',
+      'quantite': 2,
+      'statut': 'REFUSEE',
+      'demandeur': 'Employé',
+      'created_at': '2026-01-01T10:00:00Z',
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: ApprovisionnementPage(role: 'Propriétaire')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('APP-TEST · Article refusé'), findsOneWidget);
+    await tester.tap(find.byTooltip('Actions de la demande'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archiver'));
+    await tester.pumpAndSettle();
+    expect(actionsDemandes, ['archiver']);
+    await tester.tap(find.text('Archives'));
+    await tester.pumpAndSettle();
+    expect(find.text('APP-TEST · Article refusé'), findsOneWidget);
+    await tester.tap(find.byTooltip('Actions de la demande'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supprimer définitivement'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SUPPRIMER'));
+    await tester.pumpAndSettle();
+    expect(actionsDemandes, ['archiver', 'supprimer']);
+    expect(find.text('Aucune demande archivée.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('prefills the supplier and price and keeps them editable', (
@@ -409,10 +469,11 @@ void main() {
     expect(find.text('PRIX D’ACHAT'), findsNWidgets(3));
     expect(find.text('400 FCFA'), findsOneWidget);
     expect(find.text('1.25 USD'), findsOneWidget);
-    expect(find.text('800 FCFA (prix USD manquant)'), findsOneWidget);
+    expect(find.text('Prix USD manquant'), findsOneWidget);
     expect(find.text('Code 0428103101682'), findsOneWidget);
     expect(find.text('Stock : 2'), findsNWidgets(3));
-    expect(find.text('900 F'), findsNothing);
+    expect(find.textContaining('Achat :'), findsNothing);
+    expect(find.text('900 FCFA'), findsOneWidget);
 
     await tester.pumpWidget(
       const MaterialApp(home: ApprovisionnementPage(role: 'Gestionnaire')),
@@ -420,7 +481,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('PRIX D’ACHAT'), findsNothing);
     expect(find.text('400 FCFA'), findsNothing);
-    expect(find.text('900 F'), findsNothing);
+    expect(find.text('Stock : 2'), findsNWidgets(3));
+    expect(find.text('900 FCFA'), findsOneWidget);
   });
 
   testWidgets('shows the image for listed and scanned articles', (

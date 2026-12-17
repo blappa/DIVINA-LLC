@@ -16,6 +16,7 @@ LigneRapportSimulation ligne(String code, String? fournisseur, String? id) =>
       aCommander: 1,
       fournisseurNom: fournisseur,
       fournisseurId: id,
+      deviseAchat: 'FCFA',
     );
 
 void main() {
@@ -57,8 +58,26 @@ void main() {
       aCommander: 1,
       deviseAchat: 'USD',
     );
-    expect(sansPrixUsd.achatAffiche, '750 FCFA (prix USD manquant)');
-    expect(lignes.first.achatAffiche, contains('localisation inconnue'));
+    expect(sansPrixUsd.achatAffiche, 'Prix USD manquant');
+    expect(sansPrixUsd.coutAchatAffiche, 'Prix USD manquant');
+    expect(
+      totalAchatAffiche([article, sansPrixUsd]),
+      '2.50 USD (incomplet : prix ou devise manquant)',
+    );
+    final sansDevise = ligne('012', null, null);
+    final deviseInconnue = LigneRapportSimulation(
+      produit: sansDevise.produit,
+      partCible: 300,
+      quantite: 2,
+      parSemaine: 1,
+      aCommander: 1,
+    );
+    expect(deviseInconnue.achatAffiche, 'Devise fournisseur inconnue');
+    expect(deviseInconnue.coutAchatAffiche, 'Devise fournisseur inconnue');
+    expect(
+      totalAchatAffiche([ligne('013', 'Local', '3'), deviseInconnue]),
+      '80 FCFA (incomplet : prix ou devise manquant)',
+    );
     final bytes = creerExcelSimulation(
       lignes: [article],
       images: {},
@@ -70,6 +89,52 @@ void main() {
         .decodeBytes(bytes)
         .firstWhere((f) => f.name == 'xl/worksheets/sheet1.xml');
     expect(utf8.decode(feuille.content as List<int>), contains('1.25 USD'));
+  });
+
+  test('totalise seulement les quantités à commander par devise', () {
+    LigneRapportSimulation article(
+      String code,
+      String? devise,
+      int aCommander, {
+      double? prixUsd,
+    }) => LigneRapportSimulation(
+      produit: Produit(code, code, 1000, 9, 'Divers', 80),
+      partCible: 10000,
+      quantite: 10,
+      parSemaine: 1,
+      aCommander: aCommander,
+      deviseAchat: devise,
+      prixAchatUsd: prixUsd,
+    );
+    final lignes = [
+      article('local', 'FCFA', 2),
+      article('import', 'USD', 3, prixUsd: 1.25),
+      article('stock', null, 0),
+    ];
+    expect(totalAchatAffiche(lignes), '3.75 USD + 160 FCFA');
+    expect(
+      totalAchatAffiche([...lignes, article('manquant', 'USD', 1)]),
+      '3.75 USD + 160 FCFA (incomplet : prix ou devise manquant)',
+    );
+  });
+
+  test('conserve les devises lorsque les coûts à commander sont nuls', () {
+    LigneRapportSimulation article(String devise) => LigneRapportSimulation(
+      produit: Produit(devise, devise, 1000, 10, 'Divers', 80),
+      partCible: 10000,
+      quantite: 10,
+      parSemaine: 1,
+      aCommander: 0,
+      deviseAchat: devise,
+      prixAchatUsd: devise == 'USD' ? 1.25 : null,
+    );
+    expect(totalAchatAffiche([article('USD')]), '0.00 USD');
+    expect(totalAchatAffiche([article('FCFA')]), '0 FCFA');
+    expect(
+      totalAchatAffiche([article('USD'), article('FCFA')]),
+      '0.00 USD + 0 FCFA',
+    );
+    expect(totalAchatAffiche([]), 'Devise fournisseur indisponible');
   });
 
   test('Excel contient les groupes, totaux et images aux bonnes lignes', () {
@@ -112,7 +177,7 @@ void main() {
     ]) {
       expect(feuille, contains(titre));
     }
-    expect(feuille, contains('640 FCFA'));
+    expect(feuille, contains('320 FCFA'));
     expect(feuille, contains('<c r="H10"><v>1600</v></c>'));
     expect(feuille, contains('<c r="J4"><v>2</v></c>'));
     expect(dessin, contains('<xdr:row>3</xdr:row>'));

@@ -4,6 +4,9 @@ import 'package:printing/printing.dart';
 import 'package:flutter/material.dart';
 import 'package:divina_shopping/app.dart';
 import 'article_image.dart';
+import 'heure_cameroun.dart';
+import 'details_article.dart';
+import 'indicateurs_article.dart';
 import 'cadre_liste_vide.dart';
 import 'etiquettes_pdf.dart';
 import 'police_pdf.dart';
@@ -13,6 +16,8 @@ import 'commandes_fournisseur.dart';
 import 'montants.dart';
 import 'prix_achat.dart';
 import 'messages_erreur.dart';
+import 'recherche_article.dart';
+import 'selection_fournisseur.dart';
 
 pw.Document creerEtiquetteApprovisionnement(
   Produit produit,
@@ -73,10 +78,12 @@ pw.Document creerEtiquetteApprovisionnement(
 class ApprovisionnementPage extends StatefulWidget {
   final String role; // 'Gestionnaire' ou 'Propriétaire'
   final Produit? produitInitial;
+  final String? demandeInitialeId;
   const ApprovisionnementPage({
     super.key,
     required this.role,
     this.produitInitial,
+    this.demandeInitialeId,
   });
   @override
   State<ApprovisionnementPage> createState() => _ApprovisionnementPageState();
@@ -88,10 +95,11 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   final qteCtrl = TextEditingController();
   final prixAchatCtrl = TextEditingController();
   final fournisseurCtrl = TextEditingController();
-  DateTime date = DateTime.now();
+  DateTime date = heureCameroun(DateTime.now());
   bool enCours = false;
   bool impressionEnCours = false;
   bool chargementDemandes = false;
+  bool afficherArchivesDemandes = false;
   List<Map<String, dynamic>> demandes = [];
   List<Map<String, dynamic>> fournisseursListe = [];
   Map<String, String> fournisseursParArticle = {};
@@ -112,8 +120,12 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     fournisseurCtrl.clear();
     prixAchatCtrl.clear();
     final fournisseurId = fournisseursParArticle[produit.code];
-    if (fournisseurId == null ||
-        !fournisseursListe.any((f) => f['id'].toString() == fournisseurId)) {
+    if (fournisseurId == null) {
+      fournisseurCtrl.text =
+          fournisseurParDefaut(fournisseursListe)?['id']?.toString() ?? '';
+      return;
+    }
+    if (!fournisseursListe.any((f) => f['id'].toString() == fournisseurId)) {
       return;
     }
     fournisseurCtrl.text = fournisseurId;
@@ -171,7 +183,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     super.initState();
     if (_proprietaire) _chargerFournisseurs();
     produitChoisi = widget.produitInitial;
-    if (_proprietaire) _chargerDemandes();
+    if (_proprietaire || widget.demandeInitialeId != null) _chargerDemandes();
   }
 
   @override
@@ -182,13 +194,28 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     super.dispose();
   }
 
-  Future<void> _chargerDemandes() async {
+  Future<void> _chargerDemandes({bool? archives}) async {
+    final afficherArchives = archives ?? afficherArchivesDemandes;
     setState(() => chargementDemandes = true);
     try {
-      final resultat = await Supa.getDemandesApprovisionnement();
+      final resultat = await Supa.getDemandesApprovisionnement(
+        archivees: afficherArchives,
+      );
       if (!mounted) return;
+      final cible = widget.demandeInitialeId;
+      final selection = resultat
+          .where(
+            (d) => cible == null
+                ? afficherArchives ||
+                      ['A_VALIDER', 'REFUSEE'].contains(d['statut'])
+                : d['id'].toString() == cible,
+          )
+          .toList();
+      if (cible != null && selection.isEmpty) {
+        throw StateError('Demande introuvable ou inaccessible.');
+      }
       setState(() {
-        demandes = resultat.where((d) => d['statut'] == 'A_VALIDER').toList();
+        demandes = selection;
         chargementDemandes = false;
       });
     } catch (error) {
@@ -496,11 +523,72 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     }
   }
 
+  Future<void> _archiverDemande(Map<String, dynamic> demande) async {
+    setState(() => enCours = true);
+    try {
+      await Supa.archiverDemandeApprovisionnement(demande['id'].toString());
+      await _chargerDemandes();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Demande déplacée dans les archives.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Archivage impossible : ${texteErreur(error)}')),
+      );
+    } finally {
+      if (mounted) setState(() => enCours = false);
+    }
+  }
+
+  Future<void> _supprimerDemande(Map<String, dynamic> demande) async {
+    final confirmer = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer définitivement la demande ?'),
+        content: Text(
+          'La demande ${demande['reference']} sera supprimée des archives.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('SUPPRIMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirmer != true || !mounted) return;
+    setState(() => enCours = true);
+    try {
+      await Supa.supprimerDemandeApprovisionnementArchivee(
+        demande['id'].toString(),
+      );
+      await _chargerDemandes();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Demande supprimée définitivement.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Suppression impossible : ${texteErreur(error)}'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => enCours = false);
+    }
+  }
+
   Widget _demandesEnAttente() {
     if (chargementDemandes) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (demandes.isEmpty) return const SizedBox.shrink();
     final liste = ListView.builder(
       shrinkWrap: demandes.length <= 4,
       physics: demandes.length > 4
@@ -515,27 +603,60 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
           subtitle: Text(
-            '${demande['quantite']} unité(s) · demande de ${demande['demandeur']}',
+            '${demande['quantite']} unité(s) · demande de ${demande['demandeur']}'
+            '\nStatut : ${demande['statut']}',
           ),
-          trailing: Wrap(
-            spacing: 0,
-            children: [
-              IconButton(
-                tooltip: 'Confirmer et mettre à jour le stock',
-                onPressed: enCours
-                    ? null
-                    : () => _traiterDemande(demande, approuver: true),
-                icon: const Icon(Icons.check_circle, color: Colors.green),
-              ),
-              IconButton(
-                tooltip: 'Refuser la demande',
-                onPressed: enCours
-                    ? null
-                    : () => _traiterDemande(demande, approuver: false),
-                icon: const Icon(Icons.cancel_outlined, color: Colors.red),
-              ),
-            ],
-          ),
+          trailing:
+              _proprietaire &&
+                  !afficherArchivesDemandes &&
+                  demande['statut'] == 'A_VALIDER'
+              ? Wrap(
+                  spacing: 0,
+                  children: [
+                    IconButton(
+                      tooltip: 'Confirmer et mettre à jour le stock',
+                      onPressed: enCours
+                          ? null
+                          : () => _traiterDemande(demande, approuver: true),
+                      icon: const Icon(Icons.check_circle, color: Colors.green),
+                    ),
+                    IconButton(
+                      tooltip: 'Refuser la demande',
+                      onPressed: enCours
+                          ? null
+                          : () => _traiterDemande(demande, approuver: false),
+                      icon: const Icon(
+                        Icons.cancel_outlined,
+                        color: Colors.red,
+                      ),
+                    ),
+                  ],
+                )
+              : demande['statut'] == 'REFUSEE'
+              ? PopupMenuButton<String>(
+                  tooltip: 'Actions de la demande',
+                  enabled: !enCours,
+                  onSelected: (action) {
+                    if (action == 'archiver') {
+                      _archiverDemande(demande);
+                    } else if (action == 'supprimer') {
+                      _supprimerDemande(demande);
+                    }
+                  },
+                  itemBuilder: (_) => [
+                    if (!afficherArchivesDemandes)
+                      const PopupMenuItem(
+                        value: 'archiver',
+                        child: Text('Archiver'),
+                      ),
+                    if (afficherArchivesDemandes)
+                      const PopupMenuItem(
+                        value: 'supprimer',
+                        child: Text('Supprimer définitivement'),
+                      ),
+                  ],
+                )
+              : null,
         );
       },
     );
@@ -545,18 +666,55 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'APPROVISIONNEMENTS À CONFIRMER',
-              style: TextStyle(fontWeight: FontWeight.w900),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    afficherArchivesDemandes
+                        ? 'ARCHIVES DES APPROVISIONNEMENTS'
+                        : 'APPROVISIONNEMENTS À CONFIRMER',
+                    style: const TextStyle(fontWeight: FontWeight.w900),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: enCours
+                      ? null
+                      : () {
+                          setState(
+                            () => afficherArchivesDemandes =
+                                !afficherArchivesDemandes,
+                          );
+                          _chargerDemandes();
+                        },
+                  icon: Icon(
+                    afficherArchivesDemandes
+                        ? Icons.inbox_outlined
+                        : Icons.archive_outlined,
+                  ),
+                  label: Text(
+                    afficherArchivesDemandes ? 'Demandes' : 'Archives',
+                  ),
+                ),
+              ],
             ),
             const Divider(),
-            SizedBox(
-              height: demandes.length > 4 ? 320 : null,
-              child: Scrollbar(
-                thumbVisibility: demandes.length > 4,
-                child: liste,
+            if (demandes.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text(
+                  afficherArchivesDemandes
+                      ? 'Aucune demande archivée.'
+                      : 'Aucune demande à confirmer ou refusée.',
+                ),
+              )
+            else
+              SizedBox(
+                height: demandes.length > 4 ? 320 : null,
+                child: Scrollbar(
+                  thumbVisibility: demandes.length > 4,
+                  child: liste,
+                ),
               ),
-            ),
           ],
         ),
       ),
@@ -587,10 +745,9 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
           textAlign: TextAlign.center,
         ),
       ),
-      // ===== CENTRÉ ICI =====
       body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
+        child: SizedBox(
+          width: double.infinity,
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -600,7 +757,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                   const CommandesFournisseursEnAttenteBanniere(
                     role: 'PROPRIETAIRE',
                   ),
-                if (_proprietaire) ...[
+                if (_proprietaire || widget.demandeInitialeId != null) ...[
                   const SizedBox(height: 12),
                   _demandesEnAttente(),
                 ],
@@ -633,127 +790,113 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                     ),
                   ],
                 ),
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final produit = await rechercherArticleParPhoto(
+                      context,
+                      Donnees.produits,
+                      role: widget.role,
+                    );
+                    if (produit != null && mounted) {
+                      setState(() => _selectionnerProduit(produit));
+                    }
+                  },
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  label: const Text('RECHERCHER PAR PHOTO'),
+                ),
                 const SizedBox(height: 16),
                 if (produitChoisi == null && resultats.isEmpty)
                   const CadreListeVide('Aucun article trouvé.'),
                 if (produitChoisi == null)
                   for (var p in resultats)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: Material(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(12),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: () => setState(() {
-                            _selectionnerProduit(p);
-                          }),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Row(
-                              children: [
-                                ArticleImage(chemin: p.imageUrl, code: p.code),
-                                const SizedBox(width: 8),
-                                Expanded(
+                    CarteArticle(
+                      color: Colors.white,
+                      onTap: () => setState(() {
+                        _selectionnerProduit(p);
+                      }),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              ArticleImage(
+                                chemin: p.imageUrl,
+                                code: p.code,
+                                taille: 64,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      p.nom,
+                                      style: const TextStyle(
+                                        color: bleuNuit,
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 16,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      'Code ${p.code}',
+                                      style: const TextStyle(
+                                        color: Color(0xFF596579),
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              BadgeStockArticle(stock: p.stock),
+                              BadgePrixVenteArticle(prix: p.prixVente),
+                              if (_proprietaire)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 6,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF5EFE6),
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: dore),
+                                  ),
                                   child: Column(
                                     mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        p.nom,
-                                        textAlign: TextAlign.center,
-                                        style: const TextStyle(
+                                      const Text(
+                                        'PRIX D’ACHAT',
+                                        style: TextStyle(
                                           color: bleuNuit,
-                                          fontWeight: FontWeight.w700,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
                                         ),
                                       ),
-                                      const SizedBox(height: 5),
-                                      Wrap(
-                                        alignment: WrapAlignment.center,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        spacing: 6,
-                                        runSpacing: 4,
-                                        children: [
-                                          Text(
-                                            'Code ${p.code}',
-                                            textAlign: TextAlign.center,
-                                            style: const TextStyle(
-                                              color: Color(0xFF596579),
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 8,
-                                              vertical: 3,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFEAF0F8),
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                            ),
-                                            child: Text(
-                                              'Stock : ${p.stock}',
-                                              style: const TextStyle(
-                                                color: bleuNuit,
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w700,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
+                                      Text(
+                                        prixAchatAffiche(p),
+                                        style: const TextStyle(
+                                          color: bleuNuit,
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w900,
+                                        ),
                                       ),
                                     ],
                                   ),
                                 ),
-                                if (_proprietaire) ...[
-                                  const SizedBox(width: 8),
-                                  ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 125,
-                                    ),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 6,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF5EFE6),
-                                        borderRadius: BorderRadius.circular(10),
-                                        border: Border.all(color: dore),
-                                      ),
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.end,
-                                        children: [
-                                          const Text(
-                                            'PRIX D’ACHAT',
-                                            textAlign: TextAlign.right,
-                                            style: TextStyle(
-                                              color: bleuNuit,
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          Text(
-                                            prixAchatAffiche(p),
-                                            textAlign: TextAlign.right,
-                                            style: const TextStyle(
-                                              color: bleuNuit,
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.w900,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
+                            ],
                           ),
-                        ),
+                        ],
                       ),
                     ),
                 if (produitChoisi != null) ...[
@@ -807,6 +950,10 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                               child: const Text('CHANGER'),
                             ),
                           ],
+                        ),
+                        DetailsArticle(
+                          produit: produitChoisi!,
+                          role: widget.role,
                         ),
                         const SizedBox(height: 12),
                         TextField(
@@ -865,8 +1012,9 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                             }),
                           ),
                         const SizedBox(height: 10),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
                             const Text('Date : '),
                             Text('${date.day}/${date.month}/${date.year}'),

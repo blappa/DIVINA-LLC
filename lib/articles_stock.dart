@@ -1,12 +1,18 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'messages_erreur.dart';
 
 import 'app.dart';
 import 'article_image.dart';
+import 'details_article.dart';
+import 'indicateurs_article.dart';
 import 'cadre_liste_vide.dart';
 import 'galerie_articles.dart';
 import 'montants.dart';
 import 'prix_achat.dart';
+import 'heure_cameroun.dart';
+import 'recherche_article.dart';
 import 'supabase_service.dart';
 
 class ArticlesStockPage extends StatefulWidget {
@@ -40,7 +46,9 @@ Future<void> actualiserPrixArticles(
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Impossible de charger les valeurs : ${texteErreur(error)}'),
+        content: Text(
+          'Impossible de charger les valeurs : ${texteErreur(error)}',
+        ),
       ),
     );
     return;
@@ -165,6 +173,325 @@ Future<void> actualiserPrixArticles(
 class _ArticlesStockPageState extends State<ArticlesStockPage> {
   bool _importEnCours = false;
   bool _actualisationEnCours = false;
+  final Set<String> _archivagesEnCours = {};
+  Map<String, int> _nombresPhotos = {};
+  List<ArticleStockInfo>? _infos;
+  bool _chargementInfos = false;
+  final _formulaireFiltres = GlobalKey<FormState>();
+  final _prixMin = TextEditingController();
+  final _prixMax = TextEditingController();
+  final _recherche = TextEditingController();
+  String? _codeRechercheExacte;
+  String? _fournisseurId;
+  bool _stockVide = false;
+  bool _sansPhoto = false;
+  DateTimeRange? _dates;
+  double? _minApplique;
+  double? _maxApplique;
+
+  @override
+  void dispose() {
+    _prixMin.dispose();
+    _prixMax.dispose();
+    _recherche.dispose();
+    super.dispose();
+  }
+
+  Future<void> _chargerInfos() async {
+    if (_chargementInfos) return;
+    setState(() => _chargementInfos = true);
+    try {
+      final infos = await Supa.getArticlesStock(archives: false);
+      if (mounted) setState(() => _infos = infos);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible de charger les filtres : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _chargementInfos = false);
+    }
+  }
+
+  Future<void> _ouvrirArchives() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ArticlesArchivesPage(role: widget.role),
+      ),
+    );
+    if (!mounted) return;
+    setState(() {});
+    await _chargerNombresPhotos();
+    if (_infos != null) await _chargerInfos();
+  }
+
+  List<Produit> _filtrer(List<Produit> produits) {
+    final infos = _infos;
+    if (infos == null) return produits;
+    final parCode = {for (final info in infos) info.produit.code: info};
+    return produits.where((produit) {
+      final info = parCode[produit.code];
+      if (info == null) return false;
+      if (_fournisseurId != null && info.fournisseurId != _fournisseurId)
+        return false;
+      if (_stockVide && produit.stock != 0) return false;
+      if (_sansPhoto && info.nombrePhotos != 0) return false;
+      if (_dates != null) {
+        final date = info.dateCreation;
+        if (date == null) return false;
+        final debut = debutDateCameroun(_dates!.start);
+        final fin = debutDateCameroun(_dates!.end).add(const Duration(days: 1));
+        if (date.isBefore(debut) || !date.isBefore(fin)) return false;
+      }
+      if (_minApplique != null || _maxApplique != null) {
+        final prix = info.produit.localisationFournisseur == 'ETRANGER'
+            ? info.produit.prixAchatUsd
+            : info.produit.prixAchat.toDouble();
+        if (prix == null ||
+            (_minApplique != null && prix < _minApplique!) ||
+            (_maxApplique != null && prix > _maxApplique!))
+          return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  Widget _filtres() {
+    final infos = _infos;
+    final fournisseurs = <String, ArticleStockInfo>{};
+    for (final info in infos ?? <ArticleStockInfo>[]) {
+      if (info.fournisseurId != null) fournisseurs[info.fournisseurId!] = info;
+    }
+    final selection = fournisseurs[_fournisseurId];
+    final localisation = selection?.produit.localisationFournisseur;
+    final devise = localisation == 'ETRANGER' ? 'USD' : 'FCFA';
+    final prixAutorise =
+        widget.role == 'PROPRIETAIRE' &&
+        (localisation == 'CAMEROUN' || localisation == 'ETRANGER');
+    return ExpansionTile(
+      leading: const Icon(Icons.filter_list),
+      title: const Text('Filtres'),
+      onExpansionChanged: (ouvert) {
+        if (ouvert && _infos == null) _chargerInfos();
+      },
+      children: [
+        if (_chargementInfos)
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: CircularProgressIndicator(),
+          )
+        else if (infos == null)
+          TextButton(onPressed: _chargerInfos, child: const Text('RÉESSAYER'))
+        else
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Form(
+              key: _formulaireFiltres,
+              child: Column(
+                children: [
+                  DropdownButtonFormField<String>(
+                    initialValue: fournisseurs.containsKey(_fournisseurId)
+                        ? _fournisseurId
+                        : null,
+                    isExpanded: true,
+                    decoration: const InputDecoration(labelText: 'Fournisseur'),
+                    items: [
+                      const DropdownMenuItem(
+                        value: '',
+                        child: Text('Tous les fournisseurs'),
+                      ),
+                      for (final entry in fournisseurs.entries)
+                        DropdownMenuItem(
+                          value: entry.key,
+                          child: Text(
+                            entry.value.produit.fournisseur ??
+                                'Fournisseur inconnu',
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) => setState(() {
+                      _fournisseurId = value == null || value.isEmpty
+                          ? null
+                          : value;
+                      _prixMin.clear();
+                      _prixMax.clear();
+                      _minApplique = null;
+                      _maxApplique = null;
+                    }),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Stock vide'),
+                    value: _stockVide,
+                    onChanged: (value) => setState(() => _stockVide = value),
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Sans photo dans la galerie'),
+                    value: _sansPhoto,
+                    onChanged: (value) => setState(() => _sansPhoto = value),
+                  ),
+                  if (widget.role == 'PROPRIETAIRE') ...[
+                    if (!prixAutorise)
+                      const Text(
+                        'Sélectionnez un fournisseur avec une devise connue pour filtrer les prix.',
+                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _prixMin,
+                            enabled: prixAutorise,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: 'Achat min ($devise)',
+                            ),
+                            validator: (value) =>
+                                value == null || value.trim().isEmpty
+                                ? null
+                                : validerPrixFournisseur(value, localisation),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _prixMax,
+                            enabled: prixAutorise,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: InputDecoration(
+                              labelText: 'Achat max ($devise)',
+                            ),
+                            validator: (value) {
+                              if (value == null || value.trim().isEmpty)
+                                return null;
+                              final erreur = validerPrixFournisseur(
+                                value,
+                                localisation,
+                              );
+                              if (erreur != null) return erreur;
+                              final min = normaliserDecimal(
+                                _prixMin.text,
+                                positif: false,
+                              );
+                              final max = normaliserDecimal(
+                                value,
+                                positif: false,
+                              )!;
+                              if (min != null &&
+                                  double.parse(min) > double.parse(max)) {
+                                return 'Maximum inférieur au minimum';
+                              }
+                              return null;
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    TextButton(
+                      onPressed: prixAutorise
+                          ? () {
+                              if (!_formulaireFiltres.currentState!.validate())
+                                return;
+                              setState(() {
+                                final min = normaliserDecimal(
+                                  _prixMin.text,
+                                  positif: false,
+                                );
+                                final max = normaliserDecimal(
+                                  _prixMax.text,
+                                  positif: false,
+                                );
+                                _minApplique = min == null
+                                    ? null
+                                    : double.parse(min);
+                                _maxApplique = max == null
+                                    ? null
+                                    : double.parse(max);
+                              });
+                            }
+                          : null,
+                      child: const Text('APPLIQUER LES PRIX'),
+                    ),
+                  ],
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Dates de création'),
+                    subtitle: Text(
+                      _dates == null
+                          ? 'Toutes les dates'
+                          : '${_dates!.start.day}/${_dates!.start.month}/${_dates!.start.year} – '
+                                '${_dates!.end.day}/${_dates!.end.month}/${_dates!.end.year}',
+                    ),
+                    trailing: _dates == null
+                        ? const Icon(Icons.date_range)
+                        : IconButton(
+                            tooltip: 'Effacer les dates',
+                            icon: const Icon(Icons.clear),
+                            onPressed: () => setState(() => _dates = null),
+                          ),
+                    onTap: () async {
+                      final maintenant = heureCameroun(DateTime.now());
+                      final dates = await showDateRangePicker(
+                        context: context,
+                        firstDate: DateTime(2000),
+                        lastDate: DateTime(maintenant.year + 1),
+                        initialDateRange: _dates,
+                      );
+                      if (dates != null && mounted)
+                        setState(() => _dates = dates);
+                    },
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _fournisseurId = null;
+                      _stockVide = false;
+                      _sansPhoto = false;
+                      _dates = null;
+                      _prixMin.clear();
+                      _prixMax.clear();
+                      _minApplique = null;
+                      _maxApplique = null;
+                    }),
+                    child: const Text('RÉINITIALISER LES FILTRES'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (Donnees.produits.isNotEmpty) _chargerNombresPhotos();
+  }
+
+  Future<void> _chargerNombresPhotos() async {
+    try {
+      final nombres = await Supa.getNombresPhotosArticles();
+      if (mounted) setState(() => _nombresPhotos = nombres);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Compteurs de photos indisponibles : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
+  }
 
   Future<void> _actualiserPrix() async {
     if (_actualisationEnCours || widget.role != 'PROPRIETAIRE') return;
@@ -173,7 +500,10 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
       await actualiserPrixArticles(
         context,
         onMiseAJour: () {
-          if (mounted) setState(() {});
+          if (mounted) {
+            setState(() {});
+            if (_infos != null) unawaited(_chargerInfos());
+          }
         },
       );
     } finally {
@@ -191,14 +521,22 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
         ),
       ),
     );
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      await _chargerNombresPhotos();
+      if (_infos != null) await _chargerInfos();
+    }
   }
 
   Future<void> _creer() async {
     final creer = widget.onCreateArticle;
     if (creer == null) return;
     await creer();
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      await _chargerNombresPhotos();
+      if (_infos != null) await _chargerInfos();
+    }
   }
 
   Future<void> _importer() async {
@@ -207,6 +545,8 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     setState(() => _importEnCours = true);
     try {
       await importer();
+      if (mounted) await _chargerNombresPhotos();
+      if (mounted && _infos != null) await _chargerInfos();
     } finally {
       if (mounted) setState(() => _importEnCours = false);
     }
@@ -216,13 +556,149 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     final modifier = widget.onEditArticle;
     if (widget.role != 'PROPRIETAIRE' || modifier == null) return;
     await modifier(produit);
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      if (_infos != null) await _chargerInfos();
+    }
+  }
+
+  Future<void> _scannerArticle() async {
+    final article = await scannerArticleCatalogue(context, Donnees.produits);
+    _appliquerArticleRecherche(article);
+  }
+
+  Future<void> _rechercherParPhoto() async {
+    final article = await rechercherArticleParPhoto(
+      context,
+      Donnees.produits,
+      role: widget.role,
+    );
+    _appliquerArticleRecherche(article);
+  }
+
+  void _appliquerArticleRecherche(Produit? article) {
+    if (!mounted || article == null) return;
+    setState(() {
+      _codeRechercheExacte = article.code;
+      _recherche.text = article.code;
+    });
+  }
+
+  Future<void> _modifierCodeBarres(Produit produit) async {
+    final confirmer = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Générer un nouveau code-barres ?'),
+        content: Text(
+          'Le code actuel de ${produit.nom} sera remplacé et les vendeurs et gestionnaires seront notifiés.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('GÉNÉRER'),
+          ),
+        ],
+      ),
+    );
+    if (confirmer != true || !mounted) return;
+    try {
+      final ancienCode = produit.code;
+      final nouveauCode = await Supa.regenererCodeBarresArticle(ancienCode);
+      if (!mounted) return;
+      setState(() {
+        produit.code = nouveauCode;
+        final nombrePhotos = _nombresPhotos.remove(ancienCode);
+        if (nombrePhotos != null) _nombresPhotos[nouveauCode] = nombrePhotos;
+      });
+      if (_infos != null) await _chargerInfos();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Nouveau code-barres : $nouveauCode. Les employés ont été notifiés.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de modifier le code-barres : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _archiver(Produit produit) async {
+    if (widget.role != 'PROPRIETAIRE' ||
+        _archivagesEnCours.contains(produit.code))
+      return;
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer cet article ?'),
+        content: Text(
+          '« ${produit.nom} » sera archivé et son historique conservé. '
+          'La suppression est impossible s’il reste du stock ou si une commande est en cours. '
+          'Un retour ultérieur réactivera l’article.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('SUPPRIMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true ||
+        !mounted ||
+        _archivagesEnCours.contains(produit.code)) {
+      return;
+    }
+    setState(() => _archivagesEnCours.add(produit.code));
+    try {
+      await Supa.archiverArticle(produit.code);
+      Donnees.produits.removeWhere((element) => element.code == produit.code);
+      if (!mounted) return;
+      setState(() {});
+      if (_infos != null) await _chargerInfos();
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Article archivé.')));
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de supprimer l’article : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _archivagesEnCours.remove(produit.code));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final proprietaire = widget.role == 'PROPRIETAIRE';
-    final produits = Donnees.produits;
+    final filtres = _filtrer(Donnees.produits);
+    final produits = _codeRechercheExacte == null
+        ? filtrerArticles(filtres, _recherche.text)
+        : filtres
+              .where((produit) => produit.code == _codeRechercheExacte)
+              .toList();
     return Scaffold(
       appBar: AppBar(
         title: const Text('Articles & stock'),
@@ -235,10 +711,56 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
               onPressed: _actualisationEnCours ? null : _actualiserPrix,
               icon: const Icon(Icons.currency_exchange),
             ),
+          if (proprietaire)
+            IconButton(
+              tooltip: 'Archivage',
+              onPressed: _ouvrirArchives,
+              icon: const Icon(Icons.inventory_2_outlined),
+            ),
         ],
       ),
       body: Column(
         children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: TextField(
+              controller: _recherche,
+              onChanged: (_) => setState(() => _codeRechercheExacte = null),
+              decoration: InputDecoration(
+                labelText: 'Rechercher un article ou un code-barres',
+                prefixIcon: const Icon(Icons.search),
+                border: const OutlineInputBorder(),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_recherche.text.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Effacer la recherche',
+                        onPressed: () => setState(() {
+                          _recherche.clear();
+                          _codeRechercheExacte = null;
+                        }),
+                        icon: const Icon(Icons.clear),
+                      ),
+                    IconButton(
+                      tooltip: 'Scanner un article',
+                      onPressed: _scannerArticle,
+                      icon: const Icon(Icons.qr_code_scanner),
+                    ),
+                    IconButton(
+                      tooltip: 'Rechercher par photo',
+                      onPressed: _rechercherParPhoto,
+                      icon: const Icon(Icons.add_a_photo_outlined),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 300),
+            child: SingleChildScrollView(child: _filtres()),
+          ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
             child: Text(
@@ -248,11 +770,15 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
           ),
           Expanded(
             child: produits.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(12),
+                ? Padding(
+                    padding: const EdgeInsets.all(12),
                     child: Align(
                       alignment: Alignment.topCenter,
-                      child: CadreListeVide('Aucun article en stock.'),
+                      child: CadreListeVide(
+                        _recherche.text.trim().isEmpty
+                            ? 'Aucun article en stock.'
+                            : 'Aucun article ne correspond à la recherche ou aux filtres.',
+                      ),
                     ),
                   )
                 : ListView.builder(
@@ -260,50 +786,102 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                     itemCount: produits.length,
                     itemBuilder: (context, index) {
                       final produit = produits[index];
-                      return Card(
-                        child: ListTile(
-                          leading: ArticleImage(
-                            chemin: produit.imageUrl,
-                            code: produit.code,
-                          ),
-                          title: Text(
-                            produit.nom,
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Text(
-                            'Stock : ${produit.stock}  •  Code-barres : ${produit.code}'
-                            '${produit.fournisseur != null ? '\nFournisseur : ${produit.fournisseur}' : ''}'
-                            '${proprietaire ? '\nAchat : ${prixAchatAffiche(produit)}\nVente : ${produit.prixVente} FCFA' : ''}',
-                          ),
-                          onTap: proprietaire && widget.onEditArticle != null
-                              ? () => _modifier(produit)
-                              : null,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (!proprietaire)
-                                Text(
-                                  '${produit.prixVente} FCFA',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w900,
+                      return CarteArticle(
+                        onTap: proprietaire && widget.onEditArticle != null
+                            ? () => _modifier(produit)
+                            : null,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                ArticleImage(
+                                  chemin: produit.imageUrl,
+                                  code: produit.code,
+                                  taille: 64,
+                                  nombrePhotos: _nombresPhotos[produit.code],
+                                  onTap:
+                                      proprietaire ||
+                                          widget.role == 'GESTIONNAIRE'
+                                      ? () => _gererPhotos(produit)
+                                      : null,
+                                ),
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        produit.nom,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleMedium
+                                            ?.copyWith(
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text('Code-barres : ${produit.code}'),
+                                      if (produit.fournisseur != null) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Fournisseur : ${produit.fournisseur}',
+                                        ),
+                                      ],
+                                      if (proprietaire) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          'Achat : ${prixAchatAffiche(produit)}',
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
-                              if (proprietaire || widget.role == 'GESTIONNAIRE')
-                                IconButton(
-                                  tooltip: 'Gérer les photos',
-                                  icon: const Icon(
-                                    Icons.photo_library_outlined,
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                BadgeStockArticle(stock: produit.stock),
+                                BadgePrixVenteArticle(prix: produit.prixVente),
+                              ],
+                            ),
+                            if (proprietaire) ...[
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  if (widget.onEditArticle != null)
+                                    IconButton(
+                                      tooltip: 'Modifier l’article',
+                                      icon: const Icon(Icons.edit_outlined),
+                                      onPressed: () => _modifier(produit),
+                                    ),
+                                  IconButton(
+                                    tooltip: 'Générer un nouveau code-barres',
+                                    icon: const Icon(Icons.qr_code_2),
+                                    onPressed: () =>
+                                        _modifierCodeBarres(produit),
                                   ),
-                                  onPressed: () => _gererPhotos(produit),
-                                ),
-                              if (proprietaire && widget.onEditArticle != null)
-                                IconButton(
-                                  tooltip: 'Modifier l’article',
-                                  icon: const Icon(Icons.edit_outlined),
-                                  onPressed: () => _modifier(produit),
-                                ),
+                                  IconButton(
+                                    tooltip: 'Supprimer l’article',
+                                    icon: const Icon(Icons.delete_outline),
+                                    onPressed:
+                                        _archivagesEnCours.contains(
+                                          produit.code,
+                                        )
+                                        ? null
+                                        : () => _archiver(produit),
+                                  ),
+                                ],
+                              ),
                             ],
-                          ),
+                          ],
                         ),
                       );
                     },
@@ -366,4 +944,258 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
           : null,
     );
   }
+}
+
+class ArticlesArchivesPage extends StatefulWidget {
+  const ArticlesArchivesPage({super.key, required this.role});
+
+  final String role;
+
+  @override
+  State<ArticlesArchivesPage> createState() => _ArticlesArchivesPageState();
+}
+
+class _ArticlesArchivesPageState extends State<ArticlesArchivesPage> {
+  List<ArticleStockInfo>? _articles;
+  String? _erreur;
+  String _recherche = '';
+  final Set<String> _enCours = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _charger();
+  }
+
+  Future<void> _charger() async {
+    try {
+      final articles = await Supa.getArticlesStock(archives: true);
+      if (mounted)
+        setState(() {
+          _articles = articles;
+          _erreur = null;
+        });
+    } catch (error) {
+      if (mounted) setState(() => _erreur = texteErreur(error));
+    }
+  }
+
+  Future<void> _agir(ArticleStockInfo info, {required bool supprimer}) async {
+    final produit = info.produit;
+    if (_enCours.contains(produit.code)) return;
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          supprimer ? 'Supprimer définitivement ?' : 'Réactiver cet article ?',
+        ),
+        content: Text(
+          supprimer
+              ? '« ${produit.nom} » disparaîtra de l’archivage. Sa fiche technique restera liée aux documents. '
+                    'Une réception ou un retour avec du stock le réactivera automatiquement.'
+              : '« ${produit.nom} » reviendra dans le catalogue actif avec ses informations.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(supprimer ? 'SUPPRIMER DÉFINITIVEMENT' : 'RÉACTIVER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted || _enCours.contains(produit.code)) return;
+    setState(() => _enCours.add(produit.code));
+    try {
+      if (supprimer) {
+        await Supa.supprimerArticleDefinitivement(produit.code);
+      } else {
+        await Supa.restaurerArticle(produit.code);
+      }
+      if (!mounted) return;
+      setState(
+        () => _articles?.removeWhere(
+          (article) => article.produit.code == produit.code,
+        ),
+      );
+      if (!supprimer) {
+        try {
+          Donnees.produits = await Supa.getArticles();
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Article réactivé, mais la liste n’a pas pu être rechargée : ${texteErreur(error)}',
+                ),
+              ),
+            );
+          }
+          return;
+        }
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            supprimer
+                ? 'Article supprimé de l’archivage.'
+                : 'Article réactivé.',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible de traiter l’article : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _enCours.remove(produit.code));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      title: const Text('Archivage'),
+      backgroundColor: rougeC,
+      foregroundColor: Colors.white,
+      actions: [
+        IconButton(
+          tooltip: 'Actualiser',
+          onPressed: _charger,
+          icon: const Icon(Icons.refresh),
+        ),
+      ],
+    ),
+    body: _erreur != null
+        ? Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text('Impossible de charger les archives : $_erreur'),
+                TextButton(onPressed: _charger, child: const Text('RÉESSAYER')),
+              ],
+            ),
+          )
+        : _articles == null
+        ? const Center(child: CircularProgressIndicator())
+        : Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: TextField(
+                  onChanged: (valeur) => setState(() => _recherche = valeur),
+                  decoration: const InputDecoration(
+                    labelText: 'Rechercher un article ou un code-barres',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: Builder(
+                  builder: (context) {
+                    final articles = _articles!
+                        .where(
+                          (info) => correspondRechercheArticle(
+                            '${info.produit.nom} ${info.produit.code}',
+                            _recherche,
+                          ),
+                        )
+                        .toList();
+                    if (articles.isEmpty) {
+                      return Center(
+                        child: CadreListeVide(
+                          _articles!.isEmpty
+                              ? 'Aucun article archivé.'
+                              : 'Aucun article trouvé.',
+                        ),
+                      );
+                    }
+                    return ListView.builder(
+                      padding: const EdgeInsets.all(12),
+                      itemCount: articles.length,
+                      itemBuilder: (context, index) {
+                        final info = articles[index];
+                        final produit = info.produit;
+                        return CarteArticle(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  ArticleImage(
+                                    chemin: produit.imageUrl,
+                                    taille: 64,
+                                    nombrePhotos: info.nombrePhotos,
+                                  ),
+                                  const SizedBox(width: 14),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          produit.nom,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .titleMedium
+                                              ?.copyWith(
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(produit.code),
+                                        const SizedBox(height: 4),
+                                        DetailsArticle(
+                                          produit: produit,
+                                          role: widget.role,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Réactiver l’article',
+                                    onPressed: _enCours.contains(produit.code)
+                                        ? null
+                                        : () => _agir(info, supprimer: false),
+                                    icon: const Icon(Icons.restore),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Supprimer définitivement',
+                                    onPressed: _enCours.contains(produit.code)
+                                        ? null
+                                        : () => _agir(info, supprimer: true),
+                                    icon: const Icon(
+                                      Icons.delete_forever_outlined,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+  );
 }

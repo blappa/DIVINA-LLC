@@ -8,6 +8,7 @@ import 'package:printing/printing.dart';
 
 import 'app.dart';
 import 'article_image.dart';
+import 'details_article.dart';
 import 'cadre_liste_vide.dart';
 import 'etiquettes_pdf.dart';
 import 'notifications_employes.dart';
@@ -87,6 +88,7 @@ pw.Document creerFichierCodesBarres(
   List<Produit> produits,
   pw.Font police, {
   PdfPageFormat? formatEtiquette,
+  Map<String, pw.MemoryImage> photos = const {},
 }) {
   if (produits.isEmpty) {
     throw ArgumentError('Sélectionnez au moins un article.');
@@ -117,7 +119,9 @@ pw.Document creerFichierCodesBarres(
           pageFormat: formatEtiquette,
           margin: const pw.EdgeInsets.all(1 * PdfPageFormat.mm),
           build: (_) => pw.Center(
-            child: pw.FittedBox(child: _contenuCodeBarres(produit, barcode)),
+            child: pw.FittedBox(
+              child: _contenuCodeBarres(produit, barcode, photos[produit.code]),
+            ),
           ),
         ),
       );
@@ -136,7 +140,7 @@ pw.Document creerFichierCodesBarres(
           runSpacing: 3 * PdfPageFormat.mm,
           children: [
             for (final produit in articles)
-              _contenuCodeBarres(produit, barcode),
+              _contenuCodeBarres(produit, barcode, photos[produit.code]),
           ],
         ),
       ),
@@ -145,36 +149,52 @@ pw.Document creerFichierCodesBarres(
   return document;
 }
 
-pw.Widget _contenuCodeBarres(Produit produit, pw.Barcode barcode) =>
-    pw.SizedBox(
-      width: 60 * PdfPageFormat.mm,
-      height: 36 * PdfPageFormat.mm,
-      child: pw.Column(
-        mainAxisAlignment: pw.MainAxisAlignment.center,
-        children: [
-          pw.Text(
-            produit.nom,
-            maxLines: 2,
-            textAlign: pw.TextAlign.center,
-            style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
-          ),
-          pw.SizedBox(height: 2 * PdfPageFormat.mm),
-          pw.BarcodeWidget(
-            barcode: barcode,
-            data: produit.code,
-            width: 50 * PdfPageFormat.mm,
-            height: 15 * PdfPageFormat.mm,
-            drawText: false,
-          ),
-          pw.Text(produit.code, style: const pw.TextStyle(fontSize: 9)),
-        ],
-      ),
-    );
+pw.Widget _contenuCodeBarres(
+  Produit produit,
+  pw.Barcode barcode,
+  pw.ImageProvider? photo,
+) => photo != null
+    ? contenuCodeBarresAvecPhoto(
+        produit.nom,
+        produit.code,
+        photo,
+        largeur: 60 * PdfPageFormat.mm,
+        hauteur: 36 * PdfPageFormat.mm,
+      )
+    : pw.SizedBox(
+        width: 60 * PdfPageFormat.mm,
+        height: 36 * PdfPageFormat.mm,
+        child: pw.Column(
+          mainAxisAlignment: pw.MainAxisAlignment.center,
+          children: [
+            pw.Text(
+              produit.nom,
+              maxLines: 2,
+              textAlign: pw.TextAlign.center,
+              style: pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+            ),
+            pw.SizedBox(height: 2 * PdfPageFormat.mm),
+            pw.BarcodeWidget(
+              barcode: barcode,
+              data: produit.code,
+              width: 50 * PdfPageFormat.mm,
+              height: 15 * PdfPageFormat.mm,
+              drawText: false,
+            ),
+            pw.Text(produit.code, style: const pw.TextStyle(fontSize: 9)),
+          ],
+        ),
+      );
 
 class ReimpressionEtiquettesPage extends StatefulWidget {
-  const ReimpressionEtiquettesPage({super.key, required this.role});
+  const ReimpressionEtiquettesPage({
+    super.key,
+    required this.role,
+    this.demandeInitialeId,
+  });
 
   final String role;
+  final String? demandeInitialeId;
 
   @override
   State<ReimpressionEtiquettesPage> createState() =>
@@ -204,7 +224,15 @@ class _ReimpressionEtiquettesPageState
       erreur = null;
     });
     try {
-      final liste = await Supa.getDemandesReimpressionEtiquette();
+      var liste = await Supa.getDemandesReimpressionEtiquette();
+      if (widget.demandeInitialeId != null) {
+        liste = liste
+            .where((d) => d['id'].toString() == widget.demandeInitialeId)
+            .toList();
+        if (liste.isEmpty) {
+          throw StateError('Demande d’impression introuvable ou inaccessible.');
+        }
+      }
       final employes = _proprietaire ? await Supa.getEmployes() : <Employe>[];
       if (!mounted) return;
       setState(() {
@@ -462,6 +490,9 @@ class _ReimpressionEtiquettesPageState
                           ? demande['demandeur_nom']
                           : demande['destinataire_nom'])
                     : null;
+                final produit = produitCatalogueParCode(
+                  demande['code']?.toString(),
+                );
                 final iconeSuppression = IconButton(
                   tooltip: enAttente
                       ? 'Annuler la demande'
@@ -481,10 +512,21 @@ class _ReimpressionEtiquettesPageState
                       conserverPhotoHistorique: true,
                     ),
                     title: Text(demande['produit'].toString()),
-                    subtitle: Text(
-                      'Code-barres : ${demande['code']}'
-                      '${personne == null || '$personne'.isEmpty ? '' : '\n${aValider ? 'Demandé par' : 'Affecté à'} : $personne'}'
-                      '${aValider && !_proprietaire ? '\nEn attente de validation du propriétaire' : ''}',
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Code-barres : ${demande['code']}'
+                          '${personne == null || '$personne'.isEmpty ? '' : '\n${aValider ? 'Demandé par' : 'Affecté à'} : $personne'}'
+                          '${aValider && !_proprietaire ? '\nEn attente de validation du propriétaire' : ''}',
+                        ),
+                        if (produit != null)
+                          DetailsArticle(
+                            produit: produit,
+                            role: _proprietaire ? 'PROPRIETAIRE' : 'VENDEUR',
+                          ),
+                      ],
                     ),
                     trailing: aValider && _proprietaire
                         ? Row(
@@ -550,10 +592,12 @@ class _ReimpressionEtiquettesPageState
     try {
       final police = await chargerPolicePdf();
       final formatEtiquette = await chargerFormatEtiquettes();
+      final photos = await chargerPhotosEtiquettes(produits);
       final pdf = await creerFichierCodesBarres(
         produits,
         police,
         formatEtiquette: formatEtiquette,
+        photos: photos,
       ).save();
       await Printing.layoutPdf(
         name: 'codes-barres.pdf',
@@ -638,13 +682,14 @@ class _ReimpressionEtiquettesPageState
                           ? 'DEMANDES IMPRIMÉES'
                           : 'HISTORIQUE DES IMPRESSIONS',
                     ),
-                  CatalogueReimpressionEtiquettes(
-                    produits: Donnees.produits,
-                    proprietaire: _proprietaire,
-                    impressionEnCours: impressionEnCours != null,
-                    onDemander: _demander,
-                    onImprimer: _imprimerFichier,
-                  ),
+                  if (widget.demandeInitialeId == null)
+                    CatalogueReimpressionEtiquettes(
+                      produits: Donnees.produits,
+                      proprietaire: _proprietaire,
+                      impressionEnCours: impressionEnCours != null,
+                      onDemander: _demander,
+                      onImprimer: _imprimerFichier,
+                    ),
                 ],
               ),
             ),
@@ -1023,7 +1068,18 @@ class _CatalogueReimpressionEtiquettesState
                       ),
                     ),
                     title: Text(produit.nom),
-                    subtitle: Text('Code-barres : ${produit.code}'),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Code-barres : ${produit.code}'),
+                        DetailsArticle(
+                          produit: produit,
+                          role: widget.proprietaire
+                              ? 'PROPRIETAIRE'
+                              : 'GESTIONNAIRE',
+                        ),
+                      ],
+                    ),
                     trailing: IconButton(
                       tooltip: widget.proprietaire
                           ? 'Affecter l’impression'

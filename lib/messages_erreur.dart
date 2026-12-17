@@ -12,20 +12,25 @@ final _prefixe = RegExp(
 /// Message lisible d'une erreur, sans nom technique de classe.
 String texteErreur(Object? erreur) {
   if (erreur == null) return '';
-  if (erreur is PostgrestException) return erreur.message;
-  if (erreur is AuthException) return erreur.message;
-  if (erreur is http.ClientException &&
-      erreur.message.toLowerCase().contains('failed host lookup')) {
-    return 'Impossible de joindre le serveur. Vérifiez la connexion Internet ou les paramètres DNS, puis réessayez.';
+  final description = erreur.toString();
+  final erreurReseau =
+      erreur is http.ClientException ||
+      description.contains('SocketException') ||
+      (erreur is StateError && description.contains('ClientException'));
+  if (erreurReseau &&
+      description.toLowerCase().contains('failed host lookup')) {
+    return 'Impossible de joindre le serveur. Vérifiez votre connexion Internet, puis réessayez.';
   }
-  if (erreur is http.ClientException &&
+  if (erreurReseau &&
       RegExp(
         r'connection abort|connection reset|connection closed|connection refused|network is unreachable|failed to fetch',
         caseSensitive: false,
-      ).hasMatch(erreur.message)) {
+      ).hasMatch(description)) {
     return 'La connexion au serveur a été interrompue. Vérifiez votre connexion Internet, puis réessayez.';
   }
-  var texte = erreur.toString();
+  if (erreur is PostgrestException) return erreur.message;
+  if (erreur is AuthException) return erreur.message;
+  var texte = description;
   final postgrest = _postgrest.firstMatch(texte);
   if (postgrest != null) return postgrest.group(1)!;
   while (_prefixe.hasMatch(texte)) {

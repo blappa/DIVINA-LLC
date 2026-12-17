@@ -1,0 +1,1 @@
+revoke select (groupe_id) on public.employes from public, anon, authenticated;

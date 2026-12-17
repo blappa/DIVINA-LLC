@@ -1,11 +1,97 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'heure_cameroun.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:divina_shopping/app.dart';
 import 'supabase_service.dart';
 import 'cadre_liste_vide.dart';
+import 'commandes_vente.dart';
+import 'messages_erreur.dart';
+import 'prix_achat.dart';
+import 'groupes.dart';
+import 'recherche_article.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+
+typedef TopProduit = ({
+  String nom,
+  String code,
+  int quantite,
+  int total,
+  String? image,
+});
+
+List<TopProduit> calculerTopProduits(
+  List<Map<String, dynamic>> ventes, {
+  DateTime? maintenant,
+}) {
+  final produits = <String, TopProduit>{};
+  for (final vente in ventesProduitsDernier30Jours(
+    ventes,
+    maintenant: maintenant,
+  )) {
+    final nom = vente['produit']?.toString() ?? 'Article';
+    final code = vente['article_code']?.toString() ?? '';
+    final cle = code.isEmpty ? 'nom:$nom' : 'code:$code';
+    final precedent = produits[cle];
+    produits[cle] = (
+      nom: nom,
+      code: code,
+      quantite:
+          (precedent?.quantite ?? 0) + ((vente['qte'] as num?)?.toInt() ?? 0),
+      total: (precedent?.total ?? 0) + ((vente['total'] as num?)?.toInt() ?? 0),
+      image: vente['image_produit_url']?.toString() ?? precedent?.image,
+    );
+  }
+  final classement = produits.values.toList()
+    ..sort((a, b) {
+      final parQuantite = b.quantite.compareTo(a.quantite);
+      if (parQuantite != 0) return parQuantite;
+      final parTotal = b.total.compareTo(a.total);
+      return parTotal != 0 ? parTotal : a.nom.compareTo(b.nom);
+    });
+  return classement.take(5).toList();
+}
+
+int? calculerBeneficePeriode(
+  List<Map<String, dynamic>> ventes,
+  DateTime debut,
+  DateTime fin,
+) {
+  var benefice = 0;
+  for (final vente in ventes) {
+    final date = lireHeureCameroun(
+      vente['date_comptable'] ?? vente['created_at'],
+    );
+    if (date == null) return null;
+    final jour = DateTime(date.year, date.month, date.day);
+    if (jour.isBefore(debut) || !jour.isBefore(fin)) continue;
+    final total = vente['total'];
+    final cout = vente['cout'];
+    if (total is! num || cout is! num) return null;
+    benefice += total.toInt() - cout.toInt();
+  }
+  return benefice;
+}
+
+/// Taille de police du montant du chiffre d'affaires, réduite selon le
+/// nombre de chiffres pour rester lisible sans jamais faire passer
+/// « FCFA » à la ligne (le FittedBox qui l'entoure garantit en plus
+/// qu'il ne sera jamais découpé, même au-delà de 8 chiffres).
+double _tailleMontantCa(int montant) {
+  final chiffres = montant.abs().toString().length;
+  if (chiffres <= 5) return 64;
+  if (chiffres == 6) return 54;
+  if (chiffres == 7) return 46;
+  return 40;
+}
 
 class StatistiquesPage extends StatefulWidget {
   const StatistiquesPage({super.key});
@@ -15,11 +101,16 @@ class StatistiquesPage extends StatefulWidget {
 
 class _StatistiquesPageState extends State<StatistiquesPage> {
   String periode = 'Semaine'; // Semaine, Mois, Année
+  int _semainesPrecedentes = 0;
   Map<String, int> soldesComptes = {};
   List<Map<String, dynamic>> historiqueMouvements = [];
+  List<Map<String, dynamic>> ventesComptables = [];
   bool chargementSoldes = false;
   bool chargementHistorique = false;
-  
+  bool _actualisationEnCours = false;
+  String? erreurTresorerie;
+  Timer? _actualisation;
+
   // Calendrier et sélecteur de dates
   late DateTime dateDebut;
   late DateTime dateFin;
@@ -29,43 +120,65 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
   @override
   void initState() {
     super.initState();
-    final aujourd = DateTime.now();
+    final aujourd = heureCameroun(DateTime.now());
     dateFin = aujourd;
     dateDebut = aujourd.subtract(const Duration(days: 30));
-    moisAffiche = DateTime.now();
+    moisAffiche = aujourd;
     _chargerDonneesTresorerie();
+    _actualisation = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _chargerDonneesTresorerie(),
+    );
+  }
+
+  @override
+  void dispose() {
+    _actualisation?.cancel();
+    super.dispose();
   }
 
   Future<void> _chargerDonneesTresorerie() async {
+    if (_actualisationEnCours) return;
+    _actualisationEnCours = true;
     try {
       setState(() {
         chargementSoldes = true;
         chargementHistorique = true;
+        erreurTresorerie = null;
       });
       final soldes = await Supa.getSoldesComptes();
-      // Fallback: si aucune donnée, utiliser 0 pour les deux comptes
-      if (soldes.isEmpty) {
-        soldes['ESPECE'] = 0;
-        soldes['MOMO'] = 0;
+      if (!soldes.containsKey('ESPECE') || !soldes.containsKey('MOMO')) {
+        throw StateError('Un compte de trésorerie est introuvable.');
       }
       final historique = await Supa.getHistoriqueMouvements();
+      final ventes = await Supa.getVentesComptables();
+      await actualiserCaNet();
+      if (!mounted) return;
       setState(() {
         soldesComptes = soldes;
         historiqueMouvements = historique;
+        ventesComptables = ventes;
         chargementSoldes = false;
         chargementHistorique = false;
       });
     } catch (e) {
+      debugPrint('Impossible de charger la trésorerie : $e');
       if (mounted) {
+        final message = texteErreur(e);
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Erreur: $e')));
+        ).showSnackBar(SnackBar(content: Text('Erreur : $message')));
         setState(() {
-          soldesComptes = {'ESPECE': 0, 'MOMO': 0};
+          erreurTresorerie = message;
+          soldesComptes = {};
+          historiqueMouvements = [];
+          ventesComptables = [];
           chargementSoldes = false;
           chargementHistorique = false;
         });
       }
+    } finally {
+      _actualisationEnCours = false;
     }
   }
 
@@ -80,65 +193,201 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
   Map<DateTime, int> _caParJourDansPeriode(DateTime debut, DateTime fin) {
     final resultats = <DateTime, int>{};
     var dateActuelle = DateTime(debut.year, debut.month, debut.day);
-    final dateLimite = DateTime(fin.year, fin.month, fin.day).add(const Duration(days: 1));
-    
+    final dateLimite = DateTime(
+      fin.year,
+      fin.month,
+      fin.day,
+    ).add(const Duration(days: 1));
+
     while (dateActuelle.isBefore(dateLimite)) {
       resultats[dateActuelle] = 0;
       dateActuelle = dateActuelle.add(const Duration(days: 1));
     }
-    
-    for (final vente in Donnees.ventesJour) {
-      if (vente['is_delivery_fee'] == true) continue;
-      final date = DateTime.tryParse(vente['created_at']?.toString() ?? '');
+
+    for (final vente in Donnees.mouvementsCa) {
+      final date = lireHeureCameroun(vente['created_at']);
       if (date == null) continue;
       final dateJour = DateTime(date.year, date.month, date.day);
-      if (dateJour.isAfter(DateTime(debut.year, debut.month, debut.day).subtract(const Duration(days: 1))) &&
-          dateJour.isBefore(DateTime(fin.year, fin.month, fin.day).add(const Duration(days: 1)))) {
-        resultats[dateJour] = (resultats[dateJour] ?? 0) + (vente['total'] as int? ?? 0);
+      if (dateJour.isAfter(
+            DateTime(
+              debut.year,
+              debut.month,
+              debut.day,
+            ).subtract(const Duration(days: 1)),
+          ) &&
+          dateJour.isBefore(
+            DateTime(fin.year, fin.month, fin.day).add(const Duration(days: 1)),
+          )) {
+        resultats[dateJour] =
+            (resultats[dateJour] ?? 0) + (vente['total'] as int? ?? 0);
       }
     }
-    
+
     return resultats;
   }
 
-  Map<DateTime, int> _commandesParJourDansPeriode(DateTime debut, DateTime fin) {
+  Map<DateTime, int> _quantitesParJourDansPeriode(
+    DateTime debut,
+    DateTime fin,
+  ) {
     final resultats = <DateTime, int>{};
     var dateActuelle = DateTime(debut.year, debut.month, debut.day);
-    final dateLimite = DateTime(fin.year, fin.month, fin.day).add(const Duration(days: 1));
-    
+    final dateLimite = DateTime(
+      fin.year,
+      fin.month,
+      fin.day,
+    ).add(const Duration(days: 1));
+
     while (dateActuelle.isBefore(dateLimite)) {
       resultats[dateActuelle] = 0;
       dateActuelle = dateActuelle.add(const Duration(days: 1));
     }
-    
-    for (final vente in Donnees.ventesJour) {
+
+    for (final vente in ventesComptables) {
       if (vente['is_delivery_fee'] == true) continue;
-      final date = DateTime.tryParse(vente['created_at']?.toString() ?? '');
+      final date = lireHeureCameroun(
+        vente['date_comptable'] ?? vente['created_at'],
+      );
       if (date == null) continue;
       final dateJour = DateTime(date.year, date.month, date.day);
-      if (dateJour.isAfter(DateTime(debut.year, debut.month, debut.day).subtract(const Duration(days: 1))) &&
-          dateJour.isBefore(DateTime(fin.year, fin.month, fin.day).add(const Duration(days: 1)))) {
-        resultats[dateJour] = (resultats[dateJour] ?? 0) + 1;
+      if (dateJour.isAfter(
+            DateTime(
+              debut.year,
+              debut.month,
+              debut.day,
+            ).subtract(const Duration(days: 1)),
+          ) &&
+          dateJour.isBefore(
+            DateTime(fin.year, fin.month, fin.day).add(const Duration(days: 1)),
+          )) {
+        resultats[dateJour] =
+            (resultats[dateJour] ?? 0) + ((vente['qte'] as num?)?.toInt() ?? 0);
       }
     }
-    
     return resultats;
   }
 
-  List<Map<String, dynamic>> _ventesDeLaSemaine() {
-    final maintenant = DateTime.now();
-    final debut = maintenant.subtract(Duration(days: maintenant.weekday - 1));
+  void _afficherVentesDuJour(DateTime jour) {
+    final groupes = <String, List<Map<String, dynamic>>>{};
+    var index = 0;
+    for (final vente in ventesComptables) {
+      if (vente['is_delivery_fee'] == true) continue;
+      final date = lireHeureCameroun(
+        vente['date_comptable'] ?? vente['created_at'],
+      );
+      if (date == null ||
+          date.year != jour.year ||
+          date.month != jour.month ||
+          date.day != jour.day) {
+        continue;
+      }
+      final commande = vente['commande_vente_id']?.toString();
+      final operation = vente['operation_id']?.toString();
+      final cle = commande != null && commande.isNotEmpty
+          ? 'commande:$commande'
+          : operation != null && operation.isNotEmpty
+          ? 'operation:$operation'
+          : 'vente:${vente['id'] ?? index}';
+      groupes.putIfAbsent(cle, () => []).add(vente);
+      index++;
+    }
+    if (groupes.isEmpty) return;
+    final commandes = groupes.keys.any((cle) => cle.startsWith('commande:'))
+        ? Supa.getCommandesVente()
+        : Future.value(<Map<String, dynamic>>[]);
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Ventes du ${DateFormat('dd/MM/yyyy').format(jour)}'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: FutureBuilder<List<Map<String, dynamic>>>(
+            future: commandes,
+            builder: (context, snapshot) {
+              if (snapshot.hasError) {
+                return Text(
+                  'Impossible de charger les commandes : ${texteErreur(snapshot.error!)}',
+                );
+              }
+              if (!snapshot.hasData)
+                return const Center(child: CircularProgressIndicator());
+              final commandesParId = {
+                for (final commande in snapshot.requireData)
+                  commande['id'].toString(): commande,
+              };
+              return ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final entree in groupes.entries)
+                    Builder(
+                      builder: (context) {
+                        final commande = entree.key.startsWith('commande:')
+                            ? commandesParId[entree.key.substring(
+                                'commande:'.length,
+                              )]
+                            : null;
+                        return ListTile(
+                          onTap: commande == null
+                              ? null
+                              : () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) => DetailCommandeVentePage(
+                                      commande: commande,
+                                      role: 'PROPRIETAIRE',
+                                    ),
+                                  ),
+                                ),
+                          title: Text(
+                            entree.key.startsWith('commande:')
+                                ? (commande == null
+                                      ? 'Commande indisponible'
+                                      : commande['reference'].toString())
+                                : 'Vente directe',
+                            style: commande == null
+                                ? null
+                                : const TextStyle(
+                                    color: Colors.blue,
+                                    decoration: TextDecoration.underline,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                          ),
+                          subtitle: Text(
+                            '${entree.value.first['client'] ?? 'Client'} · ${entree.value.fold<int>(0, (total, vente) => total + ((vente['qte'] as num?)?.toInt() ?? 0))} articles',
+                          ),
+                          trailing: Text(
+                            '${entree.value.fold<int>(0, (total, vente) => total + ((vente['total'] as num?)?.toInt() ?? 0))} FCFA',
+                          ),
+                        );
+                      },
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('FERMER'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Map<String, dynamic>> _ventesDeLaSemaine([int semainesPrecedentes = 0]) {
+    final maintenant = heureCameroun(DateTime.now());
+    final debut = maintenant.subtract(
+      Duration(days: maintenant.weekday - 1 + semainesPrecedentes * 7),
+    );
     final jours = ['Lun', 'Mar', 'Mer', 'Jeu', 'Ven', 'Sam', 'Dim'];
     final resultats = <Map<String, dynamic>>[];
 
     for (var i = 0; i < 7; i++) {
       final jour = DateTime(debut.year, debut.month, debut.day + i);
       int total = 0;
-      for (final vente in Donnees.ventesJour) {
-        if (vente['is_delivery_fee'] == true) continue;
-        final date = DateTime.tryParse(
-          vente['created_at']?.toString() ?? '',
-        )?.toLocal();
+      for (final vente in Donnees.mouvementsCa) {
+        final date = lireHeureCameroun(vente['created_at']);
         if (date != null &&
             date.year == jour.year &&
             date.month == jour.month &&
@@ -162,52 +411,62 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     final pct = moisPrecedent == 0
         ? '0.0'
         : (diff / moisPrecedent * 100).toStringAsFixed(1);
-    final maxCa = caMois.isEmpty
-        ? 1
-        : caMois.map((e) => e['ca'] as int).reduce((a, b) => a > b ? a : b);
-    final ventesSemaine = _ventesDeLaSemaine();
-    final maxJour = ventesSemaine.isEmpty
-        ? 1
-        : ventesSemaine
-              .map((e) => e['total'] as int)
-              .reduce((a, b) => a > b ? a : b);
+    final maxCa = caMois.fold<int>(
+      1,
+      (maximum, e) => math.max(maximum, e['ca'] as int),
+    );
+    final ventesSemaineActuelle = _ventesDeLaSemaine();
+    final ventesSemaine = _semainesPrecedentes == 0
+        ? ventesSemaineActuelle
+        : _ventesDeLaSemaine(_semainesPrecedentes);
+    final maxJour = ventesSemaine.fold<int>(
+      1,
+      (maximum, e) => math.max(maximum, e['total'] as int),
+    );
 
-    Map<String, int> parProduit = {};
-    Map<String, int> parProduitQte = {};
-    Map<String, String> codeParProduit = {};
-    
-    // For TOPS, use last 30 days instead of just today
-    for (var v in ventesProduitsDernier30Jours(Donnees.ventesJour)) {
-      final produit = v['produit']?.toString() ?? 'Article';
-      final code = v['article_code']?.toString() ?? '';
-      parProduit[produit] =
-          (parProduit[produit] ?? 0) + ((v['total'] as num?)?.toInt() ?? 0);
-      parProduitQte[produit] = (parProduitQte[produit] ?? 0) + (v['qte'] as int? ?? 0);
-      codeParProduit[produit] = code;
-    }
-    
-    var top3 = parProduit.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-    top3 = top3.take(5).toList(); // Show top 5 instead of top 3
-
-    // Produit le plus vendu
-    final topProduitEntry = top3.isNotEmpty ? top3.first : null;
-    final topProduitNom = topProduitEntry?.key ?? 'Aucun';
-    final topProduitCode = topProduitEntry != null ? codeParProduit[topProduitEntry.key] ?? '' : '';
-    final topProduitQte = topProduitEntry != null ? parProduitQte[topProduitEntry.key] ?? 0 : 0;
-    final topProduitArticle = topProduitCode.isNotEmpty
-        ? Donnees.produits.firstWhere(
-            (p) => p.code == topProduitCode,
-            orElse: () => Donnees.produits.first,
-          )
-        : null;
+    final tops = calculerTopProduits(ventesComptables);
+    final articlesParCode = {for (final p in Donnees.produits) p.code: p};
 
     int totalPeriode = 0;
     if (periode == 'Semaine')
-      totalPeriode = ventesSemaine.fold(0, (s, e) => s + (e['total'] as int));
+      totalPeriode = ventesSemaineActuelle.fold(
+        0,
+        (s, e) => s + (e['total'] as int),
+      );
     if (periode == 'Mois') totalPeriode = moisActuel;
-    if (periode == 'Année')
-      totalPeriode = caMois.fold(0, (s, e) => s + (e['ca'] as int));
+    if (periode == 'Année') {
+      final annee = '${heureCameroun(DateTime.now()).year}-';
+      totalPeriode = caMois
+          .where((e) => (e['mois'] as String).startsWith(annee))
+          .fold(0, (s, e) => s + (e['ca'] as int));
+    }
+    final maintenant = heureCameroun(DateTime.now());
+    final debutSemaineGraphique =
+        DateTime(maintenant.year, maintenant.month, maintenant.day).subtract(
+          Duration(days: maintenant.weekday - 1 + 7 * _semainesPrecedentes),
+        );
+    final finSemaineGraphique = debutSemaineGraphique.add(
+      const Duration(days: 6),
+    );
+    final debutPeriode = switch (periode) {
+      'Semaine' => DateTime(
+        maintenant.year,
+        maintenant.month,
+        maintenant.day,
+      ).subtract(Duration(days: maintenant.weekday - 1)),
+      'Mois' => DateTime(maintenant.year, maintenant.month),
+      _ => DateTime(maintenant.year),
+    };
+    final finPeriode = switch (periode) {
+      'Semaine' => debutPeriode.add(const Duration(days: 7)),
+      'Mois' => DateTime(maintenant.year, maintenant.month + 1),
+      _ => DateTime(maintenant.year + 1),
+    };
+    final benefice = calculerBeneficePeriode(
+      ventesComptables,
+      debutPeriode,
+      finPeriode,
+    );
 
     return Scaffold(
       backgroundColor: fond,
@@ -220,10 +479,9 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
           textAlign: TextAlign.center,
         ),
       ),
-      // ===== CENTRÉ ICI =====
       body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 900),
+        child: SizedBox(
+          width: double.infinity,
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -251,6 +509,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                       const SizedBox(height: 12),
                       if (chargementSoldes)
                         const Center(child: CircularProgressIndicator())
+                      else if (erreurTresorerie != null)
+                        Text('Soldes indisponibles : $erreurTresorerie')
                       else if (soldesComptes.isEmpty)
                         const CadreListeVide('Aucune donnée de solde.')
                       else
@@ -276,7 +536,9 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
-                                      _formatMontant(soldesComptes['ESPECE'] ?? 0),
+                                      _formatMontant(
+                                        soldesComptes['ESPECE'] ?? 0,
+                                      ),
                                       style: const TextStyle(
                                         fontSize: 20,
                                         fontWeight: FontWeight.w900,
@@ -308,7 +570,9 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                     ),
                                     const SizedBox(height: 6),
                                     Text(
-                                      _formatMontant(soldesComptes['MOMO'] ?? 0),
+                                      _formatMontant(
+                                        soldesComptes['MOMO'] ?? 0,
+                                      ),
                                       style: const TextStyle(
                                         fontSize: 20,
                                         fontWeight: FontWeight.w900,
@@ -331,10 +595,13 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 ),
                 const SizedBox(height: 16),
                 // ===== HISTORIQUE MOUVEMENTS =====
-                _HistoriqueMouvementsTresorerie(
-                  mouvements: historiqueMouvements,
-                  enChargement: chargementHistorique,
-                ),
+                if (erreurTresorerie != null)
+                  Text('Historique indisponible : $erreurTresorerie')
+                else
+                  _HistoriqueMouvementsTresorerie(
+                    mouvements: historiqueMouvements,
+                    enChargement: chargementHistorique,
+                  ),
                 const SizedBox(height: 16),
                 // ===== STATISTIQUES VENTES (EXISTANT) =====
                 Container(
@@ -371,11 +638,20 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 ),
                 const SizedBox(height: 16),
                 Container(
+                  key: const ValueKey('carte_chiffre_affaires'),
                   width: double.infinity,
-                  padding: const EdgeInsets.all(16),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 36,
+                  ),
                   decoration: BoxDecoration(
-                    color: bleuNuit,
-                    borderRadius: BorderRadius.circular(16),
+                    gradient: const LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [Color(0xFF17243A), Color(0xFF040C19)],
+                    ),
+                    borderRadius: BorderRadius.circular(28),
+                    border: Border.all(color: const Color(0xFF77674C)),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.center,
@@ -385,34 +661,115 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                         textAlign: TextAlign.center,
                         style: const TextStyle(color: Colors.white70),
                       ),
-                      Text(
-                        '$totalPeriode F',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 28,
-                          fontWeight: FontWeight.w900,
+                      const SizedBox(height: 24),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '$totalPeriode FCFA',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: _tailleMontantCa(totalPeriode),
+                            fontWeight: FontWeight.w900,
+                          ),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        diff >= 0
-                            ? '📈 +$diff F (+$pct%) vs mois précédent'
-                            : '📉 $diff F ($pct%) vs mois précédent',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          color: Color(0xFFFFE9A8),
-                          fontWeight: FontWeight.bold,
-                        ),
+                      const SizedBox(height: 18),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            diff >= 0 ? Icons.trending_up : Icons.trending_down,
+                            color: const Color(0xFFEB454D),
+                            size: 32,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '${diff >= 0 ? '+' : ''}$diff FCFA '
+                              '(${diff >= 0 ? '+' : ''}$pct%) vs mois précédent',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                color: Color(0xFFF0C777),
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
+                      const SizedBox(height: 36),
+                      if (erreurTresorerie != null)
+                        Text(
+                          'Indicateurs indisponibles : $erreurTresorerie',
+                          style: const TextStyle(color: Colors.white70),
+                        )
+                      else if (chargementSoldes)
+                        const CircularProgressIndicator()
+                      else
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Bénéfice global : ${benefice == null ? 'indisponible (coût manquant)' : _formatMontant(benefice)}',
+                                style: const TextStyle(color: Colors.white70),
+                              ),
+                              Container(
+                                key: const ValueKey(
+                                  'separateur_indicateurs_ca',
+                                ),
+                                width: 1,
+                                height: 32,
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 20,
+                                ),
+                                color: const Color(0xFFB09870),
+                              ),
+                              Text(
+                                'Marge globale : ${benefice == null || totalPeriode == 0 ? 'indisponible' : '${(benefice / totalPeriode * 100).toStringAsFixed(1)} %'}',
+                                style: const TextStyle(color: Colors.white70),
+                              ),
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),
                 const SizedBox(height: 16),
-                const Text(
-                  'Ventes de la semaine - jour par jour',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: 'Semaine précédente',
+                      onPressed: () => setState(() => _semainesPrecedentes++),
+                      icon: const Icon(Icons.keyboard_double_arrow_left),
+                    ),
+                    Expanded(
+                      child: Column(
+                        children: [
+                          const Text(
+                            'Ventes de la semaine - jour par jour',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 16,
+                            ),
+                          ),
+                          Text(
+                            '${DateFormat('dd/MM/yyyy').format(debutSemaineGraphique)} – ${DateFormat('dd/MM/yyyy').format(finSemaineGraphique)}',
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Semaine suivante',
+                      onPressed: _semainesPrecedentes == 0
+                          ? null
+                          : () => setState(() => _semainesPrecedentes--),
+                      icon: const Icon(Icons.keyboard_double_arrow_right),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 8),
                 Container(
@@ -426,9 +783,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: ventesSemaine.map((v) {
-                          final h = maxJour == 0
-                              ? 0.0
-                              : (v['total'] as int) / maxJour * 110;
+                          final h =
+                              math.max(0, v['total'] as int) / maxJour * 110;
                           final isMax =
                               maxJour > 0 && (v['total'] as int) == maxJour;
                           return Expanded(
@@ -504,7 +860,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                 child: ClipRRect(
                                   borderRadius: BorderRadius.circular(8),
                                   child: LinearProgressIndicator(
-                                    value: (m['ca'] as int) / maxCa,
+                                    value: math.max(0, m['ca'] as int) / maxCa,
                                     minHeight: 14,
                                     backgroundColor: Colors.grey.shade200,
                                     valueColor: AlwaysStoppedAnimation(
@@ -515,7 +871,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                               ),
                               const SizedBox(width: 8),
                               Text(
-                                '${m['ca']} F',
+                                '${m['ca']} FCFA',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.bold,
                                   fontSize: 12,
@@ -525,8 +881,9 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                           ),
                         ),
                       const Divider(),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                      Wrap(
+                        alignment: WrapAlignment.center,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           const Text(
                             'Comparaison vs mois précédent :',
@@ -549,28 +906,26 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 const SizedBox(height: 16),
                 // ===== SECTION TOPS =====
                 Text(
-                  '🏆 5 Tops (30 derniers jours)',
+                  '5 Tops (30 derniers jours)',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 18,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 // Liste des 5 produits les plus vendus
-                if (top3.isNotEmpty)
-                  Column(
-                    children: top3.asMap().entries.map((entry) {
+                if (tops.isNotEmpty)
+                  ListeArticlesFiltrable<MapEntry<int, TopProduit>>(
+                    articles: tops.asMap().entries,
+                    texteRecherche: (entry) =>
+                        '${entry.value.nom} ${entry.value.code}',
+                    construire: (context, entry) {
                       final idx = entry.key;
-                      final produitEntry = entry.value;
-                      final produitNom = produitEntry.key;
-                      final produitTotal = produitEntry.value;
-                      final produitCode = codeParProduit[produitNom] ?? '';
-                      final produitQte = parProduitQte[produitNom] ?? 0;
-                      final produitArticle = produitCode.isNotEmpty
-                          ? Donnees.produits.firstWhere(
-                              (p) => p.code == produitCode,
-                              orElse: () => Donnees.produits.first,
-                            )
-                          : null;
-                      
+                      final produit = entry.value;
+                      final produitArticle = articlesParCode[produit.code];
+                      final image = produitArticle?.imageUrl ?? produit.image;
+
                       return Card(
                         margin: const EdgeInsets.only(bottom: 12),
                         child: Padding(
@@ -596,20 +951,53 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                               ),
                               const SizedBox(width: 10),
                               // Photo du produit
-                              if (produitArticle != null && (produitArticle.imageUrl?.isNotEmpty ?? false))
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(8),
-                                  child: Image.network(
-                                    produitArticle.imageUrl ?? '',
-                                    width: 60,
-                                    height: 60,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => Container(
-                                      width: 60,
-                                      height: 60,
-                                      color: Colors.grey.shade200,
-                                      child: const Icon(Icons.image),
-                                    ),
+                              if (image != null && image.isNotEmpty)
+                                FutureBuilder<String>(
+                                  future: Supa.urlImage(image),
+                                  builder: (context, snapshot) => ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child:
+                                        snapshot.hasData &&
+                                            snapshot.data!.isNotEmpty
+                                        ? Tooltip(
+                                            message:
+                                                'Agrandir la photo de ${produit.nom}',
+                                            child: InkWell(
+                                              onTap: () {
+                                                final index =
+                                                    ValueNotifier<int>(0);
+                                                showDialog<void>(
+                                                  context: context,
+                                                  builder: (_) =>
+                                                      _buildFullScreenGallery(
+                                                        [snapshot.data!],
+                                                        0,
+                                                        index,
+                                                      ),
+                                                ).then((_) => index.dispose());
+                                              },
+                                              child: Image.network(
+                                                snapshot.data!,
+                                                width: 60,
+                                                height: 60,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, __, ___) =>
+                                                    const SizedBox(
+                                                      width: 60,
+                                                      height: 60,
+                                                      child: Icon(
+                                                        Icons
+                                                            .image_not_supported,
+                                                      ),
+                                                    ),
+                                              ),
+                                            ),
+                                          )
+                                        : const SizedBox(
+                                            width: 60,
+                                            height: 60,
+                                            child: Icon(Icons.image),
+                                          ),
                                   ),
                                 )
                               else
@@ -629,7 +1017,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(
-                                      produitNom,
+                                      produit.nom,
                                       style: const TextStyle(
                                         fontWeight: FontWeight.bold,
                                         fontSize: 13,
@@ -638,34 +1026,40 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                       overflow: TextOverflow.ellipsis,
                                     ),
                                     const SizedBox(height: 2),
-                                    Row(
+                                    Wrap(
+                                      spacing: 10,
                                       children: [
                                         Text(
-                                          'Qté: $produitQte',
-                                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                          'Qté: ${produit.quantite}',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.grey,
+                                          ),
                                         ),
-                                        const SizedBox(width: 10),
                                         Text(
-                                          'Total: $produitTotal F',
-                                          style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                          'Total: ${produit.total} FCFA',
+                                          style: const TextStyle(
+                                            fontSize: 11,
+                                            color: Colors.grey,
+                                          ),
                                         ),
                                       ],
                                     ),
                                     if (produitArticle != null) ...[
                                       const SizedBox(height: 4),
-                                      Row(
+                                      Wrap(
+                                        spacing: 10,
                                         children: [
                                           Text(
-                                            'Achat: ${produitArticle.prixAchat} F',
+                                            'Achat: ${prixAchatAffiche(produitArticle)}',
                                             style: const TextStyle(
                                               fontSize: 10,
                                               color: Colors.blue,
                                               fontWeight: FontWeight.w600,
                                             ),
                                           ),
-                                          const SizedBox(width: 10),
                                           Text(
-                                            'Vente: ${produitArticle.prixVente} F',
+                                            'Vente: ${produitArticle.prixVente} FCFA',
                                             style: const TextStyle(
                                               fontSize: 10,
                                               color: Colors.green,
@@ -682,15 +1076,13 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                           ),
                         ),
                       );
-                    }).toList(),
+                    },
                   )
                 else
                   const Card(
                     child: Padding(
                       padding: EdgeInsets.all(16),
-                      child: Center(
-                        child: Text('Aucune vente de produit'),
-                      ),
+                      child: Center(child: Text('Aucune vente de produit')),
                     ),
                   ),
                 const SizedBox(height: 12),
@@ -698,7 +1090,10 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 Text(
                   '📅 Calendrier CA',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 16,
+                  ),
                 ),
                 const SizedBox(height: 12),
                 // Calendrier
@@ -711,8 +1106,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   ),
                   child: Builder(
                     builder: (context) {
-                      final caParJour = _caParJourDansPeriode(dateDebut, dateFin);
-                      return _buildCalendrierMensuel(caParJour);
+                      return _buildCalendrierMensuel();
                     },
                   ),
                 ),
@@ -725,24 +1119,39 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     );
   }
 
-  Widget _buildCalendrierMensuel(Map<DateTime, int> caParJour) {
+  Widget _buildCalendrierMensuel() {
     // Calendrier toujours pour le mois affiché (moisAffiche)
     final annee = moisAffiche.year;
     final mois = moisAffiche.month;
     final premierDuMois = DateTime(annee, mois, 1);
     final dernierDuMois = DateTime(annee, mois + 1, 0);
-    
+
     final nbreJours = dernierDuMois.day;
-    final joursAvant = premierDuMois.weekday - 1; // 0 = lundi
-    
+    final joursAvant = premierDuMois.weekday % 7;
+
     // Calculer CA et commandes pour le mois affiché
     final caParJourMois = _caParJourDansPeriode(premierDuMois, dernierDuMois);
-    final commandesParJourMois = _commandesParJourDansPeriode(premierDuMois, dernierDuMois);
-    
+    final quantitesParJourMois = _quantitesParJourDansPeriode(
+      premierDuMois,
+      dernierDuMois,
+    );
+
     // Formater le mois/année
-    final moisNom = ['Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
-                      'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'][mois - 1];
-    
+    final moisNom = [
+      'Janvier',
+      'Février',
+      'Mars',
+      'Avril',
+      'Mai',
+      'Juin',
+      'Juillet',
+      'Août',
+      'Septembre',
+      'Octobre',
+      'Novembre',
+      'Décembre',
+    ][mois - 1];
+
     return Column(
       children: [
         // En-tête avec navigation et période
@@ -758,7 +1167,10 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                     child: GestureDetector(
                       onTap: () {
                         setState(() {
-                          moisAffiche = DateTime(moisAffiche.year, moisAffiche.month - 1);
+                          moisAffiche = DateTime(
+                            moisAffiche.year,
+                            moisAffiche.month - 1,
+                          );
                         });
                       },
                       child: Container(
@@ -768,32 +1180,53 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: Colors.blue.shade200),
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Icon(Icons.chevron_left, size: 18, color: Colors.blue),
-                            const SizedBox(width: 4),
-                            Text(
-                              '${premierDuMois.day} ${premierDuMois.month}.${premierDuMois.year % 100}',
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                            ),
-                          ],
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              const Icon(
+                                Icons.chevron_left,
+                                size: 18,
+                                color: Colors.blue,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${premierDuMois.day} ${premierDuMois.month}.${premierDuMois.year % 100}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 8),
                   // Titre du mois
-                  Text(
-                    '$moisNom $annee',
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '$moisNom $annee',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: GestureDetector(
                       onTap: () {
                         setState(() {
-                          moisAffiche = DateTime(moisAffiche.year, moisAffiche.month + 1);
+                          moisAffiche = DateTime(
+                            moisAffiche.year,
+                            moisAffiche.month + 1,
+                          );
                         });
                       },
                       child: Container(
@@ -803,16 +1236,26 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: Colors.green.shade200),
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              '${dernierDuMois.day} ${dernierDuMois.month}.${dernierDuMois.year % 100}',
-                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-                            ),
-                            const SizedBox(width: 4),
-                            const Icon(Icons.chevron_right, size: 18, color: Colors.green),
-                          ],
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Text(
+                                '${dernierDuMois.day} ${dernierDuMois.month}.${dernierDuMois.year % 100}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              const Icon(
+                                Icons.chevron_right,
+                                size: 18,
+                                color: Colors.green,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -822,7 +1265,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
             ],
           ),
         ),
-        
+
         // En-têtes des jours
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
@@ -843,111 +1286,91 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
             }).toList(),
           ),
         ),
-        
+
         // Grille des jours
         GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 7,
-            childAspectRatio: 0.95,
+            childAspectRatio: 0.68,
           ),
           itemCount: joursAvant + nbreJours,
           itemBuilder: (context, index) {
             if (index < joursAvant) {
               return Container();
             }
-            
+
             final jour = index - joursAvant + 1;
             final dateCell = DateTime(annee, mois, jour);
             final ca = caParJourMois[dateCell] ?? 0;
-            final nbCommandes = commandesParJourMois[dateCell] ?? 0;
-            final estAujourdhui = dateCell.year == DateTime.now().year &&
-                dateCell.month == DateTime.now().month &&
-                dateCell.day == DateTime.now().day;
-            
+            final quantite = quantitesParJourMois[dateCell] ?? 0;
+            final estAujourdhui =
+                dateCell.year == heureCameroun(DateTime.now()).year &&
+                dateCell.month == heureCameroun(DateTime.now()).month &&
+                dateCell.day == heureCameroun(DateTime.now()).day;
+
+            final aDesVentes = quantite > 0;
+            final couleurTexte = estAujourdhui ? Colors.white : bleuNuit;
             return Container(
               margin: const EdgeInsets.all(3),
               decoration: BoxDecoration(
-                color: ca > 0 ? Colors.blue.shade50 : Colors.grey.shade50,
+                color: estAujourdhui
+                    ? Colors.blue
+                    : aDesVentes
+                    ? Colors.blue.shade50
+                    : Colors.grey.shade50,
                 borderRadius: BorderRadius.circular(8),
-                border: estAujourdhui 
-                  ? Border.all(color: Colors.transparent)
-                  : Border.all(color: Colors.grey.shade200, width: 1),
+                border: estAujourdhui
+                    ? Border.all(color: Colors.transparent)
+                    : Border.all(color: Colors.grey.shade200, width: 1),
               ),
-              child: estAujourdhui
-                ? Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.blue,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(4),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            '$jour',
-                            style: const TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 11,
-                              color: Colors.white,
-                            ),
-                          ),
-                          if (ca > 0)
-                            Text(
-                              _formatMontantCourt(ca),
-                              style: const TextStyle(
-                                fontSize: 8,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white,
-                              ),
-                            ),
-                          if (nbCommandes > 0)
-                            Text(
-                              '$nbCommandes cmd',
-                              style: const TextStyle(
-                                fontSize: 7,
-                                color: Colors.white,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  )
-                : Padding(
-                    padding: const EdgeInsets.all(3),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: aDesVentes
+                      ? () => _afficherVentesDuJour(dateCell)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.center,
                       children: [
                         Text(
                           '$jour',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontWeight: FontWeight.bold,
                             fontSize: 11,
+                            color: couleurTexte,
                           ),
                         ),
-                        if (ca > 0)
-                          Text(
-                            _formatMontantCourt(ca),
-                            style: const TextStyle(
-                              fontSize: 8,
-                              fontWeight: FontWeight.w600,
-                              color: bleuNuit,
+                        if (aDesVentes)
+                          FittedBox(
+                            child: Text(
+                              'C.A. ${_formatMontantCourt(ca)} FCFA',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w600,
+                                color: couleurTexte,
+                              ),
                             ),
                           ),
-                        if (nbCommandes > 0)
-                          Text(
-                            '$nbCommandes',
-                            style: const TextStyle(
-                              fontSize: 7,
-                              color: Colors.grey,
+                        if (aDesVentes)
+                          FittedBox(
+                            child: Text(
+                              '$quantite ${quantite == 1 ? 'article' : 'articles'}',
+                              style: TextStyle(
+                                fontSize: 8,
+                                color: couleurTexte,
+                              ),
                             ),
                           ),
                       ],
                     ),
                   ),
+                ),
+              ),
             );
           },
         ),
@@ -968,24 +1391,26 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     try {
       final photos = await Supa.getPhotosArticle(codeArticle);
       if (photos.isEmpty) return null;
-      
+
       // Prioriser la photo principale
       final photoPrincipale = photos.firstWhere(
         (p) => p.principale,
         orElse: () => photos.first,
       );
-      
+
       return await Supa.urlImage(photoPrincipale.chemin);
     } catch (e) {
       return null;
     }
   }
 
-  Future<List<String>> _chargerToutesUrlsImageArticle(String codeArticle) async {
+  Future<List<String>> _chargerToutesUrlsImageArticle(
+    String codeArticle,
+  ) async {
     try {
       final photos = await Supa.getPhotosArticle(codeArticle);
       if (photos.isEmpty) return [];
-      
+
       final urls = <String>[];
       for (final photo in photos) {
         try {
@@ -1016,7 +1441,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       valueListenable: indexNotifier,
       builder: (context, currentIndex, _) {
         final imageUrl = imageUrls[currentIndex];
-        
+
         return Column(
           children: [
             // Image principale avec navigation
@@ -1026,7 +1451,11 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   onTap: () {
                     showDialog(
                       context: context,
-                      builder: (context) => _buildFullScreenGallery(imageUrls, currentIndex, indexNotifier),
+                      builder: (context) => _buildFullScreenGallery(
+                        imageUrls,
+                        currentIndex,
+                        indexNotifier,
+                      ),
                     );
                   },
                   child: ClipRRect(
@@ -1075,7 +1504,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                     child: Center(
                       child: GestureDetector(
                         onTap: () {
-                          indexNotifier.value = (currentIndex - 1) % imageUrls.length;
+                          indexNotifier.value =
+                              (currentIndex - 1) % imageUrls.length;
                         },
                         child: Container(
                           padding: const EdgeInsets.all(8),
@@ -1101,7 +1531,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                     child: Center(
                       child: GestureDetector(
                         onTap: () {
-                          indexNotifier.value = (currentIndex + 1) % imageUrls.length;
+                          indexNotifier.value =
+                              (currentIndex + 1) % imageUrls.length;
                         },
                         child: Container(
                           padding: const EdgeInsets.all(8),
@@ -1140,7 +1571,9 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                           child: Container(
                             decoration: BoxDecoration(
                               border: Border.all(
-                                color: index == currentIndex ? Colors.blue : Colors.grey.shade300,
+                                color: index == currentIndex
+                                    ? Colors.blue
+                                    : Colors.grey.shade300,
                                 width: index == currentIndex ? 2 : 1,
                               ),
                               borderRadius: BorderRadius.circular(6),
@@ -1154,7 +1587,10 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                 width: 60,
                                 height: 60,
                                 color: Colors.grey.shade200,
-                                child: const Icon(Icons.image_not_supported, size: 20),
+                                child: const Icon(
+                                  Icons.image_not_supported,
+                                  size: 20,
+                                ),
                               ),
                             ),
                           ),
@@ -1171,7 +1607,11 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     );
   }
 
-  Widget _buildFullScreenGallery(List<String> imageUrls, int initialIndex, ValueNotifier<int> indexNotifier) {
+  Widget _buildFullScreenGallery(
+    List<String> imageUrls,
+    int initialIndex,
+    ValueNotifier<int> indexNotifier,
+  ) {
     return Dialog(
       backgroundColor: Colors.black,
       insetPadding: const EdgeInsets.all(0),
@@ -1210,7 +1650,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                         size: 32,
                       ),
                       onPressed: () {
-                        indexNotifier.value = (currentIndex - 1) % imageUrls.length;
+                        indexNotifier.value =
+                            (currentIndex - 1) % imageUrls.length;
                       },
                     ),
                   ),
@@ -1229,7 +1670,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                         size: 32,
                       ),
                       onPressed: () {
-                        indexNotifier.value = (currentIndex + 1) % imageUrls.length;
+                        indexNotifier.value =
+                            (currentIndex + 1) % imageUrls.length;
                       },
                     ),
                   ),
@@ -1239,7 +1681,10 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 top: 16,
                 left: 16,
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 6,
+                  ),
                   decoration: BoxDecoration(
                     color: Colors.black54,
                     borderRadius: BorderRadius.circular(20),
@@ -1258,11 +1703,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 top: 16,
                 right: 16,
                 child: IconButton(
-                  icon: const Icon(
-                    Icons.close,
-                    color: Colors.white,
-                    size: 28,
-                  ),
+                  icon: const Icon(Icons.close, color: Colors.white, size: 28),
                   onPressed: () => Navigator.pop(context),
                 ),
               ),
@@ -1282,7 +1723,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
         final entries = caParJour.entries.toList();
         final jour = entries[index].key;
         final ca = entries[index].value;
-        
+
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
           child: Container(
@@ -1327,13 +1768,75 @@ class _FormulaireMovementTresorerie extends StatefulWidget {
 
 class _FormulaireMovementTresorierieState
     extends State<_FormulaireMovementTresorerie> {
-  String typeMouvement = 'TRANSFERT'; // TRANSFERT, RETRAIT
+  String typeMouvement = 'TRANSFERT';
   int montant = 0;
   final ctrlMontant = TextEditingController();
   final ctrlDescription = TextEditingController();
   String compteSource = 'ESPECE';
   String compteDest = 'MOMO';
   bool enCours = false;
+  bool _restauration = true;
+  String? _erreurStockage;
+  Map<String, dynamic>? _operationEnAttente;
+  final _stockage = const FlutterSecureStorage();
+  String? _cleStockage;
+
+  @override
+  void initState() {
+    super.initState();
+    _restaurerOperation();
+  }
+
+  Future<void> _restaurerOperation() async {
+    try {
+      final utilisateur = Supa.client.auth.currentUser?.id;
+      if (utilisateur == null) {
+        throw StateError('Session utilisateur indisponible.');
+      }
+      _cleStockage = 'divina.mouvement.en_attente.$utilisateur';
+      final enregistre = await _stockage.read(key: _cleStockage!);
+      if (!mounted) return;
+      if (enregistre != null) {
+        final operation = jsonDecode(enregistre);
+        if (operation is! Map<String, dynamic> ||
+            operation['cle'] is! String ||
+            operation['type'] is! String ||
+            !const {
+              'VERSEMENT',
+              'RETRAIT',
+              'TRANSFERT',
+            }.contains(operation['type']) ||
+            operation['montant'] is! int ||
+            (operation['montant'] as int) <= 0 ||
+            !const {'ESPECE', 'MOMO'}.contains(operation['source']) ||
+            !const {'ESPECE', 'MOMO'}.contains(operation['destination']) ||
+            operation['motif'] is! String) {
+          throw const FormatException('Mouvement en attente invalide.');
+        }
+        _operationEnAttente = operation;
+        typeMouvement = operation['type'] as String;
+        montant = operation['montant'] as int;
+        compteSource = operation['source'] as String;
+        compteDest = operation['destination'] as String;
+        ctrlMontant.text = '$montant';
+        ctrlDescription.text = operation['motif'] as String;
+      }
+    } catch (error) {
+      _erreurStockage = texteErreur(error);
+    } finally {
+      if (mounted) setState(() => _restauration = false);
+    }
+  }
+
+  String _nouvelleCleOperation() {
+    final random = math.Random.secure();
+    final octets = List<int>.generate(16, (_) => random.nextInt(256));
+    octets[6] = (octets[6] & 15) | 64;
+    octets[8] = (octets[8] & 63) | 128;
+    final hex = octets.map((v) => v.toRadixString(16).padLeft(2, '0')).join();
+    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-'
+        '${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+  }
 
   @override
   void dispose() {
@@ -1343,35 +1846,61 @@ class _FormulaireMovementTresorierieState
   }
 
   Future<void> _enregistrerMouvement() async {
+    if (enCours || _restauration || _erreurStockage != null) return;
     if (montant <= 0) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Montant invalide')));
       return;
     }
+    if (typeMouvement == 'TRANSFERT' && compteSource == compteDest) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Choisissez deux comptes différents.')),
+      );
+      return;
+    }
 
     setState(() => enCours = true);
     try {
-      final motif = ctrlDescription.text.trim();
-      final templateDesc = typeMouvement == 'TRANSFERT'
-          ? 'Transfert $compteSource → $compteDest'
-          : 'Retrait de $compteSource';
-      
-      final desc = motif.isNotEmpty
-          ? '$templateDesc\n$motif'
-          : templateDesc;
+      final operation =
+          _operationEnAttente ??
+          {
+            'cle': _nouvelleCleOperation(),
+            'type': typeMouvement,
+            'montant': montant,
+            'source': compteSource,
+            'destination': compteDest,
+            'motif': ctrlDescription.text.trim(),
+          };
+      if (_operationEnAttente == null) {
+        await _stockage.write(key: _cleStockage!, value: jsonEncode(operation));
+        _operationEnAttente = operation;
+      }
+      final motif = operation['motif'] as String;
+      final type = operation['type'] as String;
+      final source = operation['source'] as String;
+      final destination = operation['destination'] as String;
+      final templateDesc = switch (type) {
+        'TRANSFERT' => 'Transfert $source → $destination',
+        'VERSEMENT' => 'Versement sur $destination',
+        _ => 'Retrait de $source',
+      };
+
+      final desc = motif.isNotEmpty ? '$templateDesc\n$motif' : templateDesc;
 
       await Supa.enregistrerMouvementTresorerie(
-        type: typeMouvement,
-        montant: montant,
-        compteSourceType:
-            typeMouvement == 'TRANSFERT' || typeMouvement == 'RETRAIT'
-            ? compteSource
-            : null,
-        compteDestType: typeMouvement == 'TRANSFERT' ? compteDest : null,
+        cleOperation: operation['cle'] as String,
+        type: type,
+        montant: operation['montant'] as int,
+        compteSourceType: type == 'VERSEMENT' ? null : source,
+        compteDestType: type == 'RETRAIT' ? null : destination,
         description: desc,
       );
 
+      await _stockage.delete(key: _cleStockage!);
+      _operationEnAttente = null;
+      if (!mounted) return;
+      montant = 0;
       ctrlMontant.clear();
       ctrlDescription.clear();
       if (mounted) {
@@ -1380,11 +1909,29 @@ class _FormulaireMovementTresorierieState
         ).showSnackBar(const SnackBar(content: Text('Mouvement enregistré')));
         widget.onMouvementComplete();
       }
+    } on PostgrestException catch (error) {
+      if (const {'22023', '42501', 'P0002'}.contains(error.code)) {
+        try {
+          await _stockage.delete(key: _cleStockage!);
+          _operationEnAttente = null;
+        } catch (stockageError) {
+          _erreurStockage = texteErreur(stockageError);
+        }
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Impossible d’enregistrer : ${texteErreur(error)}'),
+          ),
+        );
+      }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Erreur: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Impossible d’enregistrer : ${texteErreur(e)}'),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => enCours = false);
@@ -1393,6 +1940,11 @@ class _FormulaireMovementTresorierieState
 
   @override
   Widget build(BuildContext context) {
+    final editable =
+        !enCours &&
+        !_restauration &&
+        _erreurStockage == null &&
+        _operationEnAttente == null;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(16),
@@ -1409,33 +1961,38 @@ class _FormulaireMovementTresorierieState
             style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
           ),
           const SizedBox(height: 12),
-          Row(
+          Wrap(
+            spacing: 8,
             children: [
-              Expanded(
-                child: RadioListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Transfert'),
-                  value: 'TRANSFERT',
-                  groupValue: typeMouvement,
-                  onChanged: (v) => setState(() => typeMouvement = v ?? ''),
+              for (final (valeur, libelle) in [
+                ('TRANSFERT', 'Transfert'),
+                ('RETRAIT', 'Retrait'),
+                ('VERSEMENT', 'Dépôt'),
+              ])
+                ChoiceChip(
+                  label: Text(libelle),
+                  selected: typeMouvement == valeur,
+                  onSelected: editable
+                      ? (_) => setState(() => typeMouvement = valeur)
+                      : null,
                 ),
-              ),
-              Expanded(
-                child: RadioListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Retrait'),
-                  value: 'RETRAIT',
-                  groupValue: typeMouvement,
-                  onChanged: (v) => setState(() => typeMouvement = v ?? ''),
-                ),
-              ),
             ],
           ),
+          if (_erreurStockage != null)
+            Text(
+              'Mouvement indisponible : $_erreurStockage',
+              style: TextStyle(color: Colors.red.shade800),
+            )
+          else if (_operationEnAttente != null)
+            const Text(
+              'Mouvement en attente de confirmation : réessayez pour éviter un doublon.',
+            ),
           const SizedBox(height: 12),
           TextField(
             controller: ctrlMontant,
+            enabled: editable,
             decoration: InputDecoration(
-              labelText: 'Montant (F)',
+              labelText: 'Montant (FCFA)',
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(8),
               ),
@@ -1447,6 +2004,7 @@ class _FormulaireMovementTresorierieState
           const SizedBox(height: 12),
           TextField(
             controller: ctrlDescription,
+            enabled: editable,
             decoration: InputDecoration(
               labelText: 'Motif / Description (optionnel)',
               hintText: 'Exemple: Paiement fournisseur, Dépôt banque',
@@ -1464,7 +2022,8 @@ class _FormulaireMovementTresorierieState
                 Row(
                   children: [
                     Expanded(
-                      child: DropdownButtonFormField(
+                      child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         value: compteSource,
                         items: const [
                           DropdownMenuItem(
@@ -1473,8 +2032,10 @@ class _FormulaireMovementTresorierieState
                           ),
                           DropdownMenuItem(value: 'MOMO', child: Text('MoMo')),
                         ],
-                        onChanged: (v) =>
-                            setState(() => compteSource = v ?? 'ESPECE'),
+                        onChanged: editable
+                            ? (v) =>
+                                  setState(() => compteSource = v ?? 'ESPECE')
+                            : null,
                         decoration: InputDecoration(
                           labelText: 'De',
                           border: OutlineInputBorder(
@@ -1485,7 +2046,8 @@ class _FormulaireMovementTresorierieState
                     ),
                     const SizedBox(width: 10),
                     Expanded(
-                      child: DropdownButtonFormField(
+                      child: DropdownButtonFormField<String>(
+                        isExpanded: true,
                         value: compteDest,
                         items: const [
                           DropdownMenuItem(
@@ -1494,8 +2056,9 @@ class _FormulaireMovementTresorierieState
                           ),
                           DropdownMenuItem(value: 'MOMO', child: Text('MoMo')),
                         ],
-                        onChanged: (v) =>
-                            setState(() => compteDest = v ?? 'MOMO'),
+                        onChanged: editable
+                            ? (v) => setState(() => compteDest = v ?? 'MOMO')
+                            : null,
                         decoration: InputDecoration(
                           labelText: 'Vers',
                           border: OutlineInputBorder(
@@ -1512,14 +2075,23 @@ class _FormulaireMovementTresorierieState
           else
             Column(
               children: [
-                DropdownButtonFormField(
-                  value: compteSource,
+                DropdownButtonFormField<String>(
+                  value: typeMouvement == 'VERSEMENT'
+                      ? compteDest
+                      : compteSource,
                   items: const [
                     DropdownMenuItem(value: 'ESPECE', child: Text('Espèce')),
                     DropdownMenuItem(value: 'MOMO', child: Text('MoMo')),
                   ],
-                  onChanged: (v) =>
-                      setState(() => compteSource = v ?? 'ESPECE'),
+                  onChanged: editable
+                      ? (v) => setState(() {
+                          if (typeMouvement == 'VERSEMENT') {
+                            compteDest = v ?? 'MOMO';
+                          } else {
+                            compteSource = v ?? 'ESPECE';
+                          }
+                        })
+                      : null,
                   decoration: InputDecoration(
                     labelText: 'Compte',
                     border: OutlineInputBorder(
@@ -1533,7 +2105,9 @@ class _FormulaireMovementTresorierieState
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: enCours ? null : _enregistrerMouvement,
+              onPressed: enCours || _restauration || _erreurStockage != null
+                  ? null
+                  : _enregistrerMouvement,
               style: ElevatedButton.styleFrom(
                 backgroundColor: bleuNuit,
                 padding: const EdgeInsets.symmetric(vertical: 12),
@@ -1576,16 +2150,942 @@ class _HistoriqueMouvementsTresorerie extends StatefulWidget {
 class _HistoriqueMouvementsTresorierieState
     extends State<_HistoriqueMouvementsTresorerie> {
   String periodeFiltrage = 'Tout'; // Tout, Aujourd'hui, Cette semaine, Ce mois
+  bool _ouvertureCommande = false;
+  bool _rapportRetraits = false;
+  bool _chargementRetraits = false;
+  String? _erreurRetraits;
+  List<Map<String, dynamic>> _retraits = [];
+  bool _rapportDepenses = false;
+  bool _chargementDepenses = false;
+  String? _erreurDepenses;
+  List<Map<String, dynamic>> _depenses = [];
+  bool _rapportRecompenses = false;
+  bool _chargementRecompenses = false;
+  String? _erreurRecompenses;
+  List<Map<String, dynamic>> _recompenses = [];
+  List<Map<String, dynamic>> get _sourceRapport => [
+    if (_rapportRetraits) ..._retraits,
+    if (_rapportDepenses) ..._depenses,
+    if (_rapportRecompenses) ..._recompenses,
+  ];
+  final Set<String> _employesSelectionnes = {};
+  final Set<String> _groupesSelectionnes = {};
+  String? _groupeMouvements;
+  DateTimeRange? _periodeCommandes;
 
-  List<Map<String, dynamic>> _filtrerParPeriode() {
+  Map<String, String> get _groupesRetraits {
+    final groupes = <String, String>{};
+    for (final retrait in _sourceRapport) {
+      final id = retrait['groupe_id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      final label = (retrait['groupe_label'] as String?)?.trim();
+      groupes[id] = label == null || label.isEmpty ? 'Groupe $id' : label;
+    }
+    return groupes;
+  }
+
+  Map<String, String> get _employesRetraits {
+    final employes = <String, String>{};
+    for (final retrait in _sourceRapport) {
+      final id = retrait['employe_id'] as String?;
+      if (id == null || id.isEmpty) continue;
+      final nom = (retrait['employe_nom'] as String?)?.trim();
+      employes[id] = nom == null || nom.isEmpty ? 'Employé $id' : nom;
+    }
+    return employes;
+  }
+
+  Future<void> _choisirPeriodeCommandes() async {
+    final periode = await showDateRangePicker(
+      context: context,
+      firstDate: DateTime(1970),
+      lastDate: DateTime(2100),
+      initialDateRange: _periodeCommandes,
+      helpText: 'Période des commandes',
+      saveText: 'VALIDER',
+    );
+    if (periode != null && mounted) {
+      setState(() => _periodeCommandes = periode);
+    }
+  }
+
+  Future<void> _chargerRetraits() async {
+    setState(() {
+      _chargementRetraits = true;
+      _erreurRetraits = null;
+    });
+    try {
+      final retraits = await Supa.getRetraitsCommandes();
+      if (!mounted) return;
+      setState(() {
+        _retraits = retraits;
+        _chargementRetraits = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _erreurRetraits = texteErreur(error);
+        _chargementRetraits = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> get _retraitsFiltres => _retraits.where((r) {
+    final dateCommande = heureCameroun(
+      DateTime.parse(r['date_commande'] as String),
+    );
+    final jourCommande = DateTime(
+      dateCommande.year,
+      dateCommande.month,
+      dateCommande.day,
+    );
+    final periode = _periodeCommandes;
+    return (_employesSelectionnes.isEmpty ||
+            _employesSelectionnes.contains(r['employe_id'])) &&
+        (_groupesSelectionnes.isEmpty ||
+            _groupesSelectionnes.contains(r['groupe_id']?.toString())) &&
+        (periode == null ||
+            (!jourCommande.isBefore(periode.start) &&
+                !jourCommande.isAfter(periode.end)));
+  }).toList();
+
+  bool _estAnnulationVente(Map<String, dynamic> mouvement) {
+    final reference = mouvement['reference'];
+    final description = mouvement['description'];
+    // Libellés des contre-passations générées par maj_soldes_apres_vente.
+    return reference is String &&
+        (description == 'Retour commande $reference' ||
+            description == 'Correction commande $reference');
+  }
+
+  ({int ventes, int retraits, int articles}) _totauxRetraits(
+    List<Map<String, dynamic>> retraits,
+  ) {
+    final commandes = <String>{};
+    var ventes = 0;
+    var montant = 0;
+    var articles = 0;
+    for (final retrait in retraits) {
+      if (_estAnnulationVente(retrait)) continue;
+      montant += (retrait['montant_retrait'] as num).toInt();
+      if (commandes.add(retrait['commande_id'] as String)) {
+        ventes += (retrait['total_vente'] as num).toInt();
+        articles += (retrait['quantite'] as num).toInt();
+      }
+    }
+    return (ventes: ventes, retraits: montant, articles: articles);
+  }
+
+  Future<void> _imprimerRapportSelection() async {
+    try {
+      final retraits = _retraitsFiltres;
+      final totaux = _totauxRetraits(retraits);
+      final ecart = totaux.ventes - totaux.retraits;
+      final lignes = _lignesRapport;
+      final recompenses = _totauxRecompenses;
+      final format = DateFormat('dd/MM/yyyy');
+      final periode = _periodeCommandes;
+      final noms = _employesRetraits;
+      final employes =
+          _employesSelectionnes.map((id) => noms[id] ?? 'Employé $id').toList()
+            ..sort();
+      final labelsGroupes = _groupesRetraits;
+      final groupes =
+          _groupesSelectionnes
+              .map((id) => labelsGroupes[id] ?? 'Groupe $id')
+              .toList()
+            ..sort();
+      final police = pw.Font.ttf(
+        await rootBundle.load('assets/fonts/Roboto-Regular.ttf'),
+      );
+      final pdf = pw.Document(
+        theme: pw.ThemeData.withFont(base: police, bold: police),
+      );
+      pdf.addPage(
+        pw.MultiPage(
+          pageFormat: PdfPageFormat.a4.landscape,
+          maxPages: lignes.length + 20,
+          build: (_) => [
+            pw.Text(
+              'Historique des mouvements',
+              style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold),
+            ),
+            pw.SizedBox(height: 8),
+            pw.Text(
+              'Date commande : ${periode == null ? 'Toutes' : '${format.format(periode.start)} - ${format.format(periode.end)}'}',
+            ),
+            pw.Text(
+              'Employés : ${employes.isEmpty ? 'Tous' : employes.join(', ')}',
+            ),
+            pw.Text(
+              'Groupes : ${groupes.isEmpty ? 'Tous' : groupes.join(', ')}',
+            ),
+            pw.SizedBox(height: 12),
+            pw.TableHelper.fromTextArray(
+              headers: [
+                'Ref Transaction',
+                'Catégorie',
+                'Détail',
+                'Date',
+                'Dépense',
+                'Récompense',
+                'Retrait',
+                'Compte',
+              ],
+              data: [
+                for (final ligne in lignes)
+                  [
+                    ligne['reference'] ?? '-',
+                    ligne['categorie'],
+                    ligne['detail'],
+                    format.format(lireHeureCameroun(ligne['date'])!),
+                    ligne['depense'] ?? '-',
+                    ligne['recompense'] ?? '-',
+                    ligne['retrait'] ?? '-',
+                    ligne['compte'] ?? '-',
+                  ],
+              ],
+            ),
+            pw.SizedBox(height: 12),
+            if (_rapportRetraits) ...[
+              pw.Text(
+                'Totaux bruts : annulations de vente exclues et annulations de retrait non déduites.',
+              ),
+              pw.Text('Total commandes : ${totaux.ventes} FCFA'),
+              pw.Text('Total retraits : ${totaux.retraits} FCFA'),
+              pw.Text('Total articles vendus : ${totaux.articles}'),
+              pw.Text(
+                ecart < 0
+                    ? 'Déficit détecté : ${-ecart} FCFA'
+                    : 'Aucun déficit — écart : $ecart FCFA',
+              ),
+            ],
+            if (_rapportDepenses)
+              pw.Text(
+                'Total des dépenses : ${_depensesFiltrees.fold<int>(0, (s, d) => s + (d['montant'] as num).toInt())} FCFA',
+              ),
+            if (_rapportRecompenses) ...[
+              pw.Text(
+                'Total dépenses récompensées : ${recompenses.depenses} FCFA',
+              ),
+              pw.Text('Total récompenses : ${recompenses.recompenses} FCFA'),
+              pw.Text(_libelleEcartRecompenses(recompenses.ecart)),
+            ],
+            if (_rapportRetraits && _rapportRecompenses) ...[
+              pw.SizedBox(height: 8),
+              pw.Text(
+                _libelleEcartGlobal(
+                  totaux.retraits - totaux.ventes,
+                  recompenses.ecart,
+                ),
+              ),
+              pw.Text(
+                'Écart total = retraits - commandes + dépenses récompensées - récompenses.',
+              ),
+            ],
+          ],
+        ),
+      );
+      await Printing.layoutPdf(onLayout: (_) => pdf.save());
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible d’imprimer : ${texteErreur(error)}'),
+        ),
+      );
+    }
+  }
+
+  List<Widget> _filtresRapport() {
+    final employes = _employesRetraits.entries.toList()
+      ..sort((a, b) {
+        final parNom = a.value.toLowerCase().compareTo(b.value.toLowerCase());
+        return parNom != 0 ? parNom : a.key.compareTo(b.key);
+      });
+    final periode = _periodeCommandes;
+    final format = DateFormat('dd/MM/yyyy');
+    final groupes = _groupesRetraits.entries.toList()
+      ..sort((a, b) => a.value.toLowerCase().compareTo(b.value.toLowerCase()));
+    return [
+      if (groupes.isNotEmpty)
+        Material(
+          color: Colors.transparent,
+          child: ExpansionTile(
+            title: Text(
+              _groupesSelectionnes.isEmpty
+                  ? 'Groupes : tous'
+                  : 'Groupes : ${_groupesSelectionnes.length} sélectionné(s)',
+            ),
+            children: [
+              TextButton(
+                onPressed: _groupesSelectionnes.isEmpty
+                    ? null
+                    : () => setState(_groupesSelectionnes.clear),
+                child: const Text('Tous les groupes'),
+              ),
+              for (final groupe in groupes)
+                CheckboxListTile(
+                  title: Text(groupe.value),
+                  value: _groupesSelectionnes.contains(groupe.key),
+                  onChanged: (value) => setState(() {
+                    if (value == true) {
+                      _groupesSelectionnes.add(groupe.key);
+                    } else {
+                      _groupesSelectionnes.remove(groupe.key);
+                    }
+                  }),
+                ),
+            ],
+          ),
+        ),
+      Material(
+        color: Colors.transparent,
+        child: ExpansionTile(
+          title: Text(
+            _employesSelectionnes.isEmpty
+                ? 'Employés : tous'
+                : 'Employés : ${_employesSelectionnes.length} sélectionné(s)',
+          ),
+          children: [
+            TextButton(
+              onPressed: _employesSelectionnes.isEmpty
+                  ? null
+                  : () => setState(_employesSelectionnes.clear),
+              child: const Text('Tous les employés'),
+            ),
+            for (final employe in employes)
+              CheckboxListTile(
+                title: Text(employe.value),
+                value: _employesSelectionnes.contains(employe.key),
+                onChanged: (value) => setState(() {
+                  if (value == true) {
+                    _employesSelectionnes.add(employe.key);
+                  } else {
+                    _employesSelectionnes.remove(employe.key);
+                  }
+                }),
+              ),
+          ],
+        ),
+      ),
+      Wrap(
+        spacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _choisirPeriodeCommandes,
+            icon: const Icon(Icons.date_range),
+            label: Text(
+              periode == null
+                  ? 'Dates des commandes : toutes'
+                  : 'Commandes : ${format.format(periode.start)} - ${format.format(periode.end)}',
+            ),
+          ),
+          if (periode != null)
+            TextButton(
+              onPressed: () => setState(() => _periodeCommandes = null),
+              child: const Text('Effacer les dates des commandes'),
+            ),
+        ],
+      ),
+    ];
+  }
+
+  Widget _construireRapportDepenses() {
+    if (_chargementDepenses) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_erreurDepenses != null) {
+      return Column(
+        children: [
+          Text('Dépenses indisponibles : $_erreurDepenses'),
+          TextButton(
+            onPressed: _chargerDepenses,
+            child: const Text('Réessayer'),
+          ),
+        ],
+      );
+    }
+    final depenses = _depensesFiltrees;
+    final total = depenses.fold<int>(
+      0,
+      (somme, d) => somme + (d['montant'] as num).toInt(),
+    );
+    final format = DateFormat('dd/MM/yyyy');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        if (depenses.isEmpty)
+          const CadreListeVide('Aucune dépense pour ces critères.')
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: DataTable(
+              columns: const [
+                DataColumn(label: Text('N° dépense')),
+                DataColumn(label: Text('Libellé')),
+                DataColumn(label: Text('Montant')),
+                DataColumn(label: Text('Date')),
+                DataColumn(label: Text('Employé')),
+                DataColumn(label: Text('Groupe')),
+                DataColumn(label: Text('Statut')),
+              ],
+              rows: [
+                for (final d in depenses)
+                  DataRow(
+                    cells: [
+                      DataCell(Text('${d['numero_depense'] ?? '-'}')),
+                      DataCell(Text('${d['libelle'] ?? ''}')),
+                      DataCell(Text('${d['montant']} FCFA')),
+                      DataCell(
+                        Text(
+                          format.format(lireHeureCameroun(d['date_depense'])!),
+                        ),
+                      ),
+                      DataCell(Text('${d['employe_nom'] ?? '-'}')),
+                      DataCell(Text('${d['groupe_label'] ?? '-'}')),
+                      DataCell(Text('${d['statut'] ?? ''}')),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        Text(
+          'Total des dépenses : $total FCFA (${depenses.length})',
+          style: const TextStyle(fontWeight: FontWeight.bold),
+        ),
+        TextButton.icon(
+          onPressed: _chargerDepenses,
+          icon: const Icon(Icons.refresh),
+          label: const Text('ACTUALISER'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _chargerDepenses() async {
+    setState(() {
+      _chargementDepenses = true;
+      _erreurDepenses = null;
+    });
+    try {
+      final depenses = await Supa.getDepensesEmployes();
+      if (!mounted) return;
+      setState(() {
+        _depenses = depenses;
+        _chargementDepenses = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _erreurDepenses = texteErreur(error);
+        _chargementDepenses = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> get _depensesFiltrees => _depenses.where((d) {
+    final date = lireHeureCameroun(d['date_depense'])!;
+    final jour = DateTime(date.year, date.month, date.day);
+    final periode = _periodeCommandes;
+    return (_employesSelectionnes.isEmpty ||
+            _employesSelectionnes.contains(d['employe_id'])) &&
+        (_groupesSelectionnes.isEmpty ||
+            _groupesSelectionnes.contains(d['groupe_id']?.toString())) &&
+        (periode == null ||
+            (!jour.isBefore(periode.start) && !jour.isAfter(periode.end)));
+  }).toList();
+
+  Future<void> _chargerRecompenses() async {
+    setState(() {
+      _chargementRecompenses = true;
+      _erreurRecompenses = null;
+    });
+    try {
+      final recompenses = await Supa.getDepensesRecompensees();
+      if (!mounted) return;
+      setState(() {
+        _recompenses = recompenses;
+        _chargementRecompenses = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _erreurRecompenses = texteErreur(error);
+        _chargementRecompenses = false;
+      });
+    }
+  }
+
+  List<Map<String, dynamic>> get _recompensesFiltrees =>
+      _recompenses.where((d) {
+        final date = lireHeureCameroun(d['date_depense'])!;
+        final jour = DateTime(date.year, date.month, date.day);
+        final periode = _periodeCommandes;
+        return (_employesSelectionnes.isEmpty ||
+                _employesSelectionnes.contains(d['employe_id'])) &&
+            (_groupesSelectionnes.isEmpty ||
+                _groupesSelectionnes.contains(d['groupe_id']?.toString())) &&
+            (periode == null ||
+                (!jour.isBefore(periode.start) && !jour.isAfter(periode.end)));
+      }).toList();
+
+  List<Map<String, dynamic>> get _lignesRapport {
+    final recompenses = _rapportRecompenses
+        ? _recompensesFiltrees
+        : <Map<String, dynamic>>[];
+    final idsRecompenses = recompenses
+        .map((d) => d['depense_id']?.toString())
+        .whereType<String>()
+        .toSet();
+    final lignes = <Map<String, dynamic>>[
+      if (_rapportRetraits)
+        for (final r in _retraitsFiltres)
+          {
+            'date': r['date_retrait'],
+            'reference': r['mouvement_id'],
+            'categorie': 'Retrait commande',
+            'detail':
+                '${r['quantite']} articles · Vente ${r['total_vente']} FCFA · '
+                'Commande ${r['reference']} · ${r['date_commande']} · ${r['description']} · '
+                '${r['employe_nom'] ?? '-'} · ${r['groupe_label'] ?? '-'} · ${r['statut'] ?? '-'}'
+                '${_estAnnulationVente(r) ? ' · annulation vente, hors total' : ''}',
+            'retrait': r['montant_retrait'],
+            'compte': r['compte'],
+            'reference_commande': r['reference'],
+          },
+      if (_rapportDepenses)
+        for (final d in _depensesFiltrees)
+          if (!idsRecompenses.contains(
+            (d['id'] ?? d['depense_id'])?.toString(),
+          ))
+            {
+              'date': d['date_depense'],
+              'reference': d['numero_depense'],
+              'categorie': 'Dépense',
+              'detail':
+                  '${d['libelle']} · ${d['statut']} · '
+                  '${d['employe_nom'] ?? '-'} · ${d['groupe_label'] ?? '-'}',
+              'depense': d['montant'],
+              'compte': d['mode_retrait'],
+            },
+      for (final d in recompenses)
+        {
+          'date': d['date_depense'],
+          'reference': d['numero_depense'],
+          'categorie': 'Dépense récompensée',
+          'detail':
+              '${d['libelle']} · ${d['employe_nom'] ?? '-'} · ${d['groupe_label'] ?? '-'}',
+          'depense': d['montant'],
+          'recompense': d['montant_recompense'],
+          'compte': d['compte'],
+        },
+    ];
+    lignes.sort(
+      (a, b) => DateTime.parse(
+        b['date'] as String,
+      ).compareTo(DateTime.parse(a['date'] as String)),
+    );
+    return lignes;
+  }
+
+  ({int depenses, int recompenses, int ecart}) get _totauxRecompenses {
+    var depenses = 0;
+    var recompenses = 0;
+    for (final d in _recompensesFiltrees) {
+      depenses += (d['montant'] as num).toInt();
+      recompenses += (d['montant_recompense'] as num).toInt();
+    }
+    return (
+      depenses: depenses,
+      recompenses: recompenses,
+      ecart: depenses - recompenses,
+    );
+  }
+
+  String _libelleEcartRecompenses(int ecart) => switch (ecart) {
+    > 0 => 'Compensation insuffisante : +$ecart FCFA',
+    < 0 => 'Compensation supérieure : $ecart FCFA',
+    _ => 'Équilibré — écart : 0 FCFA',
+  };
+
+  String _libelleEcartGlobal(int ecartRetraits, int ecartRecompenses) {
+    final total = ecartRetraits + ecartRecompenses;
+    if (total > 0) return 'Déficit global — écart total : +$total FCFA';
+    if (total < 0) return 'Excédent global — écart total : $total FCFA';
+    if (ecartRetraits != 0 || ecartRecompenses != 0) {
+      return 'Écart global nul — écarts par catégorie à contrôler';
+    }
+    return 'Aucun déficit global — écart total : 0 FCFA';
+  }
+
+  Widget _recapitulatifCombine(
+    ({int ventes, int retraits, int articles}) retraits,
+    ({int depenses, int recompenses, int ecart}) recompenses,
+  ) {
+    final ecartRetraits = retraits.retraits - retraits.ventes;
+    final ecartGlobal = ecartRetraits + recompenses.ecart;
+    final equilibre = ecartRetraits == 0 && recompenses.ecart == 0;
+    Widget ligne(String label, String valeur) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(child: Text('•  $label')),
+          Text(valeur, style: const TextStyle(fontWeight: FontWeight.bold)),
+        ],
+      ),
+    );
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      color: Colors.white,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(height: 8, color: const Color(0xFF126C68)),
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Commandes & Retraits',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const Text(
+                  'Annulations de vente exclues et annulations de retrait non déduites.',
+                ),
+                const SizedBox(height: 8),
+                ligne('Total commandes :', '${retraits.ventes} FCFA'),
+                ligne('Total retraits :', '${retraits.retraits} FCFA'),
+                ligne('Total articles vendus :', '${retraits.articles}'),
+                Text('Écart retraits − commandes : $ecartRetraits FCFA'),
+                const Divider(height: 24),
+                Text(
+                  'Dépenses & Récompenses',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                ligne(
+                  'Total dépenses récompensées :',
+                  '${recompenses.depenses} FCFA',
+                ),
+                ligne(
+                  'Total des récompenses :',
+                  '${recompenses.recompenses} FCFA',
+                ),
+                Text(_libelleEcartRecompenses(recompenses.ecart)),
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: equilibre
+                        ? vertC
+                        : (ecartGlobal > 0 ? rougeC : Colors.orange.shade800),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    _libelleEcartGlobal(ecartRetraits, recompenses.ecart),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Écart total = retraits − commandes + dépenses récompensées − récompenses.',
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _construireRapportCombine() {
+    if ((_rapportRetraits && _chargementRetraits) ||
+        (_rapportDepenses && _chargementDepenses) ||
+        (_rapportRecompenses && _chargementRecompenses)) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final erreurs = [
+      if (_rapportRetraits && _erreurRetraits != null) _erreurRetraits!,
+      if (_rapportDepenses && _erreurDepenses != null) _erreurDepenses!,
+      if (_rapportRecompenses && _erreurRecompenses != null)
+        _erreurRecompenses!,
+    ];
+    if (erreurs.isNotEmpty) {
+      return Column(
+        children: [
+          Text('Rapport indisponible : ${erreurs.join(' · ')}'),
+          TextButton(
+            onPressed: () {
+              if (_rapportRetraits && _erreurRetraits != null) {
+                _chargerRetraits();
+              }
+              if (_rapportDepenses && _erreurDepenses != null) {
+                _chargerDepenses();
+              }
+              if (_rapportRecompenses && _erreurRecompenses != null) {
+                _chargerRecompenses();
+              }
+            },
+            child: const Text('Réessayer'),
+          ),
+        ],
+      );
+    }
+    final lignes = _lignesRapport;
+    final totaux = _totauxRecompenses;
+    final format = DateFormat('dd/MM/yyyy');
+    final retraits = _totauxRetraits(_retraitsFiltres);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        if (lignes.isEmpty)
+          const CadreListeVide('Aucun mouvement pour ces critères.')
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: DataTable(
+              columns: const [
+                DataColumn(label: Text('Ref Transaction')),
+                DataColumn(label: Text('Catégorie')),
+                DataColumn(label: Text('Détail')),
+                DataColumn(label: Text('Date')),
+                DataColumn(label: Text('Dépense')),
+                DataColumn(label: Text('Récompense')),
+                DataColumn(label: Text('Retrait')),
+                DataColumn(label: Text('Compte')),
+              ],
+              rows: [
+                for (final ligne in lignes)
+                  DataRow(
+                    cells: [
+                      DataCell(
+                        ligne['reference_commande'] == null
+                            ? Text('${ligne['reference'] ?? '-'}')
+                            : TextButton(
+                                onPressed: _ouvertureCommande
+                                    ? null
+                                    : () => _ouvrirCommande(
+                                        ligne['reference_commande'] as String,
+                                      ),
+                                child: Text('${ligne['reference']}'),
+                              ),
+                      ),
+                      DataCell(Text('${ligne['categorie']}')),
+                      DataCell(Text('${ligne['detail']}')),
+                      DataCell(
+                        Text(format.format(lireHeureCameroun(ligne['date'])!)),
+                      ),
+                      DataCell(
+                        Text(
+                          ligne['depense'] == null
+                              ? '-'
+                              : '${ligne['depense']} FCFA',
+                        ),
+                      ),
+                      DataCell(
+                        Text(
+                          ligne['recompense'] == null
+                              ? '-'
+                              : '${ligne['recompense']} FCFA',
+                        ),
+                      ),
+                      DataCell(
+                        Text(
+                          ligne['retrait'] == null
+                              ? '-'
+                              : '${ligne['retrait']} FCFA',
+                        ),
+                      ),
+                      DataCell(Text('${ligne['compte'] ?? '-'}')),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        if (_rapportRetraits && _rapportRecompenses)
+          _recapitulatifCombine(retraits, totaux)
+        else if (_rapportRetraits) ...[
+          Text('Total commandes : ${retraits.ventes} FCFA'),
+          Text('Total retraits : ${retraits.retraits} FCFA'),
+          Text('Total articles vendus : ${retraits.articles}'),
+        ],
+        if (_rapportDepenses)
+          Text(
+            'Total des dépenses : ${_depensesFiltrees.fold<int>(0, (s, d) => s + (d['montant'] as num).toInt())} FCFA (${_depensesFiltrees.length})',
+          ),
+        if (_rapportRecompenses && !_rapportRetraits) ...[
+          Text('Total dépenses récompensées : ${totaux.depenses} FCFA'),
+          Text('Total récompenses : ${totaux.recompenses} FCFA'),
+          Text(_libelleEcartRecompenses(totaux.ecart)),
+        ],
+      ],
+    );
+  }
+
+  Widget _construireRapportRetraits() {
+    if (_chargementRetraits) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_erreurRetraits != null) {
+      return Column(
+        children: [
+          Text('Rapport indisponible : $_erreurRetraits'),
+          TextButton(
+            onPressed: _chargerRetraits,
+            child: const Text('Réessayer'),
+          ),
+        ],
+      );
+    }
+    final retraits = _retraitsFiltres;
+    final totaux = _totauxRetraits(retraits);
+    final ecart = totaux.ventes - totaux.retraits;
+    final format = DateFormat('dd/MM/yyyy');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        if (retraits.isEmpty)
+          const CadreListeVide('Aucun retrait lié pour cette période.')
+        else
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: DataTable(
+              columns: const [
+                DataColumn(label: Text('Ref Transaction')),
+                DataColumn(label: Text('Commande')),
+                DataColumn(label: Text('Articles')),
+                DataColumn(label: Text('Total vente')),
+                DataColumn(label: Text('Date commande')),
+                DataColumn(label: Text('Date retrait')),
+                DataColumn(label: Text('Retrait')),
+                DataColumn(label: Text('Compte / motif')),
+              ],
+              rows: [
+                for (final r in retraits)
+                  DataRow(
+                    cells: [
+                      DataCell(Text(r['mouvement_id'] as String)),
+                      DataCell(
+                        TextButton(
+                          onPressed: _ouvertureCommande
+                              ? null
+                              : () => _ouvrirCommande(r['reference'] as String),
+                          child: Text(r['reference'] as String),
+                        ),
+                      ),
+                      DataCell(Text('${r['quantite']}')),
+                      DataCell(Text('${r['total_vente']} FCFA')),
+                      DataCell(
+                        Text(
+                          format.format(
+                            heureCameroun(
+                              DateTime.parse(r['date_commande'] as String),
+                            ),
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        Text(
+                          format.format(
+                            heureCameroun(
+                              DateTime.parse(r['date_retrait'] as String),
+                            ),
+                          ),
+                        ),
+                      ),
+                      DataCell(
+                        Text(
+                          _estAnnulationVente(r)
+                              ? '${r['montant_retrait']} FCFA · annulation vente, hors total'
+                              : '${r['montant_retrait']} FCFA',
+                        ),
+                      ),
+                      DataCell(Text('${r['compte']} · ${r['description']}')),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        const SizedBox(height: 12),
+        const Text(
+          'Totaux bruts : annulations de vente exclues et annulations de retrait non déduites.',
+        ),
+        Text('Total commandes : ${totaux.ventes} FCFA'),
+        Text('Total retraits : ${totaux.retraits} FCFA'),
+        Text('Total articles vendus : ${totaux.articles}'),
+        Text(
+          ecart < 0
+              ? 'Déficit détecté : ${-ecart} FCFA'
+              : 'Aucun déficit — écart : $ecart FCFA',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: ecart < 0 ? rougeC : vertC,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            TextButton.icon(
+              onPressed: _chargerRetraits,
+              icon: const Icon(Icons.refresh),
+              label: const Text('ACTUALISER'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _ouvrirCommande(String reference) async {
+    if (_ouvertureCommande) return;
+    setState(() => _ouvertureCommande = true);
+    try {
+      final commande = await Supa.getCommandeVenteParReference(reference);
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              DetailCommandeVentePage(commande: commande, role: 'PROPRIETAIRE'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible d’ouvrir la commande : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _ouvertureCommande = false);
+    }
+  }
+
+  List<Map<String, dynamic>> _filtrerParPeriode() => _filtrerParPeriodeBrute()
+      .where((m) => correspondGroupe(_groupeMouvements, m['groupe_id']))
+      .toList();
+
+  List<Map<String, dynamic>> _filtrerParPeriodeBrute() {
     if (periodeFiltrage == 'Tout') return widget.mouvements;
 
-    final maintenant = DateTime.now();
+    final maintenant = heureCameroun(DateTime.now());
     final mouvementsFiltres = <Map<String, dynamic>>[];
 
     for (final mv in widget.mouvements) {
-      final dateStr = mv['created_at'] as String;
-      final date = DateTime.tryParse(dateStr)?.toLocal();
+      final dateStr = (mv['date_comptable'] ?? mv['created_at']) as String;
+      final date = lireHeureCameroun(dateStr);
       if (date == null) continue;
 
       bool inclure = false;
@@ -1613,8 +3113,25 @@ class _HistoriqueMouvementsTresorierieState
   }
 
   Future<void> _exporterPDF() async {
+    if (_rapportRetraits || _rapportDepenses || _rapportRecompenses) {
+      await _imprimerRapportSelection();
+      return;
+    }
+    try {
+      await _imprimerHistorique();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible d’imprimer : ${texteErreur(error)}'),
+        ),
+      );
+    }
+  }
+
+  Future<void> _imprimerHistorique() async {
     final mouvementsFiltres = _filtrerParPeriode();
-    
+
     // Calculer les totaux par type
     int totalVersements = 0;
     int totalRetraits = 0;
@@ -1626,11 +3143,16 @@ class _HistoriqueMouvementsTresorierieState
         totalRetraits += montant;
       }
     }
-    
-    final pdf = pw.Document();
+
+    final police = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/Roboto-Regular.ttf'),
+    );
+    final pdf = pw.Document(
+      theme: pw.ThemeData.withFont(base: police, bold: police),
+    );
     final formatter = DateFormat('dd/MM/yyyy');
-    final now = DateTime.now();
-    
+    final now = heureCameroun(DateTime.now());
+
     // Déterminer la période affichée
     String periodeTexte = 'Toute période';
     if (periodeFiltrage == 'Aujourd\'hui') {
@@ -1638,188 +3160,191 @@ class _HistoriqueMouvementsTresorierieState
     } else if (periodeFiltrage == 'Cette semaine') {
       final debut = now.subtract(Duration(days: now.weekday - 1));
       final fin = debut.add(const Duration(days: 6));
-      periodeTexte = 'Semaine du ${formatter.format(debut)} au ${formatter.format(fin)}';
+      periodeTexte =
+          'Semaine du ${formatter.format(debut)} au ${formatter.format(fin)}';
     } else if (periodeFiltrage == 'Ce mois') {
       periodeTexte = 'Mois de ${DateFormat('MMMM yyyy', 'fr_FR').format(now)}';
     }
-    
+
     pdf.addPage(
-      pw.Page(
+      pw.MultiPage(
         pageFormat: PdfPageFormat.a4,
         margin: const pw.EdgeInsets.all(20),
-        build: (pw.Context context) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Text(
-              'Historique des mouvements de trésorerie',
-              style: pw.TextStyle(
-                fontSize: 20,
-                fontWeight: pw.FontWeight.bold,
-              ),
-            ),
-            pw.SizedBox(height: 8),
-            pw.Text(
-              'Période: $periodeTexte',
-              style: const pw.TextStyle(fontSize: 12),
-            ),
-            pw.Text(
-              'Généré le ${formatter.format(now)} à ${DateFormat('HH:mm:ss').format(now)}',
-              style: const pw.TextStyle(fontSize: 10),
-            ),
-            pw.SizedBox(height: 16),
-            pw.Table(
-              border: pw.TableBorder.all(),
-              columnWidths: {
-                0: const pw.FlexColumnWidth(2),
-                1: const pw.FlexColumnWidth(3),
-                2: const pw.FlexColumnWidth(1.5),
-                3: const pw.FlexColumnWidth(1.5),
-                4: const pw.FlexColumnWidth(2),
-              },
-              children: [
-                pw.TableRow(
-                  decoration: pw.BoxDecoration(
-                    color: PdfColor(0.2, 0.2, 0.2),
+        maxPages: mouvementsFiltres.length + 20,
+        build: (pw.Context context) => [
+          pw.Text(
+            'Historique des mouvements de trésorerie',
+            style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 8),
+          pw.Text(
+            'Période: $periodeTexte',
+            style: const pw.TextStyle(fontSize: 12),
+          ),
+          pw.Text(
+            'Généré le ${formatter.format(now)} à ${DateFormat('HH:mm:ss').format(now)}',
+            style: const pw.TextStyle(fontSize: 10),
+          ),
+          pw.SizedBox(height: 16),
+          pw.Table(
+            border: pw.TableBorder.all(),
+            columnWidths: {
+              0: const pw.FlexColumnWidth(2),
+              1: const pw.FlexColumnWidth(3),
+              2: const pw.FlexColumnWidth(1.5),
+              3: const pw.FlexColumnWidth(1.5),
+              4: const pw.FlexColumnWidth(2),
+            },
+            children: [
+              pw.TableRow(
+                decoration: pw.BoxDecoration(color: PdfColor(0.2, 0.2, 0.2)),
+                children: [
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.all(8),
+                    child: pw.Text(
+                      'Date',
+                      style: pw.TextStyle(
+                        color: PdfColor(1, 1, 1),
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
                   ),
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.all(8),
+                    child: pw.Text(
+                      'Description',
+                      style: pw.TextStyle(
+                        color: PdfColor(1, 1, 1),
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.all(8),
+                    child: pw.Text(
+                      'Type',
+                      style: pw.TextStyle(
+                        color: PdfColor(1, 1, 1),
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.all(8),
+                    child: pw.Text(
+                      'Montant (FCFA)',
+                      style: pw.TextStyle(
+                        color: PdfColor(1, 1, 1),
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                      textAlign: pw.TextAlign.right,
+                    ),
+                  ),
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.all(8),
+                    child: pw.Text(
+                      'Ref Transaction',
+                      style: pw.TextStyle(
+                        color: PdfColor(1, 1, 1),
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              ...mouvementsFiltres.map((mv) {
+                final dateStr =
+                    (mv['date_comptable'] ?? mv['created_at']) as String;
+                final date = lireHeureCameroun(dateStr);
+                final dateFormatted = date != null
+                    ? formatter.format(date)
+                    : '';
+                final montant = (mv['montant'] as num?)?.toInt() ?? 0;
+                final numeroCommande =
+                    mv['numero_commande'] as String? ??
+                    mv['numero_depense'] as String? ??
+                    '-';
+
+                return pw.TableRow(
                   children: [
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(8),
                       child: pw.Text(
-                        'Date',
-                        style: pw.TextStyle(
-                          color: PdfColor(1, 1, 1),
-                          fontWeight: pw.FontWeight.bold,
-                        ),
+                        dateFormatted,
+                        style: const pw.TextStyle(fontSize: 10),
                       ),
                     ),
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(8),
                       child: pw.Text(
-                        'Description',
-                        style: pw.TextStyle(
-                          color: PdfColor(1, 1, 1),
-                          fontWeight: pw.FontWeight.bold,
-                        ),
+                        mv['description'] as String? ?? 'N/A',
+                        style: const pw.TextStyle(fontSize: 10),
                       ),
                     ),
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(8),
                       child: pw.Text(
-                        'Type',
-                        style: pw.TextStyle(
-                          color: PdfColor(1, 1, 1),
-                          fontWeight: pw.FontWeight.bold,
-                        ),
+                        mv['type'] as String,
+                        style: const pw.TextStyle(fontSize: 10),
                       ),
                     ),
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(8),
                       child: pw.Text(
-                        'Montant (F)',
-                        style: pw.TextStyle(
-                          color: PdfColor(1, 1, 1),
-                          fontWeight: pw.FontWeight.bold,
-                        ),
+                        '$montant',
+                        style: const pw.TextStyle(fontSize: 10),
                         textAlign: pw.TextAlign.right,
                       ),
                     ),
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(8),
                       child: pw.Text(
-                        'N° Commande',
-                        style: pw.TextStyle(
-                          color: PdfColor(1, 1, 1),
-                          fontWeight: pw.FontWeight.bold,
-                        ),
+                        numeroCommande,
+                        style: const pw.TextStyle(fontSize: 9),
+                      ),
+                    ),
+                  ],
+                );
+              }),
+            ],
+          ),
+          pw.SizedBox(height: 16),
+          pw.Text(
+            'RÉSUMÉ',
+            style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 8),
+          pw.Row(
+            children: [
+              pw.Expanded(
+                child: pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    pw.Text(
+                      'Total VERSEMENTS: $totalVersements FCFA',
+                      style: const pw.TextStyle(fontSize: 11),
+                    ),
+                    pw.Text(
+                      'Total RETRAITS: $totalRetraits FCFA',
+                      style: const pw.TextStyle(fontSize: 11),
+                    ),
+                    pw.Text(
+                      'SOLDE NET: ${totalVersements - totalRetraits} FCFA',
+                      style: pw.TextStyle(
+                        fontSize: 11,
+                        fontWeight: pw.FontWeight.bold,
                       ),
                     ),
                   ],
                 ),
-                ...mouvementsFiltres.map((mv) {
-                  final dateStr = mv['created_at'] as String;
-                  final date = DateTime.tryParse(dateStr)?.toLocal();
-                  final dateFormatted = date != null ? formatter.format(date) : '';
-                  final montant = (mv['montant'] as num?)?.toInt() ?? 0;
-                  final numeroCommande = mv['numero_commande'] as String? ?? '-';
-                  
-                  return pw.TableRow(
-                    children: [
-                      pw.Padding(
-                        padding: const pw.EdgeInsets.all(8),
-                        child: pw.Text(dateFormatted, style: const pw.TextStyle(fontSize: 10)),
-                      ),
-                      pw.Padding(
-                        padding: const pw.EdgeInsets.all(8),
-                        child: pw.Text(
-                          mv['description'] as String? ?? 'N/A',
-                          style: const pw.TextStyle(fontSize: 10),
-                        ),
-                      ),
-                      pw.Padding(
-                        padding: const pw.EdgeInsets.all(8),
-                        child: pw.Text(
-                          mv['type'] as String,
-                          style: const pw.TextStyle(fontSize: 10),
-                        ),
-                      ),
-                      pw.Padding(
-                        padding: const pw.EdgeInsets.all(8),
-                        child: pw.Text(
-                          '$montant',
-                          style: const pw.TextStyle(fontSize: 10),
-                          textAlign: pw.TextAlign.right,
-                        ),
-                      ),
-                      pw.Padding(
-                        padding: const pw.EdgeInsets.all(8),
-                        child: pw.Text(
-                          numeroCommande,
-                          style: const pw.TextStyle(fontSize: 9),
-                        ),
-                      ),
-                    ],
-                  );
-                }),
-              ],
-            ),
-            pw.SizedBox(height: 16),
-            pw.Text(
-              'RÉSUMÉ',
-              style: pw.TextStyle(
-                fontSize: 14,
-                fontWeight: pw.FontWeight.bold,
               ),
-            ),
-            pw.SizedBox(height: 8),
-            pw.Row(
-              children: [
-                pw.Expanded(
-                  child: pw.Column(
-                    crossAxisAlignment: pw.CrossAxisAlignment.start,
-                    children: [
-                      pw.Text('Total VERSEMENTS: $totalVersements F',
-                          style: const pw.TextStyle(fontSize: 11)),
-                      pw.Text('Total RETRAITS: $totalRetraits F',
-                          style: const pw.TextStyle(fontSize: 11)),
-                      pw.Text('SOLDE NET: ${totalVersements - totalRetraits} F',
-                          style: pw.TextStyle(
-                            fontSize: 11,
-                            fontWeight: pw.FontWeight.bold,
-                          )),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ),
     );
-    
-    await Printing.sharePdf(
-      bytes: await pdf.save(),
-      filename: 'historique_mouvements_${DateTime.now().toIso8601String()}.pdf',
-    );
+
+    await Printing.layoutPdf(onLayout: (_) => pdf.save());
   }
 
   @override
@@ -1838,45 +3363,138 @@ class _HistoriqueMouvementsTresorierieState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               const Text(
                 'Historique des mouvements',
                 style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
               ),
               FilledButton.icon(
-                onPressed: _exporterPDF,
+                onPressed:
+                    (_rapportRetraits &&
+                            (_chargementRetraits || _erreurRetraits != null)) ||
+                        (_rapportDepenses &&
+                            (_chargementDepenses || _erreurDepenses != null)) ||
+                        (_rapportRecompenses &&
+                            (_chargementRecompenses ||
+                                _erreurRecompenses != null))
+                    ? null
+                    : _exporterPDF,
                 icon: const Icon(Icons.picture_as_pdf, size: 18),
                 label: const Text('EXPORTER PDF'),
                 style: FilledButton.styleFrom(
                   backgroundColor: Colors.deepOrange,
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 8,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: ['Tout', 'Aujourd\'hui', 'Cette semaine', 'Ce mois']
-                  .map(
-                    (p) => Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: FilterChip(
-                        label: Text(p),
-                        selected: p == periodeFiltrage,
-                        onSelected: (_) => setState(() => periodeFiltrage = p),
-                      ),
+          Material(
+            color: Colors.transparent,
+            child: ExpansionTile(
+              key: const ValueKey('filtres-mouvements'),
+              leading: const Icon(Icons.tune),
+              title: const Text('Filtres'),
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              children: [
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children:
+                        ['Tout', 'Aujourd\'hui', 'Cette semaine', 'Ce mois']
+                            .map(
+                              (p) => Padding(
+                                padding: const EdgeInsets.only(right: 8),
+                                child: FilterChip(
+                                  label: Text(p),
+                                  selected: p == periodeFiltrage,
+                                  onSelected: (_) =>
+                                      setState(() => periodeFiltrage = p),
+                                ),
+                              ),
+                            )
+                            .toList(),
+                  ),
+                ),
+                if (!_rapportRetraits &&
+                    !_rapportDepenses &&
+                    !_rapportRecompenses)
+                  FiltreGroupe(
+                    valeur: _groupeMouvements,
+                    onChanged: (v) => setState(() => _groupeMouvements = v),
+                  ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FilterChip(
+                      label: const Text('Retraits liés aux commandes de vente'),
+                      selected: _rapportRetraits,
+                      onSelected: (value) {
+                        setState(() {
+                          _rapportRetraits = value;
+                          _employesSelectionnes.clear();
+                          _groupesSelectionnes.clear();
+                        });
+                        if (value) _chargerRetraits();
+                      },
                     ),
-                  )
-                  .toList(),
+                    FilterChip(
+                      label: const Text('Les dépenses'),
+                      selected: _rapportDepenses,
+                      onSelected: (value) {
+                        setState(() {
+                          _rapportDepenses = value;
+                          _employesSelectionnes.clear();
+                          _groupesSelectionnes.clear();
+                        });
+                        if (value) _chargerDepenses();
+                      },
+                    ),
+                    FilterChip(
+                      label: const Text('Dépenses avec Récompense'),
+                      selected: _rapportRecompenses,
+                      onSelected: (value) {
+                        setState(() {
+                          _rapportRecompenses = value;
+                          _employesSelectionnes.clear();
+                          _groupesSelectionnes.clear();
+                        });
+                        if (value) _chargerRecompenses();
+                      },
+                    ),
+                  ],
+                ),
+                if (_rapportRetraits || _rapportDepenses || _rapportRecompenses)
+                  ..._filtresRapport(),
+              ],
             ),
           ),
           const SizedBox(height: 12),
           if (widget.enChargement)
             const Center(child: CircularProgressIndicator())
+          else if (_rapportRetraits || _rapportDepenses || _rapportRecompenses)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_rapportRecompenses ||
+                    (_rapportRetraits && _rapportDepenses))
+                  _construireRapportCombine()
+                else if (_rapportRetraits)
+                  _construireRapportRetraits(),
+                if (_rapportDepenses &&
+                    !_rapportRetraits &&
+                    !_rapportRecompenses)
+                  _construireRapportDepenses(),
+              ],
+            )
           else if (mouvementsFiltres.isEmpty)
             const CadreListeVide('Aucun mouvement pour cette période.')
           else
@@ -1903,6 +3521,10 @@ class _HistoriqueMouvementsTresorierieState
                         : type == 'RETRAIT'
                         ? rougeC
                         : Colors.orange;
+                    final reference = mv['numero_commande']?.toString().trim();
+                    final referenceDepense = mv['numero_depense']
+                        ?.toString()
+                        .trim();
                     return ListTile(
                       contentPadding: EdgeInsets.zero,
                       leading: CircleAvatar(
@@ -1915,11 +3537,40 @@ class _HistoriqueMouvementsTresorierieState
                         children: () {
                           final fullDesc = mv['description'] as String? ?? type;
                           final lines = fullDesc.split('\n');
+                          final suffixeReference = reference == null
+                              ? ''
+                              : ' $reference';
+                          var titre = lines[0];
+                          if (reference != null && reference.isNotEmpty) {
+                            if (titre.trim() == reference) {
+                              titre = '';
+                            } else if (titre.endsWith(suffixeReference)) {
+                              titre = titre
+                                  .substring(
+                                    0,
+                                    titre.length - suffixeReference.length,
+                                  )
+                                  .trimRight();
+                            }
+                          }
                           return [
-                            Text(
-                              lines[0],
-                              style: const TextStyle(fontWeight: FontWeight.bold),
-                            ),
+                            if (titre.isNotEmpty)
+                              Text(
+                                titre,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            if (reference != null && reference.isNotEmpty)
+                              TextButton(
+                                onPressed: _ouvertureCommande
+                                    ? null
+                                    : () => _ouvrirCommande(reference),
+                                child: Text(reference),
+                              ),
+                            if (referenceDepense != null &&
+                                referenceDepense.isNotEmpty)
+                              Text('Ref Transaction : $referenceDepense'),
                             if (lines.length > 1) ...[
                               const SizedBox(height: 4),
                               Text(
@@ -1934,19 +3585,24 @@ class _HistoriqueMouvementsTresorierieState
                           ];
                         }(),
                       ),
-                      subtitle: Text(
-                        () {
-                          final dateTimeStr = mv['created_at'] as String;
-                          final parts = dateTimeStr.split('T');
-                          final date = parts[0];
-                          final time = parts.length > 1 ? parts[1].split('.')[0] : '00:00:00';
-                          final timeFormatted = time.substring(0, 5);
-                          return '$date $timeFormatted';
-                        }(),
-                        style: const TextStyle(fontSize: 11),
-                      ),
+                      subtitle: Text(() {
+                        final dateTimeStr =
+                            (mv['date_comptable'] ?? mv['created_at'])
+                                as String;
+                        final parts = dateTimeStr.split('T');
+                        final date = parts[0];
+                        final time = parts.length > 1
+                            ? parts[1].split('.')[0]
+                            : '00:00:00';
+                        final timeFormatted = time.substring(0, 5);
+                        return '$date $timeFormatted';
+                      }(), style: const TextStyle(fontSize: 11)),
                       trailing: Text(
-                        '+${mv['montant']} F',
+                        '${type == 'RETRAIT'
+                            ? '-'
+                            : type == 'VERSEMENT'
+                            ? '+'
+                            : ''}${mv['montant']} FCFA',
                         style: TextStyle(
                           fontWeight: FontWeight.w900,
                           color: couleur,
