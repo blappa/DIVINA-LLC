@@ -124,6 +124,47 @@ void main() {
         detectSessionInUri: false,
       ),
       httpClient: MockClient((request) async {
+        if (request.url.path == '/rest/v1/rpc/rechercher_article_scan_vente') {
+          final code = (jsonDecode(request.body) as Map)['p_code'];
+          return http.Response(
+            jsonEncode([
+              for (final produit in Donnees.produits)
+                if (code == produit.code)
+                  {
+                    'code': produit.code,
+                    'nom': produit.nom,
+                    'prix_vente': produit.prixVente,
+                    'quantite': produit.stock,
+                    'categorie': produit.categorie,
+                    'actif': true,
+                    'supprime_definitivement': false,
+                  },
+            ]),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/get_articles_localisation') {
+          final code = request.url.queryParameters['code'];
+          return http.Response(
+            jsonEncode([
+              for (final produit in Donnees.produits)
+                if (code == 'eq.${produit.code}')
+                  {
+                    'code': produit.code,
+                    'nom': produit.nom,
+                    'prix_vente': produit.prixVente,
+                    'quantite': produit.stock,
+                    'categorie': produit.categorie,
+                    'prix_achat': produit.prixAchat,
+                  },
+            ]),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path == '/rest/v1/articles') {
           return http.Response(
             '[]',
@@ -1824,6 +1865,7 @@ void main() {
   testWidgets('adds an article from a photo only after manual selection', (
     tester,
   ) async {
+    final reconnaissance = _ReconnaissanceTest()..echec = true;
     final anciensProduits = Donnees.produits;
     addTearDown(() => Donnees.produits = anciensProduits);
     Donnees.produits = [
@@ -1834,7 +1876,11 @@ void main() {
     selecteur.proposition = XFile.fromData(photo(), name: 'produit.jpg');
     await tester.pumpWidget(
       MaterialApp(
-        home: NouvelleCommandeVentePage(role: 'VENDEUR', brouillon: brouillon),
+        home: NouvelleCommandeVentePage(
+          role: 'VENDEUR',
+          brouillon: brouillon,
+          reconnaissancePhoto: reconnaissance,
+        ),
       ),
     );
     await tester.pumpAndSettle();
@@ -1847,7 +1893,7 @@ void main() {
       tester,
       find.text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'),
       () => find
-          .textContaining('reconnaissance automatique')
+          .textContaining('Reconnaissance indisponible')
           .evaluate()
           .isNotEmpty,
     );
@@ -1855,10 +1901,20 @@ void main() {
     await agirEtAttendre(
       tester,
       find.text('Troisième').last,
-      () => objets.isNotEmpty,
+      () =>
+          objets.isNotEmpty ||
+          find
+              .textContaining('Impossible d’ajouter la photo')
+              .evaluate()
+              .isNotEmpty,
     );
+    expect(find.textContaining('Impossible d’ajouter la photo'), findsNothing);
     expect(lireCodeBarresPhoto(objets.values.first), '789');
-    await tester.ensureVisible(find.text('ENREGISTRER EN BROUILLON'));
+    await tester.scrollUntilVisible(
+      find.text('ENREGISTRER EN BROUILLON'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
     await tester.pumpAndSettle();

@@ -927,6 +927,7 @@ class FormulaireFormatEtiquettesState
 class _CatalogueReimpressionEtiquettesState
     extends State<CatalogueReimpressionEtiquettes> {
   final Set<String> selection = {};
+  final List<Produit> _produitsAjoutes = [];
   String recherche = '';
   final _rechercheCtrl = TextEditingController();
 
@@ -939,8 +940,13 @@ class _CatalogueReimpressionEtiquettesState
   @override
   void didUpdateWidget(covariant CatalogueReimpressionEtiquettes oldWidget) {
     super.didUpdateWidget(oldWidget);
-    selection.retainAll(widget.produits.map((produit) => produit.code).toSet());
+    _produitsAjoutes.removeWhere(
+      (ajoute) => widget.produits.any((produit) => produit.code == ajoute.code),
+    );
+    selection.retainAll(_produits.map((produit) => produit.code).toSet());
   }
+
+  List<Produit> get _produits => [...widget.produits, ..._produitsAjoutes];
 
   void _selectionner(Produit? produit) {
     if (produit == null || !mounted) return;
@@ -949,6 +955,9 @@ class _CatalogueReimpressionEtiquettesState
       return;
     }
     setState(() {
+      if (!_produits.any((existant) => existant.code == produit.code)) {
+        _produitsAjoutes.add(produit);
+      }
       selection.add(produit.code);
       _rechercheCtrl.clear();
       recherche = '';
@@ -961,7 +970,7 @@ class _CatalogueReimpressionEtiquettesState
   Future<void> _scanner() async => _selectionner(
     await scannerArticleCatalogue(
       context,
-      widget.produits,
+      _produits,
       ouvrirScanner: widget.ouvrirScanner,
     ),
   );
@@ -969,14 +978,14 @@ class _CatalogueReimpressionEtiquettesState
   Future<void> _photo() async => _selectionner(
     await (widget.rechercherParPhoto ?? rechercherArticleParPhoto)(
       context,
-      widget.produits,
+      _produits,
     ),
   );
 
   @override
   Widget build(BuildContext context) {
-    final produits = filtrerArticles(widget.produits, recherche);
-    final selectionnes = widget.produits
+    final produits = filtrerArticles(_produits, recherche);
+    final selectionnes = _produits
         .where((produit) => selection.contains(produit.code))
         .toList();
     return Column(

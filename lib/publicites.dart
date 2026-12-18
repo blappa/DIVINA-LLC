@@ -1301,17 +1301,22 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
         try {
           final contenu = await fichier.readAsBytes();
           if (!mounted) return;
-          final codeBarres = detecterCodeSurPhoto(contenu);
-          final produit = codeBarres == null
-              ? await choisirArticleSurPhoto(
-                  context,
-                  contenu,
-                  _catalogueComplet,
-                  role: widget.role,
-                )
-              : _catalogueComplet
-                    .where((article) => article.code == codeBarres)
-                    .firstOrNull;
+          final analyse = await analyserCodeArticlePhoto(contenu);
+          if (!mounted) return;
+          final codeBarres = analyse.produit?.code;
+          final produit = await choisirArticleSurPhoto(
+            context,
+            contenu,
+            _catalogueComplet,
+            role: widget.role,
+            analyseCode: analyse,
+          );
+          if (produit != null &&
+              !_catalogueComplet.any(
+                (article) => article.code == produit.code,
+              )) {
+            _catalogueComplet.add(produit);
+          }
           if (!mounted) return;
           final photo = preparerPhotoCatalogue(contenu);
           if (produit == null) {

@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:barcode/barcode.dart';
 import 'package:image/image.dart' as img;
 import 'package:zxing_lib/common.dart' as zxing;
+import 'package:zxing_lib/multi.dart' as zxing;
 import 'package:zxing_lib/zxing.dart' as zxing;
 
 img.Image _decoderPhoto(Uint8List photo) {
@@ -262,21 +263,9 @@ String? _detecterCode(img.Image image, zxing.DecodeHint options) {
     height: image.height - image.height ~/ 2,
   );
   for (final candidat in [partieBasse, image]) {
-    final rgba = candidat.getBytes(order: img.ChannelOrder.rgba);
-    final luminance = Uint8List(candidat.width * candidat.height);
-    for (var i = 0; i < luminance.length; i++) {
-      final offset = i * 4;
-      luminance[i] =
-          (rgba[offset] + 2 * rgba[offset + 1] + rgba[offset + 2]) ~/ 4;
-    }
-    final source = zxing.RGBLuminanceSource.orig(
-      candidat.width,
-      candidat.height,
-      luminance,
-    );
     try {
       return zxing.MultiFormatReader()
-          .decode(zxing.BinaryBitmap(zxing.HybridBinarizer(source)), options)
+          .decode(_bitmapCodeBarres(candidat), options)
           .text;
     } on zxing.NotFoundException {
       continue;
@@ -285,9 +274,64 @@ String? _detecterCode(img.Image image, zxing.DecodeHint options) {
   return null;
 }
 
+zxing.BinaryBitmap _bitmapCodeBarres(img.Image image) {
+  final rgba = image.getBytes(order: img.ChannelOrder.rgba);
+  final luminance = Uint8List(image.width * image.height);
+  for (var i = 0; i < luminance.length; i++) {
+    final offset = i * 4;
+    luminance[i] =
+        (rgba[offset] + 2 * rgba[offset + 1] + rgba[offset + 2]) ~/ 4;
+  }
+  final source = zxing.RGBLuminanceSource.orig(
+    image.width,
+    image.height,
+    luminance,
+  );
+  return zxing.BinaryBitmap(zxing.HybridBinarizer(source));
+}
+
+img.Image _imageRechercheCode(Uint8List photo) {
+  var image = _decoderPhoto(photo);
+  final plusGrandCote = math.max(image.width, image.height);
+  if (plusGrandCote > 2400) {
+    final facteur = 2400 / plusGrandCote;
+    image = img.copyResize(
+      image,
+      width: math.max(1, (image.width * facteur).round()),
+      height: math.max(1, (image.height * facteur).round()),
+      interpolation: img.Interpolation.average,
+    );
+  }
+  return image.convert(numChannels: 4);
+}
+
 String? detecterCodeSurPhoto(Uint8List photo) {
-  final image = _decoderPhoto(photo).convert(numChannels: 4);
-  return _detecterCode(image, const zxing.DecodeHint(tryHarder: true));
+  final image = _imageRechercheCode(photo);
+  const options = zxing.DecodeHint(tryHarder: true);
+  final code = _detecterCode(image, options);
+  if (code != null) return code;
+  for (final angle in [90, 15, -15]) {
+    final tourne = img.copyRotate(image, angle: angle);
+    final codeTourne = _detecterCode(tourne, options);
+    if (codeTourne != null) return codeTourne;
+  }
+  return null;
+}
+
+List<String> detecterCodesSurPhoto((Uint8List, int) entree) {
+  final image = _imageRechercheCode(entree.$1);
+  const options = zxing.DecodeHint(tryHarder: true);
+  final candidat = entree.$2 == 0
+      ? image
+      : img.copyRotate(image, angle: entree.$2);
+  try {
+    return zxing.GenericMultipleBarcodeReader(zxing.MultiFormatReader())
+        .decodeMultiple(_bitmapCodeBarres(candidat), options)
+        .map((r) => r.text)
+        .toList();
+  } on zxing.NotFoundException {
+    return [];
+  }
 }
 
 Uint8List preparerPhotoSelection(Uint8List photo, String codeAttendu) {

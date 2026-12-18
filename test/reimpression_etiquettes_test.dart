@@ -387,6 +387,34 @@ void main() {
     expect(find.byTooltip('Affecter l’impression'), findsNWidgets(3));
   });
 
+  testWidgets('la photo ajoute un article absent du catalogue local', (
+    tester,
+  ) async {
+    final nouveau = article(9);
+    List<Produit>? aImprimer;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: CatalogueReimpressionEtiquettes(
+              produits: [article(1)],
+              proprietaire: true,
+              impressionEnCours: false,
+              rechercherParPhoto: (context, catalogue) async => nouveau,
+              onDemander: (_) {},
+              onImprimer: (articles) => aImprimer = articles,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('PHOTO'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('IMPRIMER LA SÉLECTION (1)'));
+    await tester.tap(find.text('IMPRIMER LA SÉLECTION (1)'));
+    expect(aImprimer, [nouveau]);
+  });
+
   testWidgets('imprime les photos des articles sélectionnés uniquement', (
     tester,
   ) async {

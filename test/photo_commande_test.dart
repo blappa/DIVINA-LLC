@@ -85,6 +85,37 @@ void main() {
     expect(detecterCodeSurPhoto(photo), isNull);
   });
 
+  test('reads a rotated, dimmed and recompressed barcode photo', () {
+    final image = img.Image(width: 720, height: 480);
+    img.fill(image, color: img.ColorRgb8(180, 180, 180));
+    final photo = photoAvecCodeBarres(
+      Uint8List.fromList(img.encodeJpg(image)),
+      'ART-123',
+    );
+    final tournee = img.copyRotate(img.decodeJpg(photo)!, angle: 90);
+    img.adjustColor(tournee, brightness: 0.75);
+    final partagee = Uint8List.fromList(img.encodeJpg(tournee, quality: 75));
+    expect(detecterCodeSurPhoto(partagee), 'ART-123');
+  });
+
+  test('finds multiple printed article codes in one photo', () {
+    final image = img.Image(width: 720, height: 480);
+    img.fill(image, color: img.ColorRgb8(180, 180, 180));
+    final photo = Uint8List.fromList(img.encodeJpg(image));
+    final premiere = img.decodeJpg(photoAvecCodeBarres(photo, 'ART-123'))!;
+    final seconde = img.decodeJpg(photoAvecCodeBarres(photo, 'ART-456'))!;
+    final ensemble = img.Image(
+      width: premiere.width + seconde.width,
+      height: premiere.height,
+    );
+    img.compositeImage(ensemble, premiere);
+    img.compositeImage(ensemble, seconde, dstX: premiere.width);
+    expect(
+      detecterCodesSurPhoto((Uint8List.fromList(img.encodeJpg(ensemble)), 0)),
+      containsAll(['ART-123', 'ART-456']),
+    );
+  });
+
   test('reads different article codes after resizing and JPEG compression', () {
     final image = img.Image(width: 960, height: 640);
     img.fill(image, color: img.ColorRgb8(90, 130, 180));

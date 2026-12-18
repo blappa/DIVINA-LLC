@@ -108,8 +108,15 @@ void main() {
         }
         if (request.url.path == '/rest/v1/rpc/get_articles_localisation') {
           requeteCatalogue = request.url;
+          final code = request.url.queryParameters['code'];
           return http.Response(
-            jsonEncode(infos),
+            jsonEncode(
+              code == null
+                  ? infos
+                  : infos
+                        .where((article) => 'eq.${article['code']}' == code)
+                        .toList(),
+            ),
             200,
             request: request,
             headers: {'content-type': 'application/json'},

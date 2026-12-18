@@ -499,6 +499,7 @@ class _ArticlesPromotionDialogState extends State<_ArticlesPromotionDialog> {
                             context,
                             widget.catalogue,
                             role: widget.role,
+                            catalogueRestreint: true,
                           ),
                         ),
                       ),
@@ -760,6 +761,42 @@ class _FormulairePromotionDialogState
     });
   }
 
+  Future<void> _rechercherProduitParPhoto() async {
+    final produit = await rechercherArticleParPhoto(
+      context,
+      widget.catalogue,
+      role: widget.role,
+    );
+    if (produit == null || !mounted) return;
+    if (!widget.articles.any((article) => article['code'] == produit.code)) {
+      try {
+        final articles = await Supa.getArticlesPourPromotion();
+        if (!mounted) return;
+        final article = articles
+            .where((article) => article['code'] == produit.code)
+            .firstOrNull;
+        if (article != null) {
+          widget.articles.add(article);
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Impossible de charger l’article : ${texteErreur(error)}',
+              ),
+            ),
+          );
+        }
+        return;
+      }
+    }
+    if (!widget.catalogue.any((existant) => existant.code == produit.code)) {
+      widget.catalogue.add(produit);
+    }
+    _ajouterProduit(produit);
+  }
+
   Widget _articlesConcernes() {
     final produits = filtrerArticles(widget.catalogue, _recherche);
     final idsParCode = {
@@ -824,13 +861,7 @@ class _FormulairePromotionDialogState
                   IconButton(
                     tooltip: 'Rechercher par photo',
                     icon: const Icon(Icons.add_a_photo_outlined),
-                    onPressed: () async => _ajouterProduit(
-                      await rechercherArticleParPhoto(
-                        context,
-                        widget.catalogue,
-                        role: widget.role,
-                      ),
-                    ),
+                    onPressed: _rechercherProduitParPhoto,
                   ),
                 ],
               ),

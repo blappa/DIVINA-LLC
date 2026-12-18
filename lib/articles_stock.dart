@@ -573,6 +573,11 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
       Donnees.produits,
       role: widget.role,
     );
+    if (article != null &&
+        _infos != null &&
+        !_infos!.any((info) => info.produit.code == article.code)) {
+      await _chargerInfos();
+    }
     _appliquerArticleRecherche(article);
   }
 

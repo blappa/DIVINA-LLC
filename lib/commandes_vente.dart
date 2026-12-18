@@ -1274,22 +1274,23 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       if (photo == null || !mounted) return;
       final contenu = await photo.readAsBytes();
       if (!mounted) return;
-      final code = await compute(detecterCodeSurPhoto, contenu);
+      final analyse = await analyserCodeArticlePhoto(contenu);
       if (!mounted) return;
-      if (code != null) {
-        final produit = Donnees.produits
-            .where((p) => p.code == code.trim())
-            .firstOrNull;
-        if (produit == null) {
-          _signalerErreurPhoto('Article introuvable pour le code $code.');
-          return;
+      if (analyse.produit != null) {
+        final produit =
+            Donnees.produits
+                .where((p) => p.code == analyse.produit!.code)
+                .firstOrNull ??
+            analyse.produit!;
+        if (!Donnees.produits.any((p) => p.code == produit.code)) {
+          Donnees.produits.add(produit);
         }
         await _ajouterSelectionArticle(produit, null);
         return;
       }
       ResultatReconnaissancePhoto? resultat;
       String? erreurReconnaissance;
-      if (_reconnaissanceActive) {
+      {
         setState(() {
           _analysePhotoEnCours = true;
           _progressionPhoto = null;
@@ -1332,19 +1333,15 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                   Padding(
                     padding: const EdgeInsets.all(12),
                     child: Text(
-                      !_reconnaissanceActive
-                          ? 'Choisissez l’article correspondant à la photo. La reconnaissance automatique n’est pas encore disponible.'
-                          : erreurReconnaissance ??
-                                (resultat == null ||
-                                        resultat.propositions.isEmpty
-                                    ? 'Aucune proposition disponible. Choisissez manuellement l’article.'
-                                    : 'Propositions expérimentales : vérifiez la photo et choisissez l’article correspondant.'),
+                      erreurReconnaissance ??
+                          (resultat == null || resultat.propositions.isEmpty
+                              ? 'Aucune proposition disponible. Choisissez manuellement l’article.'
+                              : 'Propositions expérimentales : vérifiez la photo et choisissez l’article correspondant.'),
                       style: TextStyle(
                         color:
-                            _reconnaissanceActive &&
-                                (erreurReconnaissance != null ||
-                                    resultat == null ||
-                                    resultat.propositions.isEmpty)
+                            (erreurReconnaissance != null ||
+                                resultat == null ||
+                                resultat.propositions.isEmpty)
                             ? Colors.red.shade800
                             : null,
                       ),
@@ -1384,8 +1381,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                   Expanded(
                     child: ListView(
                       children: [
-                        if (_reconnaissanceActive &&
-                            resultat != null &&
+                        if (resultat != null &&
                             resultat.propositions.isNotEmpty &&
                             !afficherCatalogue) ...[
                           for (final proposition in resultat.propositions)
@@ -1519,7 +1515,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         try {
           final contenu = await fichier.readAsBytes();
           if (!mounted) return;
-          final codeBarres = detecterCodeSurPhoto(contenu);
+          final analyse = await analyserCodeArticlePhoto(contenu);
+          if (!mounted) return;
+          final codeBarres = analyse.produit?.code;
           if (codeBarres != null) {
             final photo = await compute(preparerPhotoCatalogue, contenu);
             if (!codesImportables.contains(codeBarres) ||
@@ -1533,6 +1531,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                 photo: photo,
               );
             } else {
+              if (!Donnees.produits.any((p) => p.code == codeBarres)) {
+                Donnees.produits.add(analyse.produit!);
+              }
               jpeg[codeBarres] = photo;
             }
             continue;
@@ -1545,6 +1546,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                 .toList(),
             reconnaissance: _reconnaissance,
             role: widget.role,
+            catalogueRestreint: true,
+            analyseCode: analyse,
           );
           if (!mounted) return;
           if (produit == null) {

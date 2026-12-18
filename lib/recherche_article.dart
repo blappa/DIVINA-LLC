@@ -11,11 +11,34 @@ import 'galerie_articles.dart';
 import 'messages_erreur.dart';
 import 'photo_commande.dart';
 import 'reconnaissance_photo.dart';
+import 'supabase_service.dart';
 import 'vendeuse.dart' show ScannerPage;
 
 final _reconnaissancePartagee = ReconnaissancePhoto();
 
 enum _ChoixRecherchePhoto { creer }
+
+typedef ResultatCodeArticlePhoto = ({String? code, Produit? produit});
+
+Future<ResultatCodeArticlePhoto> analyserCodeArticlePhoto(
+  Uint8List photo,
+) async {
+  final premier = (await compute(detecterCodeSurPhoto, photo))?.trim();
+  if (premier == null || premier.isEmpty) return (code: null, produit: null);
+  final article = await Supa.rechercherArticleParCode(premier);
+  if (article != null) return (code: premier, produit: article);
+  final dejaCherches = <String>{premier};
+  for (final angle in [0, 90, 15, -15]) {
+    final autres = await compute(detecterCodesSurPhoto, (photo, angle));
+    for (final valeur in autres) {
+      final code = valeur.trim();
+      if (code.isEmpty || !dejaCherches.add(code)) continue;
+      final produit = await Supa.rechercherArticleParCode(code);
+      if (produit != null) return (code: code, produit: produit);
+    }
+  }
+  return (code: premier, produit: null);
+}
 
 String _normaliser(String texte) => texte.trim().toLowerCase();
 
@@ -144,6 +167,7 @@ Future<Produit?> rechercherArticleParPhoto(
   ReconnaissancePhoto? reconnaissance,
   String role = 'VENDEUR',
   Future<void> Function(Uint8List photo)? creerArticle,
+  bool catalogueRestreint = false,
 }) async {
   final choix = await rechercherSelectionArticleParPhoto(
     context,
@@ -151,6 +175,7 @@ Future<Produit?> rechercherArticleParPhoto(
     reconnaissance: reconnaissance,
     role: role,
     creerArticle: creerArticle,
+    catalogueRestreint: catalogueRestreint,
   );
   return choix?.produit;
 }
@@ -164,6 +189,7 @@ rechercherSelectionArticleParPhoto(
   Future<void> Function(Uint8List photo)? creerArticle,
   bool choixPhotosCommande = false,
   bool selectionMultiple = true,
+  bool catalogueRestreint = false,
 }) async {
   final source = await showModalBottomSheet<ImageSource>(
     context: context,
@@ -205,6 +231,7 @@ rechercherSelectionArticleParPhoto(
       creerArticle: creerArticle,
       choixPhotosCommande: choixPhotosCommande,
       selectionMultiple: selectionMultiple,
+      catalogueRestreint: catalogueRestreint,
     );
   } catch (error) {
     if (context.mounted) {
@@ -227,6 +254,8 @@ Future<Produit?> choisirArticleSurPhoto(
   ReconnaissancePhoto? reconnaissance,
   String role = 'VENDEUR',
   Future<void> Function(Uint8List photo)? creerArticle,
+  bool catalogueRestreint = false,
+  ResultatCodeArticlePhoto? analyseCode,
 }) async {
   final choix = await choisirSelectionArticleSurPhoto(
     context,
@@ -235,6 +264,8 @@ Future<Produit?> choisirArticleSurPhoto(
     reconnaissance: reconnaissance,
     role: role,
     creerArticle: creerArticle,
+    catalogueRestreint: catalogueRestreint,
+    analyseCode: analyseCode,
   );
   return choix?.produit;
 }
@@ -249,17 +280,30 @@ choisirSelectionArticleSurPhoto(
   Future<void> Function(Uint8List photo)? creerArticle,
   bool choixPhotosCommande = false,
   bool selectionMultiple = true,
+  bool catalogueRestreint = false,
+  ResultatCodeArticlePhoto? analyseCode,
 }) async {
-  final code = await compute(detecterCodeSurPhoto, contenu);
+  final analyse = analyseCode ?? await analyserCodeArticlePhoto(contenu);
   if (!context.mounted) return null;
-  if (code != null) {
-    final produit = catalogue.where((p) => p.code == code.trim()).firstOrNull;
-    if (produit == null) {
+  final produitBase = analyse.produit;
+  if (produitBase != null) {
+    final produit = catalogue
+        .where((p) => p.code == produitBase.code)
+        .firstOrNull;
+    if (produit == null && catalogueRestreint) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Article introuvable pour le code $code.')),
+        SnackBar(
+          content: Text(
+            'Article ${produitBase.code} non disponible dans ce catalogue.',
+          ),
+        ),
       );
+      return null;
     }
-    return produit == null ? null : (produit: produit, photos: null);
+    if (produit == null && identical(catalogue, Donnees.produits)) {
+      Donnees.produits.add(produitBase);
+    }
+    return (produit: produit ?? produitBase, photos: null);
   }
   final choix = await showModalBottomSheet<Object>(
     context: context,

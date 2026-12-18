@@ -1,13 +1,17 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/approvisionnement.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/police_pdf.dart';
+import 'package:divina_shopping/photo_commande.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -21,6 +25,17 @@ class _StockageTest extends GotrueAsyncStorage {
 
   @override
   Future<void> setItem({required String key, required String value}) async {}
+}
+
+class _SelecteurPhotoTest extends ImagePickerPlatform {
+  _SelecteurPhotoTest(this.photo);
+  final XFile photo;
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async => photo;
 }
 
 void main() {
@@ -52,6 +67,19 @@ void main() {
             ];
           case '/rest/v1/rpc/get_taux_change_usd':
             response = 600;
+          case '/rest/v1/rpc/get_articles_localisation':
+            response = [
+              for (final produit in Donnees.produits)
+                if (request.url.queryParameters['code'] == 'eq.${produit.code}')
+                  {
+                    'code': produit.code,
+                    'nom': produit.nom,
+                    'prix_vente': produit.prixVente,
+                    'quantite': produit.stock,
+                    'categorie': produit.categorie,
+                    'prix_achat': produit.prixAchat,
+                  },
+            ];
           case '/rest/v1/rpc/get_demandes_approvisionnement':
             response = demandes;
           case '/rest/v1/rpc/get_demandes_approvisionnement_archivees':
@@ -102,6 +130,47 @@ void main() {
         );
       }),
     );
+  });
+
+  testWidgets('la photo sélectionne le code trouvé pour l’approvisionnement', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    final ancienSelecteur = ImagePickerPlatform.instance;
+    addTearDown(() {
+      Donnees.produits = anciensProduits;
+      ImagePickerPlatform.instance = ancienSelecteur;
+    });
+    Donnees.produits = [Produit('001', 'Article photo', 900, 2, 'Test', 750)];
+    final image = img.Image(width: 720, height: 480);
+    img.fill(image, color: img.ColorRgb8(90, 120, 160));
+    ImagePickerPlatform.instance = _SelecteurPhotoTest(
+      XFile.fromData(
+        photoAvecCodeBarres(Uint8List.fromList(img.encodeJpg(image)), '001'),
+        name: 'article.jpg',
+      ),
+    );
+    await tester.pumpWidget(
+      const MaterialApp(home: ApprovisionnementPage(role: 'Propriétaire')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('RECHERCHER PAR PHOTO'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Choisir dans la galerie'));
+      for (var i = 0; i < 120; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await tester.pump();
+        if (find
+            .widgetWithText(TextField, 'Quantité reçue *')
+            .evaluate()
+            .isNotEmpty) {
+          return;
+        }
+      }
+      throw StateError('La recherche photo ne s’est pas terminée.');
+    });
+    expect(find.widgetWithText(TextField, 'Quantité reçue *'), findsOneWidget);
   });
 
   testWidgets('records the purchase price without changing the sale price', (

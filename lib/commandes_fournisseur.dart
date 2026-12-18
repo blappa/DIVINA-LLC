@@ -4381,6 +4381,7 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
       context,
       catalogue,
       role: 'PROPRIETAIRE',
+      catalogueRestreint: true,
     );
     if (!mounted || produit == null) return;
     final ligne = _candidatsParent

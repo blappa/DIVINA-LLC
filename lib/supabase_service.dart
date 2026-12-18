@@ -174,21 +174,36 @@ class Supa {
         .order('created_at', ascending: false)
         .order('code', ascending: true);
     return (res as List)
-        .map(
-          (e) => Produit(
-            e['code'].toString(),
-            e['nom'].toString(),
-            (e['prix_vente'] as num).toInt(),
-            (e['quantite'] as num).toInt(),
-            (e['categorie'] ?? '').toString(),
-            ((e['prix_achat'] as num?)?.toInt() ?? 0),
-            imageUrl: e['image_url']?.toString(),
-            prixAchatUsd: (e['prix_achat_usd'] as num?)?.toDouble(),
-            localisationFournisseur: e['fournisseur_localisation']?.toString(),
-            fournisseur: e['fournisseur_nom']?.toString(),
-          ),
-        )
+        .map((e) => _produitCatalogue(Map<String, dynamic>.from(e as Map)))
         .toList();
+  }
+
+  static Produit _produitCatalogue(Map<String, dynamic> ligne) => Produit(
+    ligne['code'].toString(),
+    ligne['nom'].toString(),
+    (ligne['prix_vente'] as num).toInt(),
+    (ligne['quantite'] as num).toInt(),
+    (ligne['categorie'] ?? '').toString(),
+    ((ligne['prix_achat'] as num?)?.toInt() ?? 0),
+    imageUrl: ligne['image_url']?.toString(),
+    prixAchatUsd: (ligne['prix_achat_usd'] as num?)?.toDouble(),
+    localisationFournisseur: ligne['fournisseur_localisation']?.toString(),
+    fournisseur: ligne['fournisseur_nom']?.toString(),
+  );
+
+  static Future<Produit?> rechercherArticleParCode(String code) async {
+    final lignes = await client
+        .rpc('get_articles_localisation')
+        .eq('code', code.trim());
+    if (lignes is! List || lignes.length > 1) {
+      throw const FormatException('Réponse de recherche article invalide.');
+    }
+    if (lignes.isEmpty) return null;
+    final ligne = lignes.single;
+    if (ligne is! Map || ligne['code'] != code.trim()) {
+      throw const FormatException('Données de l’article recherché invalides.');
+    }
+    return _produitCatalogue(Map<String, dynamic>.from(ligne));
   }
 
   static Future<void> definirPrixAchatUsd(String code, double? prix) async {

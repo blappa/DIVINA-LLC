@@ -122,16 +122,18 @@ void main() {
                 ('B', 'Article B'),
                 ('C', 'Article C'),
               ])
-                {
-                  'code': code,
-                  'nom': nom,
-                  'prix_vente': 1000,
-                  'prix_achat': 400,
-                  'quantite': 5,
-                  'categorie': 'Divers',
-                  'fournisseur_localisation': 'CAMEROUN',
-                  'image_url': 'https://example.invalid/$code.jpg',
-                },
+                if (request.url.queryParameters['code'] == null ||
+                    request.url.queryParameters['code'] == 'eq.$code')
+                  {
+                    'code': code,
+                    'nom': nom,
+                    'prix_vente': 1000,
+                    'prix_achat': 400,
+                    'quantite': 5,
+                    'categorie': 'Divers',
+                    'fournisseur_localisation': 'CAMEROUN',
+                    'image_url': 'https://example.invalid/$code.jpg',
+                  },
             ];
           case '/rest/v1/rpc/get_photos_article':
             response = [
@@ -366,6 +368,7 @@ void main() {
       find.descendant(of: dialogue, matching: find.text('Article B')),
       findsNothing,
     );
+    await tester.pump(const Duration(seconds: 5));
     selecteur.photo = XFile.fromData(
       photoAvecCodeBarres(
         Uint8List.fromList(img.encodeJpg(img.Image(width: 720, height: 480))),
@@ -381,7 +384,7 @@ void main() {
         await Future<void>.delayed(const Duration(milliseconds: 50));
         await tester.pump();
         if (find
-            .text('Article introuvable pour le code C.')
+            .text('Article C non disponible dans ce catalogue.')
             .evaluate()
             .isNotEmpty) {
           break;
@@ -389,7 +392,10 @@ void main() {
       }
     });
     await tester.pumpAndSettle();
-    expect(find.text('Article introuvable pour le code C.'), findsOneWidget);
+    expect(
+      find.text('Article C non disponible dans ce catalogue.'),
+      findsOneWidget,
+    );
     expect(
       find.descendant(of: dialogue, matching: find.text('Article A')),
       findsOneWidget,

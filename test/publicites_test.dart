@@ -74,6 +74,26 @@ void main() {
         detectSessionInUri: false,
       ),
       httpClient: MockClient((request) async {
+        if (request.url.path == '/rest/v1/rpc/get_articles_localisation') {
+          final code = request.url.queryParameters['code'];
+          return http.Response(
+            jsonEncode([
+              for (final produit in Donnees.produits)
+                if (code == 'eq.${produit.code}')
+                  {
+                    'code': produit.code,
+                    'nom': produit.nom,
+                    'prix_vente': produit.prixVente,
+                    'quantite': produit.stock,
+                    'categorie': produit.categorie,
+                    'prix_achat': produit.prixAchat,
+                  },
+            ]),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         const prefix = '/storage/v1/object/photos-publicites-import/';
         if (request.url.path.startsWith(prefix) && request.method == 'POST') {
           final chemin = request.url.path.substring(prefix.length);

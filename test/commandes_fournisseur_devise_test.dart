@@ -644,16 +644,30 @@ void main() {
           case '/rest/v1/rpc/get_reglements_fournisseur':
             result = reglementsFournisseur;
           case '/rest/v1/rpc/get_articles_localisation':
-            result = [
-              {
-                'code': '001',
-                'nom': 'Article',
-                'prix_vente': 2000,
-                'quantite': 4,
-                'categorie': 'Divers',
-                'prix_achat': 500,
-              },
-            ];
+            final filtre = request.url.queryParameters['code'];
+            result = filtre == null
+                ? [
+                    {
+                      'code': '001',
+                      'nom': 'Article',
+                      'prix_vente': 2000,
+                      'quantite': 4,
+                      'categorie': 'Divers',
+                      'prix_achat': 500,
+                    },
+                  ]
+                : [
+                    for (final produit in Donnees.produits)
+                      if (filtre == 'eq.${produit.code}')
+                        {
+                          'code': produit.code,
+                          'nom': produit.nom,
+                          'prix_vente': produit.prixVente,
+                          'quantite': produit.stock,
+                          'categorie': produit.categorie,
+                          'prix_achat': produit.prixAchat,
+                        },
+                  ];
           case '/rest/v1/rpc/receptionner_ligne_commande':
             if (receptionEchoue) {
               return http.Response(
@@ -4978,7 +4992,7 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.byTooltip('Rechercher par photo'));
+    await tester.tap(find.byTooltip('Rechercher par photo').last);
     await tester.pumpAndSettle();
     await attendreFeuillePhoto(tester);
     await tester.pumpAndSettle();
