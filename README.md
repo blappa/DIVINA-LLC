@@ -35,6 +35,9 @@ shows the total number of units across all lines.
 Supplier orders retain their existing photo-selection workflow.
 Article pickers, including photo-search suggestions, list the most recently
 created articles first; the barcode breaks ties in creation time.
+In the sales screen, the camera icon beside the search field filters the
+catalogue without changing the cart. It checks printed barcodes first and
+offers visual suggestions if no matching code is found.
 
 Financial reports attribute order-related sales and treasury movements to the
 order's creation date, while retaining the actual operation timestamps. The

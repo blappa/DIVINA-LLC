@@ -94,6 +94,7 @@ class _VendeusePageState extends State<VendeusePage> {
   StreamSubscription<List<ConnectivityResult>>? _connectivite;
   Timer? _notificationsTimer;
   final ScrollController _produitsScrollController = ScrollController();
+  final TextEditingController _rechercheController = TextEditingController();
   final ValueNotifier<int> _revisionAffichagePanier = ValueNotifier(0);
   String? _panierPartageId;
   String? _invitationPanier;
@@ -103,6 +104,7 @@ class _VendeusePageState extends State<VendeusePage> {
   bool _panierFerme = false;
   bool _connexionPanierActive = false;
   bool _scannerVenteOuvert = false;
+  bool _recherchePhotoEnCours = false;
   bool _operationPanierEnCours = false;
   bool _fermeturePanierEnCours = false;
   bool _fermeturePanierAConfirmer = false;
@@ -143,6 +145,7 @@ class _VendeusePageState extends State<VendeusePage> {
     _notificationsTimer?.cancel();
     _revisionAffichagePanier.dispose();
     _produitsScrollController.dispose();
+    _rechercheController.dispose();
     super.dispose();
   }
 
@@ -236,6 +239,28 @@ class _VendeusePageState extends State<VendeusePage> {
         liste.add(p);
     }
     return liste;
+  }
+
+  Future<void> _rechercherParPhoto() async {
+    if (_recherchePhotoEnCours) return;
+    setState(() => _recherchePhotoEnCours = true);
+    try {
+      final produit = await rechercherArticleParPhoto(
+        context,
+        Donnees.produits,
+        role: widget.role,
+      );
+      if (!mounted || produit == null) return;
+      setState(() {
+        _rechercheController.text = produit.code;
+        recherche = produit.code;
+      });
+      if (_produitsScrollController.hasClients) {
+        _produitsScrollController.jumpTo(0);
+      }
+    } finally {
+      if (mounted) setState(() => _recherchePhotoEnCours = false);
+    }
   }
 
   Future<void> _chargerRemises() async {
@@ -1305,10 +1330,28 @@ class _VendeusePageState extends State<VendeusePage> {
                                 ),
                               const SizedBox(height: 8),
                               TextField(
+                                controller: _rechercheController,
                                 onChanged: (v) => setState(() => recherche = v),
                                 decoration: InputDecoration(
                                   hintText: 'Rechercher : 001, Dentelle...',
                                   prefixIcon: const Icon(Icons.search_rounded),
+                                  suffixIcon: IconButton(
+                                    tooltip: 'Rechercher par photo',
+                                    onPressed: _recherchePhotoEnCours
+                                        ? null
+                                        : _rechercherParPhoto,
+                                    icon: _recherchePhotoEnCours
+                                        ? const SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(
+                                            Icons.photo_camera_outlined,
+                                          ),
+                                  ),
                                   filled: true,
                                   fillColor: Colors.white,
                                   border: OutlineInputBorder(

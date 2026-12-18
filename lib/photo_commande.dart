@@ -274,6 +274,39 @@ String? _detecterCode(img.Image image, zxing.DecodeHint options) {
   return null;
 }
 
+String? _detecterCodeCoin(img.Image image, zxing.DecodeHint options) {
+  for (final pourcentage in [49, 48, 46]) {
+    for (final bord in [0, 1]) {
+      final x = image.width * pourcentage ~/ 100;
+      final y = image.height * 9 ~/ 10;
+      final largeur = image.width - x - image.width * bord ~/ 100;
+      if (largeur <= 0) continue;
+      final coin = img.copyCrop(
+        image,
+        x: x,
+        y: y,
+        width: largeur,
+        height: image.height - y,
+      );
+      final marge = math.max(16, math.min(160, coin.width ~/ 10));
+      final cadre = img.Image(
+        width: coin.width + marge * 2,
+        height: coin.height + marge * 2,
+      );
+      img.fill(cadre, color: img.ColorRgb8(255, 255, 255));
+      img.compositeImage(cadre, coin, dstX: marge, dstY: marge);
+      try {
+        return zxing.MultiFormatReader()
+            .decode(_bitmapCodeBarres(cadre), options)
+            .text;
+      } on zxing.NotFoundException {
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
 zxing.BinaryBitmap _bitmapCodeBarres(img.Image image) {
   final rgba = image.getBytes(order: img.ChannelOrder.rgba);
   final luminance = Uint8List(image.width * image.height);
@@ -310,6 +343,8 @@ String? detecterCodeSurPhoto(Uint8List photo) {
   const options = zxing.DecodeHint(tryHarder: true);
   final code = _detecterCode(image, options);
   if (code != null) return code;
+  final codeCoin = _detecterCodeCoin(image, options);
+  if (codeCoin != null) return codeCoin;
   for (final angle in [90, 15, -15]) {
     final tourne = img.copyRotate(image, angle: angle);
     final codeTourne = _detecterCode(tourne, options);

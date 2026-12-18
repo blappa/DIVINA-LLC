@@ -5,6 +5,7 @@ import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/cadre_liste_vide.dart';
 import 'package:divina_shopping/indicateurs_article.dart';
+import 'package:divina_shopping/photo_commande.dart';
 import 'package:divina_shopping/vendeuse.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -12,6 +13,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
+import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -22,6 +25,18 @@ class _StockageTest extends GotrueAsyncStorage {
   Future<void> removeItem({required String key}) async {}
   @override
   Future<void> setItem({required String key, required String value}) async {}
+}
+
+class _SelecteurPhotoTest extends ImagePickerPlatform {
+  _SelecteurPhotoTest(this.photo);
+
+  final Uint8List photo;
+
+  @override
+  Future<XFile?> getImageFromSource({
+    required ImageSource source,
+    ImagePickerOptions options = const ImagePickerOptions(),
+  }) async => XFile.fromData(photo, name: 'article.jpg');
 }
 
 void main() {
@@ -149,6 +164,28 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        if (request.url.path.endsWith('/get_articles_localisation')) {
+          final code = request.url.queryParameters['code'];
+          return http.Response(
+            jsonEncode(
+              code == 'eq.001'
+                  ? [
+                      {
+                        'code': '001',
+                        'nom': 'Article test',
+                        'prix_vente': 500,
+                        'quantite': 10,
+                        'categorie': 'Divers',
+                        'prix_achat': 200,
+                      },
+                    ]
+                  : [],
+            ),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         return http.Response(
           jsonEncode([]),
           200,
@@ -161,6 +198,52 @@ void main() {
   const connectivity = MethodChannel(
     'dev.fluttercommunity.plus/connectivity_status',
   );
+
+  testWidgets('la recherche photo filtre les articles sans remplir le panier', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    final ancienSelecteur = ImagePickerPlatform.instance;
+    Donnees.produits = [
+      Produit('001', 'Article test', 500, 10, 'Divers', 200),
+      Produit('002', 'Autre article', 500, 10, 'Divers', 200),
+    ];
+    final image = img.Image(width: 720, height: 480);
+    img.fill(image, color: img.ColorRgb8(90, 120, 160));
+    ImagePickerPlatform.instance = _SelecteurPhotoTest(
+      photoAvecCodeBarres(Uint8List.fromList(img.encodeJpg(image)), '001'),
+    );
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      connectivity,
+      (_) async => null,
+    );
+    addTearDown(() {
+      Donnees.produits = anciensProduits;
+      ImagePickerPlatform.instance = ancienSelecteur;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        connectivity,
+        null,
+      );
+    });
+    await tester.pumpWidget(const MaterialApp(home: VendeusePage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Rechercher par photo'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(find.text('Choisir dans la galerie'));
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 2)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Article test'), findsOneWidget);
+    expect(find.text('Autre article'), findsNothing);
+    expect(find.text('001'), findsOneWidget);
+    await tester.tap(find.byTooltip('Ouvrir le panier'));
+    await tester.pumpAndSettle();
+    expect(find.text('Votre panier est vide.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('panier partagé actualisé et scan rejoué sans doublon', (
     tester,

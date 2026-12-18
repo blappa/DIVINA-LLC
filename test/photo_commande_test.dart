@@ -85,6 +85,37 @@ void main() {
     expect(detecterCodeSurPhoto(photo), isNull);
   });
 
+  test('reads a small barcode on a white label at the bottom right', () {
+    final image = img.Image(width: 811, height: 1434);
+    img.fill(image, color: img.ColorRgb8(60, 45, 50));
+    img.fillRect(
+      image,
+      x1: 395,
+      y1: 1330,
+      x2: 802,
+      y2: 1423,
+      color: img.ColorRgb8(255, 255, 255),
+    );
+    for (final barre
+        in Barcode.code128()
+            .make('4188950852484', width: 398, height: 72)
+            .whereType<BarcodeBar>()) {
+      if (!barre.black) continue;
+      img.fillRect(
+        image,
+        x1: 400 + barre.left.round(),
+        x2: 400 + barre.right.round() - 1,
+        y1: 1335,
+        y2: 1406,
+        color: img.ColorRgb8(0, 0, 0),
+      );
+    }
+    expect(
+      detecterCodeSurPhoto(Uint8List.fromList(img.encodePng(image))),
+      '4188950852484',
+    );
+  });
+
   test('reads a rotated, dimmed and recompressed barcode photo', () {
     final image = img.Image(width: 720, height: 480);
     img.fill(image, color: img.ColorRgb8(180, 180, 180));
