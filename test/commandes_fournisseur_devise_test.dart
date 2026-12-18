@@ -556,6 +556,17 @@ void main() {
                   ligne,
             ];
             result = null;
+          case '/rest/v1/rpc/confirmer_livraison_fournisseur_reportee':
+            final params = jsonDecode(request.body) as Map<String, dynamic>;
+            requetes.add(params);
+            bons = [
+              for (final bon in bons)
+                if (bon['id'] == params['p_bon_id'])
+                  {...bon, 'livraison_reportee': false}
+                else
+                  bon,
+            ];
+            result = null;
           case '/rest/v1/rpc/modifier_bon_fournisseur':
           case '/rest/v1/rpc/modifier_bon_petite_quantite':
           case '/rest/v1/rpc/modifier_sous_bon_fournisseur':
@@ -1296,7 +1307,7 @@ void main() {
     expect(find.text('CMD-CHILD'), findsNothing);
   });
 
-  testWidgets('la ligne et Réceptionner ouvrent le mode prêt pour réception', (
+  testWidgets('la carte ouvre le mode prêt pour réception sans icône', (
     tester,
   ) async {
     bons = [
@@ -1325,7 +1336,8 @@ void main() {
     expect(find.text('PRÊT POUR RÉCEPTION'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Réceptionner le bon'));
+    expect(find.byTooltip('Réceptionner le bon'), findsNothing);
+    await tester.tap(find.text('CMD-TEST'));
     await tester.pumpAndSettle();
     expect(find.text('PRÊT POUR RÉCEPTION'), findsOneWidget);
   });
@@ -1523,17 +1535,158 @@ void main() {
       tester.getTopLeft(paiement).dx,
       greaterThan(tester.getTopLeft(reference).dx),
     );
-    expect(find.text('DÉPASSÉ'), findsNWidgets(2));
+    final badgePaiement = tester.widget<Container>(
+      find.ancestor(of: paiement, matching: find.byType(Container)).first,
+    );
+    expect(
+      (badgePaiement.decoration as BoxDecoration).color,
+      Colors.amber.shade100,
+    );
+    expect(find.text('RETARD'), findsNWidgets(2));
     final badge = tester.widget<Container>(
       find
           .ancestor(
-            of: find.text('DÉPASSÉ').first,
+            of: find.text('RETARD').first,
             matching: find.byType(Container),
           )
           .first,
     );
     expect((badge.decoration! as BoxDecoration).color, Colors.red.shade700);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('un report réaffiche PAYÉE jusqu’à confirmation', (tester) async {
+    bons = [
+      {
+        'id': 'bon',
+        'reference': 'CMD-REPORT',
+        'fournisseur_id': 'cm',
+        'statut': 'EN_ATTENTE',
+        'date_prevue': '2099-01-01',
+        'payee': true,
+        'statut_paiement': 'PAYE',
+        'livre': true,
+        'livraison_complete': true,
+        'livraison_reportee': true,
+        'total_devise': 100,
+        'devise': 'FCFA',
+      },
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesFournisseurPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('PAYÉE'), findsOneWidget);
+    final badgeReporte = tester.widget<Container>(
+      find
+          .ancestor(of: find.text('PAYÉE'), matching: find.byType(Container))
+          .first,
+    );
+    expect(
+      (badgeReporte.decoration as BoxDecoration).color,
+      Colors.amber.shade100,
+    );
+    expect(find.text('PAYÉE ET LIVRÉE'), findsNothing);
+    expect(find.text('RETARD'), findsNothing);
+    await tester.tap(find.byTooltip('Actions du bon'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('MARQUER LIVRÉ'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONFIRMER'));
+    await tester.pumpAndSettle();
+    expect(requetes.single['p_bon_id'], 'bon');
+    expect(find.text('PAYÉE ET LIVRÉE'), findsOneWidget);
+    final badgeLivre = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('PAYÉE ET LIVRÉE'),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect(
+      (badgeLivre.decoration as BoxDecoration).color,
+      Colors.green.shade100,
+    );
+  });
+
+  testWidgets('un bon payé partiellement livré reste en jaune', (tester) async {
+    bons = [
+      {
+        'id': 'bon',
+        'reference': 'CMD-LIVRAISON-PARTIELLE',
+        'fournisseur_id': 'cm',
+        'statut': 'EN_ATTENTE',
+        'payee': true,
+        'statut_paiement': 'PAYE',
+        'livraison_partielle': true,
+        'total_devise': 100,
+        'devise': 'FCFA',
+      },
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesFournisseurPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    final badge = tester.widget<Container>(
+      find
+          .ancestor(
+            of: find.text('LIVRÉ PARTIEL'),
+            matching: find.byType(Container),
+          )
+          .first,
+    );
+    expect((badge.decoration as BoxDecoration).color, Colors.amber.shade100);
+  });
+
+  testWidgets('partage le lien du bon et affiche son total d’articles', (
+    tester,
+  ) async {
+    const id = 'a4d142e8-0cca-4265-bc14-d8a3c6bfc800';
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ReceptionCommandePage(
+          commande: {
+            'id': id,
+            'reference': 'CF-1',
+            'statut': 'EN_ATTENTE',
+            'nombre_articles': 7,
+          },
+          role: 'PROPRIETAIRE',
+          lectureSeule: true,
+          consultation: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Partager le bon de commande'));
+    await tester.pumpAndSettle();
+    expect(partage.params?.text, endsWith('/bon-fournisseur/$id'));
+    await tester.scrollUntilVisible(
+      find.text('TOTAL D’ARTICLES : 7'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('TOTAL D’ARTICLES : 7'), findsOneWidget);
+    expect(find.textContaining('Fiche en lecture seule'), findsNothing);
+  });
+
+  testWidgets('signale seulement que la réception est non autorisée', (
+    tester,
+  ) async {
+    accesReception = false;
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ReceptionCommandePage(
+          commande: {'id': 'bon', 'reference': 'CF-1', 'statut': 'EN_ATTENTE'},
+          role: 'GESTIONNAIRE',
+          suivreReception: _pasDeSuivi,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Réception non autorisée.'), findsOneWidget);
+    expect(find.textContaining('Fiche en lecture seule'), findsNothing);
   });
 
   testWidgets('affiche le paiement global et la référence du sous-bon', (
@@ -1598,7 +1751,7 @@ void main() {
         const MaterialApp(home: CommandesFournisseurPage(role: 'GESTIONNAIRE')),
       );
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Réceptionner le bon'), findsOneWidget);
+      expect(find.byTooltip('Réceptionner le bon'), findsNothing);
       expect(find.text('PAYÉE'), findsNothing);
     },
   );
@@ -2563,7 +2716,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Voir le bon de commande'));
     await tester.pumpAndSettle();
-    expect(find.text('Fiche en lecture seule.'), findsOneWidget);
+    expect(find.textContaining('Fiche en lecture seule'), findsNothing);
     expect(find.text('SCANNER UN ARTICLE'), findsNothing);
     expect(find.text('IMPRIMER LA FICHE CODES-BARRES'), findsNothing);
     await tester.pageBack();
@@ -2641,7 +2794,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('CMD-ANNULE'), findsOneWidget);
     expect(bons.single['statut'], 'EN_ATTENTE');
-    expect(find.byTooltip('Réceptionner le bon'), findsOneWidget);
+    expect(find.byTooltip('Réceptionner le bon'), findsNothing);
     expect(find.byTooltip('Voir le bon de commande'), findsOneWidget);
     expect(find.byTooltip('Modifier le bon'), findsOneWidget);
   });
@@ -2675,7 +2828,7 @@ void main() {
     expect(find.byTooltip('Modifier le bon'), findsNothing);
     await tester.tap(find.byTooltip('Voir le bon de commande'));
     await tester.pumpAndSettle();
-    expect(find.text('Fiche en lecture seule.'), findsOneWidget);
+    expect(find.textContaining('Fiche en lecture seule'), findsNothing);
     expect(find.text('IMPRIMER LA FICHE CODES-BARRES'), findsNothing);
   });
 
@@ -2758,6 +2911,7 @@ void main() {
         'fournisseur_id': 'cm',
         'statut': 'EN_ATTENTE',
         'payee': true,
+        'livre': true,
         'total_devise': 100,
         'devise': 'FCFA',
         'updated_at': '2026-01-01T10:00:00Z',
@@ -2773,7 +2927,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('ACTIONS'), findsNothing);
-    expect(find.byTooltip('Réceptionner le bon'), findsOneWidget);
+    expect(find.byTooltip('Réceptionner le bon'), findsNothing);
     expect(find.byTooltip('Voir le bon de commande'), findsOneWidget);
     expect(find.byTooltip('Modifier le bon'), findsOneWidget);
     expect(find.text('Plus d’actions'), findsNothing);
@@ -2807,7 +2961,7 @@ void main() {
     expect(find.byType(ModifierBonCommandePage), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Réceptionner le bon'));
+    await tester.tap(find.text('CMD-TEST'));
     await tester.pumpAndSettle();
     expect(find.text('PRÊT POUR RÉCEPTION'), findsOneWidget);
     expect(find.text('SCANNER UN ARTICLE'), findsOneWidget);
@@ -2824,6 +2978,7 @@ void main() {
           'reference': 'CMD-TEST',
           'statut': 'PARTIELLE',
           'payee': true,
+          'livre': true,
           'updated_at': '2026-01-01T10:00:00Z',
           'reception_gestionnaire_autorisee': true,
         },
@@ -2837,7 +2992,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Réceptionner le bon'), findsOneWidget);
+      expect(find.byTooltip('Réceptionner le bon'), findsNothing);
       expect(find.byTooltip('Modifier le bon'), findsNothing);
       await tester.tap(find.byTooltip('Actions du bon'));
       await tester.pumpAndSettle();
@@ -2850,7 +3005,7 @@ void main() {
       expect(find.text('Archiver'), findsNothing);
       await tester.tapAt(const Offset(10, 10));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Réceptionner le bon'));
+      await tester.tap(find.text('CMD-TEST'));
       await tester.pumpAndSettle();
       expect(find.text('SCANNER UN ARTICLE'), findsOneWidget);
       await tester.pageBack();
@@ -3016,7 +3171,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('MODIFIER LE BON'), findsNothing);
     expect(find.byTooltip('Voir le bon de commande'), findsOneWidget);
-    expect(find.byTooltip('Réceptionner le bon'), findsOneWidget);
+    expect(find.byTooltip('Réceptionner le bon'), findsNothing);
     await tester.tap(find.byTooltip('Actions du bon'));
     await tester.pumpAndSettle();
     expect(find.text('VOIR LE PDF'), findsOneWidget);
@@ -4034,6 +4189,15 @@ void main() {
               'paye_localement': true,
               'livre': true,
             },
+            {
+              'id': 'reporte',
+              'reference': 'CMD-REPORTE',
+              'statut': 'EN_ATTENTE',
+              'statut_paiement': 'PAYE',
+              'paye_localement': true,
+              'livre': true,
+              'livraison_reportee': true,
+            },
           ],
           ouvrirSousBon: (bon) async => consultations.add(bon['id'].toString()),
           receptionnerSousBon: (bon) async =>
@@ -4106,6 +4270,17 @@ void main() {
       findsOneWidget,
     );
     expect(
+      tester
+          .widget<Chip>(
+            find.descendant(
+              of: paye,
+              matching: find.widgetWithText(Chip, 'PAYÉ'),
+            ),
+          )
+          .backgroundColor,
+      Colors.amber.shade100,
+    );
+    expect(
       find.descendant(of: paye, matching: find.text('PAYÉE')),
       findsNothing,
     );
@@ -4123,6 +4298,32 @@ void main() {
         matching: find.widgetWithText(Chip, 'PAYÉ ET LIVRÉ'),
       ),
       findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Chip>(
+            find.descendant(
+              of: livre,
+              matching: find.widgetWithText(Chip, 'PAYÉ ET LIVRÉ'),
+            ),
+          )
+          .backgroundColor,
+      Colors.green.shade100,
+    );
+    final reporte = find.ancestor(
+      of: find.text('CMD-REPORTE'),
+      matching: find.byType(Card),
+    );
+    expect(
+      tester
+          .widget<Chip>(
+            find.descendant(
+              of: reporte,
+              matching: find.widgetWithText(Chip, 'PAYÉ'),
+            ),
+          )
+          .backgroundColor,
+      Colors.amber.shade100,
     );
     expect(
       find.descendant(of: livre, matching: find.widgetWithText(Chip, 'PAYÉ')),

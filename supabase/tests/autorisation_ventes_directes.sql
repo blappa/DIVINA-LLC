@@ -36,6 +36,11 @@ begin
     raise exception 'Un vendeur peut modifier les exclusions';
   exception when insufficient_privilege then null;
   end;
+  begin
+    perform public.creer_commande_vente('Vendeur', '612345678', 'Adresse', 0, v_lignes, '{}'::uuid[]);
+    raise exception 'Un vendeur peut renseigner le téléphone';
+  exception when insufficient_privilege then null;
+  end;
   v_commande := public.creer_commande_vente('Avant', '', 'Adresse', 20, v_lignes, '{}'::uuid[]);
   if v_commande ->> 'statut' <> 'A_VALIDER' then
     raise exception 'La validation doit être obligatoire par défaut';
@@ -94,9 +99,18 @@ begin
   delete from public.ventes_directes_exclusions
   where employe_id = 'e53d63e1-1386-4593-bbf1-c9419bec2313';
   perform set_config('request.jwt.claim.sub', 'e53d63e1-1386-4593-bbf1-c9419bec2303', true);
-  v_commande := public.creer_commande_vente('Gestionnaire', '', 'Adresse', 0, v_lignes, '{}'::uuid[]);
+  v_commande := public.creer_commande_vente('Gestionnaire', '612345678', 'Adresse', 0, v_lignes, '{}'::uuid[]);
   if v_commande ->> 'statut' <> 'EN_ATTENTE' then raise exception 'Exception non levée'; end if;
   v_a_livrer := (v_commande ->> 'id')::uuid;
+  if public.get_facture_commande_vente(v_a_livrer) -> 'commande' ->> 'client_telephone' is not null then
+    raise exception 'Le contact ne doit pas être automatiquement autorisé';
+  end if;
+  perform set_config('request.jwt.claim.sub', 'e53d63e1-1386-4593-bbf1-c9419bec2301', true);
+  if public.get_facture_commande_vente(v_a_livrer) -> 'commande' ->> 'client_telephone'
+    is distinct from '612345678' then
+    raise exception 'Le numéro saisi par le gestionnaire n’a pas été conservé';
+  end if;
+  perform set_config('request.jwt.claim.sub', 'e53d63e1-1386-4593-bbf1-c9419bec2303', true);
   if not public.peut_livrer_directement(v_a_livrer) then
     raise exception 'Gestionnaire autorisé ne peut pas livrer directement';
   end if;

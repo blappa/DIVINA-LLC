@@ -9,7 +9,7 @@ command = "flutter build web"
 for = "/*.apk"
 [headers.values]
 Content-Type = "application/vnd.android.package-archive"
-Content-Disposition = "attachment; filename=divina.apk"
+Content-Disposition = "attachment"
 Cache-Control = "public, max-age=0, must-revalidate"
 
 [[headers]]

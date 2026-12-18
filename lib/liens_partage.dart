@@ -5,13 +5,18 @@ final _identifiantUuid = RegExp(
   caseSensitive: false,
 );
 
-enum TypeLienPartage { commande, depense }
+enum TypeLienPartage { commande, depense, simulation, bonFournisseur }
+
+String _cheminPartage(TypeLienPartage type) => switch (type) {
+  TypeLienPartage.bonFournisseur => 'bon-fournisseur',
+  _ => type.name,
+};
 
 Uri lienPartage(TypeLienPartage type, String id) {
   if (!_identifiantUuid.hasMatch(id)) {
     throw const FormatException('Identifiant de partage invalide.');
   }
-  return Uri.https(_hotePartage, '/${type.name}/$id');
+  return Uri.https(_hotePartage, '/${_cheminPartage(type)}/$id');
 }
 
 ({TypeLienPartage type, String id})? lireLienPartage(Uri uri) {
@@ -25,6 +30,8 @@ Uri lienPartage(TypeLienPartage type, String id) {
   final type = switch (segments.first) {
     'commande' => TypeLienPartage.commande,
     'depense' => TypeLienPartage.depense,
+    'simulation' => TypeLienPartage.simulation,
+    'bon-fournisseur' => TypeLienPartage.bonFournisseur,
     _ => null,
   };
   return type == null ? null : (type: type, id: segments.last);

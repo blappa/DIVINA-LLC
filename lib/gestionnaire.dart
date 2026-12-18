@@ -42,6 +42,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
   int commandesFournisseursEnAttente = 0;
   StreamSubscription<List<ConnectivityResult>>? _connectivite;
   Timer? _notificationsTimer;
+  final ScrollController _dashboardScrollController = ScrollController();
 
   @override
   void initState() {
@@ -62,6 +63,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
   void dispose() {
     unawaited(_connectivite?.cancel());
     _notificationsTimer?.cancel();
+    _dashboardScrollController.dispose();
     super.dispose();
   }
 
@@ -239,6 +241,12 @@ class _GestionnairePageState extends State<GestionnairePage> {
             MaterialPageRoute<void>(
               builder: (_) => const GestionnairePage(integreAuCadre: true),
             ),
+          );
+        } else if (_dashboardScrollController.hasClients) {
+          await _dashboardScrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 450),
+            curve: Curves.easeInOut,
           );
         }
         return;
@@ -543,6 +551,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
         child: SizedBox(
           width: double.infinity,
           child: SingleChildScrollView(
+            controller: _dashboardScrollController,
             padding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.center,

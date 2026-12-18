@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class _StockageTest extends GotrueAsyncStorage {
@@ -18,6 +19,16 @@ class _StockageTest extends GotrueAsyncStorage {
   Future<void> setItem({required String key, required String value}) async {}
   @override
   Future<void> removeItem({required String key}) async {}
+}
+
+class _PartageTest extends SharePlatform {
+  ShareParams? params;
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    this.params = params;
+    return ShareResult.unavailable;
+  }
 }
 
 void main() {
@@ -39,9 +50,14 @@ void main() {
   final modificationsPhotosSimulation = <Map<String, dynamic>>[];
   final modificationsGroupe = <Map<String, dynamic>>[];
   final creationsSimulation = <Map<String, dynamic>>[];
+  String? idCreePourPartage;
+  final partage = _PartageTest();
+  late SharePlatform anciennePlateforme;
   Completer<void>? attenteLignes;
   Completer<void>? attenteFournisseurs;
   setUpAll(() async {
+    anciennePlateforme = SharePlatform.instance;
+    SharePlatform.instance = partage;
     await Supabase.initialize(
       url: 'https://example.invalid',
       publishableKey: 'test-key',
@@ -51,10 +67,28 @@ void main() {
         final Object? reponse;
         if (request.url.path ==
             '/rest/v1/rpc/enregistrer_simulation_avec_groupe') {
-          creationsSimulation.add(
-            jsonDecode(request.body) as Map<String, dynamic>,
-          );
-          reponse = 'simulation-creee';
+          final params = jsonDecode(request.body) as Map<String, dynamic>;
+          creationsSimulation.add(params);
+          final id = idCreePourPartage;
+          if (id != null) {
+            simulations = [
+              {
+                'id': id,
+                'montant_cible': params['p_montant_cible'],
+                'debut': params['p_debut'],
+                'fin': params['p_fin'],
+                'criteres_selection': params['p_criteres'],
+                'statut_calcul': 'EN_COURS',
+                'bon_commande_cree': false,
+                'created_at': '2026-01-01T00:00:00Z',
+              },
+            ];
+            lignesSimulationServeur = [
+              for (final ligne in params['p_lignes'] as List)
+                Map<String, dynamic>.from(ligne as Map),
+            ];
+          }
+          reponse = id ?? 'simulation-creee';
         } else if (request.url.path ==
             '/rest/v1/rpc/get_simulations_objectif_statuts') {
           reponse = simulations;
@@ -245,6 +279,7 @@ void main() {
   });
 
   setUp(() {
+    partage.params = null;
     simulations = [];
     prolongations.clear();
     modificationsLignes.clear();
@@ -252,6 +287,7 @@ void main() {
     modificationsPhotosSimulation.clear();
     modificationsGroupe.clear();
     creationsSimulation.clear();
+    idCreePourPartage = null;
     attenteLignes = null;
     attenteFournisseurs = null;
     fournisseurEtranger = false;
@@ -275,6 +311,7 @@ void main() {
     modificationsPhotosBon.clear();
     erreurCatalogue = false;
   });
+  tearDownAll(() => SharePlatform.instance = anciennePlateforme);
 
   test(
     'création de simulation transmet le groupe dans la même requête',
@@ -355,6 +392,7 @@ void main() {
           home: SimulationObjectifPage(simulationInitialeId: '1'),
         ),
       );
+
       await tester.pumpAndSettle();
 
       final image = find.byWidgetPredicate(
@@ -395,6 +433,120 @@ void main() {
       });
     },
   );
+
+  testWidgets('enregistre les modifications du rapport avant partage', (
+    tester,
+  ) async {
+    const id = 'a4d142e8-0cca-4265-bc14-d8a3c6bfc800';
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    simulations = [
+      {
+        'id': id,
+        'montant_cible': 100,
+        'debut': '2026-01-01',
+        'fin': '2026-12-31',
+        'statut_calcul': 'EN_COURS',
+        'bon_commande_cree': true,
+        'created_at': '2026-01-01T00:00:00Z',
+      },
+    ];
+    lignesSimulationServeur = [
+      {
+        'code': '001',
+        'produit': 'Premier',
+        'image_url': 'articles/galerie/photo-1.jpg',
+        'prix_achat': 40,
+        'prix_vente': 100,
+        'stock': 1,
+        'part_cible': 100,
+        'quantite': 1,
+        'par_semaine': 0.02,
+        'a_commander': 0,
+        'fournisseur_id_snapshot': '1',
+        'fournisseur_nom_snapshot': 'Alpha',
+      },
+    ];
+    bonsSimulation = [
+      {
+        'id': 'bon-1',
+        'reference': 'BON-1',
+        'fournisseur_id': '1',
+        'statut': 'EN_ATTENTE',
+        'devise': 'FCFA',
+        'simulation_id': id,
+        'updated_at': '2026-01-01T10:00:00Z',
+      },
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: SimulationObjectifPage(simulationInitialeId: id)),
+    );
+    await tester.pumpAndSettle();
+    final image = find.byWidgetPredicate(
+      (widget) =>
+          widget is ArticleImage && widget.code == '001' && widget.taille == 42,
+    );
+    await tester.scrollUntilVisible(
+      image,
+      250,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(image);
+    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getCenter(find.byType(PageView)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Partager la simulation'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Partager la simulation'));
+    await tester.pumpAndSettle();
+    expect(modificationsPhotosSimulation.single['p_simulation_id'], id);
+    expect(partage.params?.text, endsWith('/simulation/$id'));
+  });
+
+  testWidgets('crée une simulation une seule fois avant de la partager', (
+    tester,
+  ) async {
+    const id = 'a4d142e8-0cca-4265-bc14-d8a3c6bfc800';
+    idCreePourPartage = id;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('001', 'Premier', 100, 1, 'Divers', 40)];
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(const MaterialApp(home: SimulationObjectifPage()));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '1000');
+    await tester.ensureVisible(find.byKey(const ValueKey('groupe-null')));
+    await tester.tap(find.byKey(const ValueKey('groupe-null')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('LANCER LA SIMULATION'));
+    await tester.tap(find.text('LANCER LA SIMULATION'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Partager la simulation'));
+    await tester.tap(find.byTooltip('Partager la simulation'));
+    await tester.pumpAndSettle();
+    expect(creationsSimulation, hasLength(1));
+    expect(partage.params?.text, endsWith('/simulation/$id'));
+    await tester.ensureVisible(find.byTooltip('Partager la simulation'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Partager la simulation'));
+    await tester.pumpAndSettle();
+    expect(creationsSimulation, hasLength(1));
+    partage.params = null;
+    final montant = find.widgetWithText(TextField, 'Montant visé (FCFA)');
+    await tester.scrollUntilVisible(
+      montant,
+      -300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.enterText(montant, '1200');
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Partager la simulation'), findsNothing);
+    expect(partage.params, isNull);
+  });
 
   testWidgets('photo lines: simulation reloads edited supplier quantities', (
     tester,

@@ -345,7 +345,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('MODIFIER LA COMMANDE'), findsOneWidget);
-    expect(find.widgetWithText(TextFormField, 'Téléphone'), findsNothing);
+    expect(
+      find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
+      findsNothing,
+    );
     expect(find.text('Prix : 600 FCFA'), findsOneWidget);
     expect(find.textContaining('Quantité : 2'), findsOneWidget);
     await tester.enterText(
@@ -404,7 +407,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(TextFormField, 'Téléphone'), findsNothing);
+    expect(
+      find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
+      findsNothing,
+    );
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Prix de vente'),
       '700',
@@ -432,7 +438,10 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(find.text('Nom du client *'), findsOneWidget);
-        expect(find.widgetWithText(TextFormField, 'Téléphone'), findsNothing);
+        expect(
+          find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
+          role == 'GESTIONNAIRE' ? findsOneWidget : findsNothing,
+        );
         expect(find.text('Mode de paiement'), findsNothing);
         await tester.scrollUntilVisible(
           find.text('SOUMETTRE POUR VALIDATION'),

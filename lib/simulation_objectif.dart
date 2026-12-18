@@ -14,6 +14,7 @@ import 'package:share_plus/share_plus.dart';
 import 'app.dart';
 import 'groupes.dart';
 import 'heure_cameroun.dart';
+import 'liens_partage.dart';
 import 'article_image.dart';
 import 'galerie_articles.dart';
 import 'details_article.dart';
@@ -866,12 +867,21 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     }
   }
 
-  Future<void> _enregistrerSimulation() async {
+  Future<String?> _enregistrerSimulation({bool pourPartage = false}) async {
     if (_lignes.isEmpty ||
         _chargement ||
         _formulaireModifie ||
         _formulaireVerrouille) {
-      return;
+      if (pourPartage && mounted && !_chargement) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Actualisez le rapport avant d’enregistrer et de partager la simulation.',
+            ),
+          ),
+        );
+      }
+      return null;
     }
     final simulationId = _simulationSelectionneeId;
     final photos = [
@@ -892,7 +902,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           simulationId: simulationId,
           photos: photos,
         );
-        if (!mounted) return;
+        if (!mounted) return null;
         setState(() {
           _photosLignesModifiees.clear();
           _rapportModifie = false;
@@ -903,8 +913,9 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
             content: Text('Photo mise à jour pour cette simulation.'),
           ),
         );
+        return simulationId;
       } catch (error) {
-        if (!mounted) return;
+        if (!mounted) return null;
         setState(() => _chargement = false);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -914,22 +925,23 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           ),
         );
       }
-      return;
+      return null;
     }
     if (simulationId == null &&
         _groupes.isNotEmpty &&
         _groupeSimulationId == null) {
       setState(() => _erreur = 'Choisissez le groupe de la simulation.');
-      return;
+      return null;
     }
     setState(() {
       _chargement = true;
       _erreur = null;
     });
 
+    var idEnregistre = simulationId;
     try {
       if (simulationId == null) {
-        await Supa.enregistrerSimulationObjectif(
+        idEnregistre = await Supa.enregistrerSimulationObjectif(
           objectifId: _objectifSimulationId,
           groupeId: _groupeSimulationId,
           frequence: _frequence,
@@ -943,6 +955,10 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           lignes: _lignesEnregistrees(),
           criteres: _criteresRapport,
         );
+        if (!mounted) return null;
+        if (pourPartage) {
+          setState(() => _simulationSelectionneeId = idEnregistre);
+        }
       } else {
         if (_recalculFormulaire || _bonId != null) {
           final version = _versionSimulation;
@@ -1001,7 +1017,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           } catch (refreshError) {
             erreurVersion = refreshError;
           }
-          if (!mounted) return;
+          if (!mounted) return null;
           setState(() => _chargement = false);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
@@ -1012,7 +1028,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
               ),
             ),
           );
-          return;
+          return null;
         }
       }
 
@@ -1023,7 +1039,29 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
       } catch (error) {
         erreurChargement = error;
       }
-      if (!mounted) return;
+      if (!mounted) return null;
+      if (pourPartage) {
+        setState(() {
+          _chargement = false;
+          if (simulations != null) _simulations = simulations;
+          _erreurHistorique = erreurChargement?.toString();
+        });
+        if (erreurChargement != null) {
+          throw StateError(
+            'Simulation enregistrée, mais impossible de la recharger : $erreurChargement',
+          );
+        }
+        final correspondances = _simulations.where(
+          (simulation) => simulation['id']?.toString() == idEnregistre,
+        );
+        if (correspondances.isEmpty ||
+            !await _ouvrirSimulation(correspondances.first)) {
+          throw StateError(
+            'Simulation enregistrée, mais impossible de recharger son rapport.',
+          );
+        }
+        return idEnregistre;
+      }
       setState(() {
         _reinitialiserFormulaire();
         _chargement = false;
@@ -1040,13 +1078,40 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           backgroundColor: erreurChargement == null ? vertC : null,
         ),
       );
+      return idEnregistre;
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) return null;
       setState(() => _chargement = false);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             'Impossible d’enregistrer la simulation : ${texteErreur(error)}',
+          ),
+        ),
+      );
+      return null;
+    }
+  }
+
+  Future<void> _partagerSimulation() async {
+    var id = _simulationSelectionneeId;
+    if (id == null || _rapportModifie || _formulaireModifie) {
+      id = await _enregistrerSimulation(pourPartage: true);
+    }
+    if (id == null || !mounted) return;
+    try {
+      await SharePlus.instance.share(
+        ShareParams(
+          title: 'Rapport de simulation',
+          text: lienPartage(TypeLienPartage.simulation, id).toString(),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de partager la simulation : ${texteErreur(error)}',
           ),
         ),
       );
@@ -3074,13 +3139,25 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
             padding: const EdgeInsets.all(16),
             child: Column(
               children: [
-                Text(
-                  'RAPPORT DE SIMULATION',
-                  style: TextStyle(
-                    color: bleuNuit,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w900,
-                  ),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'RAPPORT DE SIMULATION',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: bleuNuit,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Partager la simulation',
+                      icon: const Icon(Icons.share),
+                      onPressed: _chargement ? null : _partagerSimulation,
+                    ),
+                  ],
                 ),
                 if (_formulaireVerrouille)
                   Padding(

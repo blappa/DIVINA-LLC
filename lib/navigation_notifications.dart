@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 
 import 'commandes_vente.dart';
+import 'commandes_fournisseur.dart';
 import 'approvisionnement.dart';
 import 'livreur.dart';
 import 'messages_erreur.dart';
@@ -78,6 +79,45 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
     super.dispose();
   }
 
+  bool _accesBonPartage(Map<String, dynamic> bon) =>
+      widget.role == 'PROPRIETAIRE' ||
+      (widget.role == 'GESTIONNAIRE' &&
+          (bon.containsKey('paye_localement')
+              ? bon['paye_localement'] == true
+              : bon['payee'] == true) &&
+          bon['reception_gestionnaire_autorisee'] == true);
+
+  Widget _pageBonPartage(
+    Map<String, dynamic> bon,
+    List<Map<String, dynamic>> bons,
+  ) {
+    final id = bon['id'].toString();
+    return ReceptionCommandePage(
+      commande: bon,
+      role: widget.role,
+      lectureSeule: true,
+      consultation: true,
+      sousBons: bons
+          .where((b) => b['bon_principal_id']?.toString() == id)
+          .toList(),
+      ouvrirSousBon: (sousBon) async {
+        if (!_accesBonPartage(sousBon)) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Accès non autorisé à ce sous-bon.'),
+              ),
+            );
+          }
+          return;
+        }
+        await Navigator.of(context).push<void>(
+          MaterialPageRoute(builder: (_) => _pageBonPartage(sousBon, bons)),
+        );
+      },
+    );
+  }
+
   Future<void> _ouvrir(String payload) async {
     String? type;
     try {
@@ -100,7 +140,26 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
       type = donnees['type'] as String;
       final id = donnees['id'] as String;
       Widget destination;
-      if (type == 'commande_partagee') {
+      if (type == 'simulation_partagee') {
+        if (widget.role != 'PROPRIETAIRE') {
+          throw StateError('Accès non autorisé à cette simulation.');
+        }
+        final simulations = await Supa.getSimulationsObjectif();
+        if (!simulations.any((s) => s['id']?.toString() == id)) {
+          throw StateError('Simulation introuvable ou inaccessible.');
+        }
+        destination = SimulationObjectifPage(simulationInitialeId: id);
+      } else if (type == 'bonFournisseur_partagee') {
+        if (!const {'PROPRIETAIRE', 'GESTIONNAIRE'}.contains(widget.role)) {
+          throw StateError('Accès non autorisé à ce bon.');
+        }
+        final bons = await Supa.getCommandesFournisseurs();
+        final bon = bons.where((b) => b['id']?.toString() == id).firstOrNull;
+        if (bon == null || !_accesBonPartage(bon)) {
+          throw StateError('Bon introuvable ou accès non autorisé.');
+        }
+        destination = _pageBonPartage(bon, bons);
+      } else if (type == 'commande_partagee') {
         if (!const {
           'PROPRIETAIRE',
           'GESTIONNAIRE',
@@ -180,7 +239,7 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
                 ? 'Commande introuvable ou accès non autorisé.'
                 : type == 'depense_partagee' && error is StateError
                 ? 'Dépense introuvable ou accès non autorisé.'
-                : 'Impossible d’ouvrir ${type == 'commande_partagee' || type == 'depense_partagee' ? 'le lien' : 'la notification'} : ${texteErreur(error)}',
+                : 'Impossible d’ouvrir ${type?.endsWith('_partagee') == true ? 'le lien' : 'la notification'} : ${texteErreur(error)}',
           ),
         ),
       );

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:divina_shopping/commandes_vente.dart';
+import 'package:divina_shopping/commandes_fournisseur.dart';
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/approvisionnement.dart';
 import 'package:divina_shopping/livreur.dart';
@@ -29,6 +30,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   var pushAutorise = true;
   var commandeAutorisee = true;
+  var bonAutorise = true;
   setUpAll(() async {
     await Supabase.initialize(
       url: 'https://example.invalid',
@@ -89,6 +91,16 @@ void main() {
           '/rest/v1/rpc/get_simulations_objectif_statuts' => [
             {'id': 'simulation-1', 'objectif_id': 'objectif-1'},
           ],
+          '/rest/v1/rpc/get_bons_fournisseurs_devise' => [
+            {
+              'id': 'bon-1',
+              'reference': 'CF-1',
+              'statut': 'EN_ATTENTE',
+              'payee': true,
+              'paye_localement': true,
+              'reception_gestionnaire_autorisee': bonAutorise,
+            },
+          ],
           '/rest/v1/rpc/get_demandes_approvisionnement' => [
             {
               'id': 'appro-1',
@@ -132,6 +144,7 @@ void main() {
   setUp(() {
     pushAutorise = true;
     commandeAutorisee = true;
+    bonAutorise = true;
   });
 
   Widget app(String role) => MaterialApp(
@@ -140,6 +153,40 @@ void main() {
       child: const Scaffold(body: Text('Accueil')),
     ),
   );
+
+  testWidgets('un bon partagé respecte l’autorisation du gestionnaire', (
+    tester,
+  ) async {
+    bonAutorise = false;
+    await tester.pumpWidget(app('GESTIONNAIRE'));
+    await tester.pumpAndSettle();
+    NotificationService.ouvrirDepuisNotification(
+      jsonEncode({'type': 'bonFournisseur_partagee', 'id': 'bon-1'}),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ReceptionCommandePage), findsNothing);
+    expect(find.textContaining('accès non autorisé'), findsOneWidget);
+
+    bonAutorise = true;
+    NotificationService.ouvrirDepuisNotification(
+      jsonEncode({'type': 'bonFournisseur_partagee', 'id': 'bon-1'}),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ReceptionCommandePage), findsOneWidget);
+  });
+
+  testWidgets('une simulation partagée reste réservée au propriétaire', (
+    tester,
+  ) async {
+    await tester.pumpWidget(app('GESTIONNAIRE'));
+    await tester.pumpAndSettle();
+    NotificationService.ouvrirDepuisNotification(
+      jsonEncode({'type': 'simulation_partagee', 'id': 'simulation-1'}),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(SimulationObjectifPage), findsNothing);
+    expect(find.textContaining('Accès non autorisé'), findsOneWidget);
+  });
 
   for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE']) {
     testWidgets('le lien partagé conserve le menu du profil $role', (

@@ -2331,13 +2331,14 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                             : null,
                       ),
                       const SizedBox(height: 12),
-                      if (_proprietaire && !_editionCommande) ...[
+                      if ((_proprietaire || widget.role == 'GESTIONNAIRE') &&
+                          !_editionCommande) ...[
                         TextFormField(
                           controller: _telephoneCtrl,
                           enabled: !_enregistrement,
                           keyboardType: TextInputType.phone,
                           decoration: const InputDecoration(
-                            labelText: 'Téléphone',
+                            labelText: 'Téléphone (facultatif)',
                             border: OutlineInputBorder(),
                           ),
                         ),

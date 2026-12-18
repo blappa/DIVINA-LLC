@@ -1639,6 +1639,15 @@ class Supa {
     );
   }
 
+  static Future<void> confirmerLivraisonFournisseurReportee(
+    String bonId,
+  ) async {
+    await client.rpc(
+      'confirmer_livraison_fournisseur_reportee',
+      params: {'p_bon_id': bonId},
+    );
+  }
+
   static Future<void> marquerLigneFournisseurLivree(String ligneId) async {
     await client.rpc(
       'marquer_ligne_fournisseur_livree',

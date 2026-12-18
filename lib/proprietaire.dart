@@ -1268,6 +1268,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               builder: (_) => const ProprietairePage(integreAuCadre: true),
             ),
           );
+        } else {
+          onNavTap(0);
         }
         return;
       case 'Articles & stock':

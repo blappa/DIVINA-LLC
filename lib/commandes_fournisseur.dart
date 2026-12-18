@@ -18,6 +18,7 @@ import 'package:uuid/uuid.dart';
 import 'app.dart';
 import 'groupes.dart';
 import 'heure_cameroun.dart';
+import 'liens_partage.dart';
 import 'justificatif_paiement.dart';
 import 'article_image.dart';
 import 'cadre_liste_vide.dart';
@@ -62,6 +63,59 @@ bool _familleEntierementPayee(Map<String, dynamic> bon) =>
     bon['statut_paiement'] == 'PAYE' ||
     (bon['statut_paiement'] == null && bon['payee'] == true);
 
+class _BadgePaiementFamille extends StatelessWidget {
+  const _BadgePaiementFamille({required this.bon});
+
+  final Map<String, dynamic> bon;
+
+  @override
+  Widget build(BuildContext context) {
+    final libelle =
+        bon['livraison_reportee'] == true && bon['statut_paiement'] == 'PAYE'
+        ? 'PAYÉE'
+        : bon['livraison_partielle'] == true
+        ? 'LIVRÉ PARTIEL'
+        : bon['livraison_complete'] == true && bon['statut_paiement'] == 'PAYE'
+        ? 'PAYÉE ET LIVRÉE'
+        : switch (bon['statut_paiement']) {
+            'PAYE' => 'PAYÉE',
+            'PARTIEL' => 'PAIEMENT PARTIEL',
+            'NON_PAYE' => 'NON PAYÉE',
+            'INCONNU' => 'Statut de paiement indisponible',
+            _ =>
+              bon['payee'] == true
+                  ? 'PAYÉE'
+                  : bon['payee'] == false
+                  ? 'NON PAYÉE'
+                  : 'Statut de paiement indisponible',
+          };
+    final couleur = switch (libelle) {
+      'PAYÉE ET LIVRÉE' => Colors.green,
+      'PAYÉE' => Colors.amber,
+      'LIVRÉ PARTIEL' when _familleEntierementPayee(bon) => Colors.amber,
+      _ => null,
+    };
+    return Container(
+      padding: couleur == null
+          ? EdgeInsets.zero
+          : const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: couleur == null
+          ? null
+          : BoxDecoration(
+              color: couleur.shade100,
+              borderRadius: BorderRadius.circular(4),
+            ),
+      child: Text(
+        libelle,
+        style: TextStyle(
+          fontWeight: FontWeight.bold,
+          color: couleur?.shade900 ?? Colors.deepOrange,
+        ),
+      ),
+    );
+  }
+}
+
 class _BadgePaiementSousBon extends StatelessWidget {
   const _BadgePaiementSousBon({required this.bon});
 
@@ -71,18 +125,22 @@ class _BadgePaiementSousBon extends StatelessWidget {
   Widget build(BuildContext context) {
     final paye = _bonPayePourReception(bon) || bon['statut_paiement'] == 'PAYE';
     final partiel = bon['statut_paiement'] == 'PARTIEL';
+    final payeEtLivre =
+        _bonPayeEtLivre(bon) && bon['livraison_reportee'] != true;
     if (!paye && !partiel) return const SizedBox.shrink();
     return Chip(
       label: Text(
-        _bonPayeEtLivre(bon)
+        payeEtLivre
             ? 'PAYÉ ET LIVRÉ'
             : paye
             ? 'PAYÉ'
             : 'PAIEMENT PARTIEL',
       ),
-      backgroundColor: paye ? Colors.green.shade100 : Colors.amber.shade100,
+      backgroundColor: payeEtLivre
+          ? Colors.green.shade100
+          : Colors.amber.shade100,
       labelStyle: TextStyle(
-        color: paye ? Colors.green.shade900 : Colors.amber.shade900,
+        color: payeEtLivre ? Colors.green.shade900 : Colors.amber.shade900,
         fontWeight: FontWeight.w700,
       ),
       visualDensity: VisualDensity.compact,
@@ -2513,7 +2571,13 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     );
     if (confirme != true || !mounted) return;
     try {
-      await Supa.marquerBonFournisseurLivre(bon['id'].toString());
+      if (bon['livraison_reportee'] == true &&
+          bon['livraison_complete'] == true &&
+          _familleEntierementPayee(bon)) {
+        await Supa.confirmerLivraisonFournisseurReportee(bon['id'].toString());
+      } else {
+        await Supa.marquerBonFournisseurLivre(bon['id'].toString());
+      }
       await _actualiserCommandes();
       if (mounted) {
         ScaffoldMessenger.of(
@@ -3079,7 +3143,12 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         if (proprietaire) ...[
           action('pdf', 'VOIR LE PDF', Icons.picture_as_pdf),
           action('excel', 'EXPORTER EXCEL', Icons.table_view),
-          if (payee && commande['livre'] != true && enReception)
+          if (enReception &&
+              ((payee && commande['livre'] != true) ||
+                  (commande['livraison_reportee'] == true &&
+                      commande['livraison_complete'] == true &&
+                      commande['livraison_complete'] == true &&
+                      _familleEntierementPayee(commande))))
             action('livrer', 'MARQUER LIVRÉ', Icons.local_shipping_outlined),
           if (lienWhatsApp(
                 _fournisseurDuBon(
@@ -3257,35 +3326,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                       ),
                                     ),
                                     if (peutCreer)
-                                      Text(
-                                        commande['livraison_partielle'] == true
-                                            ? 'LIVRÉ PARTIEL'
-                                            : commande['livraison_complete'] ==
-                                                      true &&
-                                                  commande['statut_paiement'] ==
-                                                      'PAYE'
-                                            ? 'PAYÉE ET LIVRÉE'
-                                            : switch (commande['statut_paiement']) {
-                                                'PAYE' => 'PAYÉE',
-                                                'PARTIEL' => 'PAIEMENT PARTIEL',
-                                                'NON_PAYE' => 'NON PAYÉE',
-                                                'INCONNU' =>
-                                                  'Statut de paiement indisponible',
-                                                _ =>
-                                                  commande['payee'] == true
-                                                      ? 'PAYÉE'
-                                                      : commande['payee'] ==
-                                                            false
-                                                      ? 'NON PAYÉE'
-                                                      : 'Statut de paiement indisponible',
-                                              },
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          color: commande['payee'] == true
-                                              ? Colors.green.shade700
-                                              : Colors.deepOrange,
-                                        ),
-                                      ),
+                                      _BadgePaiementFamille(bon: commande),
                                   ],
                                 ),
                                 subtitle: Column(
@@ -3319,7 +3360,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                                   BorderRadius.circular(4),
                                             ),
                                             child: const Text(
-                                              'DÉPASSÉ',
+                                              'RETARD',
                                               style: TextStyle(
                                                 color: Colors.white,
                                                 fontWeight: FontWeight.bold,
@@ -3404,24 +3445,6 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                       tooltip: 'Modifier le bon',
                                       icon: const Icon(Icons.edit_outlined),
                                       onPressed: () => modifierBon(commande),
-                                    ),
-                                  if (!afficherArchives &&
-                                      (peutCreer ||
-                                          (widget.role == 'GESTIONNAIRE' &&
-                                              commande['reception_gestionnaire_autorisee'] ==
-                                                  true)) &&
-                                      _famillePretePourReception(commande) &&
-                                      [
-                                        'EN_ATTENTE',
-                                        'PARTIELLE',
-                                      ].contains(commande['statut']))
-                                    IconButton(
-                                      tooltip: 'Réceptionner le bon',
-                                      icon: const Icon(
-                                        Icons.move_to_inbox_outlined,
-                                      ),
-                                      onPressed: () =>
-                                          ouvrirReception(commande),
                                     ),
                                 ],
                               ),
@@ -6953,6 +6976,27 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     if (format == 'excel') await widget.exporterExcel?.call();
   }
 
+  Future<void> _partagerLien() async {
+    try {
+      final lien = lienPartage(TypeLienPartage.bonFournisseur, commandeId);
+      await SharePlus.instance.share(
+        ShareParams(
+          title: 'Bon de commande ${_commande['reference']}',
+          text: lien.toString(),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de partager le bon : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -6970,6 +7014,13 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
         ),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
+        actions: [
+          IconButton(
+            tooltip: 'Partager le bon de commande',
+            icon: const Icon(Icons.share),
+            onPressed: _partagerLien,
+          ),
+        ],
       ),
       body: chargement
           ? const Center(child: CircularProgressIndicator())
@@ -7003,7 +7054,6 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                     '$_erreurSynchronisation',
                     style: const TextStyle(color: Colors.red),
                   ),
-                if (widget.lectureSeule) const Text('Fiche en lecture seule.'),
                 if (!widget.lectureSeule &&
                     widget.role == 'GESTIONNAIRE' &&
                     !_autorisationReception)
@@ -7011,7 +7061,7 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text(
                       _erreurAutorisation == null
-                          ? 'Fiche en lecture seule : réception non autorisée.'
+                          ? 'Réception non autorisée.'
                           : 'Autorisation indisponible : $_erreurAutorisation',
                     ),
                   ),
@@ -7068,7 +7118,12 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                   Padding(
                     padding: const EdgeInsets.only(top: 4, bottom: 8),
                     child: Text(
-                      'Lignes d’articles de la famille : ${_commande['nombre_articles'] ?? lignes.length}',
+                      'TOTAL D’ARTICLES : ${_commande['nombre_articles'] ?? lignes.length}',
+                      style: const TextStyle(
+                        color: bleuNuit,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                 if (receptionOuverte) ...[

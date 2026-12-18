@@ -348,6 +348,120 @@ void main() {
   }
 
   for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE']) {
+    for (final integre in [true, false]) {
+      testWidgets(
+        'menu tableau de bord revient en haut pour $role, cadre $integre',
+        (tester) async {
+          tester.view.physicalSize = const Size(375, 700);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final Widget page = integre
+              ? pagePourRole(role)
+              : role == 'PROPRIETAIRE'
+              ? const ProprietairePage()
+              : const GestionnairePage();
+          await tester.pumpWidget(MaterialApp(home: page));
+          await tester.pumpAndSettle();
+
+          final tableau = find.byType(
+            role == 'PROPRIETAIRE' ? ProprietairePage : GestionnairePage,
+          );
+          final defilement = find
+              .descendant(
+                of: tableau,
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first;
+          await tester.drag(defilement, const Offset(0, -500));
+          await tester.pumpAndSettle();
+          final position = tester
+              .state<ScrollableState>(
+                find
+                    .descendant(
+                      of: defilement,
+                      matching: find.byType(Scrollable),
+                    )
+                    .first,
+              )
+              .position;
+          expect(position.pixels, greaterThan(0));
+
+          final menu = integre
+              ? find.byTooltip(
+                  role == 'PROPRIETAIRE'
+                      ? 'Menu propriétaire'
+                      : 'Menu gestionnaire',
+                )
+              : role == 'PROPRIETAIRE'
+              ? find.byTooltip('Open navigation menu')
+              : find.byTooltip('Menu Gestionnaire');
+          await tester.tap(menu);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Tableau de bord').last);
+          await tester.pumpAndSettle();
+
+          expect(position.pixels, 0);
+          if (integre) {
+            await tester.drag(defilement, const Offset(0, -500));
+            await tester.pumpAndSettle();
+            await tester.tap(menu);
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Dépenses').last);
+            await tester.pumpAndSettle();
+            expect(find.byType(DepensesJourPage), findsOneWidget);
+
+            await tester.tap(menu);
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Tableau de bord').last);
+            await tester.pumpAndSettle();
+            final nouveauDefilement = find
+                .descendant(
+                  of: tableau,
+                  matching: find.byType(SingleChildScrollView),
+                )
+                .first;
+            final nouvellePosition = tester
+                .state<ScrollableState>(
+                  find
+                      .descendant(
+                        of: nouveauDefilement,
+                        matching: find.byType(Scrollable),
+                      )
+                      .first,
+                )
+                .position;
+            expect(nouvellePosition.pixels, 0);
+
+            await tester.drag(nouveauDefilement, const Offset(0, -500));
+            await tester.pumpAndSettle();
+            expect(nouvellePosition.pixels, greaterThan(0));
+            await tester.tap(menu);
+            await tester.pumpAndSettle();
+            await tester.tap(find.text('Tableau de bord').last);
+            await tester.pumpAndSettle();
+            final positionCourante = tester
+                .state<ScrollableState>(
+                  find
+                      .descendant(
+                        of: find
+                            .descendant(
+                              of: tableau,
+                              matching: find.byType(SingleChildScrollView),
+                            )
+                            .first,
+                        matching: find.byType(Scrollable),
+                      )
+                      .first,
+                )
+                .position;
+            expect(positionCourante.pixels, 0);
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
     testWidgets('menu permanent et retour aux pages pour $role', (
       tester,
     ) async {

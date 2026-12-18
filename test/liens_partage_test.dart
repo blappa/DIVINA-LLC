@@ -19,6 +19,12 @@ void main() {
       type: TypeLienPartage.depense,
       id: id,
     ));
+    for (final type in [
+      TypeLienPartage.simulation,
+      TypeLienPartage.bonFournisseur,
+    ]) {
+      expect(lireLienPartage(lienPartage(type, id)), (type: type, id: id));
+    }
   });
 
   test('refuse les autres sites et les identifiants invalides', () {
