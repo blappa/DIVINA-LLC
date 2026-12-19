@@ -46,6 +46,35 @@ void main() {
     );
   });
 
+  test('le reçu utilise le prix réellement encaissé', () async {
+    final pdf = await genererFactureVentePdf(
+      commande: {
+        ...commande,
+        'montant_reel_encaisse': 60,
+        'total_reel_encaisse': 110,
+      },
+      lignes: [
+        {...ligne, 'prix_recu_client': 30, 'total_recu_client': 60},
+      ],
+      emission: DateTime.utc(2026, 12, 10),
+    );
+    expect(ascii.decode(pdf.take(4).toList()), '%PDF');
+    await expectLater(
+      genererFactureVentePdf(
+        commande: {
+          ...commande,
+          'montant_reel_encaisse': 60,
+          'total_reel_encaisse': 111,
+        },
+        lignes: [
+          {...ligne, 'prix_recu_client': 30, 'total_recu_client': 60},
+        ],
+        emission: DateTime.utc(2026, 12, 10),
+      ),
+      throwsFormatException,
+    );
+  });
+
   test(
     'le reçu masque le téléphone sauf si son affichage est autorisé',
     () async {

@@ -84,6 +84,12 @@ Future<Uint8List> genererFactureVentePdf({
     return valeur;
   }
 
+  int montantAvecRepli(
+    Map<String, dynamic> source,
+    String cle,
+    String cleParDefaut,
+  ) => montant(source, source[cle] == null ? cleParDefaut : cle);
+
   String date(DateTime valeur) {
     String deux(int n) => n.toString().padLeft(2, '0');
     final locale = heureCameroun(valeur);
@@ -96,15 +102,19 @@ Future<Uint8List> genererFactureVentePdf({
   final creeLe = DateTime.tryParse(texte(commande, 'cree_le'));
   if (creeLe == null) throw const FormatException('Date de commande invalide.');
   if (lignes.isEmpty) throw const FormatException('La commande est vide.');
-  final marchandise = montant(commande, 'montant_marchandise');
+  final marchandise = montantAvecRepli(
+    commande,
+    'montant_reel_encaisse',
+    'montant_marchandise',
+  );
   final livraison = montant(commande, 'frais_livraison');
-  final total = montant(commande, 'total');
+  final total = montantAvecRepli(commande, 'total_reel_encaisse', 'total');
   var somme = 0;
   final articles = <List<dynamic>>[];
   for (final ligne in lignes) {
     final quantite = montant(ligne, 'quantite');
-    final prix = montant(ligne, 'prix_unitaire');
-    final totalLigne = montant(ligne, 'total');
+    final prix = montantAvecRepli(ligne, 'prix_recu_client', 'prix_unitaire');
+    final totalLigne = montantAvecRepli(ligne, 'total_recu_client', 'total');
     if (quantite == 0 || totalLigne != quantite * prix) {
       throw const FormatException('Montant d’article incohérent.');
     }

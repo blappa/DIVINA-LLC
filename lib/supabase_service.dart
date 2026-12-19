@@ -2456,7 +2456,7 @@ class Supa {
     bool inclurePhotosBrouillon = false,
   }) async {
     final colonnes =
-        'id, article_id, code, produit, quantite, quantite_confirmee, prix_unitaire, total, image_produit_url, photo_retour_url'
+        'id, article_id, code, produit, quantite, quantite_confirmee, prix_unitaire, prix_recu_client, total, image_produit_url, photo_retour_url'
         '${inclurePhotosBrouillon ? ', photo_proposition_url, photo_selection_client_url' : ''}';
     final result = await client
         .from('commandes_vente_lignes')

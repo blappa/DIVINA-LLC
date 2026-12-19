@@ -617,28 +617,6 @@ void main() {
     );
   });
 
-  testWidgets('le reçu est absent du détail de commande', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: DetailCommandeVentePage(
-          role: 'VENDEUR',
-          commande: {
-            'id': 'commande',
-            'reference': 'CV-TEST',
-            'client': 'Alice',
-            'adresse_livraison': 'Adresse',
-            'statut': 'EN_ATTENTE',
-            'frais_livraison': 50,
-            'total': 1250,
-            'montant_marchandise': 1200,
-          },
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.textContaining('reçu'), findsNothing);
-  });
-
   testWidgets('recherche les articles dans l’historique des modifications', (
     tester,
   ) async {
@@ -768,7 +746,7 @@ void main() {
     });
   }
 
-  testWidgets('la facture est masquée avant validation', (tester) async {
+  testWidgets('le reçu client est disponible avant validation', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: DetailCommandeVentePage(
@@ -787,7 +765,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('IMPRIMER LE REÇU PDF'), findsNothing);
+    expect(find.text('IMPRIMER LE REÇU CLIENT'), findsOneWidget);
+    expect(find.byTooltip('Fermer la commande'), findsOneWidget);
   });
 
   testWidgets('le bouton Modifier ouvre la commande et la conserve', (

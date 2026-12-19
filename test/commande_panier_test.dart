@@ -221,7 +221,7 @@ void main() {
       expect(find.text('3 photos'), findsOneWidget);
       expect(
         find.widgetWithText(TextFormField, 'Prix de vente'),
-        role == 'PROPRIETAIRE' ? findsOneWidget : findsNothing,
+        findsOneWidget,
       );
     });
   }
@@ -1096,6 +1096,20 @@ void main() {
     expect(find.text('Article test'), findsOneWidget);
     expect(find.textContaining('Quantité : 2'), findsOneWidget);
     expect(find.text('1000 FCFA'), findsWidgets);
+    final prixClient = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextFormField &&
+          widget.key is ValueKey<String> &&
+          (widget.key as ValueKey<String>).value.startsWith('prix-recu-'),
+    );
+    expect(prixClient, findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    await tester.enterText(prixClient, '450');
+    await tester.pump();
+    expect(find.byIcon(Icons.cancel), findsOneWidget);
+    await tester.enterText(prixClient, '0');
+    await tester.pump();
+    expect(find.byIcon(Icons.check_circle), findsOneWidget);
 
     await tester.tap(find.byTooltip('Ajouter une unité'));
     await tester.pumpAndSettle();
@@ -1235,14 +1249,14 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('MODIFIER LE CATALOGUE'), findsOneWidget);
-    expect(find.text('Prix : 600 FCFA'), findsOneWidget);
+    expect(find.text('Prix de vente : 600 FCFA'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('1200 FCFA'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('1200 FCFA'), findsWidgets);
-    expect(find.text('Prix de vente'), findsNothing);
+    expect(find.widgetWithText(TextFormField, 'Prix de vente'), findsOneWidget);
     expect(find.text('SOUMETTRE POUR VALIDATION'), findsNothing);
   });
 

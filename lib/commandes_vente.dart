@@ -8,6 +8,7 @@ import 'package:barcode/barcode.dart' as code_barres;
 import 'package:flutter/foundation.dart'
     show TargetPlatform, compute, defaultTargetPlatform;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:pdf/pdf.dart';
@@ -87,6 +88,7 @@ class _LigneSelectionVente {
     this.id,
     this.prixInitial,
     this.photo,
+    this.prixRecuClientTexte = '',
     String? idTemporaire,
   }) : idTemporaire = idTemporaire ?? const Uuid().v4();
 
@@ -97,6 +99,7 @@ class _LigneSelectionVente {
   int quantite;
   int prix;
   String? photo;
+  String prixRecuClientTexte;
 }
 
 class NouvelleCommandeVentePage extends StatefulWidget {
@@ -186,6 +189,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       (widget.brouillon?['role_creation'] ?? widget.role) == 'PROPRIETAIRE';
   bool get _prixModifiables =>
       _proprietaire && (_editionCommande || _creationProprietaire);
+  bool get _prixRecuClientVisible =>
+      !_editionCommande &&
+      const {'VENDEUR', 'GESTIONNAIRE'}.contains(widget.role);
   bool get _choixGestionnairePublicite =>
       _publiciteId != null && widget.role == 'GESTIONNAIRE';
 
@@ -574,6 +580,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
               prix: _creationProprietaire
                   ? ligne['prix_unitaire'] as int
                   : produit.prixVente,
+              prixRecuClientTexte: ligne['prix_recu_client']?.toString() ?? '',
               photo: ligne['photo_commande']?.toString(),
             ),
           );
@@ -1069,6 +1076,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
             prixInitial: conservee.prixInitial,
             quantite: ligne.quantite + identique.quantite,
             prix: prixChoisi,
+            prixRecuClientTexte: conservee.prixRecuClientTexte,
             photo: chemin,
           );
           lignes.remove(conservee == ligne ? identique : ligne);
@@ -1816,6 +1824,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                   ligne.quantite,
                   ligne.prix,
                   ligne.photo,
+                  ligne.prixRecuClientTexte,
                 )
             else
               _donneesLigneBrouillon(
@@ -1823,6 +1832,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                 entry.value,
                 _prixUnitaires[entry.key],
                 _photosCommande[entry.key],
+                '',
               ),
         ],
         'selection_client_confirmee': _selectionClientConfirmee,
@@ -1847,11 +1857,14 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     int quantite,
     int? prix,
     String? photo,
+    String prixRecuClientTexte,
   ) => {
     'code': code,
     'quantite': quantite,
     if (_creationProprietaire)
       'prix_unitaire': prix ?? (throw StateError('Prix manquant pour $code.')),
+    if (_prixRecuClientVisible)
+      'prix_recu_client': int.tryParse(prixRecuClientTexte.trim()) ?? 0,
     if (_photosProposition[code] case final String chemin)
       'photo_proposition': chemin,
     if (_photosSelection[code] case final String chemin)
@@ -2011,13 +2024,14 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         SnackBar(
           content: Text(
             '${commande['statut'] == 'EN_ATTENTE' ? 'Commande ${commande['reference']} créée et proposée pour livraison.' : 'Commande ${commande['reference']} soumise pour validation.'} '
-            'Total enregistré : ${commande['total']} FCFA.'
+            'Total enregistré : ${commande['total']} FCFA. '
+            'Montant réellement encaissé : ${commande['total_reel_encaisse'] ?? commande['total']} FCFA.'
             '${erreurPreuve == null ? '' : ' Preuve non importée : $erreurPreuve. Importez-la depuis la commande.'}',
           ),
           backgroundColor: erreurPreuve == null ? vertC : rougeC,
         ),
       );
-      Navigator.pop(context, true);
+      _ouvrirDetailCommande(commande);
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2191,6 +2205,27 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     }
   }
 
+  void _ouvrirDetailCommande(Map<String, dynamic> resultat) {
+    final commande = <String, dynamic>{
+      ...resultat,
+      'client': resultat['client'] ?? _clientCtrl.text.trim(),
+      'client_telephone':
+          resultat['client_telephone'] ?? _telephoneCtrl.text.trim(),
+      'adresse_livraison':
+          resultat['adresse_livraison'] ?? _adresseCtrl.text.trim(),
+    };
+    unawaited(
+      Navigator.pushReplacement<bool, bool>(
+        context,
+        MaterialPageRoute<bool>(
+          builder: (_) =>
+              DetailCommandeVentePage(commande: commande, role: widget.role),
+        ),
+        result: true,
+      ),
+    );
+  }
+
   Future<void> _enregistrer() async {
     if (_photosPubliciteEnAttente.isNotEmpty ||
         _elementsManquants.any(
@@ -2239,6 +2274,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                 if (widget.codesArchivesConfirmes.contains(ligne.code))
                   'archive_confirme': true,
                 if (_proprietaire) 'prix_unitaire': ligne.prix,
+                if (_prixRecuClientVisible)
+                  'prix_recu_client':
+                      int.tryParse(ligne.prixRecuClientTexte.trim()) ?? 0,
                 if (ligne.photo case final String chemin)
                   'photo_commande': chemin,
               },
@@ -2260,13 +2298,14 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         SnackBar(
           content: Text(
             '${commande['statut'] == 'EN_ATTENTE' ? 'Commande ${commande['reference']} créée, en attente d’attribution à un livreur.' : 'Commande ${commande['reference']} soumise pour validation.'} '
-            'Total enregistré : ${commande['total']} FCFA.'
+            'Total enregistré : ${commande['total']} FCFA. '
+            'Montant réellement encaissé : ${commande['total_reel_encaisse'] ?? commande['total']} FCFA.'
             '${erreurPreuve == null ? '' : ' Preuve non importée : $erreurPreuve. Importez-la depuis la commande.'}',
           ),
           backgroundColor: erreurPreuve == null ? vertC : rougeC,
         ),
       );
-      Navigator.pop(context, true);
+      _ouvrirDetailCommande(commande);
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -2397,6 +2436,14 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                             '${produitsParCode[ligne.code]!.nom} ${ligne.code}',
                         construire: (context, ligne) {
                           final produit = produitsParCode[ligne.code]!;
+                          final prixRecuClientTexte = ligne.prixRecuClientTexte
+                              .trim();
+                          final prixRecuClientSaisi = int.tryParse(
+                            prixRecuClientTexte,
+                          );
+                          final prixRecuClientParDefaut =
+                              prixRecuClientTexte.isEmpty ||
+                              prixRecuClientSaisi == 0;
                           return Card(
                             key: ValueKey(ligne.idTemporaire),
                             child: InkWell(
@@ -2495,13 +2542,70 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                                 },
                                               ),
                                             )
-                                          else
+                                          else if (!_prixRecuClientVisible)
                                             Text(
                                               _creationProprietaire ||
                                                       _editionCommande
                                                   ? 'Prix : ${ligne.prix} FCFA'
-                                                  : 'Prix par défaut : ${produit.prixVente} FCFA',
+                                                  : 'Prix de vente : ${produit.prixVente} FCFA',
                                             ),
+                                          if (_prixRecuClientVisible) ...[
+                                            const SizedBox(height: 6),
+                                            Row(
+                                              children: [
+                                                Icon(
+                                                  prixRecuClientParDefaut
+                                                      ? Icons.check_circle
+                                                      : Icons.cancel,
+                                                  color: prixRecuClientParDefaut
+                                                      ? vertC
+                                                      : rougeC,
+                                                  size: 18,
+                                                ),
+                                                const SizedBox(width: 4),
+                                                Expanded(
+                                                  child: Text(
+                                                    'Prix de vente : ${ligne.prix} FCFA',
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 6),
+                                            TextFormField(
+                                              key: ValueKey(
+                                                'prix-recu-${ligne.idTemporaire}',
+                                              ),
+                                              enabled: !_enregistrement,
+                                              initialValue:
+                                                  ligne.prixRecuClientTexte,
+                                              keyboardType:
+                                                  TextInputType.number,
+                                              inputFormatters: [
+                                                FilteringTextInputFormatter
+                                                    .digitsOnly,
+                                              ],
+                                              decoration: const InputDecoration(
+                                                labelText: 'Prix de vente',
+                                                suffixText: 'FCFA',
+                                              ),
+                                              onChanged: (value) => setState(
+                                                () =>
+                                                    ligne.prixRecuClientTexte =
+                                                        value,
+                                              ),
+                                              validator: (value) {
+                                                final texte =
+                                                    value?.trim() ?? '';
+                                                if (texte.isEmpty) return null;
+                                                final prix = int.tryParse(
+                                                  texte,
+                                                );
+                                                return prix == null || prix < 0
+                                                    ? 'Prix invalide'
+                                                    : null;
+                                              },
+                                            ),
+                                          ],
                                           if ((_remises[produit.code] ?? 0) >
                                                   0 &&
                                               !(_editionCommande &&
@@ -4570,6 +4674,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   Map<String, dynamic>? _suivi;
   String? _monId;
   final Map<String, TextEditingController> _prixControllers = {};
+  final Map<String, TextEditingController> _prixRecuControllers = {};
+  final Map<String, bool> _validationPrixRecu = {};
   Map<String, double> _remisesNouveauxArticles = {};
   final Set<String> _assignees = {};
   bool _chargement = true;
@@ -4618,6 +4724,21 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     return montant;
   }
 
+  int? get _montantReelEncaisse {
+    var montant = 0;
+    for (final ligne in _lignes) {
+      final prix = int.tryParse(
+        _prixRecuControllers[ligne['id'].toString()]?.text.trim() ??
+            ligne['prix_recu_client']?.toString() ??
+            ligne['prix_unitaire'].toString(),
+      );
+      if (prix == null || prix < 0) return null;
+      montant += prix * (ligne['quantite'] as num).toInt();
+      if (montant > 2147483647) return null;
+    }
+    return montant;
+  }
+
   int? _prixPromotionNouvelArticle(Map<String, dynamic> ligne) {
     final remise = _remisesNouveauxArticles[ligne['code']] ?? 0;
     final prix = int.tryParse(
@@ -4653,6 +4774,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   @override
   void dispose() {
     for (final controller in _prixControllers.values) {
+      controller.dispose();
+    }
+    for (final controller in _prixRecuControllers.values) {
       controller.dispose();
     }
     super.dispose();
@@ -4977,6 +5101,13 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
             () =>
                 TextEditingController(text: ligne['prix_unitaire'].toString()),
           );
+          _prixRecuControllers.putIfAbsent(
+            id,
+            () => TextEditingController(
+              text: (ligne['prix_recu_client'] ?? ligne['prix_unitaire'])
+                  .toString(),
+            ),
+          );
         }
         _chargement = false;
       });
@@ -5154,6 +5285,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       _prixControllers[id] = TextEditingController(
         text: produit.prixVente.toString(),
       );
+      _prixRecuControllers[id] = TextEditingController(
+        text: produit.prixVente.toString(),
+      );
     });
   }
 
@@ -5206,15 +5340,40 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       );
       return;
     }
+    if (_lignes.any(
+      (ligne) => _validationPrixRecu[ligne['id'].toString()] != true,
+    )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Validez ou corrigez le prix de vente de chaque article.',
+          ),
+        ),
+      );
+      return;
+    }
     final lignesAvecPrix = <Map<String, dynamic>>[];
     for (final ligne in _lignes) {
       final prix = int.tryParse(
         _prixControllers[ligne['id'].toString()]!.text.trim(),
       );
+      final prixRecu = int.tryParse(
+        _prixRecuControllers[ligne['id'].toString()]!.text.trim(),
+      );
       if (prix == null || prix < 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Entrez un prix valide pour ${ligne['produit']}.'),
+          ),
+        );
+        return;
+      }
+      if (prixRecu == null || prixRecu < 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Entrez un prix de vente valide pour ${ligne['produit']}.',
+            ),
           ),
         );
         return;
@@ -5227,6 +5386,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         'code': ligne['code'],
         'quantite': ligne['quantite'],
         'prix_unitaire': prix,
+        'prix_recu_client': prixRecu,
         if (ligne['_quantite_initiale'] == null)
           if (ligne['image_produit_url'] case final String chemin)
             'photo_commande': chemin,
@@ -6569,6 +6729,11 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   ),
               ],
             ),
+          IconButton(
+            tooltip: 'Fermer la commande',
+            icon: const Icon(Icons.close, color: Colors.red),
+            onPressed: () => Navigator.pop(context, true),
+          ),
         ],
       ),
       body: _chargement
@@ -6729,12 +6894,25 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                               : _totalModifie ?? commande['total'],
                           bold: true,
                         ),
+                        if (_attenteValidation && _proprietaire)
+                          _total(
+                            'Montant réellement encaissé',
+                            _montantReelEncaisse == null
+                                ? '—'
+                                : _montantReelEncaisse! +
+                                      (_fraisModifies ??
+                                          int.parse(
+                                            (commande['frais_livraison'] ?? 0)
+                                                .toString(),
+                                          )),
+                          ),
                         if (const {
                               'PROPRIETAIRE',
                               'GESTIONNAIRE',
                               'VENDEUR',
                             }.contains(widget.role) &&
                             const {
+                              'A_VALIDER',
                               'EN_ATTENTE',
                               'EN_LIVRAISON',
                               'LIVREE',
@@ -6744,7 +6922,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                 ? null
                                 : _imprimerRecu,
                             icon: const Icon(Icons.picture_as_pdf_outlined),
-                            label: const Text('IMPRIMER LE REÇU PDF'),
+                            label: const Text('IMPRIMER LE REÇU CLIENT'),
                           ),
                         if (const {
                           'PROPRIETAIRE',
@@ -6909,7 +7087,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                           fontWeight: FontWeight.bold,
                                         ),
                                       ),
-                                    if (_attenteValidation && _proprietaire)
+                                    if (_attenteValidation &&
+                                        _proprietaire) ...[
                                       TextFormField(
                                         controller:
                                             _prixControllers[ligne['id']
@@ -6917,7 +7096,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                         onChanged: (_) => setState(() {}),
                                         keyboardType: TextInputType.number,
                                         decoration: const InputDecoration(
-                                          labelText: 'Prix de vente validé',
+                                          labelText: 'Prix de vente',
                                           suffixText: 'FCFA',
                                         ),
                                         validator: (value) {
@@ -6928,8 +7107,103 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                               ? 'Prix invalide'
                                               : null;
                                         },
-                                      )
-                                    else
+                                      ),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: TextFormField(
+                                              controller:
+                                                  _prixRecuControllers[ligne['id']
+                                                      .toString()],
+                                              onChanged: (_) => setState(
+                                                () =>
+                                                    _validationPrixRecu.remove(
+                                                      ligne['id'].toString(),
+                                                    ),
+                                              ),
+                                              keyboardType:
+                                                  TextInputType.number,
+                                              inputFormatters: [
+                                                FilteringTextInputFormatter
+                                                    .digitsOnly,
+                                              ],
+                                              style: const TextStyle(
+                                                color: rougeC,
+                                              ),
+                                              decoration: InputDecoration(
+                                                labelText: 'Prix de vente',
+                                                suffixText: 'FCFA',
+                                                enabledBorder:
+                                                    OutlineInputBorder(
+                                                      borderSide: BorderSide(
+                                                        color: rougeC,
+                                                      ),
+                                                    ),
+                                                focusedBorder:
+                                                    OutlineInputBorder(
+                                                      borderSide: BorderSide(
+                                                        color: rougeC,
+                                                        width: 2,
+                                                      ),
+                                                    ),
+                                              ),
+                                              validator: (value) {
+                                                final prix = int.tryParse(
+                                                  value?.trim() ?? '',
+                                                );
+                                                return prix == null || prix < 0
+                                                    ? 'Prix invalide'
+                                                    : null;
+                                              },
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Valider ce prix',
+                                            onPressed: _actionEnCours
+                                                ? null
+                                                : () => setState(
+                                                    () =>
+                                                        _validationPrixRecu[ligne['id']
+                                                                .toString()] =
+                                                            true,
+                                                  ),
+                                            icon: const Icon(
+                                              Icons.check_circle,
+                                              color: vertC,
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Rejeter ce prix',
+                                            onPressed: _actionEnCours
+                                                ? null
+                                                : () => setState(
+                                                    () =>
+                                                        _validationPrixRecu[ligne['id']
+                                                                .toString()] =
+                                                            false,
+                                                  ),
+                                            icon: const Icon(
+                                              Icons.cancel,
+                                              color: rougeC,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (_validationPrixRecu[ligne['id']
+                                              .toString()] ==
+                                          false)
+                                        const Text(
+                                          'Prix refusé : corrigez-le puis validez-le.',
+                                          style: TextStyle(color: rougeC),
+                                        )
+                                      else if (_validationPrixRecu[ligne['id']
+                                              .toString()] ==
+                                          true)
+                                        const Text(
+                                          'Prix validé',
+                                          style: TextStyle(color: vertC),
+                                        ),
+                                    ] else
                                       Text(
                                         'Prix de vente : ${ligne['prix_unitaire']} FCFA',
                                       ),
@@ -6955,9 +7229,14 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                             _lignes.removeWhere(
                                               (l) => l['id'] == ligne['id'],
                                             );
-                                            _prixControllers.remove(
-                                              ligne['id'].toString(),
-                                            );
+                                            final id = ligne['id'].toString();
+                                            _prixControllers
+                                                .remove(id)
+                                                ?.dispose();
+                                            _prixRecuControllers
+                                                .remove(id)
+                                                ?.dispose();
+                                            _validationPrixRecu.remove(id);
                                           });
                                         },
                                 ),
