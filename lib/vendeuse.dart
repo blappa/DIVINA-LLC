@@ -77,7 +77,9 @@ class VendeusePage extends StatefulWidget {
 }
 
 class _VendeusePageState extends State<VendeusePage> {
-  bool modeScanner = true;
+  bool modeScanner =
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
   String recherche = '';
   List<Map<String, dynamic>> panier = [];
   Map<String, double>? _remises;
@@ -1220,6 +1222,9 @@ class _VendeusePageState extends State<VendeusePage> {
   @override
   Widget build(BuildContext context) {
     final produits = resultats;
+    final cameraScannerDisponible =
+        defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -1270,16 +1275,19 @@ class _VendeusePageState extends State<VendeusePage> {
                             children: [
                               Row(
                                 children: [
-                                  Expanded(
-                                    child: modeBouton(
-                                      'SCANNER',
-                                      'Camera',
-                                      Icons.qr_code_scanner_rounded,
-                                      modeScanner,
-                                      () => setState(() => modeScanner = true),
+                                  if (cameraScannerDisponible) ...[
+                                    Expanded(
+                                      child: modeBouton(
+                                        'SCANNER',
+                                        'Camera',
+                                        Icons.qr_code_scanner_rounded,
+                                        modeScanner,
+                                        () =>
+                                            setState(() => modeScanner = true),
+                                      ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 12),
+                                    const SizedBox(width: 12),
+                                  ],
                                   Expanded(
                                     child: modeBouton(
                                       'MANUEL',
@@ -1291,8 +1299,9 @@ class _VendeusePageState extends State<VendeusePage> {
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 16),
-                              if (modeScanner)
+                              if (cameraScannerDisponible)
+                                const SizedBox(height: 16),
+                              if (cameraScannerDisponible && modeScanner)
                                 InkWell(
                                   onTap: ouvrirScanner,
                                   child: Container(

@@ -195,9 +195,39 @@ void main() {
       }),
     );
   });
+
   const connectivity = MethodChannel(
     'dev.fluttercommunity.plus/connectivity_status',
   );
+
+  testWidgets('le scan caméra est masqué sur ordinateur', (tester) async {
+    final anciennePlateforme = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = anciennePlateforme;
+    });
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      connectivity,
+      (_) async => null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        connectivity,
+        null,
+      );
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: VendeusePage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('SCANNER'), findsNothing);
+    expect(find.text('SCANNER L ARTICLE'), findsNothing);
+    expect(find.text('MANUEL'), findsOneWidget);
+    expect(
+      find.widgetWithText(TextField, 'Rechercher : 001, Dentelle...'),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('la recherche photo filtre les articles sans remplir le panier', (
     tester,
