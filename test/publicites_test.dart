@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/commandes_vente.dart';
@@ -8,6 +9,7 @@ import 'package:divina_shopping/elements_import_manquants.dart';
 import 'package:divina_shopping/galerie_articles.dart';
 import 'package:divina_shopping/photo_commande.dart';
 import 'package:divina_shopping/publicites.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -35,8 +37,37 @@ class _SelecteurPhotosTest extends ImagePickerPlatform {
   }) async => photos;
 }
 
+class _EnregistreurArchiveTest extends FilePickerPlatform {
+  String? nomFichier;
+  String? typeMime;
+  Uint8List? bytes;
+
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+    String? initialDirectory,
+    Function(FilePickerStatus)? onFileSaving,
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    nomFichier = fileName;
+    typeMime = mimeType;
+    this.bytes = bytes;
+    return Uri.parse('file:///publicite.zip');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final photoPubliciteTest = img.Image(width: 64, height: 64);
+  img.fill(photoPubliciteTest, color: img.ColorRgb8(90, 120, 160));
+  final octetsPhotoPubliciteTest = Uint8List.fromList(
+    img.encodeJpg(photoPubliciteTest),
+  );
   var role = 'PROPRIETAIRE';
   var supprimee = false;
   var autoriserSuppression = true;
@@ -54,6 +85,7 @@ void main() {
   var createurId = employeId;
   var nomGestionnaire = 'Test';
   var elementsManquants = <Map<String, dynamic>>[];
+  String? cheminPhotoSelectionneePublicite;
   final employe = {
     'id': employeId,
     'prenom': 'Alice',
@@ -74,6 +106,15 @@ void main() {
         detectSessionInUri: false,
       ),
       httpClient: MockClient((request) async {
+        if (request.url.path ==
+            '/storage/v1/object/divina-images/photo-publicite-test.jpg') {
+          return http.Response.bytes(
+            octetsPhotoPubliciteTest,
+            200,
+            request: request,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
         if (request.url.path == '/rest/v1/rpc/get_articles_localisation') {
           final code = request.url.queryParameters['code'];
           return http.Response(
@@ -212,6 +253,9 @@ void main() {
                             {
                               'article_code': codesPublicite[index],
                               'selection_order': index,
+                              if (cheminPhotoSelectionneePublicite != null)
+                                'photo_publicite':
+                                    cheminPhotoSelectionneePublicite,
                             },
                         ],
                       },
@@ -331,6 +375,7 @@ void main() {
     nombreCommandes = 7;
     refuserComptage = false;
     codesPublicite = ['A'];
+    cheminPhotoSelectionneePublicite = null;
     GestionEmployes.liste = [];
   });
 
@@ -1032,6 +1077,43 @@ void main() {
     expect(enregistrements.last['p_exportee'], isFalse);
     expect(find.byType(PublicitesPage), findsOneWidget);
     expect(find.text('Publier'), findsOneWidget);
+  });
+
+  testWidgets('télécharge les photos de publicité avec code-barres', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    final ancienSelecteur = FilePickerPlatform.instance;
+    final enregistreur = _EnregistreurArchiveTest();
+    Donnees.produits = [Produit('A', 'Article test', 900, 2, 'Divers', 400)];
+    cheminPhotoSelectionneePublicite = 'photo-publicite-test.jpg';
+    FilePickerPlatform.instance = enregistreur;
+    addTearDown(() {
+      Donnees.produits = anciensProduits;
+      cheminPhotoSelectionneePublicite = null;
+      FilePickerPlatform.instance = ancienSelecteur;
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
+    await tester.pumpAndSettle();
+    final bouton = find.byTooltip('Télécharger les photos avec codes-barres');
+    expect(bouton, findsOneWidget);
+    await tester.ensureVisible(bouton);
+    await tester.tap(bouton);
+    await tester.pumpAndSettle();
+
+    expect(enregistreur.nomFichier, endsWith('.zip'));
+    expect(enregistreur.typeMime, 'application/zip');
+    final archive = ZipDecoder().decodeBytes(enregistreur.bytes!);
+    expect(archive.files, hasLength(1));
+    expect(archive.files.single.name, '001-A.jpg');
+    expect(
+      Uint8List.fromList(archive.files.single.content as List<int>),
+      photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'A'),
+    );
+    expect(find.textContaining('Téléchargement terminé'), findsOneWidget);
+    expect(find.text('Jamais exportée'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('propose Publier dans la liste des publicités', (tester) async {

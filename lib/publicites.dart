@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
@@ -100,18 +102,25 @@ Future<Uint8List?> _photoArticle(
   return null;
 }
 
-/// Génère les photos avec leur code-barres puis ouvre le partage.
-/// Retourne true quand l'export a été effectué.
-Future<bool> exporterPublicite(
-  BuildContext context,
-  String nom,
+class _PhotoPubliciteGeneree {
+  const _PhotoPubliciteGeneree(this.produit, this.bytes);
+
+  final Produit produit;
+  final Uint8List bytes;
+}
+
+class _PhotosPubliciteGenerees {
+  const _PhotosPubliciteGenerees(this.photos, this.sansPhoto);
+
+  final List<_PhotoPubliciteGeneree> photos;
+  final List<Produit> sansPhoto;
+}
+
+Future<_PhotosPubliciteGenerees> _genererPhotosPublicite(
   List<Produit> produits, {
-  void Function(List<Produit>)? surEchecs,
   Map<String, String> photosSelectionnees = const {},
 }) async {
-  final messenger = ScaffoldMessenger.of(context);
-  final fichiers = <XFile>[];
-  final noms = <String>[];
+  final photos = <_PhotoPubliciteGeneree>[];
   final sansPhoto = <Produit>[];
   for (final produit in produits) {
     try {
@@ -123,15 +132,35 @@ Future<bool> exporterPublicite(
         sansPhoto.add(produit);
         continue;
       }
-      final bytes = photoPubliciteAvecCodeBarres(photo, produit.code);
-      fichiers.add(XFile.fromData(bytes, mimeType: 'image/jpeg'));
-      noms.add('${produit.code}.jpg');
+      photos.add(
+        _PhotoPubliciteGeneree(
+          produit,
+          photoPubliciteAvecCodeBarres(photo, produit.code),
+        ),
+      );
     } catch (_) {
       sansPhoto.add(produit);
     }
   }
-  surEchecs?.call(sansPhoto);
-  if (fichiers.isEmpty) {
+  return _PhotosPubliciteGenerees(photos, sansPhoto);
+}
+
+/// Génère les photos avec leur code-barres puis ouvre le partage.
+/// Retourne true quand l'export a été effectué.
+Future<bool> exporterPublicite(
+  BuildContext context,
+  String nom,
+  List<Produit> produits, {
+  void Function(List<Produit>)? surEchecs,
+  Map<String, String> photosSelectionnees = const {},
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final photosGenerees = await _genererPhotosPublicite(
+    produits,
+    photosSelectionnees: photosSelectionnees,
+  );
+  surEchecs?.call(photosGenerees.sansPhoto);
+  if (photosGenerees.photos.isEmpty) {
     messenger.showSnackBar(
       const SnackBar(
         content: Text('Aucune photo exportable pour cette sélection.'),
@@ -139,6 +168,13 @@ Future<bool> exporterPublicite(
     );
     return false;
   }
+  final fichiers = [
+    for (final photo in photosGenerees.photos)
+      XFile.fromData(photo.bytes, mimeType: 'image/jpeg'),
+  ];
+  final noms = [
+    for (final photo in photosGenerees.photos) '${photo.produit.code}.jpg',
+  ];
   final resultat = await SharePlus.instance.share(
     ShareParams(
       title: nom.isEmpty ? 'Publicité' : nom,
@@ -147,11 +183,12 @@ Future<bool> exporterPublicite(
     ),
   );
   if (resultat.status == ShareResultStatus.dismissed) return false;
-  if (sansPhoto.isNotEmpty) {
+  if (photosGenerees.sansPhoto.isNotEmpty) {
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          'Sans photo, non exportés : ${sansPhoto.map((p) => p.nom).join(', ')}',
+          'Sans photo, non exportés : '
+          '${photosGenerees.sansPhoto.map((p) => p.nom).join(', ')}',
         ),
       ),
     );
@@ -350,6 +387,86 @@ class _PublicitesPageState extends State<PublicitesPage> {
     }
   }
 
+  Future<void> _telechargerPhotos(Map<String, dynamic> publicite) async {
+    setState(() => _occupe = true);
+    try {
+      final catalogue = await _catalogue();
+      final produitsParCode = {
+        for (final produit in catalogue) produit.code: produit,
+      };
+      final produits = [
+        for (final code in _codes(publicite))
+          produitsParCode[code] ?? Produit(code, code, 0, 0, '', 0),
+      ];
+      final photosGenerees = await _genererPhotosPublicite(
+        produits,
+        photosSelectionnees: _photosPublicite(publicite),
+      );
+      if (!mounted) return;
+      if (photosGenerees.photos.isEmpty) {
+        final sansPhoto = photosGenerees.sansPhoto.isEmpty
+            ? ''
+            : ' : ${photosGenerees.sansPhoto.map((p) => p.nom).join(', ')}';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Aucune photo téléchargeable pour cette publicité$sansPhoto.',
+            ),
+          ),
+        );
+        return;
+      }
+
+      final archive = Archive();
+      for (var index = 0; index < photosGenerees.photos.length; index++) {
+        final photo = photosGenerees.photos[index];
+        final code = photo.produit.code.replaceAll(
+          RegExp(r'[^A-Za-z0-9_-]'),
+          '_',
+        );
+        final nomPhoto =
+            '${(index + 1).toString().padLeft(3, '0')}-'
+            '${code.isEmpty ? 'article' : code}.jpg';
+        archive.addFile(ArchiveFile(nomPhoto, photo.bytes.length, photo.bytes));
+      }
+
+      final nomSecurise = _titre(publicite)
+          .trim()
+          .replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_')
+          .replaceAll(RegExp(r'_+'), '_')
+          .replaceAll(RegExp(r'^_|_$'), '');
+      final nomCourt = nomSecurise.length > 80
+          ? nomSecurise.substring(0, 80)
+          : nomSecurise;
+      final uri = await FilePicker.saveFile(
+        fileName: '${nomCourt.isEmpty ? 'publicite' : nomCourt}.zip',
+        bytes: Uint8List.fromList(ZipEncoder().encode(archive)),
+        mimeType: 'application/zip',
+        dialogTitle: 'Télécharger les photos avec codes-barres',
+      );
+      if (!mounted || uri == null) return;
+
+      final sansPhoto = photosGenerees.sansPhoto;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Téléchargement terminé : ${photosGenerees.photos.length} photo(s).'
+            '${sansPhoto.isEmpty ? '' : ' Photos indisponibles : ${sansPhoto.map((p) => p.nom).join(', ')}'}',
+          ),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Téléchargement impossible : ${texteErreur(error)}'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _occupe = false);
+    }
+  }
+
   Future<void> _assigner(Map<String, dynamic> publicite) async {
     final employes =
         (GestionEmployes.liste.isNotEmpty
@@ -534,6 +651,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
                       onDesassigner: _desassigner,
                       onCreerBonCommande: _creerBonCommande,
                       onReexporter: _reexporter,
+                      onTelechargerPhotos: _telechargerPhotos,
                       onSupprimer: _supprimer,
                       onOuvrirEditeur: _ouvrirEditeur,
                     );
@@ -554,6 +672,7 @@ class _PubliciteHistoriqueCard extends StatefulWidget {
   final Function(Map<String, dynamic>) onDesassigner;
   final Function(Map<String, dynamic>) onCreerBonCommande;
   final Function(Map<String, dynamic>) onReexporter;
+  final Function(Map<String, dynamic>) onTelechargerPhotos;
   final Function(Map<String, dynamic>) onSupprimer;
   final Function(Map<String, dynamic>) onOuvrirEditeur;
 
@@ -567,6 +686,7 @@ class _PubliciteHistoriqueCard extends StatefulWidget {
     required this.onDesassigner,
     required this.onCreerBonCommande,
     required this.onReexporter,
+    required this.onTelechargerPhotos,
     required this.onSupprimer,
     required this.onOuvrirEditeur,
   });
@@ -749,6 +869,15 @@ class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
                                   : () => widget.onOuvrirEditeur(publicite),
                               icon: const Icon(Icons.edit_outlined),
                               label: const Text('Modifier'),
+                            ),
+                          ),
+                          Tooltip(
+                            message: 'Télécharger les photos avec codes-barres',
+                            child: IconButton(
+                              onPressed: widget.occupe || codesLength == 0
+                                  ? null
+                                  : () => widget.onTelechargerPhotos(publicite),
+                              icon: const Icon(Icons.download_outlined),
                             ),
                           ),
                         ],

@@ -147,7 +147,7 @@ status = 302
 
 [[redirects]]
 from = "/divina.apk"
-to = "/divina-1.0.3-arm64.apk"
+to = "/divina-1.0.4-arm64.apk"
 status = 302
 
 [[redirects]]
