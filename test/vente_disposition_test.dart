@@ -44,12 +44,14 @@ void main() {
   var quantitePartagee = 0;
   var revisionPartagee = 1;
   var panierFerme = false;
+  var createurPanierPartage = true;
+  String? panierRejoint;
   var perdreReponse = false;
   final operationsPartagees = <String>{};
   Map<String, dynamic> etatPanier() => {
     'revision': revisionPartagee,
     'ferme': panierFerme,
-    'createur': true,
+    'createur': createurPanierPartage,
     'lignes': [
       if (quantitePartagee > 0)
         {
@@ -88,7 +90,7 @@ void main() {
         }
         if (chemin.endsWith('/rejoindre_panier_partage')) {
           return http.Response(
-            'null',
+            jsonEncode(panierRejoint),
             200,
             request: request,
             headers: {'content-type': 'application/json'},
@@ -324,6 +326,8 @@ void main() {
     quantitePartagee = 0;
     revisionPartagee = 1;
     panierFerme = false;
+    createurPanierPartage = true;
+    panierRejoint = null;
     perdreReponse = false;
     operationsPartagees.clear();
     final evenements = StreamController<void>.broadcast();
@@ -391,8 +395,73 @@ void main() {
     await tester.tap(find.byTooltip('Ouvrir le panier'));
     await tester.pumpAndSettle();
     expect(find.text('Article test x3'), findsOneWidget);
+    expect(find.textContaining('VALIDER LA VENTE'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final size in [const Size(1200, 800), const Size(320, 700)]) {
+    testWidgets(
+      'le participant ne voit pas le bouton de validation à ${size.width}px',
+      (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        final anciensProduits = Donnees.produits;
+        final ancienCreateur = createurPanierPartage;
+        final ancienPanierRejoint = panierRejoint;
+        Donnees.produits = [];
+        quantitePartagee = 1;
+        revisionPartagee = 1;
+        panierFerme = false;
+        createurPanierPartage = false;
+        panierRejoint = 'panier-test';
+        final evenements = StreamController<void>.broadcast();
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          connectivity,
+          (_) async => null,
+        );
+        addTearDown(() async {
+          await evenements.close();
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          Donnees.produits = anciensProduits;
+          createurPanierPartage = ancienCreateur;
+          panierRejoint = ancienPanierRejoint;
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            connectivity,
+            null,
+          );
+        });
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: VendeusePage(suivrePanier: (_) => evenements.stream),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (size.width < 900) {
+          await tester.tap(find.byTooltip('Ouvrir le panier'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.byTooltip('Partager le panier'));
+        await tester.pumpAndSettle();
+        final champInvitation = find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        );
+        await tester.enterText(champInvitation, '1234');
+        await tester.tap(find.text('REJOINDRE'));
+        await tester.pumpAndSettle();
+
+        expect(find.byTooltip('Quitter le panier partagé'), findsOneWidget);
+        expect(find.textContaining('VALIDER LA VENTE'), findsNothing);
+        if (size.width < 900) {
+          expect(find.text('Panier partagé · participant'), findsOneWidget);
+        }
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
 
   testWidgets('code de panier invalide affiche une erreur claire', (
     tester,

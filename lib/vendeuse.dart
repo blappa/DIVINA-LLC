@@ -373,6 +373,8 @@ class _VendeusePageState extends State<VendeusePage> {
     return route == null || route.isCurrent;
   }
 
+  bool get _peutValiderVente => _panierPartageId == null || _createurPanier;
+
   void _viderTamponCodeBarresUsb() {
     _tamponCodeBarresUsb = '';
     _derniereToucheCodeBarresUsb = null;
@@ -1336,40 +1338,42 @@ class _VendeusePageState extends State<VendeusePage> {
                                     : 'La vente sera proposée pour livraison ou soumise au propriétaire selon vos autorisations.',
                                 textAlign: TextAlign.center,
                               ),
-                              const SizedBox(height: 10),
-                              SizedBox(
-                                width: double.infinity,
-                                height: 56,
-                                child: ElevatedButton(
-                                  onPressed:
-                                      panier.isEmpty || _envoiCommandeEnCours
-                                      ? null
-                                      : () async {
-                                          await envoyerCommande();
-                                          if (sheetContext.mounted) {
-                                            setPanierState(() {});
-                                          }
-                                        },
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: vertC,
-                                    foregroundColor: Colors.white,
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(16),
+                              if (_peutValiderVente) ...[
+                                const SizedBox(height: 10),
+                                SizedBox(
+                                  width: double.infinity,
+                                  height: 56,
+                                  child: ElevatedButton(
+                                    onPressed:
+                                        panier.isEmpty || _envoiCommandeEnCours
+                                        ? null
+                                        : () async {
+                                            await envoyerCommande();
+                                            if (sheetContext.mounted) {
+                                              setPanierState(() {});
+                                            }
+                                          },
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: vertC,
+                                      foregroundColor: Colors.white,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(16),
+                                      ),
                                     ),
-                                  ),
-                                  child: FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      total == null
-                                          ? 'VALIDER LA VENTE'
-                                          : 'VALIDER LA VENTE - $total FCFA',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w900,
+                                    child: FittedBox(
+                                      fit: BoxFit.scaleDown,
+                                      child: Text(
+                                        total == null
+                                            ? 'VALIDER LA VENTE'
+                                            : 'VALIDER LA VENTE - $total FCFA',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                        ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         ),
@@ -1657,26 +1661,28 @@ class _VendeusePageState extends State<VendeusePage> {
             fontWeight: FontWeight.w900,
           ),
         ),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 52,
-          child: ElevatedButton(
-            onPressed: panier.isEmpty || _envoiCommandeEnCours
-                ? null
-                : envoyerCommande,
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFC2188B),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+        if (_peutValiderVente) ...[
+          const SizedBox(height: 10),
+          SizedBox(
+            height: 52,
+            child: ElevatedButton(
+              onPressed: panier.isEmpty || _envoiCommandeEnCours
+                  ? null
+                  : envoyerCommande,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: vertC,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              child: const Text(
+                'VALIDER LA VENTE',
+                style: TextStyle(fontWeight: FontWeight.w900),
               ),
             ),
-            child: const Text(
-              'VALIDER LA VENTE',
-              style: TextStyle(fontWeight: FontWeight.w900),
-            ),
           ),
-        ),
+        ],
       ],
     ),
   );
