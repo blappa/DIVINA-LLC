@@ -324,6 +324,65 @@ void main() {
     demandeContact = {'en_attente': false};
   });
 
+  testWidgets('bouton de fermeture du détail de commande', (tester) async {
+    bool? resultat;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                resultat = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const DetailCommandeVentePage(
+                      role: 'PROPRIETAIRE',
+                      commande: {
+                        'id': 'commande',
+                        'reference': 'CV-TEST',
+                        'client': 'Alice',
+                        'statut': 'EN_ATTENTE',
+                        'total': 1250,
+                      },
+                    ),
+                  ),
+                );
+              },
+              child: const Text('Ouvrir'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Ouvrir'));
+    await tester.pumpAndSettle();
+
+    final bouton = find.byWidgetPredicate(
+      (widget) =>
+          widget is IconButton && widget.tooltip == 'Fermer la commande',
+    );
+    final widget = tester.widget<IconButton>(bouton);
+    final icone = widget.icon as Icon;
+    final barre = find.byType(AppBar);
+    expect(tester.getSize(bouton), const Size(44, 44));
+    expect(tester.getCenter(bouton).dy, tester.getCenter(barre).dy);
+    expect(tester.getTopRight(barre).dx - tester.getTopRight(bouton).dx, 12);
+    expect(icone.icon, Icons.close);
+    expect(icone.size, 24);
+    expect(widget.style!.backgroundColor!.resolve({}), const Color(0xFF263E62));
+    expect(widget.style!.foregroundColor!.resolve({}), Colors.white);
+    expect(widget.style!.shape!.resolve({}), isA<CircleBorder>());
+    expect(
+      widget.style!.overlayColor!.resolve({WidgetState.pressed}),
+      isNotNull,
+    );
+
+    await tester.tap(bouton);
+    await tester.pumpAndSettle();
+    expect(resultat, isTrue);
+    expect(find.byType(DetailCommandeVentePage), findsNothing);
+  });
+
   for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR']) {
     testWidgets('coordonnées du client visibles selon le rôle $role', (
       tester,

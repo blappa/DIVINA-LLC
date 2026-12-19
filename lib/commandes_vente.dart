@@ -6729,10 +6729,24 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   ),
               ],
             ),
-          IconButton(
-            tooltip: 'Fermer la commande',
-            icon: const Icon(Icons.close, color: Colors.red),
-            onPressed: () => Navigator.pop(context, true),
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Center(
+              child: IconButton(
+                tooltip: 'Fermer la commande',
+                style: IconButton.styleFrom(
+                  fixedSize: const Size(44, 44),
+                  padding: EdgeInsets.zero,
+                  backgroundColor: const Color(0xFF263E62),
+                  foregroundColor: Colors.white,
+                  overlayColor: Colors.white,
+                  shape: const CircleBorder(),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                icon: const Icon(Icons.close, size: 24),
+                onPressed: () => Navigator.pop(context, true),
+              ),
+            ),
           ),
         ],
       ),
