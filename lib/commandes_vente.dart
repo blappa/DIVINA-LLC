@@ -2585,7 +2585,6 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                                     .digitsOnly,
                                               ],
                                               decoration: const InputDecoration(
-                                                labelText: 'Prix de vente',
                                                 suffixText: 'FCFA',
                                               ),
                                               onChanged: (value) => setState(
@@ -6737,13 +6736,15 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                 style: IconButton.styleFrom(
                   fixedSize: const Size(44, 44),
                   padding: EdgeInsets.zero,
-                  backgroundColor: const Color(0xFF263E62),
+                  backgroundColor: const Color(0x2EFFFFFF),
                   foregroundColor: Colors.white,
-                  overlayColor: Colors.white,
-                  shape: const CircleBorder(),
+                  overlayColor: const Color(0x33FFFFFF),
+                  shape: const CircleBorder(
+                    side: BorderSide(color: Color(0x66FFFFFF)),
+                  ),
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 ),
-                icon: const Icon(Icons.close, size: 24),
+                icon: const Icon(Icons.close_rounded, size: 22),
                 onPressed: () => Navigator.pop(context, true),
               ),
             ),

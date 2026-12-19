@@ -1103,6 +1103,19 @@ void main() {
           (widget.key as ValueKey<String>).value.startsWith('prix-recu-'),
     );
     expect(prixClient, findsOneWidget);
+    expect(find.text('Prix de vente : 500 FCFA'), findsOneWidget);
+    expect(
+      tester
+          .widget<InputDecorator>(
+            find.descendant(
+              of: prixClient,
+              matching: find.byType(InputDecorator),
+            ),
+          )
+          .decoration
+          .labelText,
+      isNull,
+    );
     expect(find.byIcon(Icons.check_circle), findsOneWidget);
     await tester.enterText(prixClient, '450');
     await tester.pump();

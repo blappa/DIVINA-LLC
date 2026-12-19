@@ -367,9 +367,9 @@ void main() {
     expect(tester.getSize(bouton), const Size(44, 44));
     expect(tester.getCenter(bouton).dy, tester.getCenter(barre).dy);
     expect(tester.getTopRight(barre).dx - tester.getTopRight(bouton).dx, 12);
-    expect(icone.icon, Icons.close);
-    expect(icone.size, 24);
-    expect(widget.style!.backgroundColor!.resolve({}), const Color(0xFF263E62));
+    expect(icone.icon, Icons.close_rounded);
+    expect(icone.size, 22);
+    expect(widget.style!.backgroundColor!.resolve({}), const Color(0x2EFFFFFF));
     expect(widget.style!.foregroundColor!.resolve({}), Colors.white);
     expect(widget.style!.shape!.resolve({}), isA<CircleBorder>());
     expect(
