@@ -5,7 +5,8 @@ import 'messages_erreur.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:barcode/barcode.dart' as code_barres;
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, compute, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
@@ -177,6 +178,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       widget.reconnaissancePhoto ?? ReconnaissancePhoto();
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
+  bool get _scannerCameraDisponible =>
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
   bool get _editionCommande => widget.commandeExistante != null;
   bool get _creationProprietaire =>
       (widget.brouillon?['role_creation'] ?? widget.role) == 'PROPRIETAIRE';
@@ -750,34 +754,35 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                           prefixIcon: Icon(Icons.search),
                         ),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: () async {
-                          final code = await Navigator.push<String>(
-                            sheetContext,
-                            MaterialPageRoute(
-                              builder: (_) => const ScannerPage(),
-                            ),
-                          );
-                          if (code == null || !sheetContext.mounted) return;
-                          final articles = Donnees.produits.where(
-                            (produit) => produit.code == code.trim(),
-                          );
-                          if (articles.isEmpty) {
-                            actualiser(() {
-                              erreurScan =
-                                  'Article introuvable pour le code $code.';
-                            });
-                          } else {
-                            final produit = articles.first;
-                            Navigator.pop(sheetContext, (
-                              produit: produit,
-                              photos: null,
-                            ));
-                          }
-                        },
-                        icon: const Icon(Icons.qr_code_scanner),
-                        label: const Text('SCANNER UN ARTICLE'),
-                      ),
+                      if (_scannerCameraDisponible)
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            final code = await Navigator.push<String>(
+                              sheetContext,
+                              MaterialPageRoute(
+                                builder: (_) => const ScannerPage(),
+                              ),
+                            );
+                            if (code == null || !sheetContext.mounted) return;
+                            final articles = Donnees.produits.where(
+                              (produit) => produit.code == code.trim(),
+                            );
+                            if (articles.isEmpty) {
+                              actualiser(() {
+                                erreurScan =
+                                    'Article introuvable pour le code $code.';
+                              });
+                            } else {
+                              final produit = articles.first;
+                              Navigator.pop(sheetContext, (
+                                produit: produit,
+                                photos: null,
+                              ));
+                            }
+                          },
+                          icon: const Icon(Icons.qr_code_scanner),
+                          label: const Text('SCANNER UN ARTICLE'),
+                        ),
                       OutlinedButton.icon(
                         onPressed: () async {
                           final selection =
@@ -2334,8 +2339,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                             : null,
                       ),
                       const SizedBox(height: 12),
-                      if ((_proprietaire || widget.role == 'GESTIONNAIRE') &&
-                          !_editionCommande) ...[
+                      if (!_editionCommande) ...[
                         TextFormField(
                           controller: _telephoneCtrl,
                           enabled: !_enregistrement,

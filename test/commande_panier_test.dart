@@ -6,6 +6,8 @@ import 'package:divina_shopping/commandes_vente.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/choix_ligne_scan.dart';
 import 'package:divina_shopping/reconnaissance_photo.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -1117,9 +1119,38 @@ void main() {
     expect(find.text('SOUMETTRE POUR VALIDATION'), findsOneWidget);
   });
 
+  testWidgets('hides the camera scanner for desktop article selection', (
+    tester,
+  ) async {
+    final anciennePlateforme = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = anciennePlateforme;
+    });
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [
+      Produit('00123', 'Article test', 500, 10, 'Divers', 200),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ARTICLE'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Choisir un article'), findsOneWidget);
+    expect(find.text('SCANNER UN ARTICLE'), findsNothing);
+  });
+
   testWidgets(
     'scans an article, reports unknown codes and preserves quantity',
     (tester) async {
+      final anciennePlateforme = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = anciennePlateforme;
+      });
       await tester.binding.setSurfaceSize(const Size(1000, 1000));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final oldProducts = Donnees.produits;

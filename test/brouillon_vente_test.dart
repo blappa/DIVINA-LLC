@@ -101,6 +101,14 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        if (request.url.path == '/rest/v1/rpc/obtenir_groupes_entites') {
+          return http.Response(
+            '[]',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path == '/rest/v1/rpc/rechercher_article_scan_vente') {
           return http.Response(
             jsonEncode([
@@ -440,7 +448,7 @@ void main() {
         expect(find.text('Nom du client *'), findsOneWidget);
         expect(
           find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
-          role == 'GESTIONNAIRE' ? findsOneWidget : findsNothing,
+          findsOneWidget,
         );
         expect(find.text('Mode de paiement'), findsNothing);
         await tester.scrollUntilVisible(
@@ -453,6 +461,22 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'la nouvelle commande propriétaire affiche le téléphone facultatif',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: NouvelleCommandeVentePage(role: 'PROPRIETAIRE'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
+        findsOneWidget,
+      );
+    },
+  );
 
   testWidgets('saving a draft preserves owner prices and reports a conflict', (
     tester,
