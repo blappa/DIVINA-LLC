@@ -200,7 +200,7 @@ void main() {
     'dev.fluttercommunity.plus/connectivity_status',
   );
 
-  testWidgets('le scan caméra est masqué sur ordinateur', (tester) async {
+  testWidgets('le bandeau de mode est masqué sur ordinateur', (tester) async {
     final anciennePlateforme = debugDefaultTargetPlatformOverride;
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() {
@@ -222,7 +222,8 @@ void main() {
 
     expect(find.text('SCANNER'), findsNothing);
     expect(find.text('SCANNER L ARTICLE'), findsNothing);
-    expect(find.text('MANUEL'), findsOneWidget);
+    expect(find.text('MANUEL'), findsNothing);
+    expect(find.text('Code ou nom'), findsNothing);
     expect(
       find.widgetWithText(TextField, 'Rechercher : 001, Dentelle...'),
       findsOneWidget,

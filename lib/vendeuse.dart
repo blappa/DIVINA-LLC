@@ -1273,9 +1273,9 @@ class _VendeusePageState extends State<VendeusePage> {
                           primary: false,
                           child: Column(
                             children: [
-                              Row(
-                                children: [
-                                  if (cameraScannerDisponible) ...[
+                              if (cameraScannerDisponible)
+                                Row(
+                                  children: [
                                     Expanded(
                                       child: modeBouton(
                                         'SCANNER',
@@ -1287,18 +1287,18 @@ class _VendeusePageState extends State<VendeusePage> {
                                       ),
                                     ),
                                     const SizedBox(width: 12),
-                                  ],
-                                  Expanded(
-                                    child: modeBouton(
-                                      'MANUEL',
-                                      'Code ou nom',
-                                      Icons.keyboard_alt_rounded,
-                                      !modeScanner,
-                                      () => setState(() => modeScanner = false),
+                                    Expanded(
+                                      child: modeBouton(
+                                        'MANUEL',
+                                        'Code ou nom',
+                                        Icons.keyboard_alt_rounded,
+                                        !modeScanner,
+                                        () =>
+                                            setState(() => modeScanner = false),
+                                      ),
                                     ),
-                                  ),
-                                ],
-                              ),
+                                  ],
+                                ),
                               if (cameraScannerDisponible)
                                 const SizedBox(height: 16),
                               if (cameraScannerDisponible && modeScanner)
