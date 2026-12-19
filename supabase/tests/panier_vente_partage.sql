@@ -6,16 +6,19 @@ declare
   v_intrus uuid := gen_random_uuid();
   v_sans_employe uuid := gen_random_uuid();
   v_inactif uuid := gen_random_uuid();
+  v_limite uuid := gen_random_uuid();
   v_groupe uuid := gen_random_uuid();
   v_autre uuid := gen_random_uuid();
   v_code text := 'TEST-PANIER-' || gen_random_uuid();
 begin
-  insert into auth.users(id) values (v_a), (v_b), (v_intrus), (v_sans_employe), (v_inactif);
+  insert into auth.users(id)
+  values (v_a), (v_b), (v_intrus), (v_sans_employe), (v_inactif), (v_limite);
   insert into public.groupes(id, label) values
     (v_groupe, 'TEST-' || v_groupe), (v_autre, 'TEST-' || v_autre);
   insert into public.employes(prenom, nom, role, auth_user_id, groupe_id) values
     ('Test', 'A', 'VENDEUR', v_a, v_groupe),
     ('Test', 'B', 'VENDEUR', v_b, v_groupe),
+    ('Test', 'Limite', 'VENDEUR', v_limite, v_groupe),
     ('Test', 'Autre', 'VENDEUR', v_intrus, v_autre);
   insert into public.employes(prenom, nom, role, auth_user_id, groupe_id, actif)
   values ('Test', 'Inactif', 'VENDEUR', v_inactif, v_groupe, false);
@@ -26,6 +29,7 @@ begin
   perform set_config('test.panier_intrus', v_intrus::text, true);
   perform set_config('test.panier_sans_employe', v_sans_employe::text, true);
   perform set_config('test.panier_inactif', v_inactif::text, true);
+  perform set_config('test.panier_limite', v_limite::text, true);
   perform set_config('test.panier_code', v_code, true);
 end
 $prepare$;
@@ -36,14 +40,20 @@ declare
   v_panier uuid;
   v_invitation text;
   v_cle text;
+  v_invitation_active text;
   v_operation uuid := gen_random_uuid();
   v_resultat jsonb;
+  v_code_faux text;
+  v_tentative integer;
 begin
   perform set_config('request.jwt.claim.sub', current_setting('test.panier_a'), true);
   v_resultat := public.creer_panier_partage();
   v_panier := (v_resultat ->> 'id')::uuid;
   v_invitation := v_resultat ->> 'invitation';
   v_cle := v_resultat ->> 'cle_fermeture';
+  if v_invitation !~ '^[0-9]{4}$' then
+    raise exception 'Le code d’invitation n’a pas quatre chiffres';
+  end if;
   perform set_config('request.jwt.claim.sub', current_setting('test.panier_inactif'), true);
   begin
     perform public.rejoindre_panier_partage(v_invitation);
@@ -67,11 +77,9 @@ begin
   exception when insufficient_privilege then null;
   end;
   perform set_config('request.jwt.claim.sub', current_setting('test.panier_intrus'), true);
-  begin
-    perform public.rejoindre_panier_partage(v_invitation);
+  if public.rejoindre_panier_partage(v_invitation) is not null then
     raise exception 'Un autre groupe peut rejoindre le panier';
-  exception when insufficient_privilege then null;
-  end;
+  end if;
   begin
     perform public.lire_panier_partage(v_panier);
     raise exception 'Un non-membre peut lire le panier';
@@ -124,6 +132,23 @@ begin
     raise exception 'Un panier fermé peut être modifié';
   exception when object_not_in_prerequisite_state then null;
   end;
+
+  perform set_config('request.jwt.claim.sub', current_setting('test.panier_a'), true);
+  v_resultat := public.creer_panier_partage();
+  v_invitation_active := v_resultat ->> 'invitation';
+  if v_invitation_active !~ '^[0-9]{4}$' then
+    raise exception 'Le code d’invitation actif n’a pas quatre chiffres';
+  end if;
+  perform set_config('request.jwt.claim.sub', current_setting('test.panier_limite'), true);
+  v_code_faux := 'INVALID-' || gen_random_uuid()::text;
+  for v_tentative in 1..5 loop
+    if public.rejoindre_panier_partage(v_code_faux) is not null then
+      raise exception 'Un code invalide a rejoint un panier';
+    end if;
+  end loop;
+  if public.rejoindre_panier_partage(v_invitation_active) is not null then
+    raise exception 'La limite de tentatives ne bloque pas la devinette';
+  end if;
 end
 $test$;
 reset role;

@@ -78,9 +78,17 @@ void main() {
           return http.Response(
             jsonEncode({
               'id': 'panier-test',
-              'invitation': 'invitation-test',
+              'invitation': '1234',
               'cle_fermeture': 'cle-test',
             }),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (chemin.endsWith('/rejoindre_panier_partage')) {
+          return http.Response(
+            'null',
             200,
             request: request,
             headers: {'content-type': 'application/json'},
@@ -350,7 +358,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester.widget<SelectableText>(find.byType(SelectableText)).data,
-      'invitation-test',
+      '1234',
     );
     await tester.tap(find.text('FERMER'));
     await tester.pumpAndSettle();
@@ -384,6 +392,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Article test x3'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('code de panier invalide affiche une erreur claire', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    Donnees.produits = [];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      connectivity,
+      (_) async => null,
+    );
+    addTearDown(() {
+      Donnees.produits = oldProducts;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        connectivity,
+        null,
+      );
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: VendeusePage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ouvrir le panier'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Partager le panier'));
+    await tester.pumpAndSettle();
+
+    final champInvitation = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(TextField),
+    );
+    await tester.enterText(champInvitation, '1234');
+    await tester.tap(find.text('REJOINDRE'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Code invalide, expiré ou trop de tentatives'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('le catalogue vide affiche un cadre sans onglet recherche', (
@@ -455,6 +500,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final articles = find.byKey(const ValueKey('liste-articles-vente'));
+      if (size.width >= 900) {
+        expect(find.text('Panier'), findsOneWidget);
+        expect(find.byType(GridView), findsOneWidget);
+      }
       final articleScroll = find.descendant(
         of: articles,
         matching: find.byType(Scrollable),
@@ -716,6 +765,69 @@ void main() {
     await tester.tap(find.text('Ajouter au panier'));
     await tester.pumpAndSettle();
     expect(find.text('Déjà dans le panier'), findsOneWidget);
+  });
+
+  testWidgets('le lecteur USB recherche sans clic et ajoute au panier ouvert', (
+    tester,
+  ) async {
+    final oldProducts = Donnees.produits;
+    Donnees.produits = [Produit('001', 'Article test', 500, 10, 'Divers', 200)];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      connectivity,
+      (_) async => null,
+    );
+    addTearDown(() {
+      Donnees.produits = oldProducts;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        connectivity,
+        null,
+      );
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: VendeusePage()));
+    await tester.pumpAndSettle();
+    const touches = {
+      '0': LogicalKeyboardKey.digit0,
+      '1': LogicalKeyboardKey.digit1,
+      '2': LogicalKeyboardKey.digit2,
+      '3': LogicalKeyboardKey.digit3,
+      '4': LogicalKeyboardKey.digit4,
+      '5': LogicalKeyboardKey.digit5,
+      '6': LogicalKeyboardKey.digit6,
+      '7': LogicalKeyboardKey.digit7,
+      '8': LogicalKeyboardKey.digit8,
+      '9': LogicalKeyboardKey.digit9,
+    };
+    Future<void> scanner(String code) async {
+      for (final chiffre in code.split('')) {
+        await tester.sendKeyEvent(touches[chiffre]!, character: chiffre);
+      }
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+    }
+
+    await scanner('001');
+    expect(find.text('Article test'), findsOneWidget);
+    await tester.tap(find.byTooltip('Ouvrir le panier'));
+    await tester.pumpAndSettle();
+    expect(find.text('Votre panier est vide.'), findsOneWidget);
+
+    await scanner('001');
+    expect(find.text('Article test x1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Fermer le panier'));
+    await tester.pumpAndSettle();
+    await scanner('001');
+    await tester.tap(find.byTooltip('Ouvrir le panier'));
+    await tester.pumpAndSettle();
+    expect(find.text('Article test x2'), findsOneWidget);
+
+    await scanner('404');
+    expect(
+      find.text(
+        'Article introuvable. Recherchez-le manuellement ou consultez l’inventaire.',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('article archivé et épuisé confirmé reste dans la commande', (

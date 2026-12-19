@@ -103,6 +103,8 @@ class _VendeusePageState extends State<VendeusePage> {
   bool _panierFerme = false;
   bool _connexionPanierActive = false;
   bool _scannerVenteOuvert = false;
+  bool _panierOuvert = false;
+  bool _panierBureauVisible = false;
   bool _recherchePhotoEnCours = false;
   bool _operationPanierEnCours = false;
   bool _fermeturePanierEnCours = false;
@@ -112,10 +114,20 @@ class _VendeusePageState extends State<VendeusePage> {
   int _revisionPanierPartage = -1;
   _OperationPanier? _operationPanier;
   StreamSubscription<void>? _suiviPanier;
+  String _tamponCodeBarresUsb = '';
+  DateTime? _derniereToucheCodeBarresUsb;
+  final List<String> _scansUsbEnAttente = [];
+  bool _traitementScansUsbEnCours = false;
+  VoidCallback? _effacerRecherchePanier;
+  final TextEditingController _recherchePanierController =
+      TextEditingController();
+  late final KeyEventResult Function(KeyEvent) _gestionnaireClavierUsb =
+      _intercepterToucheScannerUsb;
 
   @override
   void initState() {
     super.initState();
+    FocusManager.instance.addEarlyKeyEventHandler(_gestionnaireClavierUsb);
     unawaited(_actualiserProfil());
     unawaited(_chargerRemises());
     unawaited(_chargerNombresPhotos());
@@ -139,12 +151,14 @@ class _VendeusePageState extends State<VendeusePage> {
 
   @override
   void dispose() {
+    FocusManager.instance.removeEarlyKeyEventHandler(_gestionnaireClavierUsb);
     unawaited(_connectivite?.cancel());
     unawaited(_suiviPanier?.cancel());
     _notificationsTimer?.cancel();
     _revisionAffichagePanier.dispose();
     _produitsScrollController.dispose();
     _rechercheController.dispose();
+    _recherchePanierController.dispose();
     super.dispose();
   }
 
@@ -350,6 +364,154 @@ class _VendeusePageState extends State<VendeusePage> {
     if (!mounted) return;
     setState(() {});
     _revisionAffichagePanier.value++;
+  }
+
+  bool get _pageVenteAccepteScanUsb {
+    if (!mounted || onglet != 0 || _scannerVenteOuvert) return false;
+    if (_panierOuvert || _panierBureauVisible) return true;
+    final route = ModalRoute.of(context);
+    return route == null || route.isCurrent;
+  }
+
+  void _viderTamponCodeBarresUsb() {
+    _tamponCodeBarresUsb = '';
+    _derniereToucheCodeBarresUsb = null;
+  }
+
+  KeyEventResult _intercepterToucheScannerUsb(KeyEvent event) {
+    if (!_pageVenteAccepteScanUsb) {
+      _viderTamponCodeBarresUsb();
+      return KeyEventResult.ignored;
+    }
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    final toucheFin =
+        event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter;
+    if (toucheFin) {
+      final code = _tamponCodeBarresUsb.trim();
+      final derniereTouche = _derniereToucheCodeBarresUsb;
+      final scanRapide =
+          code.length >= 3 &&
+          derniereTouche != null &&
+          DateTime.now().difference(derniereTouche) <=
+              const Duration(milliseconds: 500);
+      _viderTamponCodeBarresUsb();
+      if (!scanRapide) return KeyEventResult.ignored;
+      _scansUsbEnAttente.add(code);
+      unawaited(_traiterScansUsb());
+      return KeyEventResult.handled;
+    }
+
+    final caractere = event.character;
+    if (event.logicalKey == LogicalKeyboardKey.backspace ||
+        event.logicalKey == LogicalKeyboardKey.delete ||
+        event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+        event.logicalKey == LogicalKeyboardKey.arrowRight) {
+      _viderTamponCodeBarresUsb();
+      return KeyEventResult.ignored;
+    }
+    if (caractere == null ||
+        caractere.isEmpty ||
+        caractere.runes.any((rune) => rune < 0x20)) {
+      return KeyEventResult.ignored;
+    }
+
+    final maintenant = DateTime.now();
+    final derniereTouche = _derniereToucheCodeBarresUsb;
+    if (derniereTouche != null &&
+        maintenant.difference(derniereTouche) >
+            const Duration(milliseconds: 200)) {
+      _tamponCodeBarresUsb = '';
+    }
+    if (_tamponCodeBarresUsb.length + caractere.length > 128) {
+      _viderTamponCodeBarresUsb();
+      return KeyEventResult.ignored;
+    }
+    _tamponCodeBarresUsb += caractere;
+    _derniereToucheCodeBarresUsb = maintenant;
+    return KeyEventResult.ignored;
+  }
+
+  Future<void> _traiterScansUsb() async {
+    if (_traitementScansUsbEnCours) return;
+    _traitementScansUsbEnCours = true;
+    try {
+      while (mounted && _scansUsbEnAttente.isNotEmpty) {
+        await _traiterCodeBarresUsb(_scansUsbEnAttente.removeAt(0));
+      }
+    } finally {
+      _traitementScansUsbEnCours = false;
+      if (mounted && _scansUsbEnAttente.isNotEmpty) {
+        unawaited(_traiterScansUsb());
+      }
+    }
+  }
+
+  Future<void> _traiterCodeBarresUsb(String code) async {
+    if (!mounted || code.isEmpty) return;
+    setState(() {
+      recherche = code;
+      _rechercheController.value = TextEditingValue(
+        text: code,
+        selection: TextSelection.collapsed(offset: code.length),
+      );
+    });
+    if (_produitsScrollController.hasClients) {
+      _produitsScrollController.jumpTo(0);
+    }
+    _effacerRecherchePanier?.call();
+
+    if (_panierOuvert || _panierBureauVisible || panier.isNotEmpty) {
+      final resultat = await ajouterParCode(code);
+      if (mounted && resultat.emettreSignal && resultat.message.isNotEmpty) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(resultat.message)));
+      }
+      return;
+    }
+
+    try {
+      final article = await Supa.rechercherArticleScanVente(code);
+      if (!mounted) return;
+      if (article == null) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('Article introuvable pour le code « $code ».'),
+            ),
+          );
+        return;
+      }
+      if (article.archive) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('${article.produit.nom} est archivé ou supprimé.'),
+            ),
+          );
+        return;
+      }
+      if (!Donnees.produits.any(
+        (produit) => produit.code == article.produit.code,
+      )) {
+        setState(
+          () => Donnees.produits = [...Donnees.produits, article.produit],
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('Recherche impossible : ${texteErreur(error)}'),
+          ),
+        );
+    }
   }
 
   void _appliquerPanierPartage(Map<String, dynamic> etat) {
@@ -594,7 +756,9 @@ class _VendeusePageState extends State<VendeusePage> {
         title: const Text('Panier partagé'),
         content: TextField(
           controller: controleur,
-          decoration: const InputDecoration(labelText: 'Code d’invitation'),
+          decoration: const InputDecoration(
+            labelText: 'Code d’invitation (4 chiffres)',
+          ),
         ),
         actions: [
           TextButton(
@@ -627,6 +791,16 @@ class _VendeusePageState extends State<VendeusePage> {
       } else {
         final id = await Supa.rejoindrePanierPartage(choix);
         if (!mounted) return;
+        if (id == null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Code invalide, expiré ou trop de tentatives. Vérifiez le code ou réessayez plus tard.',
+              ),
+            ),
+          );
+          return;
+        }
         await _connecterPanier(id);
       }
     } catch (error) {
@@ -737,6 +911,7 @@ class _VendeusePageState extends State<VendeusePage> {
           });
         }
       });
+      _notifierPanier();
       final rupture = quantite > produit.stock;
       return ResultatScanCaisse(
         rupture
@@ -879,339 +1054,632 @@ class _VendeusePageState extends State<VendeusePage> {
   }
 
   Future<void> ouvrirPanier() async {
+    if (_panierOuvert) return;
+    setState(() => _panierOuvert = true);
     var recherchePanier = '';
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setPanierState) {
-          return ListenableBuilder(
-            listenable: _revisionAffichagePanier,
-            builder: (context, _) {
-              final indices = [
-                for (var i = 0; i < panier.length; i++)
-                  if (correspondRechercheArticle(
-                    '${(panier[i]['produit'] as Produit).nom} ${(panier[i]['produit'] as Produit).code}',
-                    recherchePanier,
-                  ))
-                    i,
-              ];
-              Future<void> modifierPanier(String code, String action) async {
-                if (_panierPartageId != null) {
-                  await _modifierPanierPartage(code, action);
-                  return;
+    _recherchePanierController.clear();
+    try {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        useSafeArea: true,
+        builder: (sheetContext) => StatefulBuilder(
+          builder: (context, setPanierState) {
+            _effacerRecherchePanier = () {
+              if (!sheetContext.mounted) return;
+              _recherchePanierController.clear();
+              setPanierState(() => recherchePanier = '');
+            };
+            return ListenableBuilder(
+              listenable: _revisionAffichagePanier,
+              builder: (context, _) {
+                final indices = [
+                  for (var i = 0; i < panier.length; i++)
+                    if (correspondRechercheArticle(
+                      '${(panier[i]['produit'] as Produit).nom} ${(panier[i]['produit'] as Produit).code}',
+                      recherchePanier,
+                    ))
+                      i,
+                ];
+                Future<void> modifierPanier(String code, String action) async {
+                  await _modifierPanierVenteBureau(code, action);
+                  if (sheetContext.mounted) setPanierState(() {});
                 }
-                final index = panier.indexWhere(
-                  (ligne) => (ligne['produit'] as Produit).code == code,
-                );
-                if (index < 0) return;
-                setState(() {
-                  final quantite = panier[index]['qte'] as int;
-                  if (action == 'SUPPRIMER' ||
-                      (action == 'RETIRER' && quantite == 1)) {
-                    panier.removeAt(index);
-                  } else {
-                    panier[index]['qte'] =
-                        quantite + (action == 'AJOUTER' ? 1 : -1);
-                  }
-                });
-                setPanierState(() {});
-              }
 
-              return SizedBox(
-                height: MediaQuery.sizeOf(context).height * 0.85,
-                child: SafeArea(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 700),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          children: [
-                            Row(
-                              children: [
-                                const Expanded(
-                                  child: Text(
-                                    'Mon panier',
-                                    style: TextStyle(
-                                      fontSize: 20,
-                                      fontWeight: FontWeight.w900,
-                                      color: bleuNuit,
+                return SizedBox(
+                  height: MediaQuery.sizeOf(context).height * 0.85,
+                  child: SafeArea(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 700),
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            children: [
+                              Row(
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      'Mon panier',
+                                      style: TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w900,
+                                        color: bleuNuit,
+                                      ),
                                     ),
                                   ),
-                                ),
-                                IconButton(
-                                  tooltip: 'Partager le panier',
-                                  onPressed: _gererPartagePanier,
-                                  icon: const Icon(Icons.share_outlined),
-                                ),
-                                if (_panierPartageId != null &&
-                                    !_createurPanier)
                                   IconButton(
-                                    tooltip: 'Quitter le panier partagé',
-                                    onPressed:
-                                        _operationPanier != null ||
-                                            _operationPanierEnCours
-                                        ? null
-                                        : () => _quitterPanierPartage(),
-                                    icon: const Icon(Icons.link_off),
+                                    tooltip: 'Partager le panier',
+                                    onPressed: _gererPartagePanier,
+                                    icon: const Icon(Icons.share_outlined),
                                   ),
-                                IconButton(
-                                  tooltip: 'Fermer le panier',
-                                  onPressed: () => Navigator.pop(sheetContext),
-                                  icon: const Icon(Icons.close),
+                                  if (_panierPartageId != null &&
+                                      !_createurPanier)
+                                    IconButton(
+                                      tooltip: 'Quitter le panier partagé',
+                                      onPressed:
+                                          _operationPanier != null ||
+                                              _operationPanierEnCours
+                                          ? null
+                                          : () => _quitterPanierPartage(),
+                                      icon: const Icon(Icons.link_off),
+                                    ),
+                                  IconButton(
+                                    tooltip: 'Fermer le panier',
+                                    onPressed: () =>
+                                        Navigator.pop(sheetContext),
+                                    icon: const Icon(Icons.close),
+                                  ),
+                                ],
+                              ),
+                              if (_panierPartageId != null)
+                                Text(
+                                  _panierFerme
+                                      ? 'Panier partagé fermé.'
+                                      : _createurPanier
+                                      ? 'Panier partagé · créateur'
+                                      : 'Panier partagé · participant',
                                 ),
-                              ],
-                            ),
-                            if (_panierPartageId != null)
-                              Text(
-                                _panierFerme
-                                    ? 'Panier partagé fermé.'
-                                    : _createurPanier
-                                    ? 'Panier partagé · créateur'
-                                    : 'Panier partagé · participant',
-                              ),
-                            if (_erreurPanierPartage != null)
-                              TextButton(
-                                onPressed: _resynchroniserPanier,
-                                child: Text(
-                                  '$_erreurPanierPartage — RÉESSAYER',
+                              if (_erreurPanierPartage != null)
+                                TextButton(
+                                  onPressed: _resynchroniserPanier,
+                                  child: Text(
+                                    '$_erreurPanierPartage — RÉESSAYER',
+                                  ),
+                                ),
+                              TextField(
+                                controller: _recherchePanierController,
+                                onChanged: (valeur) => setPanierState(
+                                  () => recherchePanier = valeur,
+                                ),
+                                decoration: const InputDecoration(
+                                  labelText:
+                                      'Rechercher un article ou un code-barres',
+                                  prefixIcon: Icon(Icons.search),
                                 ),
                               ),
-                            TextField(
-                              onChanged: (valeur) => setPanierState(
-                                () => recherchePanier = valeur,
-                              ),
-                              decoration: const InputDecoration(
-                                labelText:
-                                    'Rechercher un article ou un code-barres',
-                                prefixIcon: Icon(Icons.search),
-                              ),
-                            ),
-                            Expanded(
-                              child: panier.isEmpty
-                                  ? const Align(
-                                      alignment: Alignment.topCenter,
-                                      child: CadreListeVide(
-                                        'Votre panier est vide.',
-                                      ),
-                                    )
-                                  : indices.isEmpty
-                                  ? const Center(
-                                      child: Text('Aucun article trouvé.'),
-                                    )
-                                  : ListView.builder(
-                                      key: const ValueKey('panier-vente'),
-                                      itemCount: indices.length,
-                                      itemBuilder: (context, index) {
-                                        final i = indices[index];
-                                        final produit =
-                                            panier[i]['produit'] as Produit;
-                                        final qte = panier[i]['qte'] as int;
-                                        return Container(
-                                          margin: const EdgeInsets.only(
-                                            bottom: 8,
-                                          ),
-                                          padding: const EdgeInsets.all(12),
-                                          decoration: BoxDecoration(
-                                            color: fond,
-                                            borderRadius: BorderRadius.circular(
-                                              14,
+                              Expanded(
+                                child: panier.isEmpty
+                                    ? const Align(
+                                        alignment: Alignment.topCenter,
+                                        child: CadreListeVide(
+                                          'Votre panier est vide.',
+                                        ),
+                                      )
+                                    : indices.isEmpty
+                                    ? const Center(
+                                        child: Text('Aucun article trouvé.'),
+                                      )
+                                    : ListView.builder(
+                                        key: const ValueKey('panier-vente'),
+                                        itemCount: indices.length,
+                                        itemBuilder: (context, index) {
+                                          final i = indices[index];
+                                          final produit =
+                                              panier[i]['produit'] as Produit;
+                                          final qte = panier[i]['qte'] as int;
+                                          return Container(
+                                            margin: const EdgeInsets.only(
+                                              bottom: 8,
                                             ),
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  ArticleImage(
-                                                    chemin: produit.imageUrl,
-                                                    code: produit.code,
-                                                    nombrePhotos:
-                                                        _nombresPhotos[produit
-                                                            .code],
-                                                    taille: 48,
-                                                  ),
-                                                  const SizedBox(width: 10),
-                                                  Expanded(
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        Text(
-                                                          '${produit.nom} x$qte',
-                                                        ),
-                                                        Text(
-                                                          'Code-barres : ${produit.code}',
-                                                          style:
-                                                              const TextStyle(
-                                                                fontSize: 12,
-                                                                color:
-                                                                    Colors.grey,
-                                                              ),
-                                                        ),
-                                                        DetailsArticle(
-                                                          produit: produit,
-                                                          role: widget.role,
-                                                          quantite: qte,
-                                                        ),
-                                                        if (panier[i]['archive'] ==
-                                                            true)
-                                                          const Text(
-                                                            'Article archivé',
-                                                            style: TextStyle(
-                                                              color: rougeC,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .bold,
-                                                            ),
-                                                          ),
-                                                        if (qte > produit.stock)
-                                                          const Text(
-                                                            'Stock insuffisant · validation du propriétaire',
-                                                            style: TextStyle(
-                                                              color: rougeC,
-                                                              fontWeight:
-                                                                  FontWeight
-                                                                      .bold,
-                                                            ),
-                                                          ),
-                                                      ],
+                                            padding: const EdgeInsets.all(12),
+                                            decoration: BoxDecoration(
+                                              color: fond,
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                Row(
+                                                  children: [
+                                                    ArticleImage(
+                                                      chemin: produit.imageUrl,
+                                                      code: produit.code,
+                                                      nombrePhotos:
+                                                          _nombresPhotos[produit
+                                                              .code],
+                                                      taille: 48,
                                                     ),
-                                                  ),
-                                                  const SizedBox(width: 8),
-                                                  Flexible(
-                                                    child: Text(
-                                                      _prix(produit) == null
-                                                          ? 'Prix indisponible'
-                                                          : '${_prix(produit)! * qte} FCFA',
-                                                      textAlign: TextAlign.end,
-                                                      style: const TextStyle(
-                                                        fontWeight:
-                                                            FontWeight.w900,
+                                                    const SizedBox(width: 10),
+                                                    Expanded(
+                                                      child: Column(
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: [
+                                                          Text(
+                                                            '${produit.nom} x$qte',
+                                                          ),
+                                                          Text(
+                                                            'Code-barres : ${produit.code}',
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontSize: 12,
+                                                                  color: Colors
+                                                                      .grey,
+                                                                ),
+                                                          ),
+                                                          DetailsArticle(
+                                                            produit: produit,
+                                                            role: widget.role,
+                                                            quantite: qte,
+                                                          ),
+                                                          if (panier[i]['archive'] ==
+                                                              true)
+                                                            const Text(
+                                                              'Article archivé',
+                                                              style: TextStyle(
+                                                                color: rougeC,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                              ),
+                                                            ),
+                                                          if (qte >
+                                                              produit.stock)
+                                                            const Text(
+                                                              'Stock insuffisant · validation du propriétaire',
+                                                              style: TextStyle(
+                                                                color: rougeC,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .bold,
+                                                              ),
+                                                            ),
+                                                        ],
                                                       ),
                                                     ),
-                                                  ),
-                                                ],
-                                              ),
-                                              Row(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.end,
-                                                children: [
-                                                  IconButton(
-                                                    tooltip:
-                                                        'Retirer une unité',
-                                                    icon: const Icon(
-                                                      Icons
-                                                          .remove_circle_outline,
-                                                    ),
-                                                    onPressed: () =>
-                                                        modifierPanier(
-                                                          produit.code,
-                                                          'RETIRER',
+                                                    const SizedBox(width: 8),
+                                                    Flexible(
+                                                      child: Text(
+                                                        _prix(produit) == null
+                                                            ? 'Prix indisponible'
+                                                            : '${_prix(produit)! * qte} FCFA',
+                                                        textAlign:
+                                                            TextAlign.end,
+                                                        style: const TextStyle(
+                                                          fontWeight:
+                                                              FontWeight.w900,
                                                         ),
-                                                  ),
-                                                  IconButton(
-                                                    tooltip:
-                                                        'Ajouter une unité',
-                                                    icon: const Icon(
-                                                      Icons.add_circle_outline,
+                                                      ),
                                                     ),
-                                                    onPressed: () =>
-                                                        modifierPanier(
-                                                          produit.code,
-                                                          'AJOUTER',
-                                                        ),
-                                                  ),
-                                                  IconButton(
-                                                    tooltip:
-                                                        'Supprimer l’article',
-                                                    icon: const Icon(
-                                                      Icons.close,
-                                                      size: 18,
+                                                  ],
+                                                ),
+                                                Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.end,
+                                                  children: [
+                                                    IconButton(
+                                                      tooltip:
+                                                          'Retirer une unité',
+                                                      icon: const Icon(
+                                                        Icons
+                                                            .remove_circle_outline,
+                                                      ),
+                                                      onPressed: () =>
+                                                          modifierPanier(
+                                                            produit.code,
+                                                            'RETIRER',
+                                                          ),
                                                     ),
-                                                    onPressed: () =>
-                                                        modifierPanier(
-                                                          produit.code,
-                                                          'SUPPRIMER',
-                                                        ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                      },
-                                    ),
-                            ),
-                            Text(
-                              total == null
-                                  ? 'TOTAL : indisponible'
-                                  : 'TOTAL : $total FCFA',
-                              style: const TextStyle(
-                                color: bleuNuit,
-                                fontSize: 20,
-                                fontWeight: FontWeight.w900,
+                                                    IconButton(
+                                                      tooltip:
+                                                          'Ajouter une unité',
+                                                      icon: const Icon(
+                                                        Icons
+                                                            .add_circle_outline,
+                                                      ),
+                                                      onPressed: () =>
+                                                          modifierPanier(
+                                                            produit.code,
+                                                            'AJOUTER',
+                                                          ),
+                                                    ),
+                                                    IconButton(
+                                                      tooltip:
+                                                          'Supprimer l’article',
+                                                      icon: const Icon(
+                                                        Icons.close,
+                                                        size: 18,
+                                                      ),
+                                                      onPressed: () =>
+                                                          modifierPanier(
+                                                            produit.code,
+                                                            'SUPPRIMER',
+                                                          ),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        },
+                                      ),
                               ),
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 8),
-                            Text(
-                              widget.role == 'PROPRIETAIRE'
-                                  ? 'La vente sera préparée comme une commande de livraison.'
-                                  : 'La vente sera proposée pour livraison ou soumise au propriétaire selon vos autorisations.',
-                              textAlign: TextAlign.center,
-                            ),
-                            const SizedBox(height: 10),
-                            SizedBox(
-                              width: double.infinity,
-                              height: 56,
-                              child: ElevatedButton(
-                                onPressed:
-                                    panier.isEmpty || _envoiCommandeEnCours
-                                    ? null
-                                    : () async {
-                                        await envoyerCommande();
-                                        if (sheetContext.mounted) {
-                                          setPanierState(() {});
-                                        }
-                                      },
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: vertC,
-                                  foregroundColor: Colors.white,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(16),
+                              Text(
+                                total == null
+                                    ? 'TOTAL : indisponible'
+                                    : 'TOTAL : $total FCFA',
+                                style: const TextStyle(
+                                  color: bleuNuit,
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w900,
+                                ),
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 8),
+                              Text(
+                                widget.role == 'PROPRIETAIRE'
+                                    ? 'La vente sera préparée comme une commande de livraison.'
+                                    : 'La vente sera proposée pour livraison ou soumise au propriétaire selon vos autorisations.',
+                                textAlign: TextAlign.center,
+                              ),
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                height: 56,
+                                child: ElevatedButton(
+                                  onPressed:
+                                      panier.isEmpty || _envoiCommandeEnCours
+                                      ? null
+                                      : () async {
+                                          await envoyerCommande();
+                                          if (sheetContext.mounted) {
+                                            setPanierState(() {});
+                                          }
+                                        },
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: vertC,
+                                    foregroundColor: Colors.white,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                    ),
+                                  ),
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      total == null
+                                          ? 'VALIDER LA VENTE'
+                                          : 'VALIDER LA VENTE - $total FCFA',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
                                   ),
                                 ),
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(
-                                    total == null
-                                        ? 'VALIDER LA VENTE'
-                                        : 'VALIDER LA VENTE - $total FCFA',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w900,
-                                    ),
-                                  ),
-                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-              );
-            },
-          );
-        },
+                );
+              },
+            );
+          },
+        ),
+      );
+    } finally {
+      _effacerRecherchePanier = null;
+      if (mounted) {
+        _recherchePanierController.clear();
+        setState(() => _panierOuvert = false);
+      } else {
+        _panierOuvert = false;
+      }
+    }
+  }
+
+  Future<void> _modifierPanierVenteBureau(String code, String action) async {
+    if (_panierPartageId != null) {
+      await _modifierPanierPartage(code, action);
+      return;
+    }
+    final index = panier.indexWhere(
+      (ligne) => (ligne['produit'] as Produit).code == code,
+    );
+    if (index < 0) return;
+    final quantite = panier[index]['qte'] as int;
+    if (action == 'SUPPRIMER' || (action == 'RETIRER' && quantite == 1)) {
+      panier.removeAt(index);
+    } else {
+      panier[index]['qte'] = quantite + (action == 'AJOUTER' ? 1 : -1);
+    }
+    _notifierPanier();
+  }
+
+  Widget _carteArticleVente(Produit produit, {required bool enGrille}) {
+    final dansPanier = _estDansPanier(produit);
+    final boutonAjout = TextButton.icon(
+      onPressed: () => ajouterAuPanier(produit),
+      style: dansPanier
+          ? TextButton.styleFrom(foregroundColor: Colors.grey)
+          : null,
+      icon: Icon(dansPanier ? Icons.shopping_cart : Icons.add_shopping_cart),
+      label: Text(
+        dansPanier ? 'Déjà dans le panier' : 'Ajouter au panier',
+        maxLines: enGrille ? 1 : null,
+        overflow: enGrille ? TextOverflow.ellipsis : null,
       ),
     );
+    final Widget contenu;
+    if (enGrille) {
+      contenu = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: ArticleImage(
+              chemin: produit.imageUrl,
+              code: produit.code,
+              nombrePhotos: _nombresPhotos[produit.code],
+              taille: 56,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            produit.nom,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+          ),
+          BadgeStockArticle(stock: produit.stock),
+          const Spacer(),
+          BadgePrixVenteArticle(prix: _prix(produit)),
+          Align(alignment: Alignment.center, child: boutonAjout),
+        ],
+      );
+    } else {
+      contenu = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              ArticleImage(
+                chemin: produit.imageUrl,
+                code: produit.code,
+                nombrePhotos: _nombresPhotos[produit.code],
+                taille: 64,
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      produit.nom,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 16,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Code ${produit.code}',
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 4),
+                    BadgeStockArticle(stock: produit.stock),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              BadgePrixVenteArticle(prix: _prix(produit)),
+              boutonAjout,
+            ],
+          ),
+        ],
+      );
+    }
+
+    return CarteArticle(
+      color: Colors.white,
+      margin: enGrille ? EdgeInsets.zero : const EdgeInsets.only(bottom: 10),
+      child: contenu,
+    );
   }
+
+  Widget _buildPanierBureau() => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      boxShadow: const [
+        BoxShadow(color: Colors.black12, blurRadius: 8, offset: Offset(0, 2)),
+      ],
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Panier',
+                style: TextStyle(
+                  color: bleuNuit,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            if (_panierPartageId != null && !_createurPanier)
+              IconButton(
+                tooltip: 'Quitter le panier partagé',
+                onPressed: _operationPanier != null || _operationPanierEnCours
+                    ? null
+                    : () => _quitterPanierPartage(),
+                icon: const Icon(Icons.link_off),
+              ),
+            IconButton(
+              tooltip: 'Partager le panier',
+              onPressed: _gererPartagePanier,
+              icon: const Icon(Icons.share_outlined),
+            ),
+          ],
+        ),
+        if (_erreurPanierPartage != null)
+          TextButton(
+            onPressed: _resynchroniserPanier,
+            child: Text('$_erreurPanierPartage — RÉESSAYER'),
+          ),
+        Expanded(
+          child: panier.isEmpty
+              ? const Center(child: Text('Votre panier est vide.'))
+              : ListView.separated(
+                  itemCount: panier.length,
+                  separatorBuilder: (context, index) => const Divider(),
+                  itemBuilder: (context, index) {
+                    final ligne = panier[index];
+                    final produit = ligne['produit'] as Produit;
+                    final quantite = ligne['qte'] as int;
+                    final prix = _prix(produit);
+                    final ligneModifiable =
+                        !(_panierPartageId != null && _panierFerme) &&
+                        !_operationPanierEnCours;
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ArticleImage(
+                            chemin: produit.imageUrl,
+                            code: produit.code,
+                            nombrePhotos: _nombresPhotos[produit.code],
+                            taille: 48,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  produit.nom,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  '$quantite x ${prix == null ? '—' : '${_formatFcfa(prix)} FCFA'}',
+                                ),
+                                Row(
+                                  mainAxisAlignment: MainAxisAlignment.end,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'Retirer une unité',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: ligneModifiable
+                                          ? () => _modifierPanierVenteBureau(
+                                              produit.code,
+                                              'RETIRER',
+                                            )
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.remove_circle_outline,
+                                      ),
+                                    ),
+                                    Text('$quantite'),
+                                    IconButton(
+                                      tooltip: 'Ajouter une unité',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: ligneModifiable
+                                          ? () => _modifierPanierVenteBureau(
+                                              produit.code,
+                                              'AJOUTER',
+                                            )
+                                          : null,
+                                      icon: const Icon(
+                                        Icons.add_circle_outline,
+                                      ),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Supprimer l’article',
+                                      visualDensity: VisualDensity.compact,
+                                      onPressed: ligneModifiable
+                                          ? () => _modifierPanierVenteBureau(
+                                              produit.code,
+                                              'SUPPRIMER',
+                                            )
+                                          : null,
+                                      icon: const Icon(Icons.delete_outline),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+        ),
+        const Divider(),
+        Text(
+          total == null
+              ? 'Total : indisponible'
+              : 'Total : ${_formatFcfa(total!)} FCFA',
+          style: const TextStyle(
+            color: bleuNuit,
+            fontSize: 20,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 52,
+          child: ElevatedButton(
+            onPressed: panier.isEmpty || _envoiCommandeEnCours
+                ? null
+                : envoyerCommande,
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFFC2188B),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+            ),
+            child: const Text(
+              'VALIDER LA VENTE',
+              style: TextStyle(fontWeight: FontWeight.w900),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -1256,208 +1724,167 @@ class _VendeusePageState extends State<VendeusePage> {
               child: Padding(
                 padding: const EdgeInsets.all(16),
                 child: LayoutBuilder(
-                  builder: (context, constraints) => Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxHeight: constraints.maxHeight * 0.65,
-                        ),
-                        child: SingleChildScrollView(
-                          primary: false,
-                          child: Column(
-                            children: [
-                              if (cameraScannerDisponible)
-                                const SizedBox(height: 16),
-                              if (cameraScannerDisponible)
-                                InkWell(
-                                  onTap: ouvrirScanner,
-                                  child: Container(
-                                    width: double.infinity,
-                                    padding: const EdgeInsets.symmetric(
-                                      vertical: 22,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      gradient: const LinearGradient(
-                                        colors: [bleuNuit, Color(0xFF1E4A9A)],
-                                      ),
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: const Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          Icons.qr_code_scanner_rounded,
-                                          color: Colors.white,
-                                          size: 42,
-                                        ),
-                                        Text(
-                                          'SCANNER L ARTICLE',
-                                          textAlign: TextAlign.center,
-                                          style: TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.w900,
-                                            fontSize: 16,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              const SizedBox(height: 8),
-                              TextField(
-                                controller: _rechercheController,
-                                onChanged: (v) => setState(() => recherche = v),
-                                decoration: InputDecoration(
-                                  hintText: 'Rechercher : 001, Dentelle...',
-                                  prefixIcon: const Icon(Icons.search_rounded),
-                                  suffixIcon: IconButton(
-                                    tooltip: 'Rechercher par photo',
-                                    onPressed: _recherchePhotoEnCours
-                                        ? null
-                                        : _rechercherParPhoto,
-                                    icon: _recherchePhotoEnCours
-                                        ? const SizedBox(
-                                            width: 20,
-                                            height: 20,
-                                            child: CircularProgressIndicator(
-                                              strokeWidth: 2,
-                                            ),
-                                          )
-                                        : const Icon(
-                                            Icons.photo_camera_outlined,
-                                          ),
-                                  ),
-                                  filled: true,
-                                  fillColor: Colors.white,
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(16),
-                                    borderSide: BorderSide.none,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 20),
-                              const Text(
-                                'Produits disponibles',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w900,
-                                  color: bleuNuit,
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                            ],
+                  builder: (context, constraints) {
+                    final estGrandEcran = constraints.maxWidth >= 900;
+                    _panierBureauVisible =
+                        estGrandEcran && onglet == 0 && !_panierOuvert;
+                    final catalogue = Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: constraints.maxHeight * 0.65,
                           ),
-                        ),
-                      ),
-                      Expanded(
-                        child: produits.isEmpty
-                            ? const Align(
-                                alignment: Alignment.topCenter,
-                                child: CadreListeVide('Aucun article trouvé.'),
-                              )
-                            : Scrollbar(
-                                controller: _produitsScrollController,
-                                thumbVisibility: true,
-                                child: ListView.builder(
-                                  key: const ValueKey('liste-articles-vente'),
-                                  controller: _produitsScrollController,
-                                  padding: EdgeInsets.zero,
-                                  itemCount: produits.length,
-                                  itemBuilder: (context, index) {
-                                    final p = produits[index];
-                                    final dansPanier = _estDansPanier(p);
-                                    return CarteArticle(
-                                      color: Colors.white,
-                                      child: Column(
+                          child: SingleChildScrollView(
+                            primary: false,
+                            child: Column(
+                              children: [
+                                if (cameraScannerDisponible)
+                                  const SizedBox(height: 16),
+                                if (cameraScannerDisponible)
+                                  InkWell(
+                                    onTap: ouvrirScanner,
+                                    child: Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 22,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        gradient: const LinearGradient(
+                                          colors: [bleuNuit, Color(0xFF1E4A9A)],
+                                        ),
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: const Column(
                                         crossAxisAlignment:
-                                            CrossAxisAlignment.start,
+                                            CrossAxisAlignment.center,
                                         children: [
-                                          Row(
-                                            children: [
-                                              ArticleImage(
-                                                chemin: p.imageUrl,
-                                                code: p.code,
-                                                nombrePhotos:
-                                                    _nombresPhotos[p.code],
-                                                taille: 64,
-                                              ),
-                                              const SizedBox(width: 14),
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      p.nom,
-                                                      style: const TextStyle(
-                                                        fontWeight:
-                                                            FontWeight.w700,
-                                                        fontSize: 16,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(height: 4),
-                                                    Text(
-                                                      'Code ${p.code}',
-                                                      style: const TextStyle(
-                                                        fontSize: 12,
-                                                        color: Colors.grey,
-                                                      ),
-                                                    ),
-                                                    const SizedBox(height: 4),
-                                                    BadgeStockArticle(
-                                                      stock: p.stock,
-                                                    ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ],
+                                          Icon(
+                                            Icons.qr_code_scanner_rounded,
+                                            color: Colors.white,
+                                            size: 42,
                                           ),
-                                          const SizedBox(height: 12),
-                                          Wrap(
-                                            alignment:
-                                                WrapAlignment.spaceBetween,
-                                            spacing: 8,
-                                            runSpacing: 8,
-                                            crossAxisAlignment:
-                                                WrapCrossAlignment.center,
-                                            children: [
-                                              BadgePrixVenteArticle(
-                                                prix: _prix(p),
-                                              ),
-                                              TextButton.icon(
-                                                onPressed: () =>
-                                                    ajouterAuPanier(p),
-                                                style: dansPanier
-                                                    ? TextButton.styleFrom(
-                                                        foregroundColor:
-                                                            Colors.grey,
-                                                      )
-                                                    : null,
-                                                icon: Icon(
-                                                  dansPanier
-                                                      ? Icons.shopping_cart
-                                                      : Icons.add_shopping_cart,
-                                                ),
-                                                label: Text(
-                                                  dansPanier
-                                                      ? 'Déjà dans le panier'
-                                                      : 'Ajouter au panier',
-                                                ),
-                                              ),
-                                            ],
+                                          Text(
+                                            'SCANNER L ARTICLE',
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.w900,
+                                              fontSize: 16,
+                                            ),
                                           ),
                                         ],
                                       ),
-                                    );
-                                  },
+                                    ),
+                                  ),
+                                const SizedBox(height: 8),
+                                TextField(
+                                  controller: _rechercheController,
+                                  onChanged: (v) =>
+                                      setState(() => recherche = v),
+                                  decoration: InputDecoration(
+                                    hintText: 'Rechercher : 001, Dentelle...',
+                                    prefixIcon: const Icon(
+                                      Icons.search_rounded,
+                                    ),
+                                    suffixIcon: IconButton(
+                                      tooltip: 'Rechercher par photo',
+                                      onPressed: _recherchePhotoEnCours
+                                          ? null
+                                          : _rechercherParPhoto,
+                                      icon: _recherchePhotoEnCours
+                                          ? const SizedBox(
+                                              width: 20,
+                                              height: 20,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : const Icon(
+                                              Icons.photo_camera_outlined,
+                                            ),
+                                    ),
+                                    filled: true,
+                                    fillColor: Colors.white,
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(16),
+                                      borderSide: BorderSide.none,
+                                    ),
+                                  ),
                                 ),
-                              ),
-                      ),
-                    ],
-                  ),
+                                const SizedBox(height: 20),
+                                const Text(
+                                  'Produits disponibles',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontSize: 17,
+                                    fontWeight: FontWeight.w900,
+                                    color: bleuNuit,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          child: produits.isEmpty
+                              ? const Align(
+                                  alignment: Alignment.topCenter,
+                                  child: CadreListeVide(
+                                    'Aucun article trouvé.',
+                                  ),
+                                )
+                              : Scrollbar(
+                                  controller: _produitsScrollController,
+                                  thumbVisibility: true,
+                                  child: estGrandEcran
+                                      ? GridView.builder(
+                                          key: const ValueKey(
+                                            'liste-articles-vente',
+                                          ),
+                                          controller: _produitsScrollController,
+                                          padding: EdgeInsets.zero,
+                                          gridDelegate:
+                                              const SliverGridDelegateWithMaxCrossAxisExtent(
+                                                maxCrossAxisExtent: 190,
+                                                mainAxisExtent: 270,
+                                                crossAxisSpacing: 10,
+                                                mainAxisSpacing: 10,
+                                              ),
+                                          itemCount: produits.length,
+                                          itemBuilder: (context, index) =>
+                                              _carteArticleVente(
+                                                produits[index],
+                                                enGrille: true,
+                                              ),
+                                        )
+                                      : ListView.builder(
+                                          key: const ValueKey(
+                                            'liste-articles-vente',
+                                          ),
+                                          controller: _produitsScrollController,
+                                          padding: EdgeInsets.zero,
+                                          itemCount: produits.length,
+                                          itemBuilder: (context, index) =>
+                                              _carteArticleVente(
+                                                produits[index],
+                                                enGrille: false,
+                                              ),
+                                        ),
+                                ),
+                        ),
+                      ],
+                    );
+                    if (!estGrandEcran || _panierOuvert) return catalogue;
+                    return Row(
+                      children: [
+                        Expanded(child: catalogue),
+                        const SizedBox(width: 14),
+                        SizedBox(width: 360, child: _buildPanierBureau()),
+                      ],
+                    );
+                  },
                 ),
               ),
             ),

@@ -1675,12 +1675,17 @@ class Supa {
         await client.rpc('creer_panier_partage') as Map,
       );
 
-  static Future<String> rejoindrePanierPartage(String invitation) async =>
-      (await client.rpc(
-            'rejoindre_panier_partage',
-            params: {'p_invitation': invitation.trim()},
-          ))
-          as String;
+  static Future<String?> rejoindrePanierPartage(String invitation) async {
+    final resultat = await client.rpc(
+      'rejoindre_panier_partage',
+      params: {'p_invitation': invitation.trim()},
+    );
+    if (resultat == null) return null;
+    if (resultat is! String) {
+      throw const FormatException('Réponse de code d’invitation invalide.');
+    }
+    return resultat;
+  }
 
   static Future<Map<String, dynamic>> lirePanierPartage(
     String panierId,
