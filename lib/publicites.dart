@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -417,7 +416,8 @@ class _PublicitesPageState extends State<PublicitesPage> {
         return;
       }
 
-      final archive = Archive();
+      var telechargees = 0;
+      var annule = false;
       for (var index = 0; index < photosGenerees.photos.length; index++) {
         final photo = photosGenerees.photos[index];
         final code = photo.produit.code.replaceAll(
@@ -427,30 +427,32 @@ class _PublicitesPageState extends State<PublicitesPage> {
         final nomPhoto =
             '${(index + 1).toString().padLeft(3, '0')}-'
             '${code.isEmpty ? 'article' : code}.jpg';
-        archive.addFile(ArchiveFile(nomPhoto, photo.bytes.length, photo.bytes));
+        final uri = await FilePicker.saveFile(
+          fileName: nomPhoto,
+          bytes: photo.bytes,
+          mimeType: 'image/jpeg',
+          dialogTitle: 'Télécharger $nomPhoto',
+        );
+        if (!mounted) return;
+        if (uri == null) {
+          annule = true;
+          break;
+        }
+        telechargees++;
       }
-
-      final nomSecurise = _titre(publicite)
-          .trim()
-          .replaceAll(RegExp(r'[^A-Za-z0-9_-]+'), '_')
-          .replaceAll(RegExp(r'_+'), '_')
-          .replaceAll(RegExp(r'^_|_$'), '');
-      final nomCourt = nomSecurise.length > 80
-          ? nomSecurise.substring(0, 80)
-          : nomSecurise;
-      final uri = await FilePicker.saveFile(
-        fileName: '${nomCourt.isEmpty ? 'publicite' : nomCourt}.zip',
-        bytes: Uint8List.fromList(ZipEncoder().encode(archive)),
-        mimeType: 'application/zip',
-        dialogTitle: 'Télécharger les photos avec codes-barres',
-      );
-      if (!mounted || uri == null) return;
+      if (!mounted) return;
 
       final sansPhoto = photosGenerees.sansPhoto;
+      final resultatTelechargement = annule
+          ? telechargees == 0
+                ? 'Téléchargement annulé.'
+                : 'Téléchargement interrompu : $telechargees/'
+                      '${photosGenerees.photos.length} photo(s).'
+          : 'Téléchargement terminé : $telechargees photo(s).';
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Téléchargement terminé : ${photosGenerees.photos.length} photo(s).'
+            '$resultatTelechargement'
             '${sansPhoto.isEmpty ? '' : ' Photos indisponibles : ${sansPhoto.map((p) => p.nom).join(', ')}'}',
           ),
         ),

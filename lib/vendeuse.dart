@@ -77,9 +77,6 @@ class VendeusePage extends StatefulWidget {
 }
 
 class _VendeusePageState extends State<VendeusePage> {
-  bool modeScanner =
-      defaultTargetPlatform == TargetPlatform.android ||
-      defaultTargetPlatform == TargetPlatform.iOS;
   String recherche = '';
   List<Map<String, dynamic>> panier = [];
   Map<String, double>? _remises;
@@ -779,10 +776,7 @@ class _VendeusePageState extends State<VendeusePage> {
             fermerApresSucces: true,
             clavierPhysique: true,
             cadrageCentral: true,
-            rechercherManuellement: () {
-              Navigator.pop(context);
-              setState(() => modeScanner = false);
-            },
+            rechercherManuellement: () => Navigator.pop(context),
           ),
         ),
       );
@@ -1274,34 +1268,8 @@ class _VendeusePageState extends State<VendeusePage> {
                           child: Column(
                             children: [
                               if (cameraScannerDisponible)
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: modeBouton(
-                                        'SCANNER',
-                                        'Camera',
-                                        Icons.qr_code_scanner_rounded,
-                                        modeScanner,
-                                        () =>
-                                            setState(() => modeScanner = true),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: modeBouton(
-                                        'MANUEL',
-                                        'Code ou nom',
-                                        Icons.keyboard_alt_rounded,
-                                        !modeScanner,
-                                        () =>
-                                            setState(() => modeScanner = false),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              if (cameraScannerDisponible)
                                 const SizedBox(height: 16),
-                              if (cameraScannerDisponible && modeScanner)
+                              if (cameraScannerDisponible)
                                 InkWell(
                                   onTap: ouvrirScanner,
                                   child: Container(
@@ -1847,41 +1815,6 @@ class _VendeusePageState extends State<VendeusePage> {
                 const Icon(Icons.chevron_right, color: bleuNuit, size: 34),
             ],
           ),
-        ),
-      ),
-    );
-  }
-
-  Widget modeBouton(String t, String s, IconData i, bool a, VoidCallback f) {
-    return InkWell(
-      onTap: f,
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14),
-        decoration: BoxDecoration(
-          color: a ? bleuNuit : Colors.white,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Icon(i, color: a ? Colors.white : bleuNuit),
-            Text(
-              t,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: a ? Colors.white : bleuNuit,
-                fontWeight: FontWeight.w900,
-              ),
-            ),
-            Text(
-              s,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: a ? Colors.white70 : Colors.grey,
-                fontSize: 11,
-              ),
-            ),
-          ],
         ),
       ),
     );

@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/commandes_vente.dart';
@@ -37,10 +36,10 @@ class _SelecteurPhotosTest extends ImagePickerPlatform {
   }) async => photos;
 }
 
-class _EnregistreurArchiveTest extends FilePickerPlatform {
-  String? nomFichier;
-  String? typeMime;
-  Uint8List? bytes;
+class _EnregistreurPhotosTest extends FilePickerPlatform {
+  final nomsFichiers = <String>[];
+  final typesMimes = <String>[];
+  final photos = <Uint8List>[];
 
   @override
   Future<Uri?> saveFile({
@@ -54,10 +53,10 @@ class _EnregistreurArchiveTest extends FilePickerPlatform {
     LinuxOptions linuxOptions = const LinuxOptions(),
     WebOptions webOptions = const WebOptions(),
   }) async {
-    nomFichier = fileName;
-    typeMime = mimeType;
-    this.bytes = bytes;
-    return Uri.parse('file:///publicite.zip');
+    nomsFichiers.add(fileName);
+    typesMimes.add(mimeType);
+    photos.add(bytes);
+    return Uri.parse('file:///downloads/$fileName');
   }
 }
 
@@ -1079,13 +1078,17 @@ void main() {
     expect(find.text('Publier'), findsOneWidget);
   });
 
-  testWidgets('télécharge les photos de publicité avec code-barres', (
+  testWidgets('télécharge chaque photo séparément avec code-barres', (
     tester,
   ) async {
     final anciensProduits = Donnees.produits;
     final ancienSelecteur = FilePickerPlatform.instance;
-    final enregistreur = _EnregistreurArchiveTest();
-    Donnees.produits = [Produit('A', 'Article test', 900, 2, 'Divers', 400)];
+    final enregistreur = _EnregistreurPhotosTest();
+    Donnees.produits = [
+      Produit('A', 'Article test A', 900, 2, 'Divers', 400),
+      Produit('B', 'Article test B', 900, 2, 'Divers', 400),
+    ];
+    codesPublicite = ['A', 'B'];
     cheminPhotoSelectionneePublicite = 'photo-publicite-test.jpg';
     FilePickerPlatform.instance = enregistreur;
     addTearDown(() {
@@ -1102,16 +1105,21 @@ void main() {
     await tester.tap(bouton);
     await tester.pumpAndSettle();
 
-    expect(enregistreur.nomFichier, endsWith('.zip'));
-    expect(enregistreur.typeMime, 'application/zip');
-    final archive = ZipDecoder().decodeBytes(enregistreur.bytes!);
-    expect(archive.files, hasLength(1));
-    expect(archive.files.single.name, '001-A.jpg');
+    expect(enregistreur.nomsFichiers, ['001-A.jpg', '002-B.jpg']);
+    expect(enregistreur.typesMimes, ['image/jpeg', 'image/jpeg']);
+    expect(enregistreur.photos, hasLength(2));
     expect(
-      Uint8List.fromList(archive.files.single.content as List<int>),
+      enregistreur.photos[0],
       photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'A'),
     );
-    expect(find.textContaining('Téléchargement terminé'), findsOneWidget);
+    expect(
+      enregistreur.photos[1],
+      photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'B'),
+    );
+    expect(
+      find.textContaining('Téléchargement terminé : 2 photo(s).'),
+      findsOneWidget,
+    );
     expect(find.text('Jamais exportée'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

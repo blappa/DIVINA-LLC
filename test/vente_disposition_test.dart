@@ -200,7 +200,9 @@ void main() {
     'dev.fluttercommunity.plus/connectivity_status',
   );
 
-  testWidgets('le bandeau de mode est masqué sur ordinateur', (tester) async {
+  testWidgets('la recherche reste visible sans scanner sur ordinateur', (
+    tester,
+  ) async {
     final anciennePlateforme = debugDefaultTargetPlatformOverride;
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     addTearDown(() {
@@ -224,6 +226,38 @@ void main() {
     expect(find.text('SCANNER L ARTICLE'), findsNothing);
     expect(find.text('MANUEL'), findsNothing);
     expect(find.text('Code ou nom'), findsNothing);
+    expect(
+      find.widgetWithText(TextField, 'Rechercher : 001, Dentelle...'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('le bouton scanner reste sans sélecteur sur mobile', (
+    tester,
+  ) async {
+    final anciennePlateforme = debugDefaultTargetPlatformOverride;
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = anciennePlateforme;
+    });
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      connectivity,
+      (_) async => null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        connectivity,
+        null,
+      );
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: VendeusePage()));
+    await tester.pumpAndSettle();
+
+    expect(find.text('SCANNER'), findsNothing);
+    expect(find.text('MANUEL'), findsNothing);
+    expect(find.text('Code ou nom'), findsNothing);
+    expect(find.text('SCANNER L ARTICLE'), findsOneWidget);
     expect(
       find.widgetWithText(TextField, 'Rechercher : 001, Dentelle...'),
       findsOneWidget,
@@ -637,8 +671,6 @@ void main() {
     );
     await tester.tap(find.text('Ajouter au panier'));
     await tester.pump();
-    await tester.tap(find.text('MANUEL'));
-    await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), '001');
     await tester.pumpAndSettle();
     expect(find.textContaining('Déjà dans le panier'), findsOneWidget);
@@ -666,8 +698,6 @@ void main() {
     expect(find.text('Article test x1'), findsOneWidget);
     tester.testTextInput.hide();
     await tester.tap(find.byTooltip('Fermer le panier'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('SCANNER'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('SCANNER L ARTICLE'));
     await tester.pumpAndSettle();
