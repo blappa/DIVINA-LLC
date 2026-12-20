@@ -1423,10 +1423,21 @@ class _VendeusePageState extends State<VendeusePage> {
     final dansPanier = _estDansPanier(produit);
     final boutonAjout = TextButton.icon(
       onPressed: () => ajouterAuPanier(produit),
-      style: dansPanier
-          ? TextButton.styleFrom(foregroundColor: Colors.grey)
+      style: dansPanier || enGrille
+          ? TextButton.styleFrom(
+              foregroundColor: dansPanier ? Colors.grey : null,
+              visualDensity: enGrille ? VisualDensity.compact : null,
+              padding: enGrille
+                  ? const EdgeInsets.symmetric(horizontal: 8, vertical: 2)
+                  : null,
+              minimumSize: enGrille ? Size.zero : null,
+              tapTargetSize: enGrille ? MaterialTapTargetSize.shrinkWrap : null,
+            )
           : null,
-      icon: Icon(dansPanier ? Icons.shopping_cart : Icons.add_shopping_cart),
+      icon: Icon(
+        dansPanier ? Icons.shopping_cart : Icons.add_shopping_cart,
+        size: enGrille ? 16 : null,
+      ),
       label: Text(
         dansPanier ? 'Déjà dans le panier' : 'Ajouter au panier',
         maxLines: enGrille ? 1 : null,
@@ -1443,7 +1454,7 @@ class _VendeusePageState extends State<VendeusePage> {
               chemin: produit.imageUrl,
               code: produit.code,
               nombrePhotos: _nombresPhotos[produit.code],
-              taille: 56,
+              taille: 48,
             ),
           ),
           const SizedBox(height: 6),
@@ -1701,7 +1712,7 @@ class _VendeusePageState extends State<VendeusePage> {
         widget.afficherActionsCompte &&
         !CadreNavigation.actionsCompteDejaAffichees(context);
     return Scaffold(
-      backgroundColor: fond,
+      backgroundColor: const Color(0xFFF5F6F8),
       appBar: AppBar(
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
@@ -1735,172 +1746,183 @@ class _VendeusePageState extends State<VendeusePage> {
         index: onglet,
         children: [
           Center(
-            child: SizedBox(
-              width: double.infinity,
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final estGrandEcran = constraints.maxWidth >= 900;
-                    _panierBureauVisible =
-                        estGrandEcran && onglet == 0 && !_panierOuvert;
-                    final catalogue = Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: constraints.maxHeight * 0.65,
-                          ),
-                          child: SingleChildScrollView(
-                            primary: false,
-                            child: Column(
-                              children: [
-                                if (cameraScannerDisponible)
-                                  const SizedBox(height: 16),
-                                if (cameraScannerDisponible)
-                                  InkWell(
-                                    onTap: ouvrirScanner,
-                                    child: Container(
-                                      width: double.infinity,
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 22,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        gradient: const LinearGradient(
-                                          colors: [bleuNuit, Color(0xFF1E4A9A)],
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1180),
+              child: SizedBox(
+                width: double.infinity,
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final estGrandEcran = constraints.maxWidth >= 900;
+                      _panierBureauVisible =
+                          estGrandEcran && onglet == 0 && !_panierOuvert;
+                      final catalogue = Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: constraints.maxHeight * 0.65,
+                            ),
+                            child: SingleChildScrollView(
+                              primary: false,
+                              child: Column(
+                                children: [
+                                  if (cameraScannerDisponible)
+                                    const SizedBox(height: 16),
+                                  if (cameraScannerDisponible)
+                                    InkWell(
+                                      onTap: ouvrirScanner,
+                                      child: Container(
+                                        width: double.infinity,
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 22,
                                         ),
-                                        borderRadius: BorderRadius.circular(20),
-                                      ),
-                                      child: const Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.center,
-                                        children: [
-                                          Icon(
-                                            Icons.qr_code_scanner_rounded,
-                                            color: Colors.white,
-                                            size: 42,
+                                        decoration: BoxDecoration(
+                                          gradient: const LinearGradient(
+                                            colors: [
+                                              bleuNuit,
+                                              Color(0xFF1E4A9A),
+                                            ],
                                           ),
-                                          Text(
-                                            'SCANNER L ARTICLE',
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
+                                          borderRadius: BorderRadius.circular(
+                                            20,
+                                          ),
+                                        ),
+                                        child: const Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.center,
+                                          children: [
+                                            Icon(
+                                              Icons.qr_code_scanner_rounded,
                                               color: Colors.white,
-                                              fontWeight: FontWeight.w900,
-                                              fontSize: 16,
+                                              size: 42,
                                             ),
-                                          ),
-                                        ],
+                                            Text(
+                                              'SCANNER L ARTICLE',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                color: Colors.white,
+                                                fontWeight: FontWeight.w900,
+                                                fontSize: 16,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  const SizedBox(height: 8),
+                                  TextField(
+                                    controller: _rechercheController,
+                                    onChanged: (v) =>
+                                        setState(() => recherche = v),
+                                    decoration: InputDecoration(
+                                      hintText: 'Rechercher : 001, Dentelle...',
+                                      prefixIcon: const Icon(
+                                        Icons.search_rounded,
+                                      ),
+                                      suffixIcon: IconButton(
+                                        tooltip: 'Rechercher par photo',
+                                        onPressed: _recherchePhotoEnCours
+                                            ? null
+                                            : _rechercherParPhoto,
+                                        icon: _recherchePhotoEnCours
+                                            ? const SizedBox(
+                                                width: 20,
+                                                height: 20,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                      strokeWidth: 2,
+                                                    ),
+                                              )
+                                            : const Icon(
+                                                Icons.photo_camera_outlined,
+                                              ),
+                                      ),
+                                      filled: true,
+                                      fillColor: Colors.white,
+                                      border: OutlineInputBorder(
+                                        borderRadius: BorderRadius.circular(16),
+                                        borderSide: BorderSide.none,
                                       ),
                                     ),
                                   ),
-                                const SizedBox(height: 8),
-                                TextField(
-                                  controller: _rechercheController,
-                                  onChanged: (v) =>
-                                      setState(() => recherche = v),
-                                  decoration: InputDecoration(
-                                    hintText: 'Rechercher : 001, Dentelle...',
-                                    prefixIcon: const Icon(
-                                      Icons.search_rounded,
-                                    ),
-                                    suffixIcon: IconButton(
-                                      tooltip: 'Rechercher par photo',
-                                      onPressed: _recherchePhotoEnCours
-                                          ? null
-                                          : _rechercherParPhoto,
-                                      icon: _recherchePhotoEnCours
-                                          ? const SizedBox(
-                                              width: 20,
-                                              height: 20,
-                                              child: CircularProgressIndicator(
-                                                strokeWidth: 2,
-                                              ),
-                                            )
-                                          : const Icon(
-                                              Icons.photo_camera_outlined,
-                                            ),
-                                    ),
-                                    filled: true,
-                                    fillColor: Colors.white,
-                                    border: OutlineInputBorder(
-                                      borderRadius: BorderRadius.circular(16),
-                                      borderSide: BorderSide.none,
+                                  const SizedBox(height: 20),
+                                  const Text(
+                                    'Produits disponibles',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 17,
+                                      fontWeight: FontWeight.w900,
+                                      color: bleuNuit,
                                     ),
                                   ),
-                                ),
-                                const SizedBox(height: 20),
-                                const Text(
-                                  'Produits disponibles',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w900,
-                                    color: bleuNuit,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                              ],
+                                  const SizedBox(height: 10),
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                        Expanded(
-                          child: produits.isEmpty
-                              ? const Align(
-                                  alignment: Alignment.topCenter,
-                                  child: CadreListeVide(
-                                    'Aucun article trouvé.',
+                          Expanded(
+                            child: produits.isEmpty
+                                ? const Align(
+                                    alignment: Alignment.topCenter,
+                                    child: CadreListeVide(
+                                      'Aucun article trouvé.',
+                                    ),
+                                  )
+                                : Scrollbar(
+                                    controller: _produitsScrollController,
+                                    thumbVisibility: true,
+                                    child: estGrandEcran
+                                        ? GridView.builder(
+                                            key: const ValueKey(
+                                              'liste-articles-vente',
+                                            ),
+                                            controller:
+                                                _produitsScrollController,
+                                            padding: EdgeInsets.zero,
+                                            gridDelegate:
+                                                const SliverGridDelegateWithMaxCrossAxisExtent(
+                                                  maxCrossAxisExtent: 190,
+                                                  mainAxisExtent: 270,
+                                                  crossAxisSpacing: 10,
+                                                  mainAxisSpacing: 10,
+                                                ),
+                                            itemCount: produits.length,
+                                            itemBuilder: (context, index) =>
+                                                _carteArticleVente(
+                                                  produits[index],
+                                                  enGrille: true,
+                                                ),
+                                          )
+                                        : ListView.builder(
+                                            key: const ValueKey(
+                                              'liste-articles-vente',
+                                            ),
+                                            controller:
+                                                _produitsScrollController,
+                                            padding: EdgeInsets.zero,
+                                            itemCount: produits.length,
+                                            itemBuilder: (context, index) =>
+                                                _carteArticleVente(
+                                                  produits[index],
+                                                  enGrille: false,
+                                                ),
+                                          ),
                                   ),
-                                )
-                              : Scrollbar(
-                                  controller: _produitsScrollController,
-                                  thumbVisibility: true,
-                                  child: estGrandEcran
-                                      ? GridView.builder(
-                                          key: const ValueKey(
-                                            'liste-articles-vente',
-                                          ),
-                                          controller: _produitsScrollController,
-                                          padding: EdgeInsets.zero,
-                                          gridDelegate:
-                                              const SliverGridDelegateWithMaxCrossAxisExtent(
-                                                maxCrossAxisExtent: 190,
-                                                mainAxisExtent: 270,
-                                                crossAxisSpacing: 10,
-                                                mainAxisSpacing: 10,
-                                              ),
-                                          itemCount: produits.length,
-                                          itemBuilder: (context, index) =>
-                                              _carteArticleVente(
-                                                produits[index],
-                                                enGrille: true,
-                                              ),
-                                        )
-                                      : ListView.builder(
-                                          key: const ValueKey(
-                                            'liste-articles-vente',
-                                          ),
-                                          controller: _produitsScrollController,
-                                          padding: EdgeInsets.zero,
-                                          itemCount: produits.length,
-                                          itemBuilder: (context, index) =>
-                                              _carteArticleVente(
-                                                produits[index],
-                                                enGrille: false,
-                                              ),
-                                        ),
-                                ),
-                        ),
-                      ],
-                    );
-                    if (!estGrandEcran || _panierOuvert) return catalogue;
-                    return Row(
-                      children: [
-                        Expanded(child: catalogue),
-                        const SizedBox(width: 14),
-                        SizedBox(width: 360, child: _buildPanierBureau()),
-                      ],
-                    );
-                  },
+                          ),
+                        ],
+                      );
+                      if (!estGrandEcran || _panierOuvert) return catalogue;
+                      return Row(
+                        children: [
+                          Expanded(child: catalogue),
+                          const SizedBox(width: 14),
+                          SizedBox(width: 360, child: _buildPanierBureau()),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
@@ -1909,15 +1931,6 @@ class _VendeusePageState extends State<VendeusePage> {
           _buildProfil(),
         ],
       ),
-      floatingActionButton: onglet == 2
-          ? FloatingActionButton.extended(
-              onPressed: _nouvelleCommande,
-              backgroundColor: rougeC,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.add_shopping_cart),
-              label: const Text('PLACER UNE COMMANDE'),
-            )
-          : null,
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: onglet,
         selectedItemColor: bleuC,
@@ -1953,211 +1966,306 @@ class _VendeusePageState extends State<VendeusePage> {
     (match) => ' ',
   );
 
-  Widget _buildProfil() => Container(
-    color: const Color(0xFFF8FAFC),
-    child: SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 28),
-      child: Center(
-        child: SizedBox(
-          width: double.infinity,
-          child: Column(
-            children: [
-              const SizedBox(height: 6),
-              Container(
-                width: 108,
-                height: 108,
-                decoration: BoxDecoration(color: bleuC, shape: BoxShape.circle),
-                child: const Icon(
-                  Icons.point_of_sale,
-                  color: Colors.white,
-                  size: 58,
-                ),
-              ),
-              if (Donnees.vendeuseActive.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Text(
-                  Donnees.vendeuseActive,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: bleuNuit,
-                    fontSize: 28,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 24),
-              Container(
+  Widget _buildProfil() => LayoutBuilder(
+    builder: (context, constraints) {
+      final largeur = math.min(constraints.maxWidth, 1180.0);
+      final largeurContenu = largeur - 32;
+      final colonnes = largeurContenu >= 680 ? 2 : 1;
+      final largeurCarte = (largeurContenu - (colonnes - 1) * 12) / colonnes;
+      final montantVentes = chargementMesVentes || erreurMesVentes != null
+          ? '—'
+          : '${_formatFcfa(totalMesVentesDuJour)} FCFA';
+      final nombreLivraisons = chargementMesVentes || erreurMesVentes != null
+          ? '—'
+          : '${commandesConfirmeesDuJour(mesCommandes, DateTime.now()).length}';
+      final cartesActions = <Widget>[
+        _buildMenuCard(
+          icon: Icons.add_shopping_cart_rounded,
+          title: 'PLACER UNE COMMANDE',
+          subtitle: 'Créer une commande de vente',
+          onTap: _nouvelleCommande,
+          compact: true,
+        ),
+        _buildMenuCard(
+          icon: Icons.receipt_long_outlined,
+          title: 'Ventes du jour',
+          subtitle: 'Ventes et frais des commandes qui vous sont attribuées',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => VentesJourPage(role: widget.role),
+            ),
+          ),
+          compact: true,
+        ),
+        _buildMenuCard(
+          icon: Icons.account_balance_wallet_outlined,
+          title: 'Dépenses du jour',
+          subtitle: 'Soumettre et suivre vos dépenses',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) =>
+                  const DepensesJourPage(role: 'VENDEUR', modeJour: true),
+            ),
+          ),
+          compact: true,
+        ),
+        _buildMenuCard(
+          icon: Icons.description_outlined,
+          title: 'Mes ventes',
+          subtitle: '${_formatFcfa(totalMesVentesDuJour)} FCFA',
+          onTap: () {
+            setState(() => onglet = 1);
+            unawaited(chargerMesVentes());
+          },
+          compact: true,
+        ),
+        _buildMenuCard(
+          icon: Icons.local_shipping_outlined,
+          title: 'Livraisons à effectuer',
+          onTap: _ouvrirLivraisons,
+          badge: livraisonsEnAttente,
+          compact: true,
+        ),
+        if (_brouillonsActifs)
+          FutureBuilder<int>(
+            future: _nombreBrouillons,
+            builder: (context, snapshot) => _buildMenuCard(
+              icon: Icons.drafts_outlined,
+              title: 'Mes catalogues',
+              subtitle: snapshot.hasError
+                  ? 'Nombre indisponible'
+                  : 'Consulter mes catalogues de vente',
+              onTap: _ouvrirBrouillons,
+              badge: snapshot.hasError ? null : snapshot.data,
+              erreurBadge: snapshot.hasError,
+              compact: true,
+            ),
+          ),
+        _buildMenuCard(
+          icon: Icons.qr_code_2_rounded,
+          title: 'Étiquettes à imprimer',
+          onTap: _ouvrirEtiquettes,
+          badge: etiquettesEnAttente,
+          compact: true,
+        ),
+        _buildMenuCard(
+          icon: Icons.print_outlined,
+          title: 'Réimprimer étiquette',
+          subtitle: 'Demander une impression et imprimer les validées',
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => const ReimpressionEtiquettesPage(role: 'VENDEUR'),
+            ),
+          ),
+          compact: true,
+        ),
+      ];
+
+      return Container(
+        color: const Color(0xFFF5F6F8),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1180),
+              child: SizedBox(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 18,
-                  vertical: 22,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                  boxShadow: [
-                    BoxShadow(
-                      color: bleuNuit.withValues(alpha: 0.08),
-                      blurRadius: 18,
-                      offset: const Offset(0, 6),
-                    ),
-                  ],
-                ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Aujourd’hui',
-                            style: TextStyle(
-                              color: bleuC,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
+                    Row(
+                      children: [
+                        Container(
+                          width: 44,
+                          height: 44,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEAF1FF),
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                          const SizedBox(height: 18),
-                          const Text(
-                            'Ventes:',
-                            style: TextStyle(color: bleuNuit, fontSize: 20),
+                          child: const Icon(
+                            Icons.point_of_sale_rounded,
+                            color: bleuNuit,
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            chargementMesVentes || erreurMesVentes != null
-                                ? '—'
-                                : '${_formatFcfa(totalMesVentesDuJour)} FCFA',
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'AUJOURD’HUI',
+                                style: TextStyle(
+                                  color: Color(0xFF111827),
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              Text(
+                                Donnees.vendeuseActive.isEmpty
+                                    ? widget.role
+                                    : Donnees.vendeuseActive,
+                                style: const TextStyle(
+                                  color: Color(0xFF6B7280),
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            widget.role,
                             style: const TextStyle(
-                              color: bleuNuit,
-                              fontSize: 32,
-                              height: 1,
-                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF1D4ED8),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
-                        ],
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        SizedBox(
+                          width: largeurCarte,
+                          child: _buildVendeurKpi(
+                            title: 'Ventes du jour',
+                            value: montantVentes,
+                            subtitle: 'Vos ventes attribuées',
+                            icon: Icons.account_balance_wallet_outlined,
+                            color: const Color(0xFF15803D),
+                          ),
+                        ),
+                        SizedBox(
+                          width: largeurCarte,
+                          child: _buildVendeurKpi(
+                            title: 'Livraisons confirmées',
+                            value: nombreLivraisons,
+                            subtitle: 'Commandes du jour',
+                            icon: Icons.local_shipping_outlined,
+                            color: const Color(0xFF2563EB),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (erreurMesVentes != null) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Impossible de charger les ventes du jour.',
+                        style: TextStyle(color: Color(0xFFB91C1C)),
+                      ),
+                    ],
+                    const SizedBox(height: 24),
+                    const Text(
+                      'Actions rapides',
+                      style: TextStyle(
+                        color: Color(0xFF111827),
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const SizedBox(height: 36),
-                          const Text(
-                            'Livraisons:',
-                            style: TextStyle(color: bleuNuit, fontSize: 20),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            chargementMesVentes || erreurMesVentes != null
-                                ? '—'
-                                : '${commandesConfirmeesDuJour(mesCommandes, DateTime.now()).length}',
-                            style: const TextStyle(
-                              color: bleuNuit,
-                              fontSize: 32,
-                              height: 1,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ],
-                      ),
+                    const SizedBox(height: 12),
+                    Wrap(
+                      spacing: 12,
+                      runSpacing: 12,
+                      children: [
+                        for (final carte in cartesActions)
+                          SizedBox(width: largeurCarte, child: carte),
+                      ],
                     ),
                   ],
                 ),
               ),
-              if (erreurMesVentes != null)
-                const Text('Impossible de charger les ventes du jour.'),
-              const SizedBox(height: 16),
-              _buildMenuCard(
-                icon: Icons.receipt_long,
-                title: 'Ventes du jour',
-                subtitle:
-                    'Ventes et frais des commandes\nqui vous sont attribuées',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => VentesJourPage(role: widget.role),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _buildMenuCard(
-                icon: Icons.account_balance_wallet,
-                title: 'Dépenses du jour',
-                subtitle: 'Soumettre et suivre vos dépenses',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        const DepensesJourPage(role: 'VENDEUR', modeJour: true),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              _buildMenuCard(
-                icon: Icons.description,
-                title: 'Mes ventes',
-                subtitle: '${_formatFcfa(totalMesVentesDuJour)} FCFA',
-                onTap: () {
-                  setState(() => onglet = 1);
-                  unawaited(chargerMesVentes());
-                },
-                badge: null,
-                compact: true,
-              ),
-              const SizedBox(height: 12),
-              _buildMenuCard(
-                icon: Icons.local_shipping,
-                title: 'Livraisons à effectuer',
-                onTap: _ouvrirLivraisons,
-                badge: livraisonsEnAttente,
-                compact: true,
-              ),
-              if (_brouillonsActifs) ...[
-                const SizedBox(height: 12),
-                FutureBuilder<int>(
-                  future: _nombreBrouillons,
-                  builder: (context, snapshot) => _buildMenuCard(
-                    icon: Icons.drafts_outlined,
-                    title: 'Mes catalogues',
-                    subtitle: snapshot.hasError
-                        ? 'Nombre indisponible'
-                        : 'Consulter mes catalogues de vente',
-                    onTap: _ouvrirBrouillons,
-                    badge: snapshot.hasError ? null : snapshot.data,
-                    erreurBadge: snapshot.hasError,
-                    compact: true,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 12),
-              _buildMenuCard(
-                icon: Icons.qr_code_2,
-                title: 'Étiquettes à imprimer',
-                onTap: _ouvrirEtiquettes,
-                badge: etiquettesEnAttente,
-                compact: true,
-              ),
-              const SizedBox(height: 12),
-              _buildMenuCard(
-                icon: Icons.print_outlined,
-                title: 'Réimprimer étiquette',
-                subtitle: 'Demander une impression et imprimer les validées',
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        const ReimpressionEtiquettesPage(role: 'VENDEUR'),
-                  ),
-                ),
-                compact: true,
-              ),
-              const SizedBox(height: 20),
-            ],
+            ),
           ),
         ),
-      ),
-    ),
+      );
+    },
   );
+
+  Widget _buildVendeurKpi({
+    required String title,
+    required String value,
+    required String subtitle,
+    required IconData icon,
+    required Color color,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A111827),
+            blurRadius: 10,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: 0.1),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: color, size: 21),
+          ),
+          const SizedBox(width: 11),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Color(0xFF6B7280),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF111827),
+                    fontSize: 19,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: const TextStyle(
+                    color: Color(0xFF9CA3AF),
+                    fontSize: 11,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _buildMenuCard({
     required IconData icon,
@@ -2176,8 +2284,8 @@ class _VendeusePageState extends State<VendeusePage> {
       child: InkWell(
         onTap: onTap,
         child: Container(
-          constraints: BoxConstraints(minHeight: compact ? 96 : 112),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          constraints: BoxConstraints(minHeight: compact ? 84 : 96),
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 12),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(color: const Color(0xFFE8EDF3)),
@@ -2192,13 +2300,13 @@ class _VendeusePageState extends State<VendeusePage> {
           child: Row(
             children: [
               Container(
-                width: 62,
-                height: 62,
+                width: 42,
+                height: 42,
                 decoration: BoxDecoration(
                   color: const Color(0xFFEAF1FF),
                   borderRadius: BorderRadius.circular(14),
                 ),
-                child: Icon(icon, color: bleuNuit, size: 38),
+                child: Icon(icon, color: bleuNuit, size: 22),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -2207,7 +2315,7 @@ class _VendeusePageState extends State<VendeusePage> {
                         title,
                         style: const TextStyle(
                           color: bleuNuit,
-                          fontSize: 20,
+                          fontSize: 14,
                           fontWeight: FontWeight.w800,
                         ),
                       )
@@ -2219,17 +2327,19 @@ class _VendeusePageState extends State<VendeusePage> {
                             title,
                             style: const TextStyle(
                               color: bleuNuit,
-                              fontSize: 20,
-                              height: 1.05,
+                              fontSize: 14,
+                              height: 1.15,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
-                          const SizedBox(height: 8),
+                          const SizedBox(height: 4),
                           Text(
                             subtitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
-                              color: bleuNuit,
-                              fontSize: 16,
+                              color: Color(0xFF6B7280),
+                              fontSize: 11,
                               height: 1.15,
                             ),
                           ),
@@ -2238,8 +2348,8 @@ class _VendeusePageState extends State<VendeusePage> {
               ),
               if (erreurBadge || (badge != null && badge > 0))
                 Container(
-                  width: 48,
-                  height: 48,
+                  width: 30,
+                  height: 30,
                   alignment: Alignment.center,
                   decoration: const BoxDecoration(
                     color: Color(0xFFE53935),
@@ -2249,13 +2359,17 @@ class _VendeusePageState extends State<VendeusePage> {
                     erreurBadge ? '!' : '$badge',
                     style: const TextStyle(
                       color: Colors.white,
-                      fontSize: 22,
+                      fontSize: 14,
                       fontWeight: FontWeight.w900,
                     ),
                   ),
                 )
               else
-                const Icon(Icons.chevron_right, color: bleuNuit, size: 34),
+                const Icon(
+                  Icons.chevron_right,
+                  color: Color(0xFF9CA3AF),
+                  size: 22,
+                ),
             ],
           ),
         ),

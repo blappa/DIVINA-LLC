@@ -80,87 +80,246 @@ class _PageEmployesState extends State<PageEmployes> {
               employe.email.toLowerCase().contains(recherche));
     }).toList();
 
+    final tousLesEmployes = widget.employes();
+    final proprietaires = tousLesEmployes
+        .where((employe) => employe.role == 'PROPRIETAIRE')
+        .length;
+    final gestionnaires = tousLesEmployes
+        .where((employe) => employe.role == 'GESTIONNAIRE')
+        .length;
+    final vendeurs = tousLesEmployes
+        .where((employe) => employe.role == 'VENDEUR')
+        .length;
+
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Utilisateurs'),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: FilledButton.icon(
-              onPressed: () => _executer(widget.onNouveau),
-              style: FilledButton.styleFrom(
-                backgroundColor: rougeC,
-                foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+      backgroundColor: const Color(0xFFF5F6F8),
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
               ),
-              icon: const Icon(Icons.person_add_alt_1, size: 18),
-              label: const Text(
-                'NOUVEL EMPLOYÉ',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1180),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Retour',
+                          onPressed: () => Navigator.maybePop(context),
+                          icon: const Icon(Icons.arrow_back),
+                          color: const Color(0xFF4B5563),
+                        ),
+                        const Icon(Icons.groups_outlined, color: bleuNuit),
+                        const SizedBox(width: 10),
+                        const Expanded(
+                          child: Text(
+                            'Employés',
+                            style: TextStyle(
+                              color: bleuNuit,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        FilledButton.icon(
+                          onPressed: () => _executer(widget.onNouveau),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: rougeC,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                          ),
+                          icon: const Icon(Icons.add, size: 18),
+                          label: const Text(
+                            'NOUVEL EMPLOYÉ',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ),
-          ),
-        ],
-      ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          final desktop = constraints.maxWidth >= 900;
-          return Column(
-            children: [
-              _buildToolbar(desktop),
-              const Divider(height: 1),
-              Expanded(
-                child: liste.isEmpty
-                    ? const CadreListeVide('Aucun employé trouvé.')
-                    : desktop
-                    ? _buildTable(liste, libelles)
-                    : _buildCards(liste, libelles),
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1180),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final desktop = constraints.maxWidth >= 768;
+                      final wide = constraints.maxWidth >= 1024;
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+                        child: Column(
+                          children: [
+                            _buildToolbar(wide),
+                            const SizedBox(height: 14),
+                            Expanded(
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  border: Border.all(
+                                    color: const Color(0xFFE5E7EB),
+                                  ),
+                                  borderRadius: BorderRadius.circular(14),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x0A111827),
+                                      blurRadius: 12,
+                                      offset: Offset(0, 3),
+                                    ),
+                                  ],
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: Column(
+                                  children: [
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 18,
+                                        vertical: 14,
+                                      ),
+                                      child: Wrap(
+                                        spacing: 16,
+                                        runSpacing: 6,
+                                        crossAxisAlignment:
+                                            WrapCrossAlignment.center,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              const Icon(
+                                                Icons.groups_outlined,
+                                                size: 19,
+                                                color: bleuNuit,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Flexible(
+                                                child: Text(
+                                                  '${liste.length} employés enregistrés',
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          Text(
+                                            '$proprietaires Propriétaires · '
+                                            '$gestionnaires Gestionnaires · '
+                                            '$vendeurs Vendeur(s)',
+                                            style: const TextStyle(
+                                              color: Color(0xFF6B7280),
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const Divider(
+                                      height: 1,
+                                      color: Color(0xFFE5E7EB),
+                                    ),
+                                    Expanded(
+                                      child: liste.isEmpty
+                                          ? const CadreListeVide(
+                                              'Aucun employé trouvé.',
+                                            )
+                                          : desktop
+                                          ? _buildTable(liste, libelles)
+                                          : _buildCards(liste, libelles),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
               ),
-            ],
-          );
-        },
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildToolbar(bool desktop) {
+  Widget _buildToolbar(bool wide) {
     final recherche = SizedBox(
-      width: desktop ? 300 : double.infinity,
+      width: wide ? 280 : double.infinity,
       child: TextField(
         decoration: const InputDecoration(
           prefixIcon: Icon(Icons.search),
-          hintText: 'Rechercher un employé',
+          hintText: 'Rechercher un employé...',
           border: OutlineInputBorder(),
           isDense: true,
         ),
         onChanged: (value) => setState(() => _recherche = value),
       ),
     );
-    final filtresRoles = Wrap(
-      spacing: 6,
-      runSpacing: 4,
-      children: [
-        for (final (valeur, libelle) in _roles)
-          ChoiceChip(
-            key: ValueKey('role-filter-$valeur'),
-            label: Text(libelle),
-            selected: _role == valeur,
-            onSelected: (_) => setState(() => _role = valeur),
-            visualDensity: VisualDensity.compact,
-          ),
-      ],
+    final filtresRoles = SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          for (final (valeur, libelle) in _roles) ...[
+            if (valeur != _roles.first.$1) const SizedBox(width: 8),
+            ChoiceChip(
+              key: ValueKey('role-filter-$valeur'),
+              label: Text(libelle),
+              selected: _role == valeur,
+              selectedColor: rougeC,
+              labelStyle: TextStyle(
+                color: _role == valeur ? Colors.white : const Color(0xFF374151),
+                fontWeight: FontWeight.w600,
+              ),
+              onSelected: (_) => setState(() => _role = valeur),
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
+        ],
+      ),
     );
     final groupe = SizedBox(
-      width: desktop ? 210 : double.infinity,
+      width: wide ? 220 : double.infinity,
       child: FiltreGroupe(
         valeur: _groupe,
         onChanged: (value) => setState(() => _groupe = value),
       ),
     );
 
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
-      child: desktop
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+        borderRadius: BorderRadius.circular(14),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A111827),
+            blurRadius: 12,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: wide
           ? Row(
               children: [
                 recherche,
@@ -175,7 +334,8 @@ class _PageEmployesState extends State<PageEmployes> {
               children: [
                 recherche,
                 const SizedBox(height: 8),
-                filtresRoles,
+                SizedBox(width: double.infinity, child: filtresRoles),
+                const SizedBox(height: 8),
                 groupe,
               ],
             ),
@@ -192,11 +352,10 @@ class _PageEmployesState extends State<PageEmployes> {
           dataRowMinHeight: 62,
           dataRowMaxHeight: 72,
           columns: const [
-            DataColumn(label: Text('EMPLOYÉ / NOM')),
+            DataColumn(label: Text('EMPLOYÉ')),
             DataColumn(label: Text('E-MAIL')),
             DataColumn(label: Text('RÔLE')),
-            DataColumn(label: Text('GROUPE / AGENCE')),
-            DataColumn(label: Text('STATUT')),
+            DataColumn(label: Text('GROUPE')),
             DataColumn(label: Text('ACTIONS')),
           ],
           rows: [
@@ -208,17 +367,61 @@ class _PageEmployesState extends State<PageEmployes> {
                     InkWell(
                       onTap: () => _executer(() => widget.onModifier(personne)),
                       child: SizedBox(
-                        width: 185,
-                        child: Text(
-                          '${personne.prenom} ${personne.nom}',
-                          style: const TextStyle(fontWeight: FontWeight.w600),
-                          overflow: TextOverflow.ellipsis,
+                        width: 250,
+                        child: Row(
+                          children: [
+                            CircleAvatar(
+                              radius: 18,
+                              backgroundColor: _couleurRole(personne.role),
+                              child: Text(
+                                personne.prenom.isEmpty
+                                    ? '?'
+                                    : personne.prenom[0].toUpperCase(),
+                                style: const TextStyle(color: Colors.white),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${personne.prenom} ${personne.nom}',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  Text(
+                                    personne.email,
+                                    style: const TextStyle(
+                                      color: Color(0xFF6B7280),
+                                      fontSize: 12,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
                   ),
                   DataCell(_emailCell(personne.email)),
-                  DataCell(_roleBadge(personne.role)),
+                  DataCell(
+                    Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _roleBadge(personne.role),
+                        const SizedBox(height: 4),
+                        _statutBadge(personne.actif),
+                      ],
+                    ),
+                  ),
                   DataCell(
                     SizedBox(
                       width: 150,
@@ -228,7 +431,6 @@ class _PageEmployesState extends State<PageEmployes> {
                       ),
                     ),
                   ),
-                  DataCell(_statutBadge(personne.actif)),
                   DataCell(_actions(personne)),
                 ],
               ),
@@ -248,8 +450,13 @@ class _PageEmployesState extends State<PageEmployes> {
         return Card(
           key: ValueKey('employee-row-${personne.id}'),
           margin: const EdgeInsets.symmetric(vertical: 5),
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            side: const BorderSide(color: Color(0xFFE5E7EB)),
+            borderRadius: BorderRadius.circular(12),
+          ),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
+            padding: const EdgeInsets.fromLTRB(14, 10, 10, 12),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -280,19 +487,21 @@ class _PageEmployesState extends State<PageEmployes> {
                         ),
                       ),
                     ),
-                    _roleBadge(personne.role),
+                    _actions(personne),
                   ],
                 ),
                 Padding(
-                  padding: const EdgeInsets.only(left: 48, top: 4),
+                  padding: const EdgeInsets.only(left: 48, top: 2),
                   child: _emailCell(personne.email, compact: true),
                 ),
                 Padding(
-                  padding: const EdgeInsets.only(left: 48, top: 4),
+                  padding: const EdgeInsets.only(left: 48, top: 5),
                   child: Wrap(
-                    spacing: 14,
-                    runSpacing: 4,
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
+                      _roleBadge(personne.role),
                       _detail(
                         Icons.groups_outlined,
                         libelles[personne.groupeId] ?? 'Sans groupe',
@@ -300,10 +509,6 @@ class _PageEmployesState extends State<PageEmployes> {
                       _statutBadge(personne.actif),
                     ],
                   ),
-                ),
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: _actions(personne),
                 ),
               ],
             ),
@@ -354,14 +559,6 @@ class _PageEmployesState extends State<PageEmployes> {
           iconSize: 19,
           onPressed: () => _executer(() => widget.onModifier(personne)),
           icon: const Icon(Icons.edit_outlined),
-        ),
-        IconButton(
-          tooltip: 'Réinitialiser le mot de passe',
-          visualDensity: VisualDensity.compact,
-          iconSize: 19,
-          onPressed: () =>
-              _executer(() => widget.onAction('reinitialiser', personne)),
-          icon: const Icon(Icons.lock_reset_outlined),
         ),
         PopupMenuButton<String>(
           tooltip: 'Autres actions',
@@ -451,8 +648,9 @@ class _PageEmployesState extends State<PageEmployes> {
   }
 
   Color _couleurRole(String role) => switch (role) {
-    'PROPRIETAIRE' => rougeC,
-    'GESTIONNAIRE' => vertC,
+    'PROPRIETAIRE' => const Color(0xFF7C3AED),
+    'GESTIONNAIRE' => const Color(0xFF2563EB),
+    'VENDEUR' => const Color(0xFF059669),
     _ => bleuC,
   };
 

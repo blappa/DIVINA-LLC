@@ -811,7 +811,151 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Dépense aujourd’hui'), findsNothing);
     expect(find.text('Dépense hier'), findsNothing);
-    expect(find.text('Aucune dépense.'), findsOneWidget);
+    expect(find.text('Aucune dépense enregistrée aujourd’hui'), findsOneWidget);
+  });
+
+  testWidgets('dashboard propriétaire modernisé sans bouton flottant', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    final anciennesDepenses = Donnees.depenses;
+    final anciennesVentes = Donnees.ventesJour;
+    final anciensProduits = Donnees.produits;
+    final anciensEmployes = GestionEmployes.liste;
+    Donnees.depenses = [];
+    Donnees.ventesJour = [];
+    Donnees.produits = [];
+    GestionEmployes.liste = [];
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.depenses = anciennesDepenses;
+      Donnees.ventesJour = anciennesVentes;
+      Donnees.produits = anciensProduits;
+      GestionEmployes.liste = anciensEmployes;
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+
+    for (final section in [
+      'Actions rapides',
+      'Analyse & Objectifs',
+      'AUJOURD’HUI',
+      'Ventes Jour',
+      'Dépenses Jour',
+      'Profit Jour',
+      'Marge',
+      'BÉNÉFICE NET DU JOUR',
+      'CHIFFRE D’AFFAIRES DU MOIS',
+      'Dépenses du jour',
+      'Ventes par vendeur',
+      'Alertes Stock',
+    ]) {
+      expect(find.text(section), findsOneWidget);
+    }
+    expect(find.byType(FloatingActionButton), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dashboard gestionnaire adapté aux droits et au mobile', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    final anciennesDepenses = Donnees.depenses;
+    final anciennesVentes = Donnees.ventesJour;
+    final anciensProduits = Donnees.produits;
+    Donnees.depenses = [];
+    Donnees.ventesJour = [];
+    Donnees.produits = [];
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.depenses = anciennesDepenses;
+      Donnees.ventesJour = anciennesVentes;
+      Donnees.produits = anciensProduits;
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: GestionnairePage()));
+    await tester.pumpAndSettle();
+
+    for (final section in [
+      'AUJOURD’HUI',
+      'Ventes Jour',
+      'Dépenses Jour',
+      'Articles en stock',
+      'Alertes stock',
+      'Actions rapides',
+      'Nouvelle commande',
+      'Ventes par vendeur',
+      'Alertes rupture',
+    ]) {
+      expect(find.text(section), findsOneWidget);
+    }
+    expect(find.text('Employés'), findsNothing);
+    expect(find.text('Statistiques'), findsNothing);
+    expect(find.byType(FloatingActionButton), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('dashboard vendeur conserve uniquement ses actions autorisées', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    final anciennesVentes = Donnees.ventesJour;
+    final anciensProduits = Donnees.produits;
+    Donnees.ventesJour = [];
+    Donnees.produits = [
+      Produit(
+        '123',
+        'Article avec un nom long pour vérifier la carte de vente desktop',
+        500,
+        10,
+        'Divers',
+        200,
+      ),
+    ];
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(() {
+      Donnees.ventesJour = anciennesVentes;
+      Donnees.produits = anciensProduits;
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: VendeusePage()));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('Menu').last);
+    await tester.pumpAndSettle();
+
+    for (final section in [
+      'AUJOURD’HUI',
+      'Livraisons confirmées',
+      'Actions rapides',
+      'PLACER UNE COMMANDE',
+      'Dépenses du jour',
+      'Livraisons à effectuer',
+      'Étiquettes à imprimer',
+      'Réimprimer étiquette',
+    ]) {
+      expect(find.text(section), findsOneWidget);
+    }
+    expect(find.text('Ventes du jour'), findsNWidgets(2));
+    expect(find.text('Employés'), findsNothing);
+    expect(find.text('Statistiques'), findsNothing);
+    expect(find.byType(FloatingActionButton), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    tester.view.physicalSize = const Size(320, 800);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('conserve les listes quand elles contiennent des données', (
@@ -964,18 +1108,15 @@ void main() {
 
       await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('ALERTES STOCK'));
+      await tester.ensureVisible(find.text('Alertes Stock'));
       await tester.pumpAndSettle();
 
       expect(find.text('Stock : 2'), findsWidgets);
       expect(find.text('900 FCFA'), findsNothing);
-      expect(find.text('Achat : 400 FCFA'), findsWidgets);
+      expect(find.text('Achat : 400 FCFA'), findsNothing);
       expect(find.text('ARTICLES EN STOCK'), findsNothing);
       expect(tester.takeException(), isNull);
-      final recherche = find.widgetWithText(
-        TextField,
-        'Rechercher un article ou un code-barres',
-      );
+      final recherche = find.byKey(const ValueKey('dashboard-stock-search'));
       await tester.ensureVisible(recherche);
       await tester.enterText(recherche, 'inconnu');
       await tester.pumpAndSettle();
@@ -1207,7 +1348,7 @@ void main() {
     ];
     await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
     await tester.pumpAndSettle();
-    expect(find.text('Aucune vente'), findsOneWidget);
+    expect(find.text('Aucune vente enregistrée aujourd’hui'), findsOneWidget);
     expect(find.text('0 ventes'), findsNothing);
   });
 
@@ -1230,20 +1371,16 @@ void main() {
     GestionEmployes.liste = [];
     await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
     await tester.pumpAndSettle();
-    for (final message in [
-      'Aucune dépense.',
-      'Aucune vente',
-      'Aucune alerte',
-      'Aucun employé trouvé.',
-    ]) {
-      expect(
-        find.ancestor(
-          of: find.text(message),
-          matching: find.byType(CadreListeVide),
-        ),
-        findsOneWidget,
-      );
-    }
+    expect(find.text('Aucune dépense enregistrée aujourd’hui'), findsOneWidget);
+    expect(find.text('Aucune vente enregistrée aujourd’hui'), findsOneWidget);
+    expect(
+      find.ancestor(
+        of: find.text('Aucune alerte'),
+        matching: find.byType(CadreListeVide),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Aucun employé trouvé.'), findsNothing);
   });
 
   testWidgets('le tableau de bord propriétaire affiche le compteur de photos', (

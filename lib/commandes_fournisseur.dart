@@ -1735,9 +1735,14 @@ class CommandesFournisseurPage extends StatefulWidget {
 }
 
 class CommandesFournisseursEnAttenteBanniere extends StatefulWidget {
-  const CommandesFournisseursEnAttenteBanniere({super.key, required this.role});
+  const CommandesFournisseursEnAttenteBanniere({
+    super.key,
+    required this.role,
+    this.compact = false,
+  });
 
   final String role;
+  final bool compact;
 
   @override
   State<CommandesFournisseursEnAttenteBanniere> createState() =>
@@ -1795,7 +1800,59 @@ class _CommandesFournisseursEnAttenteBanniereState
                 commande['statut'] == 'PARTIELLE',
           )
           .length;
-      if (nombre == 0) return const SizedBox.shrink();
+      if (nombre == 0 && !widget.compact) return const SizedBox.shrink();
+      if (widget.compact) {
+        return Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: const Color(0xFFFFF8E7),
+            border: Border.all(color: const Color(0xFFF3D58A)),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              const Icon(Icons.inventory_2_outlined, color: Color(0xFF9A6700)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Commande en attente ($nombre)',
+                      style: const TextStyle(
+                        color: Color(0xFF713F12),
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    const Text(
+                      'Colis prêts à être réceptionnés en stock',
+                      style: TextStyle(color: Color(0xFF854D0E), fontSize: 12),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: nombre == 0 ? null : _ouvrirReception,
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFF43F5E),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                  textStyle: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                child: const Text('RÉCEPTIONNER'),
+              ),
+            ],
+          ),
+        );
+      }
       return Card(
         color: Colors.orange.shade100,
         child: ListTile(

@@ -83,7 +83,7 @@ void main() {
 
     expect(find.byType(DataTable), findsOneWidget);
     expect(find.text('NOUVEL EMPLOYÉ'), findsOneWidget);
-    expect(find.text('GROUPE / AGENCE'), findsOneWidget);
+    expect(find.text('GROUPE'), findsOneWidget);
     expect(find.text('Tous'), findsOneWidget);
     expect(
       find.descendant(
@@ -112,6 +112,31 @@ void main() {
     expect(find.byType(DataTable), findsNothing);
     expect(find.byKey(const ValueKey('employee-row-owner')), findsOneWidget);
     expect(find.byTooltip('Copier l’adresse e-mail'), findsNWidgets(2));
+    expect(find.byTooltip('Modifier l’employé'), findsNWidgets(2));
+    expect(find.byTooltip('Autres actions'), findsNWidgets(2));
     expect(find.text('Bloqué'), findsOneWidget);
+    expect(
+      tester
+          .widgetList<SingleChildScrollView>(find.byType(SingleChildScrollView))
+          .any((scrollView) => scrollView.scrollDirection == Axis.horizontal),
+      isTrue,
+    );
+  });
+
+  testWidgets('bascule en cartes sous 768 pixels et en tableau à 768', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(767, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(find.byType(DataTable), findsNothing);
+
+    tester.view.physicalSize = const Size(768, 844);
+    await tester.pumpAndSettle();
+    expect(find.byType(DataTable), findsOneWidget);
   });
 }

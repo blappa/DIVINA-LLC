@@ -238,6 +238,14 @@ void main() {
     final modifier = find.byTooltip('Modifier l’article');
     final generer = find.byTooltip('Générer un nouveau code-barres');
     final supprimer = find.byTooltip('Supprimer l’article');
+    expect(
+      find.descendant(of: generer, matching: find.byIcon(Icons.qr_code)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: generer, matching: find.byIcon(Icons.print_outlined)),
+      findsNothing,
+    );
     await tester.ensureVisible(generer);
     await tester.pumpAndSettle();
     expect(
@@ -255,6 +263,86 @@ void main() {
     expect(codesRegeneres, ['001']);
     expect(find.text('Code-barres : 002'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('regroupe les filtres rapides dans Filtres sur téléphone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.produits = anciensProduits;
+    });
+    Donnees.produits = [
+      Produit('001', 'Rupture', 900, 0, 'Divers', 400),
+      Produit('002', 'Sans prix', 0, 2, 'Divers', 400),
+      Produit('003', 'Rupture sans prix', 0, 0, 'Divers', 400),
+    ];
+    for (final produit in Donnees.produits) {
+      infos.add({
+        'code': produit.code,
+        'nom': produit.nom,
+        'prix_vente': produit.prixVente,
+        'quantite': produit.stock,
+        'categorie': produit.categorie,
+        'prix_achat': produit.prixAchat,
+        'prix_achat_usd': null,
+        'fournisseur_id': null,
+        'fournisseur_nom': null,
+        'fournisseur_localisation': null,
+        'created_at': '2026-12-01T10:00:00Z',
+        'nombre_photos': 0,
+      });
+    }
+
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ChoiceChip), findsNothing);
+
+    await tester.tap(find.text('Filtres'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ChoiceChip), findsNWidgets(4));
+    expect(find.text('Stock vide'), findsNothing);
+    expect(find.text('Sans photo dans la galerie'), findsNothing);
+
+    await tester.tap(find.text('En rupture'));
+    await tester.pumpAndSettle();
+    expect(find.text('Articles enregistrés : 2'), findsOneWidget);
+
+    await tester.tap(find.text('Sans prix de vente (2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Articles enregistrés : 1'), findsOneWidget);
+    expect(find.text('Rupture sans prix'), findsOneWidget);
+
+    await tester.tap(find.text('Tous'));
+    await tester.pumpAndSettle();
+    expect(find.text('Articles enregistrés : 2'), findsOneWidget);
+  });
+
+  testWidgets('conserve les quatre puces rapides sur écran large', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 800);
+    tester.view.devicePixelRatio = 1;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.produits = anciensProduits;
+    });
+    Donnees.produits = [Produit('001', 'Article', 900, 2, 'Divers', 400)];
+
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ChoiceChip), findsNWidgets(4));
   });
 
   testWidgets('carte lisible sur écran étroit sans modifier les données', (

@@ -272,7 +272,53 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     }).toList();
   }
 
+  Widget _filtresRapides() => Wrap(
+    spacing: 8,
+    children: [
+      ChoiceChip(
+        label: const Text('Tous'),
+        selected: !_stockVide && !_sansPhoto,
+        onSelected: (_) => setState(() {
+          _stockVide = false;
+          _sansPhoto = false;
+        }),
+        visualDensity: VisualDensity.compact,
+      ),
+      ChoiceChip(
+        label: const Text('En rupture'),
+        selected: _stockVide && !_sansPhoto,
+        onSelected: (_) => setState(() {
+          _stockVide = !_stockVide || _sansPhoto;
+          _sansPhoto = false;
+        }),
+        visualDensity: VisualDensity.compact,
+      ),
+      ChoiceChip(
+        label: const Text('Sans image'),
+        selected: _sansPhoto && !_stockVide,
+        onSelected: (_) {
+          setState(() {
+            _sansPhoto = !_sansPhoto || _stockVide;
+            _stockVide = false;
+          });
+          if (_sansPhoto && _infos == null) unawaited(_chargerInfos());
+        },
+        visualDensity: VisualDensity.compact,
+      ),
+      ChoiceChip(
+        key: const ValueKey('filter-sans-prix-vente'),
+        label: Text(
+          'Sans prix de vente (${Donnees.produits.where((p) => (p.prixVente ?? 0) <= 0).length})',
+        ),
+        selected: _sansPrixVente,
+        onSelected: (value) => setState(() => _sansPrixVente = value),
+        visualDensity: VisualDensity.compact,
+      ),
+    ],
+  );
+
   Widget _filtres() {
+    final mobile = MediaQuery.sizeOf(context).width <= 650;
     final infos = _infos;
     final fournisseurs = <String, ArticleStockInfo>{};
     for (final info in infos ?? <ArticleStockInfo>[]) {
@@ -291,6 +337,11 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
         if (ouvert && _infos == null) _chargerInfos();
       },
       children: [
+        if (mobile)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _filtresRapides(),
+          ),
         if (_chargementInfos)
           const Padding(
             padding: EdgeInsets.all(12),
@@ -335,18 +386,20 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                       _maxApplique = null;
                     }),
                   ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Stock vide'),
-                    value: _stockVide,
-                    onChanged: (value) => setState(() => _stockVide = value),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Sans photo dans la galerie'),
-                    value: _sansPhoto,
-                    onChanged: (value) => setState(() => _sansPhoto = value),
-                  ),
+                  if (!mobile) ...[
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Stock vide'),
+                      value: _stockVide,
+                      onChanged: (value) => setState(() => _stockVide = value),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Sans photo dans la galerie'),
+                      value: _sansPhoto,
+                      onChanged: (value) => setState(() => _sansPhoto = value),
+                    ),
+                  ],
                   if (widget.role == 'PROPRIETAIRE') ...[
                     if (!prixAutorise)
                       const Text(
@@ -617,7 +670,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                     child: IconButton(
                       tooltip: 'Générer un nouveau code-barres',
                       visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.print_outlined),
+                      icon: const Icon(Icons.qr_code),
                       onPressed: () => _modifierCodeBarres(produit),
                     ),
                   ),
@@ -980,59 +1033,14 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Wrap(
-                spacing: 8,
-                children: [
-                  ChoiceChip(
-                    label: const Text('Tous'),
-                    selected: !_stockVide && !_sansPhoto,
-                    onSelected: (_) => setState(() {
-                      _stockVide = false;
-                      _sansPhoto = false;
-                    }),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  ChoiceChip(
-                    label: const Text('En rupture'),
-                    selected: _stockVide && !_sansPhoto,
-                    onSelected: (_) => setState(() {
-                      _stockVide = !_stockVide || _sansPhoto;
-                      _sansPhoto = false;
-                    }),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  ChoiceChip(
-                    label: const Text('Sans image'),
-                    selected: _sansPhoto && !_stockVide,
-                    onSelected: (_) {
-                      setState(() {
-                        _sansPhoto = !_sansPhoto || _stockVide;
-                        _stockVide = false;
-                      });
-                      if (_sansPhoto && _infos == null) {
-                        unawaited(_chargerInfos());
-                      }
-                    },
-                    visualDensity: VisualDensity.compact,
-                  ),
-                  ChoiceChip(
-                    key: const ValueKey('filter-sans-prix-vente'),
-                    label: Text(
-                      'Sans prix de vente (${Donnees.produits.where((p) => (p.prixVente ?? 0) <= 0).length})',
-                    ),
-                    selected: _sansPrixVente,
-                    onSelected: (value) =>
-                        setState(() => _sansPrixVente = value),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
+          if (MediaQuery.sizeOf(context).width > 650)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: _filtresRapides(),
               ),
             ),
-          ),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 300),
             child: SingleChildScrollView(child: _filtres()),

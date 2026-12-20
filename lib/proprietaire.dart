@@ -12,7 +12,6 @@ import 'package:share_plus/share_plus.dart';
 import 'package:divina_shopping/app.dart';
 import 'article_image.dart';
 import 'galerie_articles.dart';
-import 'indicateurs_article.dart';
 import 'doublons_article.dart';
 import 'reconnaissance_photo.dart';
 import 'recherche_article.dart';
@@ -65,7 +64,6 @@ class ProprietairePage extends StatefulWidget {
 
 class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   bool get _dansCadre => widget.integreAuCadre || widget.cleCadre != null;
-  String filtre = 'TOUS', rech = '';
   bool enLigne = true;
   bool synchronisationEnCours = false;
   String _rechercheAlertes = '';
@@ -78,7 +76,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   Timer? _notificationsTimer;
   Timer? _actualisationJourTimer;
   final ScrollController _dashboardScrollController = ScrollController();
-  final GlobalKey _employesSectionKey = GlobalKey();
   String derniereSynchro = '29/11/2026 - 14:32';
   int navIndex = 0; // 0=Dashboard, 1=Statistiques, 2=Employes
 
@@ -1397,18 +1394,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         );
         return;
       case 'Créer un profil / Utilisateurs':
-        await Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (_) => PageEmployes(
-              employes: () => GestionEmployes.liste,
-              libellesGroupes: () => _libellesGroupes,
-              onNouveau: () => employe(null),
-              onModifier: employe,
-              onAction: _actionEmploye,
-            ),
-          ),
-        );
+        await _ouvrirEmployes();
         return;
       case 'Groupe':
         await Navigator.push(
@@ -1591,7 +1577,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   }
 
   Map<String, String> _libellesGroupes = {};
-  String? _groupeEmployes;
 
   Future<void> _actionEmploye(String action, Employe personne) async {
     if (action == 'modifier') {
@@ -1840,78 +1825,390 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     );
   }
 
-  // CENTRÉ : titre + stat centrés
-  Widget stat(String t, String v, Color c) => Container(
-    padding: const EdgeInsets.all(14),
+  String _formaterFcfa(int montant) => montant.toString().replaceAllMapped(
+    RegExp(r'\B(?=(\d{3})+(?!\d))'),
+    (_) => ' ',
+  );
+
+  String _dateAujourdhui() {
+    const jours = [
+      'Lundi',
+      'Mardi',
+      'Mercredi',
+      'Jeudi',
+      'Vendredi',
+      'Samedi',
+      'Dimanche',
+    ];
+    final date = heureCameroun(DateTime.now());
+    return '${jours[date.weekday - 1]} '
+        '${date.day.toString().padLeft(2, '0')}/'
+        '${date.month.toString().padLeft(2, '0')}/${date.year}';
+  }
+
+  Widget _carteKpi({
+    required String titre,
+    required String valeur,
+    required String sousTitre,
+    required IconData icone,
+    required Color couleur,
+  }) => Container(
+    padding: const EdgeInsets.all(16),
     decoration: BoxDecoration(
       color: Colors.white,
+      border: Border.all(color: const Color(0xFFE5E7EB)),
       borderRadius: BorderRadius.circular(14),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x0A111827),
+          blurRadius: 12,
+          offset: Offset(0, 3),
+        ),
+      ],
     ),
     child: Column(
-      crossAxisAlignment: CrossAxisAlignment.center,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          t,
-          textAlign: TextAlign.center,
-          style: const TextStyle(color: Colors.grey, fontSize: 12),
+        Row(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: couleur.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icone, color: couleur, size: 19),
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                titre,
+                style: const TextStyle(
+                  color: Color(0xFF374151),
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
         ),
-        const SizedBox(height: 4),
+        const Spacer(),
         Text(
-          v,
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: c),
+          valeur,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Color(0xFF111827),
+            fontSize: 22,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        const SizedBox(height: 3),
+        Text(
+          sousTitre,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(color: Color(0xFF6B7280), fontSize: 12),
         ),
       ],
     ),
   );
-  Widget titre(String t) => Center(
-    child: Text(
-      t,
-      textAlign: TextAlign.center,
-      style: const TextStyle(
-        fontSize: 18,
-        fontWeight: FontWeight.w900,
-        color: bleuNuit,
+
+  Widget _carteAction({
+    required IconData icone,
+    required String titre,
+    required String sousTitre,
+    required VoidCallback onTap,
+    bool primaire = false,
+    Color couleur = bleuC,
+  }) {
+    final fondCarte = primaire ? const Color(0xFFF43F5E) : Colors.white;
+    final couleurTexte = primaire ? Colors.white : const Color(0xFF111827);
+    return Material(
+      color: fondCarte,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            border: Border.all(
+              color: primaire ? fondCarte : const Color(0xFFE5E7EB),
+            ),
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0A111827),
+                blurRadius: 12,
+                offset: Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: primaire
+                      ? Colors.white.withValues(alpha: 0.18)
+                      : couleur.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  icone,
+                  color: primaire ? Colors.white : couleur,
+                  size: 21,
+                ),
+              ),
+              const SizedBox(width: 11),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      titre,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: couleurTexte,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      sousTitre,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: primaire
+                            ? Colors.white.withValues(alpha: 0.85)
+                            : const Color(0xFF6B7280),
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _carteRaccourci({
+    required IconData icone,
+    required String titre,
+    required String sousTitre,
+    required Color couleur,
+    required VoidCallback onTap,
+  }) => Material(
+    color: Colors.white,
+    borderRadius: BorderRadius.circular(14),
+    child: InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          border: Border.all(color: const Color(0xFFE5E7EB)),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: couleur.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(icone, color: couleur, size: 21),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    titre,
+                    style: const TextStyle(
+                      color: Color(0xFF111827),
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    sousTitre,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF6B7280),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Icon(Icons.chevron_right, color: Color(0xFF9CA3AF)),
+          ],
+        ),
       ),
     ),
   );
 
+  Widget _titreSection(String titre, {String? complement}) => Row(
+    children: [
+      Expanded(
+        child: Text(
+          titre,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            color: Color(0xFF111827),
+            fontSize: 16,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+      ),
+      if (complement != null) ...[
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(
+            complement,
+            textAlign: TextAlign.right,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Color(0xFF6B7280), fontSize: 12),
+          ),
+        ),
+      ],
+    ],
+  );
+
+  Future<void> _ouvrirEmployes() async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => PageEmployes(
+          employes: () => GestionEmployes.liste,
+          libellesGroupes: () => _libellesGroupes,
+          onNouveau: () => employe(null),
+          onModifier: employe,
+          onAction: _actionEmploye,
+        ),
+      ),
+    );
+    if (!mounted) return;
+    setState(() => navIndex = 0);
+  }
+
+  Widget _metriqueMois({
+    required String titre,
+    required String valeur,
+    required String detail,
+    Color couleurValeur = const Color(0xFF111827),
+    bool badge = false,
+  }) => Padding(
+    padding: const EdgeInsets.all(14),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(titre, style: const TextStyle(color: Color(0xFF6B7280))),
+        const SizedBox(height: 8),
+        Text(
+          valeur,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: couleurValeur,
+            fontSize: 20,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+        const SizedBox(height: 7),
+        if (badge)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFDCFCE7),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              detail,
+              style: const TextStyle(
+                color: Color(0xFF166534),
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          )
+        else
+          Text(
+            detail,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Color(0xFF6B7280), fontSize: 12),
+          ),
+      ],
+    ),
+  );
+
+  Widget _badgeStockAlerte(int stock) {
+    final couleur = stock <= 1
+        ? const Color(0xFFB91C1C)
+        : const Color(0xFFB45309);
+    final fondBadge = stock <= 1
+        ? const Color(0xFFFEE2E2)
+        : const Color(0xFFFFEDD5);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: fondBadge,
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Text(
+        'Stock : $stock',
+        style: TextStyle(
+          color: couleur,
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+    );
+  }
+
   void onNavTap(int i) {
     if (i == 1) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => const StatistiquesPage()),
-      ).then((_) {
-        if (mounted) setState(() {});
-      });
-      return;
-    }
-    setState(() => navIndex = i);
-    if (i == 0) {
-      if (_dashboardScrollController.hasClients) {
-        unawaited(
-          _dashboardScrollController.animateTo(
-            0,
-            duration: const Duration(milliseconds: 450),
-            curve: Curves.easeInOut,
-          ),
-        );
-      }
+      setState(() => navIndex = 1);
+      unawaited(
+        Navigator.push<void>(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const StatistiquesPage()),
+        ).then((_) {
+          if (mounted) setState(() => navIndex = 0);
+        }),
+      );
       return;
     }
     if (i == 2) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted) return;
-        final sectionContext = _employesSectionKey.currentContext;
-        if (sectionContext == null) return;
-        unawaited(
-          Scrollable.ensureVisible(
-            sectionContext,
-            duration: const Duration(milliseconds: 450),
-            curve: Curves.easeInOut,
-          ),
-        );
-      });
+      setState(() => navIndex = 2);
+      unawaited(_ouvrirEmployes());
+      return;
+    }
+    setState(() => navIndex = 0);
+    if (_dashboardScrollController.hasClients) {
+      unawaited(
+        _dashboardScrollController.animateTo(
+          0,
+          duration: const Duration(milliseconds: 450),
+          curve: Curves.easeInOut,
+        ),
+      );
     }
   }
 
@@ -1924,20 +2221,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           employe.role == 'VENDEUR' &&
           ventesAujourdhui.any((vente) => vente['vendeuse'] == employe.prenom),
     );
-    List<Employe> lf = GestionEmployes.liste
-        .where(
-          (e) =>
-              (filtre == 'TOUS' || e.role == filtre) &&
-              correspondGroupe(_groupeEmployes, e.groupeId) &&
-              (rech.isEmpty ||
-                  e.prenom.toLowerCase().contains(rech.toLowerCase())),
-        )
-        .toList();
     final toutesAlertes = Donnees.produits.where((p) => p.stock < 5).toList();
     final alertes = filtrerArticles(toutesAlertes, _rechercheAlertes);
     return Scaffold(
       key: widget.cleCadre,
-      backgroundColor: fond,
+      backgroundColor: const Color(0xFFF5F6F8),
       appBar: _dansCadre
           ? null
           : AppBar(
@@ -2186,603 +2474,877 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         ],
       ),
       body: Center(
-        child: SizedBox(
-          width: double.infinity,
-          child: SingleChildScrollView(
-            controller: _dashboardScrollController,
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 112),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: enLigne ? Colors.green.shade50 : Colors.red.shade50,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                      color: enLigne ? Colors.green : Colors.red,
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        enLigne ? Icons.wifi : Icons.wifi_off,
-                        color: enLigne ? Colors.green : Colors.red,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1180),
+          child: SizedBox(
+            width: double.infinity,
+            child: SingleChildScrollView(
+              controller: _dashboardScrollController,
+              padding: const EdgeInsets.fromLTRB(16, 20, 16, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final syncCard = Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: enLigne
+                              ? const Color(0xFFEAF8EF)
+                              : const Color(0xFFFEF2F2),
+                          border: Border.all(
+                            color: enLigne
+                                ? const Color(0xFFB7E4C7)
+                                : const Color(0xFFFECACA),
+                          ),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
                           children: [
-                            Text(
-                              enLigne ? 'EN LIGNE' : 'HORS LIGNE',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w900,
-                                color: enLigne ? Colors.green : Colors.red,
+                            Container(
+                              width: 10,
+                              height: 10,
+                              decoration: BoxDecoration(
+                                color: enLigne
+                                    ? const Color(0xFF16A34A)
+                                    : const Color(0xFFDC2626),
+                                shape: BoxShape.circle,
                               ),
                             ),
-                            Text(
-                              'Derniere synchro : $derniereSynchro',
-                              style: const TextStyle(fontSize: 12),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    enLigne ? 'EN LIGNE' : 'HORS LIGNE',
+                                    style: TextStyle(
+                                      color: enLigne
+                                          ? const Color(0xFF166534)
+                                          : const Color(0xFF991B1B),
+                                      fontWeight: FontWeight.w900,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Dernière synchro : $derniereSynchro',
+                                    style: const TextStyle(
+                                      color: Color(0xFF4B5563),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton.icon(
+                              onPressed: synchronisationEnCours ? null : sync,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF334155),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 10,
+                                ),
+                                textStyle: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              icon: const Icon(Icons.refresh, size: 15),
+                              label: Text(
+                                synchronisationEnCours
+                                    ? 'EN COURS...'
+                                    : 'SYNCHRONISER',
+                              ),
                             ),
                           ],
                         ),
-                      ),
-                      ElevatedButton(
-                        onPressed: synchronisationEnCours ? null : sync,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.black87,
-                          foregroundColor: Colors.white,
-                        ),
-                        child: Text(
-                          synchronisationEnCours
-                              ? 'EN COURS...'
-                              : 'SYNCHRONISER',
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
-                const CommandesFournisseursEnAttenteBanniere(
-                  role: 'PROPRIETAIRE',
-                ),
-                const SizedBox(height: 12),
-                SizedBox(
-                  width: double.infinity,
-                  height: 50,
-                  child: ElevatedButton.icon(
-                    onPressed: () async {
-                      await Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const StatistiquesPage(),
-                        ),
                       );
-                      if (mounted) setState(() {});
+                      const receptionCard =
+                          CommandesFournisseursEnAttenteBanniere(
+                            role: 'PROPRIETAIRE',
+                            compact: true,
+                          );
+                      if (constraints.maxWidth < 768) {
+                        return Column(
+                          children: [
+                            syncCard,
+                            const SizedBox(height: 12),
+                            receptionCard,
+                          ],
+                        );
+                      }
+                      return Row(
+                        children: [
+                          Expanded(child: syncCard),
+                          const SizedBox(width: 16),
+                          const Expanded(child: receptionCard),
+                        ],
+                      );
                     },
-                    icon: const Icon(Icons.bar_chart),
-                    label: const Text('VOIR STATISTIQUES'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: bleuNuit,
-                      foregroundColor: Colors.white,
-                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: OutlinedButton.icon(
-                    onPressed: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                        builder: (_) => const SimulationObjectifPage(),
-                      ),
-                    ),
-                    icon: const Icon(Icons.track_changes),
-                    label: const Text('SIMULATION D’OBJECTIF'),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => const VendeusePage(
-                              role: 'PROPRIETAIRE',
-                              afficherActionsCompte: false,
+                  const SizedBox(height: 24),
+                  _titreSection('Actions rapides'),
+                  const SizedBox(height: 12),
+                  LayoutBuilder(
+                    builder: (context, constraints) => GridView.count(
+                      crossAxisCount: constraints.maxWidth >= 1024
+                          ? 4
+                          : constraints.maxWidth >= 600
+                          ? 2
+                          : 1,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      mainAxisExtent: 96,
+                      children: [
+                        _carteAction(
+                          icone: Icons.shopping_cart_outlined,
+                          titre: 'Vendre · Nouvelle commande',
+                          sousTitre: 'Créer une vente client',
+                          primaire: true,
+                          onTap: nouvelleCommandeVente,
+                        ),
+                        _carteAction(
+                          icone: Icons.local_shipping_outlined,
+                          titre: 'Approvisionner',
+                          sousTitre: 'Nouveau bon fournisseur',
+                          couleur: const Color(0xFF2563EB),
+                          onTap: appro,
+                        ),
+                        _carteAction(
+                          icone: Icons.receipt_long_outlined,
+                          titre: 'Ajout dépense',
+                          sousTitre: 'Enregistrer une dépense',
+                          couleur: const Color(0xFFD97706),
+                          onTap: depense,
+                        ),
+                        _carteAction(
+                          icone: Icons.calendar_month_outlined,
+                          titre: 'Ventes du jour',
+                          sousTitre: 'Historique du jour',
+                          couleur: const Color(0xFF16A34A),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => VentesJourPage(
+                                role: 'PROPRIETAIRE',
+                                onRapport: rapport,
+                              ),
                             ),
                           ),
                         ),
-                        icon: const Icon(Icons.point_of_sale),
-                        label: const Text('VENDRE'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.black87,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(0, 50),
-                        ),
-                      ),
+                      ],
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: appro,
-                        icon: const Icon(Icons.inventory),
-                        label: const Text('APPROVISIONNER'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: bleuC,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(0, 50),
+                  ),
+                  const SizedBox(height: 24),
+                  _titreSection('Analyse & Objectifs'),
+                  const SizedBox(height: 12),
+                  LayoutBuilder(
+                    builder: (context, constraints) => GridView.count(
+                      crossAxisCount: constraints.maxWidth >= 768 ? 2 : 1,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      mainAxisExtent: 128,
+                      children: [
+                        _carteRaccourci(
+                          icone: Icons.bar_chart,
+                          titre: 'Voir statistiques',
+                          sousTitre:
+                              'Chiffre d’affaires, top articles et tendances',
+                          couleur: bleuNuit,
+                          onTap: () async {
+                            await Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const StatistiquesPage(),
+                              ),
+                            );
+                            if (mounted) setState(() {});
+                          },
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: depense,
-                        icon: const Icon(Icons.money_off),
-                        label: const Text('AJOUT DEPENSE'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.orange,
-                          foregroundColor: Colors.white,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () => Navigator.push(
-                          context,
-                          MaterialPageRoute(
-                            builder: (_) => VentesJourPage(
-                              role: 'PROPRIETAIRE',
-                              onRapport: rapport,
+                        _carteRaccourci(
+                          icone: Icons.track_changes,
+                          titre: 'Simulation d’objectif',
+                          sousTitre:
+                              'Projeter vos ventes et objectifs mensuels',
+                          couleur: const Color(0xFF0F766E),
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const SimulationObjectifPage(),
                             ),
                           ),
                         ),
-                        icon: const Icon(Icons.receipt_long),
-                        label: const Text('VENTES DU JOUR'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: vertC,
-                          foregroundColor: Colors.white,
-                        ),
-                      ),
+                      ],
                     ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                const SizedBox(height: 20),
-                titre('AUJOURD HUI'), const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: stat('Ventes Jour', '$ventesTotal FCFA', rougeC),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: stat(
-                        'Depenses Jour',
-                        '$depensesTotal FCFA',
-                        Colors.orange,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: stat(
-                        'Profit Jour',
-                        '$profitJour FCFA',
-                        Colors.green,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: stat(
-                        'Marge',
-                        '${marge.toStringAsFixed(1)} %',
-                        bleuC,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.green,
-                    borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Text(
-                    'BENEFICE NET DU JOUR : $beneficeNetJour FCFA  (Profit - Depenses + Récompenses)',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
+                  const SizedBox(height: 24),
+                  _titreSection('AUJOURD’HUI', complement: _dateAujourdhui()),
+                  const SizedBox(height: 12),
+                  LayoutBuilder(
+                    builder: (context, constraints) => GridView.count(
+                      crossAxisCount: constraints.maxWidth >= 1024
+                          ? 4
+                          : constraints.maxWidth >= 600
+                          ? 2
+                          : 1,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      mainAxisSpacing: 12,
+                      crossAxisSpacing: 12,
+                      mainAxisExtent: 132,
+                      children: [
+                        _carteKpi(
+                          titre: 'Ventes Jour',
+                          valeur: '${_formaterFcfa(ventesTotal)} FCFA',
+                          sousTitre: 'Commandes livrées',
+                          icone: Icons.account_balance_wallet_outlined,
+                          couleur: const Color(0xFF16A34A),
+                        ),
+                        _carteKpi(
+                          titre: 'Dépenses Jour',
+                          valeur: '${_formaterFcfa(depensesTotal)} FCFA',
+                          sousTitre: 'Sorties de caisse',
+                          icone: Icons.receipt_long_outlined,
+                          couleur: const Color(0xFFD97706),
+                        ),
+                        _carteKpi(
+                          titre: 'Profit Jour',
+                          valeur: '${_formaterFcfa(profitJour)} FCFA',
+                          sousTitre: 'Bénéfice net du jour',
+                          icone: Icons.trending_up,
+                          couleur: const Color(0xFF2563EB),
+                        ),
+                        _carteKpi(
+                          titre: 'Marge',
+                          valeur: '${marge.toStringAsFixed(1)} %',
+                          sousTitre: 'Rentabilité du jour',
+                          icone: Icons.percent,
+                          couleur: const Color(0xFF9333EA),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEAF8EF),
+                      border: Border.all(color: const Color(0xFFB7E4C7)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'BÉNÉFICE NET DU JOUR',
+                                style: TextStyle(
+                                  color: Color(0xFF166534),
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              SizedBox(height: 3),
+                              Text(
+                                '(Profit - Dépenses + Récompenses)',
+                                style: TextStyle(
+                                  color: Color(0xFF4B5563),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.trending_up, color: Color(0xFF15803D)),
+                        const SizedBox(width: 8),
+                        Text(
+                          '${_formaterFcfa(beneficeNetJour)} FCFA',
+                          style: const TextStyle(
+                            color: Color(0xFF15803D),
+                            fontSize: 21,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  Container(
+                    padding: const EdgeInsets.all(18),
+                    decoration: BoxDecoration(
                       color: Colors.white,
-                      fontWeight: FontWeight.w900,
-                      fontSize: 15,
+                      border: Border.all(color: const Color(0xFFE5E7EB)),
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x0A111827),
+                          blurRadius: 12,
+                          offset: Offset(0, 3),
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                titre('DEPENSES DU JOUR'), const SizedBox(height: 10),
-                if (depensesAujourdhui.isEmpty)
-                  const CadreListeVide('Aucune dépense.')
-                else
-                  (() {
-                    final groupes = depensesGroupeesParDate(depensesAujourdhui);
-                    final dates = groupes.keys.toList()
-                      ..sort((a, b) => b.compareTo(a));
-                    return ListeCinqElements(
-                      elements: [
-                        for (final date in dates) ...[
-                          for (final (index, depense) in groupes[date]!.indexed)
-                            Column(
-                              children: [
-                                if (index == 0)
-                                  ListTile(
-                                    title: Text(date),
-                                    trailing: Text(
-                                      'Total: ${groupes[date]!.fold<int>(0, (total, depense) => total + _entier(depense['montant']))} FCFA',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(
+                              Icons.calendar_month_outlined,
+                              color: bleuNuit,
+                              size: 20,
+                            ),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'CHIFFRE D’AFFAIRES DU MOIS',
+                                    style: TextStyle(
+                                      color: Color(0xFF111827),
+                                      fontWeight: FontWeight.w900,
                                     ),
                                   ),
-                                Card(
-                                  child: ListTile(
-                                    title: Text(
-                                      depense['libelle']?.toString() ??
-                                          'Dépense',
+                                  SizedBox(height: 3),
+                                  Text(
+                                    'Performances du mois en cours',
+                                    style: TextStyle(
+                                      color: Color(0xFF6B7280),
+                                      fontSize: 12,
                                     ),
-                                    subtitle: Text(
-                                      libelleStatutDepense(
-                                        depense['statut_validation'],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        LayoutBuilder(
+                          builder: (context, constraints) {
+                            final metrics = [
+                              _metriqueMois(
+                                titre: 'CA Mois',
+                                valeur: '${_formaterFcfa(caMoisActuel)} FCFA',
+                                detail:
+                                    '${evolMois >= 0 ? '+' : ''}${evolMois.toStringAsFixed(1)} % vs mois précédent',
+                                couleurValeur: const Color(0xFF15803D),
+                                badge: true,
+                              ),
+                              _metriqueMois(
+                                titre: 'Mois précédent',
+                                valeur: '${_formaterFcfa(caMoisPrec)} FCFA',
+                                detail: 'Période précédente',
+                              ),
+                              _metriqueMois(
+                                titre: 'Bénéfice Net Mois',
+                                valeur: '${_formaterFcfa(beneficeMois)} FCFA',
+                                detail: 'Résultat net mensuel',
+                                couleurValeur: const Color(0xFF2563EB),
+                              ),
+                            ];
+                            if (constraints.maxWidth < 768) {
+                              return Column(
+                                children: [
+                                  for (
+                                    var index = 0;
+                                    index < metrics.length;
+                                    index++
+                                  ) ...[
+                                    metrics[index],
+                                    if (index != metrics.length - 1)
+                                      const Divider(
+                                        height: 1,
+                                        color: Color(0xFFE5E7EB),
+                                      ),
+                                  ],
+                                ],
+                              );
+                            }
+                            return Row(
+                              children: [
+                                for (
+                                  var index = 0;
+                                  index < metrics.length;
+                                  index++
+                                ) ...[
+                                  Expanded(child: metrics[index]),
+                                  if (index != metrics.length - 1)
+                                    const SizedBox(
+                                      height: 92,
+                                      child: VerticalDivider(
+                                        width: 1,
+                                        color: Color(0xFFE5E7EB),
                                       ),
                                     ),
-                                    trailing: Text(
-                                      '-${_entier(depense['montant'])} FCFA',
-                                      style: const TextStyle(
-                                        color: Colors.red,
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                                ],
+                              ],
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final depensesCard = Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          border: Border.all(color: const Color(0xFFE5E7EB)),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(
+                                  Icons.receipt_long_outlined,
+                                  color: Color(0xFF6B7280),
+                                  size: 19,
+                                ),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Dépenses du jour',
+                                    style: TextStyle(
+                                      color: Color(0xFF111827),
+                                      fontWeight: FontWeight.w800,
                                     ),
                                   ),
                                 ),
                               ],
                             ),
-                        ],
-                      ],
-                    );
-                  })(),
-                const SizedBox(height: 20),
-                titre('CHIFFRE D AFFAIRES DU MOIS'), const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: stat('CA Mois', '$caMoisActuel FCFA', bleuNuit),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: stat(
-                        'Mois precedent',
-                        '$caMoisPrec FCFA',
-                        Colors.grey,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Text(
-                        'Evolution : +${evolMois.toStringAsFixed(1)} % vs mois precedent',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w900,
-                          color: Colors.green,
+                            const SizedBox(height: 12),
+                            if (depensesAujourdhui.isEmpty)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                ),
+                                child: Column(
+                                  children: [
+                                    const Icon(
+                                      Icons.receipt_long_outlined,
+                                      color: Color(0xFF9CA3AF),
+                                      size: 28,
+                                    ),
+                                    const SizedBox(height: 6),
+                                    const Text(
+                                      'Aucune dépense enregistrée aujourd’hui',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Color(0xFF6B7280),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    OutlinedButton.icon(
+                                      onPressed: depense,
+                                      icon: const Icon(Icons.add, size: 17),
+                                      label: const Text('Enregistrer'),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              (() {
+                                final groupes = depensesGroupeesParDate(
+                                  depensesAujourdhui,
+                                );
+                                final dates = groupes.keys.toList()
+                                  ..sort((a, b) => b.compareTo(a));
+                                return ListeCinqElements(
+                                  elements: [
+                                    for (final date in dates)
+                                      for (final (index, depenseJour)
+                                          in groupes[date]!.indexed)
+                                        Column(
+                                          children: [
+                                            if (index == 0)
+                                              ListTile(
+                                                contentPadding: EdgeInsets.zero,
+                                                title: Text(date),
+                                                trailing: Text(
+                                                  'Total : ${_formaterFcfa(groupes[date]!.fold<int>(0, (total, depense) => total + _entier(depense['montant'])))} FCFA',
+                                                  style: const TextStyle(
+                                                    color: Color(0xFF6B7280),
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                              ),
+                                            ListTile(
+                                              contentPadding: EdgeInsets.zero,
+                                              title: Text(
+                                                depenseJour['libelle']
+                                                        ?.toString() ??
+                                                    'Dépense',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                              subtitle: Text(
+                                                libelleStatutDepense(
+                                                  depenseJour['statut_validation'],
+                                                ),
+                                              ),
+                                              trailing: Text(
+                                                '-${_formaterFcfa(_entier(depenseJour['montant']))} FCFA',
+                                                style: const TextStyle(
+                                                  color: Color(0xFFB91C1C),
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                  ],
+                                );
+                              })(),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'Benefice Net Mois: $beneficeMois FCFA',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 20),
-                titre('VENTES PAR VENDEUR'), const SizedBox(height: 10),
-                if (vendeursAvecVentes.isEmpty)
-                  const CadreListeVide('Aucune vente'),
-                if (vendeursAvecVentes.isNotEmpty)
-                  ListeCinqElements(
-                    elements: [
-                      for (var v in vendeursAvecVentes)
-                        Card(
-                          child: ListTile(
-                            title: Text(
-                              v.prenom,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            subtitle: Text(
-                              '${ventesAujourdhui.where((e) => e['vendeuse'] == v.prenom).length} ventes',
-                            ),
-                            trailing: Text(
-                              '${ventesAujourdhui.where((e) => e['vendeuse'] == v.prenom).fold<int>(0, (s, e) => s + _entier(e['total']))} FCFA',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w900,
-                                color: vertC,
-                              ),
-                            ),
-                          ),
+                      );
+                      final ventesVendeurCard = Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          border: Border.all(color: const Color(0xFFE5E7EB)),
+                          borderRadius: BorderRadius.circular(14),
                         ),
-                    ],
-                  ),
-                const SizedBox(height: 20),
-                titre('ALERTES STOCK'), const SizedBox(height: 10),
-                TextField(
-                  onChanged: (valeur) =>
-                      setState(() => _rechercheAlertes = valeur),
-                  decoration: const InputDecoration(
-                    labelText: 'Rechercher un article ou un code-barres',
-                    prefixIcon: Icon(Icons.search),
-                  ),
-                ),
-                if (alertes.isEmpty)
-                  CadreListeVide(
-                    toutesAlertes.isEmpty
-                        ? 'Aucune alerte'
-                        : 'Aucun article trouvé.',
-                  ),
-                if (alertes.isNotEmpty)
-                  _listeAvecDefilement(
-                    nombre: alertes.length,
-                    hauteurElement: 140,
-                    construire: (context, index) {
-                      final produit = alertes[index];
-                      return Card(
-                        color: const Color(0xFFFFEBEE),
-                        child: ListTile(
-                          leading: ArticleImage(
-                            chemin: produit.imageUrl,
-                            code: produit.code,
-                            nombrePhotos: _nombresPhotos[produit.code],
-                            taille: 48,
-                          ),
-                          title: Text(produit.nom),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text('Achat : ${prixAchatAffiche(produit)}'),
-                              const SizedBox(height: 4),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                crossAxisAlignment: WrapCrossAlignment.center,
-                                children: [
-                                  BadgeStockArticle(stock: produit.stock),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Row(
+                              children: [
+                                Icon(
+                                  Icons.groups_outlined,
+                                  color: Color(0xFF6B7280),
+                                  size: 19,
+                                ),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Ventes par vendeur',
+                                    style: TextStyle(
+                                      color: Color(0xFF111827),
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            if (vendeursAvecVentes.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 28),
+                                child: Column(
+                                  children: [
+                                    Icon(
+                                      Icons.groups_outlined,
+                                      color: Color(0xFF9CA3AF),
+                                      size: 28,
+                                    ),
+                                    SizedBox(height: 6),
+                                    Text(
+                                      'Aucune vente enregistrée aujourd’hui',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        color: Color(0xFF6B7280),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              )
+                            else
+                              ListeCinqElements(
+                                elements: [
+                                  for (final vendeur in vendeursAvecVentes)
+                                    ListTile(
+                                      contentPadding: EdgeInsets.zero,
+                                      leading: CircleAvatar(
+                                        radius: 17,
+                                        backgroundColor: vertC.withValues(
+                                          alpha: 0.12,
+                                        ),
+                                        child: const Icon(
+                                          Icons.person_outline,
+                                          color: vertC,
+                                          size: 18,
+                                        ),
+                                      ),
+                                      title: Text(
+                                        vendeur.prenom,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      subtitle: Text(
+                                        '${ventesAujourdhui.where((vente) => vente['vendeuse'] == vendeur.prenom).length} ventes',
+                                      ),
+                                      trailing: Text(
+                                        '${_formaterFcfa(ventesAujourdhui.where((vente) => vente['vendeuse'] == vendeur.prenom).fold<int>(0, (total, vente) => total + _entier(vente['total'])))} FCFA',
+                                        style: const TextStyle(
+                                          color: Color(0xFF15803D),
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
                                 ],
                               ),
-                            ],
-                          ),
-                          trailing: ElevatedButton(
-                            onPressed: () =>
-                                _approvisionner(produitInitial: produit),
-                            child: const Text('APPRO.'),
-                          ),
+                          ],
                         ),
+                      );
+                      if (constraints.maxWidth < 768) {
+                        return Column(
+                          children: [
+                            depensesCard,
+                            const SizedBox(height: 12),
+                            ventesVendeurCard,
+                          ],
+                        );
+                      }
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(child: depensesCard),
+                          const SizedBox(width: 12),
+                          Expanded(child: ventesVendeurCard),
+                        ],
                       );
                     },
                   ),
-                const SizedBox(height: 20),
-                // ===== EMPLOYÉS CENTRÉ =====
-                Row(
-                  key: _employesSectionKey,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Text(
-                      'EMPLOYES',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        color: bleuNuit,
-                      ),
+                  const SizedBox(height: 20),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      border: Border.all(color: const Color(0xFFE5E7EB)),
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Color(0x0A111827),
+                          blurRadius: 12,
+                          offset: Offset(0, 3),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  onChanged: (v) => setState(() => rech = v),
-                  decoration: InputDecoration(
-                    hintText: 'Rechercher...',
-                    prefixIcon: const Icon(Icons.search),
-                    filled: true,
-                    fillColor: Colors.white,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Center(
-                  child: Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 6,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('TOUS'),
-                        selected: filtre == 'TOUS',
-                        onSelected: (_) => setState(() => filtre = 'TOUS'),
-                      ),
-                      ChoiceChip(
-                        label: const Text('VENDEUR'),
-                        selected: filtre == 'VENDEUR',
-                        onSelected: (_) => setState(() => filtre = 'VENDEUR'),
-                      ),
-                      ChoiceChip(
-                        label: const Text('GESTIONNAIRE'),
-                        selected: filtre == 'GESTIONNAIRE',
-                        onSelected: (_) =>
-                            setState(() => filtre = 'GESTIONNAIRE'),
-                      ),
-                    ],
-                  ),
-                ),
-                FiltreGroupe(
-                  valeur: _groupeEmployes,
-                  onChanged: (v) => setState(() => _groupeEmployes = v),
-                ),
-                const SizedBox(height: 12),
-                if (lf.isEmpty)
-                  const CadreListeVide('Aucun employé trouvé.')
-                else
-                  _listeAvecDefilement(
-                    nombre: lf.length,
-                    hauteurElement: 82,
-                    construire: (context, index) {
-                      final personne = lf[index];
-                      return Card(
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: personne.role == 'PROPRIETAIRE'
-                                ? rougeC
-                                : personne.role == 'GESTIONNAIRE'
-                                ? vertC
-                                : bleuC,
-                            child: Text(
-                              personne.prenom.isEmpty
-                                  ? '?'
-                                  : personne.prenom[0],
-                              style: const TextStyle(color: Colors.white),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: LayoutBuilder(
+                            builder: (context, constraints) {
+                              final search = SizedBox(
+                                width: constraints.maxWidth >= 620
+                                    ? 290
+                                    : double.infinity,
+                                child: TextField(
+                                  key: const ValueKey('dashboard-stock-search'),
+                                  onChanged: (valeur) => setState(
+                                    () => _rechercheAlertes = valeur,
+                                  ),
+                                  decoration: const InputDecoration(
+                                    hintText:
+                                        'Rechercher un article ou un code-barres...',
+                                    prefixIcon: Icon(Icons.search),
+                                    isDense: true,
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              );
+                              final heading = Row(
+                                children: [
+                                  const Icon(
+                                    Icons.warning_amber_rounded,
+                                    color: Color(0xFFDC2626),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Expanded(
+                                    child: Text(
+                                      'Alertes Stock',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: Color(0xFF111827),
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 9,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFFEE2E2),
+                                        borderRadius: BorderRadius.circular(20),
+                                      ),
+                                      child: Text(
+                                        '${toutesAlertes.length} articles',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Color(0xFFB91C1C),
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                              if (constraints.maxWidth >= 760) {
+                                return Row(
+                                  children: [
+                                    Expanded(child: heading),
+                                    search,
+                                  ],
+                                );
+                              }
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  heading,
+                                  const SizedBox(height: 10),
+                                  search,
+                                ],
+                              );
+                            },
+                          ),
+                        ),
+                        const Divider(height: 1, color: Color(0xFFE5E7EB)),
+                        if (alertes.isEmpty)
+                          Padding(
+                            padding: const EdgeInsets.all(20),
+                            child: CadreListeVide(
+                              toutesAlertes.isEmpty
+                                  ? 'Aucune alerte'
+                                  : 'Aucun article trouvé.',
                             ),
-                          ),
-                          title: Text(
-                            '${personne.prenom} - ${personne.role}',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                          subtitle: Text(
-                            'Nom: ${personne.nom} | ${personne.email}'
-                            '${_libellesGroupes[personne.groupeId] == null ? '' : '\nGroupe : ${_libellesGroupes[personne.groupeId]}'}'
-                            '${personne.actif ? '' : '\nAccès bloqué'}',
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              PopupMenuButton<String>(
-                                tooltip: 'Actions sur l’employé',
-                                onSelected: (action) async {
-                                  if (action == 'modifier') {
-                                    employe(personne);
-                                  } else if (action == 'livraisons') {
-                                    await gererQualificationLivraison(personne);
-                                  } else if (action == 'basculer_acces') {
-                                    final ancien = personne.actif;
-                                    personne.actif = !ancien;
-                                    try {
-                                      await Supa.modifierEmploye(personne);
-                                    } catch (error) {
-                                      personne.actif = ancien;
-                                      if (!mounted) return;
-                                      ScaffoldMessenger.of(
-                                        this.context,
-                                      ).showSnackBar(
-                                        SnackBar(
-                                          content: Text(
-                                            'Impossible de modifier l’accès : ${texteErreur(error)}',
+                          )
+                        else
+                          for (
+                            var index = 0;
+                            index < alertes.length;
+                            index++
+                          ) ...[
+                            if (index > 0)
+                              const Divider(
+                                height: 1,
+                                indent: 14,
+                                endIndent: 14,
+                                color: Color(0xFFF3F4F6),
+                              ),
+                            Builder(
+                              builder: (context) {
+                                final produit = alertes[index];
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 14,
+                                    vertical: 10,
+                                  ),
+                                  child: LayoutBuilder(
+                                    builder: (context, constraints) {
+                                      final details = Row(
+                                        children: [
+                                          ArticleImage(
+                                            chemin: produit.imageUrl,
+                                            code: produit.code,
+                                            nombrePhotos:
+                                                _nombresPhotos[produit.code],
+                                            taille: 40,
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  produit.nom,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    color: Color(0xFF111827),
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 2),
+                                                Text(
+                                                  'Code : ${produit.code}',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    color: Color(0xFF6B7280),
+                                                    fontFamily: 'monospace',
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          _badgeStockAlerte(produit.stock),
+                                        ],
+                                      );
+                                      final action = OutlinedButton(
+                                        onPressed: () => _approvisionner(
+                                          produitInitial: produit,
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: const Color(
+                                            0xFF374151,
+                                          ),
+                                          side: const BorderSide(
+                                            color: Color(0xFFD1D5DB),
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 12,
+                                            vertical: 9,
                                           ),
                                         ),
+                                        child: const Text('Approvisionner'),
                                       );
-                                    }
-                                    if (!mounted) return;
-                                    setState(() {});
-                                  } else {
-                                    envoyerLienReinitialisation(personne);
-                                  }
-                                },
-                                itemBuilder: (context) => [
-                                  const PopupMenuItem(
-                                    value: 'modifier',
-                                    child: Text('Modifier'),
+                                      if (constraints.maxWidth < 620) {
+                                        return Column(
+                                          children: [
+                                            details,
+                                            const SizedBox(height: 8),
+                                            Align(
+                                              alignment: Alignment.centerRight,
+                                              child: action,
+                                            ),
+                                          ],
+                                        );
+                                      }
+                                      return Row(
+                                        children: [
+                                          Expanded(child: details),
+                                          const SizedBox(width: 12),
+                                          action,
+                                        ],
+                                      );
+                                    },
                                   ),
-                                  if (personne.role != 'PROPRIETAIRE')
-                                    const PopupMenuItem(
-                                      value: 'livraisons',
-                                      child: Text('Accès aux livraisons'),
-                                    ),
-                                  PopupMenuItem(
-                                    value: 'basculer_acces',
-                                    child: Text(
-                                      personne.actif ? 'Bloquer' : 'Activer',
-                                    ),
-                                  ),
-                                  const PopupMenuItem(
-                                    value: 'reinitialiser',
-                                    child: Text(
-                                      'Réinitialiser le mot de passe',
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      );
-                    },
+                                );
+                              },
+                            ),
+                          ],
+                      ],
+                    ),
                   ),
-                const SizedBox(height: 20),
-              ],
+                ],
+              ),
             ),
           ),
-        ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: nouvelleCommandeVente,
-        backgroundColor: rougeC,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add_shopping_cart),
-        label: const Text('NOUVELLE COMMANDE'),
-      ),
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
-    );
-  }
-
-  Widget _listeAvecDefilement({
-    required int nombre,
-    required double hauteurElement,
-    required Widget Function(BuildContext, int) construire,
-  }) {
-    final defilable = nombre > 5;
-    return SizedBox(
-      height: defilable ? hauteurElement * 5 : null,
-      child: Scrollbar(
-        thumbVisibility: defilable,
-        child: ListView.builder(
-          itemCount: nombre,
-          shrinkWrap: !defilable,
-          physics: defilable
-              ? const ClampingScrollPhysics()
-              : const NeverScrollableScrollPhysics(),
-          itemBuilder: construire,
         ),
       ),
     );
