@@ -34,16 +34,31 @@ Uint8List preparerPhotoCatalogue(Uint8List photo) {
     1.0,
     math.min(1600 / image.width, 1600 / image.height),
   );
-  final reduite = img.copyResize(
+  var reduite = img.copyResize(
     image,
     width: math.max(1, (image.width * facteur).round()),
     height: math.max(1, (image.height * facteur).round()),
   );
-  final jpeg = Uint8List.fromList(img.encodeJpg(reduite, quality: 90));
-  if (jpeg.length > 5242880) {
-    throw const FormatException('La photo du catalogue dépasse 5 Mo.');
+  const tailleMaximale = 250 * 1024;
+  while (true) {
+    for (final qualite in [90, 84, 78, 72, 66, 60, 54]) {
+      final jpeg = Uint8List.fromList(img.encodeJpg(reduite, quality: qualite));
+      if (jpeg.length <= tailleMaximale) return jpeg;
+    }
+    final plusGrandCote = math.max(reduite.width, reduite.height);
+    if (plusGrandCote <= 320) {
+      throw const FormatException(
+        'Impossible de compresser la photo du catalogue sous 250 Ko.',
+      );
+    }
+    final facteurReduction = math.min(0.85, 320 / plusGrandCote);
+    reduite = img.copyResize(
+      reduite,
+      width: math.max(1, (reduite.width * facteurReduction).round()),
+      height: math.max(1, (reduite.height * facteurReduction).round()),
+      interpolation: img.Interpolation.average,
+    );
   }
-  return jpeg;
 }
 
 bool photosCatalogueSemblables((Uint8List, Uint8List) photos) {

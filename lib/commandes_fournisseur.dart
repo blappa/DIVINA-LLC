@@ -1819,6 +1819,7 @@ class _CommandesFournisseursEnAttenteBanniereState
 
 class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   final _listeController = ScrollController();
+  final _rechercheController = TextEditingController();
   List<Map<String, dynamic>> commandes = [];
   List<Map<String, dynamic>> fournisseurs = [];
   Map<String, String> _groupesBons = {};
@@ -1826,6 +1827,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   bool chargement = true;
   String? erreur;
   String statutFiltre = 'TOUS';
+  String _rechercheCommande = '';
   String? _groupeFiltre;
   bool afficherArchives = false;
   final Set<String> _autorisationsEnCours = {};
@@ -1849,6 +1851,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   void dispose() {
     _actualisationGestionnaire?.cancel();
     _listeController.dispose();
+    _rechercheController.dispose();
     super.dispose();
   }
 
@@ -3179,9 +3182,294 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     );
   }
 
+  bool _correspondStatutFiltre(Map<String, dynamic> commande) {
+    switch (statutFiltre) {
+      case 'EN_ATTENTE':
+        return ['EN_ATTENTE', 'PARTIELLE'].contains(commande['statut']);
+      case 'RECUE':
+        return commande['statut'] == 'RECUE';
+      case 'PAYE':
+        return _familleEntierementPayee(commande) ||
+            _bonPayePourReception(commande);
+      default:
+        return true;
+    }
+  }
+
+  bool _correspondRecherche(Map<String, dynamic> commande) {
+    final recherche = _rechercheCommande.trim().toLowerCase();
+    if (recherche.isEmpty) return true;
+    final groupeId =
+        _groupesBons[commande['id'].toString()] ?? commande['groupe_id'];
+    final texte = [
+      commande['reference'],
+      nomFournisseur(commande['fournisseur_id']),
+      _libellesGroupes[groupeId?.toString()],
+    ].whereType<Object>().join(' ').toLowerCase();
+    return texte.contains(recherche);
+  }
+
+  bool _peutOuvrirBon(Map<String, dynamic> commande) =>
+      afficherArchives ||
+      widget.role == 'PROPRIETAIRE' ||
+      (_famillePretePourReception(commande) &&
+          commande['reception_gestionnaire_autorisee'] == true);
+
+  Future<void> _ouvrirDepuisListe(Map<String, dynamic> commande) =>
+      afficherArchives
+      ? ouvrirReception(commande, lectureSeule: true, consultation: true)
+      : ouvrirReception(commande);
+
+  String _statutLivraison(Map<String, dynamic> commande) {
+    if (commande['livraison_reportee'] == true &&
+        commande['livraison_complete'] == true) {
+      return 'LIVRAISON REPORTÉE';
+    }
+    if (commande['livraison_partielle'] == true) return 'LIVRÉ PARTIEL';
+    if (commande['livre'] == true || commande['livraison_complete'] == true) {
+      return 'LIVRÉ';
+    }
+    return 'À LIVRER';
+  }
+
+  Widget _statutsBon(Map<String, dynamic> commande) => Wrap(
+    spacing: 4,
+    runSpacing: 2,
+    children: [
+      if (widget.role == 'PROPRIETAIRE') _BadgePaiementFamille(bon: commande),
+      Chip(
+        visualDensity: VisualDensity.compact,
+        label: Text(_statutLivraison(commande)),
+        labelStyle: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+        backgroundColor:
+            commande['livre'] == true || commande['livraison_complete'] == true
+            ? Colors.green.shade100
+            : Colors.blueGrey.shade100,
+        side: BorderSide.none,
+      ),
+      _StatutCommande(statut: commande['statut'].toString()),
+    ],
+  );
+
+  Widget _autorisationReception(Map<String, dynamic> commande) {
+    if (!peutAutoriserReception(commande)) {
+      return const SizedBox.shrink();
+    }
+    final id = commande['id'].toString();
+    final enCours = _autorisationsEnCours.contains(id);
+    return Tooltip(
+      message: 'Autoriser la réception par les gestionnaires',
+      child: enCours
+          ? const SizedBox(
+              width: 40,
+              height: 40,
+              child: Padding(
+                padding: EdgeInsets.all(12),
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+            )
+          : Checkbox(
+              value: commande['reception_gestionnaire_autorisee'] == true,
+              onChanged: (value) =>
+                  definirAccesReception(commande, value == true),
+            ),
+    );
+  }
+
+  bool peutAutoriserReception(Map<String, dynamic> commande) =>
+      widget.role == 'PROPRIETAIRE' && !afficherArchives;
+
+  Widget _actionsBon(Map<String, dynamic> commande) {
+    final peutVoir =
+        widget.role == 'PROPRIETAIRE' ||
+        (widget.role == 'GESTIONNAIRE' &&
+            commande['reception_gestionnaire_autorisee'] == true &&
+            _bonPayePourReception(commande));
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (peutVoir)
+          IconButton(
+            tooltip: 'Voir le bon de commande',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.visibility_outlined),
+            onPressed: () => ouvrirReception(
+              commande,
+              lectureSeule: true,
+              consultation: true,
+            ),
+          ),
+        if (widget.role == 'PROPRIETAIRE' && !afficherArchives)
+          IconButton(
+            tooltip: 'Modifier le bon',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.edit_outlined),
+            onPressed: () => modifierBon(commande),
+          ),
+        if (afficherArchives && widget.role == 'PROPRIETAIRE')
+          PopupMenuButton<String>(
+            tooltip: 'Actions du bon',
+            onSelected: (action) {
+              if (action == 'supprimer') {
+                supprimerBonArchive(commande);
+              } else if (action == 'restaurer') {
+                restaurerBon(commande);
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'restaurer', child: Text('Restaurer')),
+              PopupMenuItem(
+                value: 'supprimer',
+                child: Text('Supprimer définitivement'),
+              ),
+            ],
+          )
+        else if (!afficherArchives &&
+            (widget.role == 'PROPRIETAIRE' ||
+                (widget.role == 'GESTIONNAIRE' &&
+                    _bonPayePourReception(commande) &&
+                    commande['reception_gestionnaire_autorisee'] == true)))
+          _menuActionsBon(commande),
+      ],
+    );
+  }
+
+  String _resumeContenu(Map<String, dynamic> commande) {
+    final articles = commande['nombre_articles'];
+    final sousBons = commande['nombre_sous_bons'];
+    return [
+      if (articles != null)
+        '$articles ligne${articles == 1 ? '' : 's'} d’articles',
+      if (sousBons != null && commande['bon_principal_id'] == null)
+        '$sousBons sous-bon${sousBons == 1 ? '' : 's'}',
+      if (commande['reference_bon_principal'] != null)
+        'Sous-bon de ${commande['reference_bon_principal']}',
+      if (articles == null &&
+          sousBons == null &&
+          commande['reference_bon_principal'] == null)
+        '—',
+    ].join(' · ');
+  }
+
+  Widget _ligneCommandeMobile(Map<String, dynamic> commande) {
+    final groupeId =
+        _groupesBons[commande['id'].toString()] ?? commande['groupe_id'];
+    final groupe = _libellesGroupes[groupeId?.toString()];
+    final retard =
+        ['EN_ATTENTE', 'PARTIELLE'].contains(commande['statut']) &&
+        _livraisonDepassee(commande);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: InkWell(
+        onTap: _peutOuvrirBon(commande)
+            ? () => _ouvrirDepuisListe(commande)
+            : null,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          commande['reference'].toString(),
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        Text(
+                          [
+                            nomFournisseur(commande['fournisseur_id']),
+                            if (groupe != null) 'Groupe : $groupe',
+                          ].join(' · '),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  _actionsBon(commande),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 2,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Prévue : ${commande['date_prevue'] ?? 'Non définie'}'),
+                  if (retard)
+                    const Chip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text('RETARD'),
+                      labelStyle: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 10,
+                      ),
+                      backgroundColor: Colors.red,
+                    ),
+                ],
+              ),
+              Text(_resumeContenu(commande)),
+              const SizedBox(height: 4),
+              _statutsBon(commande),
+              if (commande['issue_de_simulation'] == true)
+                widget.role == 'PROPRIETAIRE' &&
+                        commande['simulation_id'] != null
+                    ? TextButton.icon(
+                        onPressed: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => SimulationObjectifPage(
+                              simulationInitialeId: commande['simulation_id']
+                                  .toString(),
+                            ),
+                          ),
+                        ),
+                        icon: const Icon(Icons.link),
+                        label: Text(
+                          'Simulation n° ${commande['simulation_numero']}',
+                        ),
+                      )
+                    : Text('Simulation n° ${commande['simulation_numero']}'),
+              Row(
+                children: [
+                  if (peutAutoriserReception(commande)) ...[
+                    _autorisationReception(commande),
+                    const Flexible(
+                      child: Text(
+                        'Autoriser la réception par les gestionnaires',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                  const Spacer(),
+                  if (widget.role == 'PROPRIETAIRE')
+                    Text(
+                      '${commande['total_devise']} ${_deviseBon(commande)}',
+                      textAlign: TextAlign.right,
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final peutCreer = widget.role == 'PROPRIETAIRE';
+    final statusChips = const [
+      ('TOUS', 'Tous'),
+      ('EN_ATTENTE', 'En attente de réception'),
+      ('RECUE', 'Reçus'),
+      ('PAYE', 'Payés'),
+    ];
     final commandesFiltrees = commandes.where((commande) {
       if (commande['bon_principal_id'] != null) return false;
       final archive =
@@ -3191,14 +3479,43 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
             _groupeFiltre,
             _groupesBons[commande['id'].toString()] ?? commande['groupe_id'],
           ) &&
-          (afficherArchives ||
-              statutFiltre == 'TOUS' ||
-              commande['statut'] == statutFiltre);
+          (afficherArchives || _correspondStatutFiltre(commande)) &&
+          _correspondRecherche(commande);
     }).toList();
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
-        title: const Text('BONS DE COMMANDE'),
+        title: LayoutBuilder(
+          builder: (context, contraintes) => Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'BONS DE COMMANDE',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (peutCreer && !afficherArchives) ...[
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: nouvelleCommande,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: rougeC,
+                    foregroundColor: Colors.white,
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                  ),
+                  icon: const Icon(Icons.add, size: 18),
+                  label: Text(
+                    'NOUVEAU BON',
+                    style: TextStyle(
+                      fontSize: contraintes.maxWidth < 390 ? 10 : 12,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
         actions: [
@@ -3212,15 +3529,6 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
           ),
         ],
       ),
-      floatingActionButton: peutCreer && !afficherArchives
-          ? FloatingActionButton.extended(
-              onPressed: nouvelleCommande,
-              backgroundColor: rougeC,
-              foregroundColor: Colors.white,
-              icon: const Icon(Icons.add),
-              label: const Text('NOUVEAU BON'),
-            )
-          : null,
       body: chargement
           ? const Center(child: CircularProgressIndicator())
           : erreur != null
@@ -3248,44 +3556,56 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                 builder: (context) {
                   final liste = ListView(
                     controller: _listeController,
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                    children: [
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+                    children: <Widget>[
                       if (_erreurActualisation != null)
                         Text(
                           'Actualisation des autorisations impossible : $_erreurActualisation',
                         ),
-                      ExpansionTile(
-                        key: const ValueKey('filtres-bons-fournisseur'),
-                        leading: const Icon(Icons.tune),
-                        title: const Text('Filtres'),
-                        childrenPadding: const EdgeInsets.only(bottom: 8),
-                        children: [
-                          Wrap(
+                      TextField(
+                        controller: _rechercheController,
+                        decoration: InputDecoration(
+                          hintText: 'Rechercher par référence ou fournisseur',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _rechercheCommande.isEmpty
+                              ? null
+                              : IconButton(
+                                  tooltip: 'Effacer la recherche',
+                                  onPressed: () {
+                                    _rechercheController.clear();
+                                    setState(() => _rechercheCommande = '');
+                                  },
+                                  icon: const Icon(Icons.close),
+                                ),
+                          border: const OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                        onChanged: (value) =>
+                            setState(() => _rechercheCommande = value),
+                      ),
+                      if (!afficherArchives)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Wrap(
                             spacing: 8,
+                            runSpacing: 4,
                             children: [
-                              if (!afficherArchives)
-                                for (final statut in const [
-                                  'TOUS',
-                                  'EN_ATTENTE',
-                                  'PARTIELLE',
-                                  'RECUE',
-                                ])
-                                  ChoiceChip(
-                                    label: Text(statut),
-                                    selected: statutFiltre == statut,
-                                    onSelected: (_) =>
-                                        setState(() => statutFiltre = statut),
-                                  ),
+                              for (final (valeur, libelle) in statusChips)
+                                ChoiceChip(
+                                  label: Text(libelle),
+                                  selected: statutFiltre == valeur,
+                                  onSelected: (_) =>
+                                      setState(() => statutFiltre = valeur),
+                                ),
+                              if (widget.role == 'PROPRIETAIRE')
+                                FiltreGroupe(
+                                  valeur: _groupeFiltre,
+                                  onChanged: (v) =>
+                                      setState(() => _groupeFiltre = v),
+                                ),
                             ],
                           ),
-                          if (widget.role == 'PROPRIETAIRE')
-                            FiltreGroupe(
-                              valeur: _groupeFiltre,
-                              onChanged: (v) =>
-                                  setState(() => _groupeFiltre = v),
-                            ),
-                        ],
-                      ),
+                        ),
                       if (commandesFiltrees.isEmpty)
                         Padding(
                           padding: const EdgeInsets.only(top: 16),
@@ -3295,204 +3615,172 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                 : 'Aucun bon de commande pour le moment.',
                           ),
                         ),
-                      for (final commande in commandesFiltrees)
-                        Card(
-                          child: Column(
-                            children: [
-                              ListTile(
-                                onTap: afficherArchives
-                                    ? () => ouvrirReception(
-                                        commande,
-                                        lectureSeule: true,
-                                        consultation: true,
-                                      )
-                                    : widget.role == 'PROPRIETAIRE' ||
-                                          (_famillePretePourReception(
-                                                commande,
-                                              ) &&
-                                              commande['reception_gestionnaire_autorisee'] ==
-                                                  true)
-                                    ? () => ouvrirReception(commande)
-                                    : null,
-                                title: Wrap(
-                                  spacing: 8,
-                                  runSpacing: 4,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  children: [
-                                    Text(
-                                      commande['reference'].toString(),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w800,
-                                      ),
-                                    ),
-                                    if (peutCreer)
-                                      _BadgePaiementFamille(bon: commande),
-                                  ],
-                                ),
-                                subtitle: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Wrap(
-                                      spacing: 6,
-                                      runSpacing: 4,
-                                      crossAxisAlignment:
-                                          WrapCrossAlignment.center,
-                                      children: [
-                                        Text(
-                                          '${nomFournisseur(commande['fournisseur_id'])} · '
-                                          '${_libellesGroupes[_groupesBons[commande['id'].toString()]] == null ? '' : 'Groupe : ${_libellesGroupes[_groupesBons[commande['id'].toString()]]} · '}'
-                                          'Livraison prévue : ${commande['date_prevue'] ?? 'Non définie'}',
+                      LayoutBuilder(
+                        builder: (context, contraintes) {
+                          if (contraintes.maxWidth < 900) {
+                            return Column(
+                              children: [
+                                for (final commande in commandesFiltrees)
+                                  _ligneCommandeMobile(commande),
+                              ],
+                            );
+                          }
+                          return Scrollbar(
+                            thumbVisibility: true,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: DataTable(
+                                showCheckboxColumn: false,
+                                columnSpacing: 18,
+                                horizontalMargin: 12,
+                                headingRowHeight: 44,
+                                dataRowMinHeight: 60,
+                                dataRowMaxHeight: 88,
+                                columns: const [
+                                  DataColumn(label: Text('BON / FOURNISSEUR')),
+                                  DataColumn(label: Text('LIVRAISON PRÉVUE')),
+                                  DataColumn(label: Text('CONTENU')),
+                                  DataColumn(
+                                    label: Text('PAIEMENT / LIVRAISON'),
+                                  ),
+                                  DataColumn(
+                                    label: Text('TOTAL'),
+                                    numeric: true,
+                                  ),
+                                  DataColumn(
+                                    label: Text('AUTORISATION'),
+                                    numeric: true,
+                                  ),
+                                  DataColumn(label: Text('ACTIONS')),
+                                ],
+                                rows: [
+                                  for (final commande in commandesFiltrees)
+                                    DataRow(
+                                      onSelectChanged: _peutOuvrirBon(commande)
+                                          ? (_) => _ouvrirDepuisListe(commande)
+                                          : null,
+                                      cells: [
+                                        DataCell(
+                                          SizedBox(
+                                            width: 190,
+                                            child: Column(
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  commande['reference']
+                                                      .toString(),
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                                Text(
+                                                  [
+                                                    nomFournisseur(
+                                                      commande['fournisseur_id'],
+                                                    ),
+                                                    if (_libellesGroupes[(_groupesBons[commande['id']
+                                                                    .toString()] ??
+                                                                commande['groupe_id'])
+                                                            ?.toString()] !=
+                                                        null)
+                                                      'Groupe : ${_libellesGroupes[(_groupesBons[commande['id'].toString()] ?? commande['groupe_id'])?.toString()]}',
+                                                  ].join(' · '),
+                                                  style: Theme.of(
+                                                    context,
+                                                  ).textTheme.bodySmall,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ],
+                                            ),
+                                          ),
                                         ),
-                                        if ([
-                                              'EN_ATTENTE',
-                                              'PARTIELLE',
-                                            ].contains(commande['statut']) &&
-                                            _livraisonDepassee(commande))
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
+                                        DataCell(
+                                          SizedBox(
+                                            width: 128,
+                                            child: Wrap(
+                                              spacing: 4,
+                                              crossAxisAlignment:
+                                                  WrapCrossAlignment.center,
+                                              children: [
+                                                Text(
+                                                  commande['date_prevue']
+                                                          ?.toString() ??
+                                                      'Non définie',
+                                                ),
+                                                if ([
+                                                      'EN_ATTENTE',
+                                                      'PARTIELLE',
+                                                    ].contains(
+                                                      commande['statut'],
+                                                    ) &&
+                                                    _livraisonDepassee(
+                                                      commande,
+                                                    ))
+                                                  const Text(
+                                                    'RETARD',
+                                                    style: TextStyle(
+                                                      color: Colors.red,
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                    ),
+                                                  ),
+                                              ],
                                             ),
-                                            decoration: BoxDecoration(
-                                              color: Colors.red.shade700,
-                                              borderRadius:
-                                                  BorderRadius.circular(4),
+                                          ),
+                                        ),
+                                        DataCell(
+                                          SizedBox(
+                                            width: 140,
+                                            child: Text(
+                                              _resumeContenu(commande),
+                                              maxLines: 2,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
-                                            child: const Text(
-                                              'RETARD',
-                                              style: TextStyle(
-                                                color: Colors.white,
-                                                fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                        DataCell(
+                                          SizedBox(
+                                            width: 210,
+                                            child: _statutsBon(commande),
+                                          ),
+                                        ),
+                                        DataCell(
+                                          SizedBox(
+                                            width: 100,
+                                            child: Text(
+                                              peutCreer
+                                                  ? '${commande['total_devise']} ${_deviseBon(commande)}'
+                                                  : '—',
+                                              textAlign: TextAlign.right,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w800,
                                               ),
                                             ),
                                           ),
+                                        ),
+                                        DataCell(
+                                          Align(
+                                            alignment: Alignment.centerRight,
+                                            child: _autorisationReception(
+                                              commande,
+                                            ),
+                                          ),
+                                        ),
+                                        DataCell(_actionsBon(commande)),
                                       ],
-                                    ),
-                                    Text(
-                                      '${widget.role == 'PROPRIETAIRE' ? 'Total : ${commande['total_devise']} ${_deviseBon(commande)}' : 'Réception du stock'}'
-                                      '${commande['reference_bon_principal'] != null ? '\nSous-bon de ${commande['reference_bon_principal']}' : ''}'
-                                      '${commande['nombre_articles'] != null ? '\nLignes d’articles : ${commande['nombre_articles']}' : ''}'
-                                      '${commande['bon_principal_id'] == null && commande['nombre_sous_bons'] != null ? ' · Sous-bons : ${commande['nombre_sous_bons']}' : ''}',
-                                    ),
-                                  ],
-                                ),
-                                isThreeLine: true,
-                                trailing: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _StatutCommande(
-                                      statut: commande['statut'].toString(),
-                                    ),
-                                    if (afficherArchives && peutCreer)
-                                      PopupMenuButton<String>(
-                                        tooltip: 'Actions du bon',
-                                        onSelected: (action) {
-                                          if (action == 'supprimer') {
-                                            supprimerBonArchive(commande);
-                                          } else if (action == 'restaurer') {
-                                            restaurerBon(commande);
-                                          }
-                                        },
-                                        itemBuilder: (_) => [
-                                          if (peutCreer)
-                                            const PopupMenuItem(
-                                              value: 'restaurer',
-                                              child: Text('Restaurer'),
-                                            ),
-                                          if (peutCreer)
-                                            const PopupMenuItem(
-                                              value: 'supprimer',
-                                              child: Text(
-                                                'Supprimer définitivement',
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    if (!afficherArchives &&
-                                        (peutCreer ||
-                                            (widget.role == 'GESTIONNAIRE' &&
-                                                _bonPayePourReception(
-                                                  commande,
-                                                ) &&
-                                                commande['reception_gestionnaire_autorisee'] ==
-                                                    true)))
-                                      _menuActionsBon(commande),
-                                  ],
-                                ),
-                              ),
-                              Wrap(
-                                alignment: WrapAlignment.end,
-                                children: [
-                                  if (peutCreer ||
-                                      (widget.role == 'GESTIONNAIRE' &&
-                                          commande['reception_gestionnaire_autorisee'] ==
-                                              true &&
-                                          _bonPayePourReception(commande)))
-                                    IconButton(
-                                      tooltip: 'Voir le bon de commande',
-                                      icon: const Icon(
-                                        Icons.visibility_outlined,
-                                      ),
-                                      onPressed: () => ouvrirReception(
-                                        commande,
-                                        lectureSeule: true,
-                                        consultation: true,
-                                      ),
-                                    ),
-                                  if (peutCreer && !afficherArchives)
-                                    IconButton(
-                                      tooltip: 'Modifier le bon',
-                                      icon: const Icon(Icons.edit_outlined),
-                                      onPressed: () => modifierBon(commande),
                                     ),
                                 ],
                               ),
-                              if (!afficherArchives &&
-                                  commande['issue_de_simulation'] == true)
-                                widget.role == 'PROPRIETAIRE' &&
-                                        commande['simulation_id'] != null
-                                    ? TextButton.icon(
-                                        onPressed: () => Navigator.push(
-                                          context,
-                                          MaterialPageRoute(
-                                            builder: (_) =>
-                                                SimulationObjectifPage(
-                                                  simulationInitialeId:
-                                                      commande['simulation_id']
-                                                          .toString(),
-                                                ),
-                                          ),
-                                        ),
-                                        icon: const Icon(Icons.link),
-                                        label: Text(
-                                          'Simulation n° ${commande['simulation_numero']}',
-                                        ),
-                                      )
-                                    : Text(
-                                        'Simulation n° ${commande['simulation_numero']}',
-                                      ),
-                              if (peutCreer && !afficherArchives)
-                                CheckboxListTile(
-                                  title: const Text(
-                                    'Autoriser la réception par les gestionnaires',
-                                  ),
-                                  value:
-                                      commande['reception_gestionnaire_autorisee'] ==
-                                      true,
-                                  onChanged:
-                                      _autorisationsEnCours.contains(
-                                        commande['id'].toString(),
-                                      )
-                                      ? null
-                                      : (value) => definirAccesReception(
-                                          commande,
-                                          value == true,
-                                        ),
-                                ),
-                            ],
-                          ),
-                        ),
+                            ),
+                          );
+                        },
+                      ),
                     ],
                   );
                   if (commandesFiltrees.length <= 5) return liste;
@@ -5836,11 +6124,7 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
       (_) => random.nextInt(256),
     ).map((octet) => octet.toRadixString(16).padLeft(2, '0')).join();
     final chemin = 'articles/galerie/$identifiant.jpg';
-    await Supa.televerserImage(
-      chemin: chemin,
-      contenu: image,
-      typeContenu: 'image/jpeg',
-    );
+    await Supa.televerserImageCatalogue(chemin: chemin, contenu: image);
     Produit article;
     try {
       article = await Supa.creerArticlePhotoBon(

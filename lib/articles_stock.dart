@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'messages_erreur.dart';
 
 import 'app.dart';
@@ -185,6 +186,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   String? _fournisseurId;
   bool _stockVide = false;
   bool _sansPhoto = false;
+  bool _sansPrixVente = false;
   DateTimeRange? _dates;
   double? _minApplique;
   double? _maxApplique;
@@ -232,7 +234,13 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
 
   List<Produit> _filtrer(List<Produit> produits) {
     final infos = _infos;
-    if (infos == null) return produits;
+    if (infos == null) {
+      return produits.where((produit) {
+        if (_stockVide && produit.stock != 0) return false;
+        if (_sansPrixVente && (produit.prixVente ?? 0) > 0) return false;
+        return true;
+      }).toList();
+    }
     final parCode = {for (final info in infos) info.produit.code: info};
     return produits.where((produit) {
       final info = parCode[produit.code];
@@ -240,6 +248,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
       if (_fournisseurId != null && info.fournisseurId != _fournisseurId)
         return false;
       if (_stockVide && produit.stock != 0) return false;
+      if (_sansPrixVente && (produit.prixVente ?? 0) > 0) return false;
       if (_sansPhoto && info.nombrePhotos != 0) return false;
       if (_dates != null) {
         final date = info.dateCreation;
@@ -468,6 +477,163 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
             ),
           ),
       ],
+    );
+  }
+
+  Widget _carteProduit(Produit produit, bool proprietaire) {
+    return Card(
+      key: ValueKey('article-row-${produit.code}'),
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 116,
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: const Color(0xFFF7F5F6),
+                    child: Center(
+                      child: ArticleImage(
+                        chemin: produit.imageUrl,
+                        code: produit.code,
+                        taille: 108,
+                        nombrePhotos: _nombresPhotos[produit.code],
+                        onTap: proprietaire || widget.role == 'GESTIONNAIRE'
+                            ? () => _gererPhotos(produit)
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 8,
+                  top: 8,
+                  child: BadgeStockArticle(stock: produit.stock),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: InkWell(
+              onTap: proprietaire && widget.onEditArticle != null
+                  ? () => _modifier(produit)
+                  : null,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      produit.nom,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Code-barres : ${produit.code}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Copier le code-barres',
+                          visualDensity: VisualDensity.compact,
+                          constraints: const BoxConstraints.tightFor(
+                            width: 30,
+                            height: 30,
+                          ),
+                          padding: EdgeInsets.zero,
+                          icon: const Icon(Icons.copy, size: 16),
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: produit.code),
+                            );
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Code-barres copié.'),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+                    if (produit.fournisseur != null)
+                      Text(
+                        'Fournisseur : ${produit.fournisseur}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    const Spacer(),
+                    Row(
+                      children: [
+                        if (proprietaire)
+                          Expanded(
+                            child: Text(
+                              'Achat : ${prixAchatAffiche(produit)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                        if (proprietaire) const SizedBox(width: 8),
+                        BadgePrixVenteArticle(prix: produit.prixVente),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (proprietaire) const Divider(height: 1),
+          if (proprietaire)
+            SizedBox(
+              height: 38,
+              child: Row(
+                children: [
+                  if (widget.onEditArticle != null)
+                    Expanded(
+                      child: IconButton(
+                        tooltip: 'Modifier l’article',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: () => _modifier(produit),
+                      ),
+                    ),
+                  Expanded(
+                    child: IconButton(
+                      tooltip: 'Générer un nouveau code-barres',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.print_outlined),
+                      onPressed: () => _modifierCodeBarres(produit),
+                    ),
+                  ),
+                  Expanded(
+                    child: IconButton(
+                      tooltip: 'Supprimer l’article',
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.delete_outline),
+                      onPressed: _archivagesEnCours.contains(produit.code)
+                          ? null
+                          : () => _archiver(produit),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 
@@ -710,6 +876,54 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
         backgroundColor: proprietaire ? rougeC : vertC,
         foregroundColor: Colors.white,
         actions: [
+          if (proprietaire && widget.onCreateArticle != null)
+            if (MediaQuery.sizeOf(context).width > 650)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: OutlinedButton.icon(
+                  onPressed: _creer,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('NOUVEL ARTICLE'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white70),
+                  ),
+                ),
+              )
+            else
+              IconButton(
+                tooltip: 'NOUVEL ARTICLE',
+                onPressed: _creer,
+                icon: const Icon(Icons.add),
+              ),
+          if (proprietaire && widget.onImportProducts != null)
+            if (MediaQuery.sizeOf(context).width > 650)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: OutlinedButton.icon(
+                  onPressed: _importEnCours ? null : _importer,
+                  icon: _importEnCours
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.upload_file, size: 18),
+                  label: Text(
+                    _importEnCours ? 'IMPORTATION...' : 'IMPORTER EXCEL',
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white70),
+                  ),
+                ),
+              )
+            else
+              IconButton(
+                tooltip: 'IMPORTER EXCEL',
+                onPressed: _importEnCours ? null : _importer,
+                icon: const Icon(Icons.upload_file),
+              ),
           if (proprietaire)
             IconButton(
               tooltip: 'Actualiser les prix avec le taux USD',
@@ -762,6 +976,59 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
               ),
             ),
           ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Tous'),
+                    selected: !_stockVide && !_sansPhoto,
+                    onSelected: (_) => setState(() {
+                      _stockVide = false;
+                      _sansPhoto = false;
+                    }),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  ChoiceChip(
+                    label: const Text('En rupture'),
+                    selected: _stockVide && !_sansPhoto,
+                    onSelected: (_) => setState(() {
+                      _stockVide = !_stockVide || _sansPhoto;
+                      _sansPhoto = false;
+                    }),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  ChoiceChip(
+                    label: const Text('Sans image'),
+                    selected: _sansPhoto && !_stockVide,
+                    onSelected: (_) {
+                      setState(() {
+                        _sansPhoto = !_sansPhoto || _stockVide;
+                        _stockVide = false;
+                      });
+                      if (_sansPhoto && _infos == null) {
+                        unawaited(_chargerInfos());
+                      }
+                    },
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  ChoiceChip(
+                    key: const ValueKey('filter-sans-prix-vente'),
+                    label: Text(
+                      'Sans prix de vente (${Donnees.produits.where((p) => (p.prixVente ?? 0) <= 0).length})',
+                    ),
+                    selected: _sansPrixVente,
+                    onSelected: (value) =>
+                        setState(() => _sansPrixVente = value),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ],
+              ),
+            ),
+          ),
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 300),
             child: SingleChildScrollView(child: _filtres()),
@@ -786,167 +1053,24 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                       ),
                     ),
                   )
-                : ListView.builder(
+                : GridView.builder(
                     padding: const EdgeInsets.all(12),
+                    gridDelegate:
+                        const SliverGridDelegateWithMaxCrossAxisExtent(
+                          maxCrossAxisExtent: 430,
+                          mainAxisExtent: 320,
+                          crossAxisSpacing: 12,
+                          mainAxisSpacing: 12,
+                        ),
                     itemCount: produits.length,
                     itemBuilder: (context, index) {
                       final produit = produits[index];
-                      return CarteArticle(
-                        onTap: proprietaire && widget.onEditArticle != null
-                            ? () => _modifier(produit)
-                            : null,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                ArticleImage(
-                                  chemin: produit.imageUrl,
-                                  code: produit.code,
-                                  taille: 64,
-                                  nombrePhotos: _nombresPhotos[produit.code],
-                                  onTap:
-                                      proprietaire ||
-                                          widget.role == 'GESTIONNAIRE'
-                                      ? () => _gererPhotos(produit)
-                                      : null,
-                                ),
-                                const SizedBox(width: 14),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        produit.nom,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleMedium
-                                            ?.copyWith(
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Text('Code-barres : ${produit.code}'),
-                                      if (produit.fournisseur != null) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          'Fournisseur : ${produit.fournisseur}',
-                                        ),
-                                      ],
-                                      if (proprietaire) ...[
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          'Achat : ${prixAchatAffiche(produit)}',
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 12),
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                BadgeStockArticle(stock: produit.stock),
-                                BadgePrixVenteArticle(prix: produit.prixVente),
-                              ],
-                            ),
-                            if (proprietaire) ...[
-                              const SizedBox(height: 4),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  if (widget.onEditArticle != null)
-                                    IconButton(
-                                      tooltip: 'Modifier l’article',
-                                      icon: const Icon(Icons.edit_outlined),
-                                      onPressed: () => _modifier(produit),
-                                    ),
-                                  IconButton(
-                                    tooltip: 'Générer un nouveau code-barres',
-                                    icon: const Icon(Icons.qr_code_2),
-                                    onPressed: () =>
-                                        _modifierCodeBarres(produit),
-                                  ),
-                                  IconButton(
-                                    tooltip: 'Supprimer l’article',
-                                    icon: const Icon(Icons.delete_outline),
-                                    onPressed:
-                                        _archivagesEnCours.contains(
-                                          produit.code,
-                                        )
-                                        ? null
-                                        : () => _archiver(produit),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ],
-                        ),
-                      );
+                      return _carteProduit(produit, proprietaire);
                     },
                   ),
           ),
         ],
       ),
-      floatingActionButton: proprietaire
-          ? Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                if (widget.onImportProducts != null)
-                  Tooltip(
-                    showDuration: const Duration(seconds: 12),
-                    constraints: const BoxConstraints(maxWidth: 320),
-                    message:
-                        'Fichier .xlsx, première feuille, avec une ligne d’en-tête puis un article par ligne.\n'
-                        'Colonnes obligatoires (type — exemple) :\n'
-                        '• Nom : texte — Soutien-gorge dentelle\n'
-                        '• Quantité : nombre entier ≥ 0 — 12\n'
-                        '• Prix unitaire (USD) : nombre ≥ 0, 6 décimales maximum — 8.50\n'
-                        'Le taux USD/FCFA est demandé avant l’import ; achat = USD × taux, vente = achat × 3.\n'
-                        'Pas de colonne code-barres : le système génère automatiquement un code-barres unique pour chaque article à l’importation.\n'
-                        'La quantité doit être entière. L’en-tête « Nom » peut aussi s’appeler Article, Produit ou Description.\n'
-                        'Une image PNG ou JPEG insérée sur la ligne d’un article sera importée comme photo (colonne facultative).',
-                    child: FloatingActionButton.extended(
-                      heroTag: 'importer-articles',
-                      onPressed: _importEnCours ? null : _importer,
-                      backgroundColor: bleuNuit,
-                      foregroundColor: Colors.white,
-                      icon: _importEnCours
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Icon(Icons.upload_file),
-                      label: Text(
-                        _importEnCours ? 'IMPORTATION...' : 'IMPORTER EXCEL',
-                      ),
-                    ),
-                  ),
-                if (widget.onCreateArticle != null) ...[
-                  const SizedBox(height: 12),
-                  FloatingActionButton.extended(
-                    heroTag: 'nouvel-article',
-                    onPressed: _creer,
-                    backgroundColor: rougeC,
-                    foregroundColor: Colors.white,
-                    icon: const Icon(Icons.add),
-                    label: const Text('NOUVEL ARTICLE'),
-                  ),
-                ],
-              ],
-            )
-          : null,
     );
   }
 }

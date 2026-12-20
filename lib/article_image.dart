@@ -1,7 +1,9 @@
 import 'dart:ui' show ImageFilter;
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 
+import 'cache_photos_produits.dart';
 import 'galerie_articles.dart';
 import 'supabase_service.dart';
 
@@ -83,12 +85,18 @@ class _ArticleImageState extends State<ArticleImage> {
               if (url == null || url.isEmpty) return _logo();
               return ClipRRect(
                 borderRadius: BorderRadius.circular(10),
-                child: Image.network(
-                  url,
+                child: CachedNetworkImage(
+                  imageUrl: url,
+                  cacheKey: cleCachePhotoProduit(url),
+                  cacheManager: cachePhotosProduits,
                   width: widget.taille,
                   height: widget.taille,
                   fit: BoxFit.cover,
-                  errorBuilder: (context, error, stackTrace) => _logo(),
+                  memCacheWidth:
+                      (widget.taille * MediaQuery.devicePixelRatioOf(context))
+                          .ceil(),
+                  placeholder: (context, url) => _logo(),
+                  errorWidget: (context, url, error) => _logo(),
                 ),
               );
             },

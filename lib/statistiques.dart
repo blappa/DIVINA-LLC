@@ -4,10 +4,12 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'heure_cameroun.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:divina_shopping/app.dart';
 import 'supabase_service.dart';
+import 'cache_photos_produits.dart';
 import 'cadre_liste_vide.dart';
 import 'commandes_vente.dart';
 import 'messages_erreur.dart';
@@ -976,12 +978,24 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                                                       ),
                                                 ).then((_) => index.dispose());
                                               },
-                                              child: Image.network(
-                                                snapshot.data!,
+                                              child: CachedNetworkImage(
+                                                imageUrl: snapshot.data!,
+                                                cacheKey: cleCachePhotoProduit(
+                                                  snapshot.data!,
+                                                ),
+                                                cacheManager:
+                                                    cachePhotosProduits,
                                                 width: 60,
                                                 height: 60,
                                                 fit: BoxFit.cover,
-                                                errorBuilder: (_, __, ___) =>
+                                                memCacheWidth: 180,
+                                                placeholder: (_, _) =>
+                                                    const SizedBox(
+                                                      width: 60,
+                                                      height: 60,
+                                                      child: Icon(Icons.image),
+                                                    ),
+                                                errorWidget: (_, _, _) =>
                                                     const SizedBox(
                                                       width: 60,
                                                       height: 60,
@@ -1462,12 +1476,22 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                     borderRadius: BorderRadius.circular(8),
                     child: Stack(
                       children: [
-                        Image.network(
-                          imageUrl,
+                        CachedNetworkImage(
+                          imageUrl: imageUrl,
+                          cacheKey: cleCachePhotoProduit(imageUrl),
+                          cacheManager: cachePhotosProduits,
                           height: 200,
                           width: double.infinity,
                           fit: BoxFit.cover,
-                          errorBuilder: (_, __, ___) => Container(
+                          memCacheWidth: 600,
+                          placeholder: (_, _) => Container(
+                            height: 200,
+                            color: Colors.grey.shade200,
+                            child: const Center(
+                              child: CircularProgressIndicator(),
+                            ),
+                          ),
+                          errorWidget: (_, _, _) => Container(
                             height: 200,
                             color: Colors.grey.shade200,
                             child: const Center(
@@ -1578,12 +1602,20 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                               ),
                               borderRadius: BorderRadius.circular(6),
                             ),
-                            child: Image.network(
-                              imageUrls[index],
+                            child: CachedNetworkImage(
+                              imageUrl: imageUrls[index],
+                              cacheKey: cleCachePhotoProduit(imageUrls[index]),
+                              cacheManager: cachePhotosProduits,
                               width: 60,
                               height: 60,
                               fit: BoxFit.cover,
-                              errorBuilder: (_, __, ___) => Container(
+                              memCacheWidth: 180,
+                              placeholder: (_, _) => Container(
+                                width: 60,
+                                height: 60,
+                                color: Colors.grey.shade200,
+                              ),
+                              errorWidget: (_, _, _) => Container(
                                 width: 60,
                                 height: 60,
                                 color: Colors.grey.shade200,
@@ -1624,10 +1656,15 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 boundaryMargin: const EdgeInsets.all(100),
                 minScale: 0.5,
                 maxScale: 4,
-                child: Image.network(
-                  imageUrls[currentIndex],
+                child: CachedNetworkImage(
+                  imageUrl: imageUrls[currentIndex],
+                  cacheKey: cleCachePhotoProduit(imageUrls[currentIndex]),
+                  cacheManager: cachePhotosProduits,
                   fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => const Center(
+                  memCacheWidth: 1200,
+                  placeholder: (_, _) =>
+                      const Center(child: CircularProgressIndicator()),
+                  errorWidget: (_, _, _) => const Center(
                     child: Icon(
                       Icons.image_not_supported,
                       color: Colors.white,

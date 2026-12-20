@@ -2073,21 +2073,21 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         }
       }
       if (semblable) continue;
+      final contenuCompresse = await compute(preparerPhotoCatalogue, contenu);
       final aleatoire = math.Random.secure();
       final identifiant = List.generate(
         16,
         (_) => aleatoire.nextInt(256).toRadixString(16).padLeft(2, '0'),
       ).join();
       final chemin = 'articles/commandes/$utilisateur/$identifiant.jpg';
-      await Supa.televerserImage(
+      await Supa.televerserImageCatalogue(
         chemin: chemin,
-        contenu: contenu,
-        typeContenu: 'image/jpeg',
+        contenu: contenuCompresse,
       );
       photos.add({
         'code': code,
         'chemin': chemin,
-        'empreinte': sha256.convert(contenu).toString(),
+        'empreinte': sha256.convert(contenuCompresse).toString(),
       });
     }
     return photos;
@@ -3304,6 +3304,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
   bool _chargement = true;
   String? _erreur;
   String _filtre = 'TOUS';
+  String _filtreRapide = 'TOUTES';
   String? _createur;
   String? _employeFiltre;
   String? _groupeFiltre;
@@ -3516,6 +3517,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
       _groupeFiltre = null;
       _periode = null;
       _filtre = 'TOUS';
+      _filtreRapide = 'TOUTES';
     });
   }
 
@@ -3551,13 +3553,353 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     }
   }
 
+  String _statutAffiche(Map<String, dynamic> commande) =>
+      statutAfficheCommandeVente(
+        commande['statut'].toString(),
+        _suivis[commande['id'].toString()]?['livraison_statut']?.toString(),
+      );
+
+  String _createurCommande(Map<String, dynamic> commande) {
+    final suivi = _suivis[commande['id'].toString()];
+    final nom = suivi?['cree_par_nom']?.toString();
+    if (nom != null && nom.isNotEmpty) return nom;
+    final id = commande['cree_par']?.toString();
+    return id == null || id.isEmpty ? '—' : 'Créateur inconnu ($id)';
+  }
+
+  bool _peutImprimerRecu(Map<String, dynamic> commande) =>
+      const {'PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR'}.contains(widget.role) &&
+      const {
+        'EN_ATTENTE',
+        'EN_LIVRAISON',
+        'LIVREE',
+      }.contains(commande['statut']);
+
+  Widget _menuCommande(Map<String, dynamic> commande) {
+    return PopupMenuButton<String>(
+      tooltip: 'Options de la commande',
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
+      enabled: _recuEnCours == null,
+      onSelected: (action) {
+        switch (action) {
+          case 'partager':
+            unawaited(
+              partagerParWhatsApp(
+                context,
+                TypeLienPartage.commande,
+                commande['id'].toString(),
+              ),
+            );
+          case 'imprimer_recu':
+            _imprimerRecu(commande);
+        }
+      },
+      itemBuilder: (_) => [
+        const PopupMenuItem(
+          value: 'partager',
+          child: Text('Partager par WhatsApp'),
+        ),
+        if (_peutImprimerRecu(commande))
+          const PopupMenuItem(
+            value: 'imprimer_recu',
+            child: Text('Imprimer le reçu PDF'),
+          ),
+      ],
+    );
+  }
+
+  Widget _actionsCommande(Map<String, dynamic> commande) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Voir la commande',
+          visualDensity: VisualDensity.compact,
+          onPressed: () => _ouvrirCommande(commande),
+          icon: const Icon(Icons.visibility_outlined),
+        ),
+        if (_peutImprimerRecu(commande))
+          IconButton(
+            tooltip: 'Imprimer le reçu PDF',
+            visualDensity: VisualDensity.compact,
+            onPressed: _recuEnCours == null
+                ? () => _imprimerRecu(commande)
+                : null,
+            icon: _recuEnCours == commande['id'].toString()
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.receipt_long_outlined),
+          ),
+        if (const {
+          'PROPRIETAIRE',
+          'GESTIONNAIRE',
+          'VENDEUR',
+        }.contains(widget.role))
+          _menuCommande(commande),
+      ],
+    );
+  }
+
+  Widget _tableauCommandes(List<Map<String, dynamic>> commandes) {
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      color: const Color(0xFFFFFBFD),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: DataTable(
+          showCheckboxColumn: false,
+          headingRowHeight: 42,
+          dataRowMinHeight: 56,
+          dataRowMaxHeight: 72,
+          horizontalMargin: 14,
+          columnSpacing: 20,
+          headingTextStyle: const TextStyle(
+            color: Color(0xFF645A66),
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+          ),
+          columns: const [
+            DataColumn(label: Text('RÉFÉRENCE / DATE')),
+            DataColumn(label: Text('CLIENT')),
+            DataColumn(label: Text('CRÉATEUR')),
+            DataColumn(label: Text('STATUT')),
+            DataColumn(label: Text('TOTAL')),
+            DataColumn(label: Text('ACTIONS')),
+          ],
+          rows: [
+            for (final commande in commandes)
+              DataRow(
+                onSelectChanged: (selected) {
+                  if (selected == true) _ouvrirCommande(commande);
+                },
+                cells: [
+                  DataCell(
+                    KeyedSubtree(
+                      key: _positionCommandes.cle(commande['id'].toString()),
+                      child: SizedBox(
+                        width: 145,
+                        child: Row(
+                          children: [
+                            if (_commandesAvecDocument.contains(
+                              commande['id'].toString(),
+                            ))
+                              const Padding(
+                                padding: EdgeInsets.only(right: 5),
+                                child: Tooltip(
+                                  message: 'Document associé disponible',
+                                  child: Icon(
+                                    Icons.star,
+                                    color: Color(0xFFFFB900),
+                                    size: 15,
+                                  ),
+                                ),
+                              ),
+                            Expanded(
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    '${commande['reference']}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Créée le ${dateHeureCommandeVente(commande['cree_le'])}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0xFF777078),
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  DataCell(
+                    SizedBox(
+                      width: 150,
+                      child: Text(
+                        '${commande['client']}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  DataCell(
+                    SizedBox(
+                      width: 130,
+                      child: Text(
+                        _createurCommande(commande),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  DataCell(
+                    StatutCommandeVente(statut: _statutAffiche(commande)),
+                  ),
+                  DataCell(
+                    Text(
+                      '${commande['total'].toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ' ')} FCFA',
+                      maxLines: 1,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  DataCell(_actionsCommande(commande)),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _cartesCommandes(List<Map<String, dynamic>> commandes) {
+    return Column(
+      children: [
+        for (final commande in commandes)
+          Card(
+            key: _positionCommandes.cle(commande['id'].toString()),
+            color: const Color(0xFFFFFBFD),
+            margin: const EdgeInsets.only(bottom: 8),
+            child: InkWell(
+              onTap: () => _ouvrirCommande(commande),
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 9, 6, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        if (_commandesAvecDocument.contains(
+                          commande['id'].toString(),
+                        )) ...[
+                          const Tooltip(
+                            message: 'Document associé disponible',
+                            child: Icon(
+                              Icons.star,
+                              color: Color(0xFFFFB900),
+                              size: 18,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                        ],
+                        Expanded(
+                          child: FittedBox(
+                            alignment: Alignment.centerLeft,
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '${commande['reference']}',
+                              maxLines: 1,
+                              style: const TextStyle(
+                                color: Color(0xFF17131A),
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      '${commande['client']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    Text(
+                      '${commande['adresse_livraison']}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFF777078),
+                        fontSize: 11,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'Créée le ${dateHeureCommandeVente(commande['cree_le'])}',
+                          style: const TextStyle(
+                            color: Color(0xFF777078),
+                            fontSize: 11,
+                          ),
+                        ),
+                        Text(
+                          _createurCommande(commande),
+                          style: const TextStyle(
+                            color: Color(0xFF777078),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
+                    ),
+                    for (final ligne in _lignesSuiviCommande(
+                      _suivis[commande['id'].toString()],
+                    ))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(
+                          ligne,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Color(0xFF777078),
+                            fontSize: 10,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'Total : ${commande['total'].toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ' ')} FCFA',
+                          style: const TextStyle(
+                            color: Color(0xFFD41979),
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        StatutCommandeVente(statut: _statutAffiche(commande)),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: _actionsCommande(commande),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    String statutAffiche(Map<String, dynamic> commande) =>
-        statutAfficheCommandeVente(
-          commande['statut'].toString(),
-          _suivis[commande['id'].toString()]?['livraison_statut']?.toString(),
-        );
     final createurs = <String, String>{};
     final employes = <String, String>{};
     for (final commande in _commandes) {
@@ -3593,7 +3935,30 @@ class _CommandesVentePageState extends State<CommandesVentePage>
       } else if (commandeArchivee(commande, maintenant)) {
         return false;
       }
-      if (_filtre != 'TOUS' && statutAffiche(commande) != _filtre) return false;
+      final statut = _statutAffiche(commande);
+      if (_filtre != 'TOUS' && statut != _filtre) return false;
+      if (_filtreRapide == 'EN_ATTENTE' &&
+          statut != 'EN_ATTENTE' &&
+          statut != 'A_VALIDER') {
+        return false;
+      }
+      if (_filtreRapide == 'EXPEDIEES' &&
+          !const {
+            'EN_LIVRAISON',
+            'NON_LIVREE',
+            'RETOUR_A_CONFIRMER',
+            'EXPIREE',
+            'EN_PAIEMENT',
+            'LIVREE',
+            'RETOURNEE',
+          }.contains(statut)) {
+        return false;
+      }
+      if (_filtreRapide == 'ANNULEES' &&
+          statut != 'ANNULEE' &&
+          statut != 'REJETEE') {
+        return false;
+      }
       if (_createur != null && commande['cree_par']?.toString() != _createur) {
         return false;
       }
@@ -3618,21 +3983,40 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     _positionCommandes.ids = [
       for (final commande in commandesFiltrees) commande['id'].toString(),
     ];
+    final titrePage = widget.archives
+        ? 'ARCHIVES DES COMMANDES'
+        : widget.livraisonsSeulement
+        ? 'LIVRAISONS À EFFECTUER'
+        : 'COMMANDES DE VENTE';
     return Scaffold(
       backgroundColor: const Color(0xFFF5E7F5),
       appBar: widget.integre
           ? null
           : AppBar(
-              title: Text(
-                widget.archives
-                    ? 'ARCHIVES DES COMMANDES'
-                    : widget.livraisonsSeulement
-                    ? 'LIVRAISONS À EFFECTUER'
-                    : 'COMMANDES DE VENTE',
-              ),
+              title: Text(titrePage),
               backgroundColor: bleuNuit,
               foregroundColor: Colors.white,
               actions: [
+                if (_proprietaire && !widget.archives)
+                  if (MediaQuery.sizeOf(context).width > 650)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: OutlinedButton.icon(
+                        onPressed: _nouvelleCommande,
+                        icon: const Icon(Icons.add_shopping_cart, size: 18),
+                        label: const Text('NOUVELLE COMMANDE'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white70),
+                        ),
+                      ),
+                    )
+                  else
+                    IconButton(
+                      tooltip: 'NOUVELLE COMMANDE',
+                      icon: const Icon(Icons.add_shopping_cart),
+                      onPressed: _nouvelleCommande,
+                    ),
                 if (!widget.archives && !widget.livraisonsSeulement)
                   IconButton(
                     tooltip: 'Archives',
@@ -3672,14 +4056,6 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                   ),
               ],
             ),
-      floatingActionButton: _proprietaire && !widget.archives
-          ? FloatingActionButton.extended(
-              onPressed: _nouvelleCommande,
-              icon: const Icon(Icons.add_shopping_cart),
-              label: const Text('NOUVELLE COMMANDE'),
-            )
-          : null,
-      floatingActionButtonLocation: FloatingActionButtonLocation.endFloat,
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
           : _erreur != null
@@ -3708,12 +4084,34 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
                     children: [
                       if (widget.integre)
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: _ouvrirArchives,
-                            icon: const Icon(Icons.archive_outlined),
-                            label: const Text('ARCHIVES'),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  titrePage,
+                                  style: Theme.of(context).textTheme.titleLarge
+                                      ?.copyWith(fontWeight: FontWeight.w800),
+                                ),
+                              ),
+                              if (_proprietaire && !widget.archives)
+                                FilledButton.icon(
+                                  onPressed: _nouvelleCommande,
+                                  icon: const Icon(
+                                    Icons.add_shopping_cart,
+                                    size: 18,
+                                  ),
+                                  label: const Text('NOUVELLE COMMANDE'),
+                                ),
+                              if (!widget.archives &&
+                                  !widget.livraisonsSeulement)
+                                IconButton(
+                                  tooltip: 'Archives',
+                                  onPressed: _ouvrirArchives,
+                                  icon: const Icon(Icons.archive_outlined),
+                                ),
+                            ],
                           ),
                         ),
                       TextField(
@@ -3731,6 +4129,28 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                         ),
                       ),
                       const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          for (final filtre in const {
+                            'TOUTES': 'Toutes',
+                            'EN_ATTENTE': 'En attente',
+                            'EXPEDIEES': 'Expédiées',
+                            'ANNULEES': 'Annulées',
+                          }.entries)
+                            ChoiceChip(
+                              label: Text(filtre.value),
+                              selected: _filtreRapide == filtre.key,
+                              onSelected: (_) => setState(() {
+                                _filtreRapide = filtre.key;
+                                _filtre = 'TOUS';
+                              }),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
                       ExpansionTile(
                         leading: const Icon(Icons.tune),
                         title: const Text('Filtres'),
@@ -3800,6 +4220,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                                   _groupeFiltre = null;
                                   _periode = null;
                                   _filtre = 'TOUS';
+                                  _filtreRapide = 'TOUTES';
                                   _rechercheCommande.clear();
                                 }),
                                 child: const Text('RÉINITIALISER LES FILTRES'),
@@ -3849,7 +4270,10 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                             ],
                             onChanged: (value) {
                               if (value != null)
-                                setState(() => _filtre = value);
+                                setState(() {
+                                  _filtre = value;
+                                  _filtreRapide = 'TOUTES';
+                                });
                             },
                           ),
                         ],
@@ -3858,215 +4282,15 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                         const Padding(
                           padding: EdgeInsets.only(top: 16),
                           child: CadreListeVide(
-                            'Aucune commande de livraison.',
+                            'Aucune commande ne correspond aux filtres.',
                           ),
                         ),
-                      for (final commande in commandesFiltrees)
-                        Card(
-                          key: _positionCommandes.cle(
-                            commande['id'].toString(),
-                          ),
-                          color: const Color(0xFFFFFBFD),
-                          elevation: 3,
-                          shadowColor: const Color(0x332D1D35),
-                          margin: const EdgeInsets.only(bottom: 12),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(22),
-                          ),
-                          child: InkWell(
-                            onTap: () => _ouvrirCommande(commande),
-                            borderRadius: BorderRadius.circular(22),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(
-                                18,
-                                12,
-                                12,
-                                18,
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      if (_commandesAvecDocument.contains(
-                                        commande['id'].toString(),
-                                      )) ...[
-                                        const Tooltip(
-                                          message:
-                                              'Document associé disponible',
-                                          child: Icon(
-                                            Icons.star,
-                                            color: Color(0xFFFFB900),
-                                            size: 23,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                      ],
-                                      Expanded(
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          alignment: Alignment.centerLeft,
-                                          child: Text(
-                                            '${commande['reference']}',
-                                            maxLines: 1,
-                                            style: const TextStyle(
-                                              color: Color(0xFF17131A),
-                                              fontSize: 17,
-                                              fontWeight: FontWeight.w800,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      if (const {
-                                        'PROPRIETAIRE',
-                                        'GESTIONNAIRE',
-                                        'VENDEUR',
-                                      }.contains(widget.role))
-                                        PopupMenuButton<String>(
-                                          tooltip: 'Options de la commande',
-                                          padding: EdgeInsets.zero,
-                                          constraints: const BoxConstraints(
-                                            minWidth: 240,
-                                            maxWidth: 280,
-                                          ),
-                                          enabled: _recuEnCours == null,
-                                          onSelected: (action) {
-                                            switch (action) {
-                                              case 'partager':
-                                                unawaited(
-                                                  partagerParWhatsApp(
-                                                    context,
-                                                    TypeLienPartage.commande,
-                                                    commande['id'].toString(),
-                                                  ),
-                                                );
-                                              case 'imprimer_recu':
-                                                _imprimerRecu(commande);
-                                            }
-                                          },
-                                          itemBuilder: (_) => [
-                                            if (const {
-                                              'PROPRIETAIRE',
-                                              'GESTIONNAIRE',
-                                              'VENDEUR',
-                                            }.contains(widget.role))
-                                              const PopupMenuItem(
-                                                value: 'partager',
-                                                child: Text(
-                                                  'Partager par WhatsApp',
-                                                ),
-                                              ),
-                                            if (const {
-                                                  'PROPRIETAIRE',
-                                                  'GESTIONNAIRE',
-                                                  'VENDEUR',
-                                                }.contains(widget.role) &&
-                                                const {
-                                                  'EN_ATTENTE',
-                                                  'EN_LIVRAISON',
-                                                  'LIVREE',
-                                                }.contains(commande['statut']))
-                                              const PopupMenuItem(
-                                                value: 'imprimer_recu',
-                                                child: Text(
-                                                  'Imprimer le reçu PDF',
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '${commande['client']}',
-                                    style: const TextStyle(
-                                      color: Color(0xFF17131A),
-                                      fontSize: 18,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '${commande['adresse_livraison']}',
-                                    style: const TextStyle(
-                                      color: Color(0xFF777078),
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                  if (dateHeureCommandeVente(
-                                    commande['cree_le'],
-                                  ).isNotEmpty) ...[
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      'Créée le ${dateHeureCommandeVente(commande['cree_le'])}',
-                                      style: const TextStyle(
-                                        color: Color(0xFF777078),
-                                        fontSize: 13,
-                                      ),
-                                    ),
-                                  ],
-                                  const SizedBox(height: 16),
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        flex: 6,
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                            vertical: 9,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFFCE4EE),
-                                            borderRadius: BorderRadius.circular(
-                                              18,
-                                            ),
-                                          ),
-                                          child: FittedBox(
-                                            fit: BoxFit.scaleDown,
-                                            alignment: Alignment.centerLeft,
-                                            child: Text(
-                                              'Total : ${commande['total'].toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ' ')} FCFA',
-                                              maxLines: 1,
-                                              style: const TextStyle(
-                                                color: Color(0xFFD41979),
-                                                fontSize: 15,
-                                                fontWeight: FontWeight.w800,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 10),
-                                      Expanded(
-                                        flex: 5,
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          alignment: Alignment.centerLeft,
-                                          child: StatutCommandeVente(
-                                            statut: statutAffiche(commande),
-                                            styleCarte: true,
-                                          ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                  for (final ligne in _lignesSuiviCommande(
-                                    _suivis[commande['id'].toString()],
-                                  ))
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 14),
-                                      child: Text(
-                                        ligne,
-                                        style: const TextStyle(
-                                          color: Color(0xFF444047),
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
+                      if (commandesFiltrees.isNotEmpty)
+                        LayoutBuilder(
+                          builder: (context, constraints) =>
+                              constraints.maxWidth >= 840
+                              ? _tableauCommandes(commandesFiltrees)
+                              : _cartesCommandes(commandesFiltrees),
                         ),
                     ],
                   ),
@@ -4173,14 +4397,27 @@ class _BrouillonsVentePageState extends State<BrouillonsVentePage> {
   }
 
   Future<void> _ouvrir(Map<String, dynamic> brouillon) async {
-    await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) =>
-            NouvelleCommandeVentePage(role: widget.role, brouillon: brouillon),
-      ),
-    );
-    if (mounted) setState(_actualiser);
+    try {
+      final details = await Supa.getBrouillonVente(brouillon['id'].toString());
+      if (!mounted) return;
+      await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              NouvelleCommandeVentePage(role: widget.role, brouillon: details),
+        ),
+      );
+      if (mounted) setState(_actualiser);
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible d’ouvrir le catalogue : ${_erreurCatalogue(error)}',
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _supprimer(Map<String, dynamic> brouillon) async {
@@ -4412,8 +4649,6 @@ class _BrouillonsVentePageState extends State<BrouillonsVentePage> {
             itemCount: brouillons.length,
             itemBuilder: (context, index) {
               final brouillon = brouillons[index];
-              final donnees = brouillon['donnees'];
-              final client = donnees is Map ? donnees['client'] : null;
               final suppression = brouillon['suppression_en_cours'] == true;
               final peutSupprimer = {
                 'PROPRIETAIRE',
@@ -4422,7 +4657,9 @@ class _BrouillonsVentePageState extends State<BrouillonsVentePage> {
               }.contains(widget.role);
               return Card(
                 child: ListTile(
-                  title: Text('${brouillon['reference']} · ${client ?? ''}'),
+                  title: Text(
+                    '${brouillon['reference']} · ${brouillon['client'] ?? ''}',
+                  ),
                   subtitle: Text(
                     suppression
                         ? 'Suppression incomplète : réessayez.'

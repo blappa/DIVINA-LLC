@@ -252,7 +252,7 @@ void main() {
   });
 
   for (final largeur in [320.0, 390.0, 900.0]) {
-    testWidgets('cartes de commande avec et sans étoile à $largeur', (
+    testWidgets('liste responsive avec et sans étoile à $largeur', (
       tester,
     ) async {
       tester.view.physicalSize = Size(largeur, 1200);
@@ -289,6 +289,18 @@ void main() {
         const MaterialApp(home: CommandesVentePage(role: 'VENDEUR')),
       );
       await tester.pumpAndSettle();
+
+      if (largeur >= 900) {
+        expect(find.byType(DataTable), findsOneWidget);
+        expect(find.text('RÉFÉRENCE / DATE'), findsOneWidget);
+        expect(find.text('CRÉATEUR'), findsOneWidget);
+        expect(find.text('ACTIONS'), findsOneWidget);
+        expect(find.text('Client yagoa'), findsNWidgets(2));
+        expect(find.byTooltip('Document associé disponible'), findsOneWidget);
+        expect(find.byTooltip('Voir la commande'), findsNWidgets(2));
+        expect(tester.takeException(), isNull);
+        return;
+      }
 
       final premiere = find
           .ancestor(
@@ -337,18 +349,6 @@ void main() {
       final total = find.descendant(
         of: premiere,
         matching: find.text('Total : 56 500 FCFA'),
-      );
-      final statut = find.descendant(
-        of: premiere,
-        matching: find.text('Livrée et confirmée'),
-      );
-      expect(
-        tester.getTopLeft(statut).dx,
-        greaterThan(tester.getTopRight(total).dx),
-      );
-      expect(
-        (tester.getCenter(statut).dy - tester.getCenter(total).dy).abs(),
-        lessThan(4),
       );
       expect(
         tester.renderObject<RenderParagraph>(total).didExceedMaxLines,

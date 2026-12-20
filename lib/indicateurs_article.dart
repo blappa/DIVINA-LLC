@@ -62,30 +62,35 @@ class BadgePrixVenteArticle extends StatelessWidget {
   final int? prix;
 
   @override
-  Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-    decoration: BoxDecoration(
-      color: doreClair,
-      borderRadius: BorderRadius.circular(10),
-      border: Border.all(color: dore),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Text(
-          'PRIX DE VENTE',
-          style: TextStyle(
-            color: bleuNuit,
-            fontSize: 10,
-            fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) {
+    final sansPrix = prix == null || prix! <= 0;
+    final couleur = sansPrix ? Colors.red.shade50 : doreClair;
+    final couleurTexte = sansPrix ? Colors.red.shade800 : bleuNuit;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: couleur,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: sansPrix ? Colors.red.shade200 : dore),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'PRIX DE VENTE',
+            style: TextStyle(
+              color: couleurTexte,
+              fontSize: 10,
+              fontWeight: FontWeight.w600,
+            ),
           ),
-        ),
-        Text(
-          prix == null ? 'Prix indisponible' : '$prix FCFA',
-          style: const TextStyle(fontWeight: FontWeight.w900, color: bleuNuit),
-        ),
-      ],
-    ),
-  );
+          Text(
+            prix == null ? 'Prix indisponible' : '$prix FCFA',
+            style: TextStyle(fontWeight: FontWeight.w900, color: couleurTexte),
+          ),
+        ],
+      ),
+    );
+  }
 }

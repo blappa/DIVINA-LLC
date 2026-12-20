@@ -648,10 +648,7 @@ void main() {
     expect(find.textContaining('Achat :'), findsNothing);
     expect(find.byTooltip('Modifier l’article'), findsNothing);
     expect(find.byTooltip('Supprimer l’article'), findsNothing);
-    expect(
-      tester.widget<ListTile>(find.widgetWithText(ListTile, 'Article')).onTap,
-      isNull,
-    );
+    await tester.tap(find.text('Article'));
     expect(edited, isFalse);
   });
 
@@ -662,6 +659,8 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Supprimer l’article'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Supprimer l’article'));
     await tester.pumpAndSettle();
@@ -689,6 +688,8 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
     );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Supprimer l’article'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Supprimer l’article'));
     await tester.pumpAndSettle();

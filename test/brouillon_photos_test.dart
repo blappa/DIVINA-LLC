@@ -564,24 +564,29 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final selection = find.text('PHOTO DE LA COMMANDE').first;
+      final selection = find.byType(ArticleImage).first;
       await tester.ensureVisible(selection);
       await tester.tap(selection);
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Photo suivante'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('UTILISER CETTE PHOTO'));
+      await tester.tap(find.byType(PageView));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('VALIDER LA SÉLECTION'));
       await tester.pumpAndSettle();
       expect(
         Donnees.produits.first.imageUrl,
         'https://example.invalid/principale.jpg',
       );
+      final enregistrer = find.text('ENREGISTRER EN BROUILLON');
       await tester.scrollUntilVisible(
-        find.text('ENREGISTRER EN BROUILLON'),
+        enregistrer,
         250,
         scrollable: find.byType(Scrollable).first,
       );
-      await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
+      await tester.ensureVisible(enregistrer);
+      await tester.pumpAndSettle();
+      await tester.tap(enregistrer);
       await tester.pumpAndSettle();
       final donnees = enregistrement!['p_donnees'] as Map;
       final ligne = (donnees['lignes'] as List).first as Map;

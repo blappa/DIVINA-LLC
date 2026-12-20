@@ -5,6 +5,7 @@ import 'messages_erreur.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
@@ -16,6 +17,7 @@ import 'doublons_article.dart';
 import 'reconnaissance_photo.dart';
 import 'recherche_article.dart';
 import 'cadre_liste_vide.dart';
+import 'photo_commande.dart';
 import 'vendeuse.dart';
 import 'statistiques.dart';
 import 'approvisionnement.dart';
@@ -802,16 +804,14 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       String? erreurEnregistrementPhotos;
       try {
         for (final image in images) {
-          final extension = image.name.split('.').last.toLowerCase();
-          cheminEnCours = nouveauCheminPhotoGalerie(extension);
-          await Supa.televerserImage(
+          cheminEnCours = nouveauCheminPhotoGalerie('jpg');
+          final contenu = await compute(
+            preparerPhotoCatalogue,
+            await image.readAsBytes(),
+          );
+          await Supa.televerserImageCatalogue(
             chemin: cheminEnCours,
-            contenu: await image.readAsBytes(),
-            typeContenu: switch (extension) {
-              'png' => 'image/png',
-              'webp' => 'image/webp',
-              _ => 'image/jpeg',
-            },
+            contenu: contenu,
           );
           article.imageUrl = await Supa.gererPhotoArticle(
             code: article.code,
@@ -912,13 +912,15 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           String? imageUrl;
           if (produit.image != null && produit.extensionImage != null) {
             final codeFichier = code;
-            final extension = produit.extensionImage!;
             final chemin =
-                'articles/import/${codeFichier}_${DateTime.now().microsecondsSinceEpoch}.$extension';
-            await Supa.televerserImage(
+                'articles/import/${codeFichier}_${DateTime.now().microsecondsSinceEpoch}.jpg';
+            final contenu = await compute(
+              preparerPhotoCatalogue,
+              produit.image!,
+            );
+            await Supa.televerserImageCatalogue(
               chemin: chemin,
-              contenu: produit.image!,
-              typeContenu: extension == 'png' ? 'image/png' : 'image/jpeg',
+              contenu: contenu,
             );
             imagesTeleversees.add(chemin);
             imageUrl = chemin;

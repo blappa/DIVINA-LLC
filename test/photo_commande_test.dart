@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:math' as math;
 
 import 'package:barcode/barcode.dart';
 import 'package:divina_shopping/photo_commande.dart';
@@ -31,6 +32,28 @@ void main() {
     );
     final different = Uint8List.fromList(img.encodeJpg(image, quality: 90));
     expect(photosCatalogueSemblables((original, different)), isFalse);
+  });
+
+  test('compresses catalogue photos below 250 KB', () {
+    final random = math.Random(7);
+    final image = img.Image(width: 1000, height: 1000);
+    for (var y = 0; y < image.height; y++) {
+      for (var x = 0; x < image.width; x++) {
+        image.setPixelRgb(
+          x,
+          y,
+          random.nextInt(256),
+          random.nextInt(256),
+          random.nextInt(256),
+        );
+      }
+    }
+    final original = Uint8List.fromList(img.encodeJpg(image, quality: 95));
+    final compressee = preparerPhotoCatalogue(original);
+
+    expect(original.length, greaterThan(250 * 1024));
+    expect(compressee.length, lessThanOrEqualTo(250 * 1024));
+    expect(img.decodeJpg(compressee), isNotNull);
   });
 
   test('prepares RGB channels for the visual model', () {

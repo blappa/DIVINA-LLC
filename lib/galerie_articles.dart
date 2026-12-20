@@ -1,11 +1,15 @@
 import 'dart:math';
 import 'messages_erreur.dart';
 
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'app.dart';
 import 'cadre_liste_vide.dart';
+import 'cache_photos_produits.dart';
+import 'photo_commande.dart';
 import 'supabase_service.dart';
 
 String nouveauCheminPhotoGalerie(String extension) {
@@ -172,15 +176,14 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
         setState(() {
           _progressionAjout = 'AJOUT ${nombreAjoute + 1}/${images.length}';
         });
-        cheminEnCours = nouveauCheminPhotoGalerie(image.extension);
-        await Supa.televerserImage(
+        cheminEnCours = nouveauCheminPhotoGalerie('jpg');
+        final contenu = await compute(
+          preparerPhotoCatalogue,
+          await image.fichier.readAsBytes(),
+        );
+        await Supa.televerserImageCatalogue(
           chemin: cheminEnCours,
-          contenu: await image.fichier.readAsBytes(),
-          typeContenu: switch (image.extension) {
-            'png' => 'image/png',
-            'webp' => 'image/webp',
-            _ => 'image/jpeg',
-          },
+          contenu: contenu,
         );
         final principale = await Supa.gererPhotoArticle(
           code: widget.code!,
@@ -278,8 +281,8 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
           title: Text(
             widget.titreSelection ??
                 (widget.selectionCommande
-                ? 'Choisir la photo de la commande'
-                : 'Photos de l’article'),
+                    ? 'Choisir la photo de la commande'
+                    : 'Photos de l’article'),
           ),
         ),
         body: _chargement
@@ -488,10 +491,20 @@ class _PhotoZoom extends StatelessWidget {
           minScale: 1,
           maxScale: 5,
           child: Center(
-            child: Image.network(
-              snapshot.data!,
+            child: CachedNetworkImage(
+              imageUrl: snapshot.data!,
+              cacheKey: cleCachePhotoProduit(snapshot.data!),
+              cacheManager: cachePhotosProduits,
               fit: BoxFit.contain,
-              errorBuilder: (_, error, _) => Center(
+              memCacheWidth: 1200,
+              placeholder: (_, _) => const Center(
+                child: Icon(
+                  Icons.image_outlined,
+                  size: 48,
+                  color: Colors.white70,
+                ),
+              ),
+              errorWidget: (_, _, error) => Center(
                 child: Text('Photo indisponible : ${texteErreur(error)}'),
               ),
             ),

@@ -1,0 +1,117 @@
+import 'dart:convert';
+
+import 'package:divina_shopping/app.dart';
+import 'package:divina_shopping/employes_page.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+class _StockageTest extends GotrueAsyncStorage {
+  @override
+  Future<String?> getItem({required String key}) async => null;
+  @override
+  Future<void> removeItem({required String key}) async {}
+  @override
+  Future<void> setItem({required String key, required String value}) async {}
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUpAll(() async {
+    await Supabase.initialize(
+      url: 'https://example.invalid',
+      publishableKey: 'test-key',
+      accessToken: () async => 'test-token',
+      authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
+      httpClient: MockClient((request) async {
+        expect(request.method, 'GET');
+        expect(request.url.path, '/rest/v1/groupes');
+        return http.Response(
+          jsonEncode([]),
+          200,
+          request: request,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+  });
+
+  final employes = [
+    Employe(
+      id: 'owner',
+      prenom: 'Alice',
+      nom: 'Martin',
+      email: 'alice@example.invalid',
+      role: 'PROPRIETAIRE',
+      actif: true,
+      dateEntree: '2026-01-01',
+    ),
+    Employe(
+      id: 'manager',
+      prenom: 'Bruno',
+      nom: 'Durand',
+      email: 'bruno@example.invalid',
+      role: 'GESTIONNAIRE',
+      actif: false,
+      dateEntree: '2026-01-01',
+    ),
+  ];
+
+  Widget page() => MaterialApp(
+    home: PageEmployes(
+      employes: () => employes,
+      libellesGroupes: () => const {},
+      onNouveau: () async {},
+      onModifier: (_) async {},
+      onAction: (_, _) async {},
+    ),
+  );
+
+  testWidgets('affiche le tableau desktop et filtre les propriétaires', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DataTable), findsOneWidget);
+    expect(find.text('NOUVEL EMPLOYÉ'), findsOneWidget);
+    expect(find.text('GROUPE / AGENCE'), findsOneWidget);
+    expect(find.text('Tous'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('role-filter-PROPRIETAIRE')),
+        matching: find.text('Propriétaire'),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('role-filter-PROPRIETAIRE')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Alice Martin'), findsOneWidget);
+    expect(find.text('Bruno Durand'), findsNothing);
+  });
+
+  testWidgets('utilise les fiches compactes sur mobile', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+
+    expect(find.byType(DataTable), findsNothing);
+    expect(find.byKey(const ValueKey('employee-row-owner')), findsOneWidget);
+    expect(find.byTooltip('Copier l’adresse e-mail'), findsNWidgets(2));
+    expect(find.text('Bloqué'), findsOneWidget);
+  });
+}

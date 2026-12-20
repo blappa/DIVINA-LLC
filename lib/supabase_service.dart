@@ -31,6 +31,14 @@ class ArticleScanVente {
 
 class Supa {
   static final client = Supabase.instance.client;
+  static final Map<String, ({String url, DateTime expireLe})>
+  _urlsImagesSignees = {};
+  static final Map<String, Future<String>> _urlImageEnCours = {};
+
+  static void _viderCacheUrlImage() {
+    _urlsImagesSignees.clear();
+    _urlImageEnCours.clear();
+  }
 
   /// Wrapper pour les RPC calls avec error handling uniforme
   static Future<dynamic> _rpcSafe(
@@ -45,10 +53,12 @@ class Supa {
   }
 
   static Future<void> connecter(String email, String motDePasse) async {
+    _viderCacheUrlImage();
     await client.auth.signInWithPassword(
       email: email.trim(),
       password: motDePasse,
     );
+    _viderCacheUrlImage();
   }
 
   static Future<void> demanderLienReinitialisation(String email) =>
@@ -70,6 +80,7 @@ class Supa {
   }
 
   static Future<void> deconnecter() async {
+    _viderCacheUrlImage();
     await PushService.desactiver();
     await client.auth.signOut();
   }
@@ -78,7 +89,7 @@ class Supa {
     try {
       final results = await client
           .from('format_etiquettes')
-          .select()
+          .select('id, largeur_mm, hauteur_mm')
           .eq('id', true);
       if (results.isEmpty) {
         throw StateError('Format étiquettes non trouvé');
@@ -98,7 +109,7 @@ class Supa {
           .from('format_etiquettes')
           .update({'largeur_mm': largeurMm, 'hauteur_mm': hauteurMm})
           .eq('id', true)
-          .select();
+          .select('id');
       if (results.isEmpty) {
         throw StateError('Impossible de mettre à jour le format étiquettes');
       }
@@ -445,6 +456,23 @@ class Supa {
         );
   }
 
+  static Future<String> televerserImageCatalogue({
+    required String chemin,
+    required Uint8List contenu,
+  }) {
+    return client.storage
+        .from('divina-images')
+        .uploadBinary(
+          chemin,
+          contenu,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            cacheControl: '31536000',
+            upsert: false,
+          ),
+        );
+  }
+
   static Future<void> supprimerImage(String chemin) async {
     await client.storage.from('divina-images').remove([chemin]);
   }
@@ -452,7 +480,27 @@ class Supa {
   static Future<String> urlImage(String? chemin) async {
     if (chemin == null || chemin.isEmpty) return '';
     if (Uri.tryParse(chemin)?.hasScheme == true) return chemin;
-    return client.storage.from('divina-images').createSignedUrl(chemin, 3600);
+    final cache = _urlsImagesSignees[chemin];
+    if (cache != null &&
+        cache.expireLe.isAfter(
+          DateTime.now().add(const Duration(minutes: 5)),
+        )) {
+      return cache.url;
+    }
+    return _urlImageEnCours.putIfAbsent(chemin, () async {
+      try {
+        final url = await client.storage
+            .from('divina-images')
+            .createSignedUrl(chemin, 3600);
+        _urlsImagesSignees[chemin] = (
+          url: url,
+          expireLe: DateTime.now().add(const Duration(minutes: 50)),
+        );
+        return url;
+      } finally {
+        _urlImageEnCours.remove(chemin);
+      }
+    });
   }
 
   static Future<Uint8List> telechargerImage(String chemin) async {
@@ -2303,7 +2351,9 @@ class Supa {
     return _lirePages((debut, fin) async {
       final result = await client
           .from('brouillons_vente')
-          .select()
+          .select(
+            'id, reference, version, modifie_le, suppression_en_cours, client:donnees->>client',
+          )
           .isFilter('commande_id', null)
           .order('modifie_le', ascending: false)
           .order('id', ascending: false)
@@ -2362,7 +2412,7 @@ class Supa {
     try {
       final results = await client
           .from('brouillons_vente')
-          .select()
+          .select('id, reference, role_creation, donnees, version')
           .eq('id', id)
           .isFilter('commande_id', null);
       if (results.isEmpty) {
