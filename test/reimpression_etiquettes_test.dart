@@ -95,6 +95,8 @@ void main() {
             result = demandes;
           case '/rest/v1/employes':
             result = [];
+          case '/rest/v1/rpc/obtenir_groupes_entites':
+            result = [];
           case '/rest/v1/format_etiquettes':
             result = [
               {'largeur_mm': null, 'hauteur_mm': null},
@@ -154,7 +156,13 @@ void main() {
               proprietaire: true,
               impressionEnCours: false,
               onDemander: (_) {},
-              onImprimer: (_) {},
+              onImprimer:
+                  (
+                    _, {
+                    required formatEtiquette,
+                    required afficherPrix,
+                    required afficherNom,
+                  }) {},
             ),
           ),
         ),
@@ -403,7 +411,13 @@ void main() {
               proprietaire: true,
               impressionEnCours: false,
               onDemander: (_) {},
-              onImprimer: (articles) => aImprimer = articles,
+              onImprimer:
+                  (
+                    articles, {
+                    required formatEtiquette,
+                    required afficherPrix,
+                    required afficherNom,
+                  }) => aImprimer = articles,
             ),
           ),
         ),
@@ -421,6 +435,119 @@ void main() {
     expect(find.byTooltip('Affecter l’impression'), findsNWidgets(3));
   });
 
+  testWidgets('desktop preview configures copies and print options', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final produit = Produit(
+      '1234567890123',
+      'Article de démonstration',
+      10000,
+      5,
+      'Test',
+      50,
+    );
+    final autreProduit = Produit(
+      '9876543210987',
+      'Deuxième article',
+      8500,
+      2,
+      'Test',
+      50,
+    );
+    List<Produit>? aImprimer;
+    PdfPageFormat? formatImpression;
+    bool? prixAffiche;
+    bool? nomAffiche;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CatalogueReimpressionEtiquettes(
+            produits: [produit, autreProduit],
+            proprietaire: true,
+            impressionEnCours: false,
+            onDemander: (_) {},
+            onImprimer:
+                (
+                  articles, {
+                  required formatEtiquette,
+                  required afficherPrix,
+                  required afficherNom,
+                }) {
+                  aImprimer = articles;
+                  formatImpression = formatEtiquette;
+                  prixAffiche = afficherPrix;
+                  nomAffiche = afficherNom;
+                },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('APERÇU DE L’ÉTIQUETTE'), findsOneWidget);
+    expect(
+      find.text(
+        'Sélectionnez un article à gauche pour prévisualiser son étiquette',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('0 article sélectionné · 0 étiquette au total'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.byKey(const ValueKey('print-selected')))
+          .onPressed,
+      isNull,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('select-all-visible')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('2 articles sélectionnés · 2 étiquettes au total'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('select-all-visible')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('0 article sélectionné · 0 étiquette au total'),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('select-1234567890123')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('copies-plus-1234567890123')));
+    await tester.tap(find.byKey(const ValueKey('copies-plus-1234567890123')));
+    await tester.tap(find.byKey(const ValueKey('copies-stock-1234567890123')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('1 article sélectionné · 5 étiquettes au total'),
+      findsOneWidget,
+    );
+    expect(find.text('Article de démonstration'), findsNWidgets(2));
+
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('40 × 25 mm'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Afficher le prix'));
+    await tester.tap(find.text('Afficher le nom'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('print-selected')));
+
+    expect(aImprimer, hasLength(5));
+    expect(aImprimer!.every((item) => item.code == produit.code), isTrue);
+    expect(formatImpression!.width, closeTo(40 * PdfPageFormat.mm, 0.001));
+    expect(formatImpression!.height, closeTo(25 * PdfPageFormat.mm, 0.001));
+    expect(prixAffiche, isFalse);
+    expect(nomAffiche, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('la photo ajoute un article absent du catalogue local', (
     tester,
   ) async {
@@ -436,7 +563,13 @@ void main() {
               impressionEnCours: false,
               rechercherParPhoto: (context, catalogue) async => nouveau,
               onDemander: (_) {},
-              onImprimer: (articles) => aImprimer = articles,
+              onImprimer:
+                  (
+                    articles, {
+                    required formatEtiquette,
+                    required afficherPrix,
+                    required afficherNom,
+                  }) => aImprimer = articles,
             ),
           ),
         ),
