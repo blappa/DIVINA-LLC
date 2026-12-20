@@ -146,6 +146,16 @@ to = "https://6b20de799c23842f0c63aaa4--beautiful-sundae-68aea7.netlify.app/divi
 status = 302
 
 [[redirects]]
+from = "/divina-1.0.11-arm64.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.11/divina-1.0.11-arm64.apk"
+status = 302
+
+[[redirects]]
+from = "/divina-1.0.11-arm32.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.11/divina-1.0.11-arm32.apk"
+status = 302
+
+[[redirects]]
 from = "/divina-1.0.10-arm64.apk"
 to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.10/divina-1.0.10-arm64.apk"
 status = 302
@@ -157,12 +167,12 @@ status = 302
 
 [[redirects]]
 from = "/divina.apk"
-to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.10/divina-1.0.10-arm64.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.11/divina-1.0.11-arm64.apk"
 status = 302
 
 [[redirects]]
 from = "/divina-arm32.apk"
-to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.10/divina-1.0.10-arm32.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.11/divina-1.0.11-arm32.apk"
 status = 302
 
 [[redirects]]
