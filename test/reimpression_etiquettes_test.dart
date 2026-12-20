@@ -5,6 +5,8 @@ import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/reimpression_etiquettes.dart';
 import 'package:divina_shopping/police_pdf.dart';
 import 'package:divina_shopping/etiquettes_pdf.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -134,6 +136,38 @@ void main() {
     impression.bytes = null;
     echecSuppression = false;
   });
+
+  for (final (plateforme, scannerVisible) in [
+    (TargetPlatform.windows, false),
+    (TargetPlatform.android, true),
+  ]) {
+    testWidgets('scanner réimpression selon plateforme $plateforme', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = plateforme;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CatalogueReimpressionEtiquettes(
+              produits: [article(1)],
+              proprietaire: true,
+              impressionEnCours: false,
+              onDemander: (_) {},
+              onImprimer: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('SCANNER'),
+        scannerVisible ? findsOneWidget : findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('le propriétaire annule ou supprime après confirmation', (
     tester,

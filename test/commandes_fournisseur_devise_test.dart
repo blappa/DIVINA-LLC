@@ -786,6 +786,44 @@ void main() {
     ];
   });
 
+  testWidgets('le tableau fournisseur remplit la largeur disponible', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    bons = [
+      {
+        'id': 'bon',
+        'reference': 'CMD-TEST',
+        'statut': 'EN_ATTENTE',
+        'payee': true,
+        'date_prevue': '2026-12-26',
+        'total_devise': 573.2,
+        'fournisseur_id': 'fournisseur',
+      },
+    ];
+
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesFournisseurPage(role: 'GESTIONNAIRE')),
+    );
+    await tester.pumpAndSettle();
+
+    final dataTable = find.byType(DataTable);
+    expect(dataTable, findsOneWidget);
+    final scrollView = find
+        .ancestor(of: dataTable, matching: find.byType(SingleChildScrollView))
+        .first;
+    final table = find.descendant(of: dataTable, matching: find.byType(Table));
+    final largeurTable = tester.getSize(table).width;
+    final largeurVisible = tester.getSize(scrollView).width;
+    expect(largeurTable, greaterThanOrEqualTo(largeurVisible));
+    expect(largeurTable - largeurVisible, lessThanOrEqualTo(16));
+    expect(find.byType(Scrollbar), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('seul le propriétaire charge et voit le filtre de groupe', (
     tester,
   ) async {

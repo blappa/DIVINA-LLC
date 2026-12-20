@@ -251,7 +251,7 @@ void main() {
     );
   });
 
-  for (final largeur in [320.0, 390.0, 900.0]) {
+  for (final largeur in [320.0, 390.0, 900.0, 1800.0]) {
     testWidgets('liste responsive avec et sans étoile à $largeur', (
       tester,
     ) async {
@@ -298,6 +298,19 @@ void main() {
         expect(find.text('Client yagoa'), findsNWidgets(2));
         expect(find.byTooltip('Document associé disponible'), findsOneWidget);
         expect(find.byTooltip('Voir la commande'), findsNWidgets(2));
+        final tableau = find.descendant(
+          of: find.byType(DataTable),
+          matching: find.byType(Table),
+        );
+        final carte = find
+            .ancestor(of: find.byType(DataTable), matching: find.byType(Card))
+            .first;
+        if (largeur >= 1800) {
+          expect(
+            tester.getSize(tableau).width,
+            closeTo(tester.getSize(carte).width, 0.1),
+          );
+        }
         expect(tester.takeException(), isNull);
         return;
       }

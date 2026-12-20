@@ -6,6 +6,8 @@ import 'package:divina_shopping/approvisionnement.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/police_pdf.dart';
 import 'package:divina_shopping/photo_commande.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -131,6 +133,29 @@ void main() {
       }),
     );
   });
+
+  for (final (plateforme, scannerVisible) in [
+    (TargetPlatform.windows, false),
+    (TargetPlatform.android, true),
+  ]) {
+    testWidgets('scanner approvisionnement selon plateforme $plateforme', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = plateforme;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+      await tester.pumpWidget(
+        const MaterialApp(home: ApprovisionnementPage(role: 'Gestionnaire')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.text('SCANNER'),
+        scannerVisible ? findsOneWidget : findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('la photo sélectionne le code trouvé pour l’approvisionnement', (
     tester,

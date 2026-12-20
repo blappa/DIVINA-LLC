@@ -16,6 +16,7 @@ import 'indicateurs_article.dart';
 import 'doublons_article.dart';
 import 'reconnaissance_photo.dart';
 import 'recherche_article.dart';
+import 'avatar_profil.dart';
 import 'cadre_liste_vide.dart';
 import 'photo_commande.dart';
 import 'vendeuse.dart';
@@ -1942,8 +1943,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 textAlign: TextAlign.center,
               ),
               actions: [
+                const AvatarProfil(),
                 IconButton(
                   icon: const Icon(Icons.logout),
+                  tooltip: 'Déconnexion',
                   onPressed: () => fermerSession(context),
                 ),
               ],

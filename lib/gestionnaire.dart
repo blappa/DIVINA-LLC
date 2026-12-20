@@ -4,6 +4,7 @@ import 'messages_erreur.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:divina_shopping/app.dart';
+import 'avatar_profil.dart';
 import 'article_image.dart';
 import 'cadre_liste_vide.dart';
 import 'indicateurs_article.dart';
@@ -382,6 +383,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
                 ],
               ),
               actions: [
+                const AvatarProfil(),
                 IconButton(
                   icon: const Icon(Icons.logout),
                   tooltip: 'Déconnexion',

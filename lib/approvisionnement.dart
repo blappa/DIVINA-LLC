@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -734,6 +736,9 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         ),
       );
     }
+    final scannerDisponible =
+        defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -763,18 +768,20 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                 ],
                 Row(
                   children: [
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: scanner,
-                        icon: const Icon(Icons.qr_code_scanner),
-                        label: const Text('SCANNER'),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: bleuNuit,
-                          foregroundColor: Colors.white,
+                    if (scannerDisponible) ...[
+                      Expanded(
+                        child: ElevatedButton.icon(
+                          onPressed: scanner,
+                          icon: const Icon(Icons.qr_code_scanner),
+                          label: const Text('SCANNER'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: bleuNuit,
+                            foregroundColor: Colors.white,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
+                      const SizedBox(width: 10),
+                    ],
                     Expanded(
                       child: TextField(
                         onChanged: (v) => setState(() => recherche = v),

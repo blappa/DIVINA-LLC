@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:divina_shopping/app.dart';
+import 'avatar_profil.dart';
 import 'article_image.dart';
 import 'details_article.dart';
 import 'indicateurs_article.dart';
@@ -1714,6 +1715,7 @@ class _VendeusePageState extends State<VendeusePage> {
                 child: const Icon(Icons.shopping_cart_outlined),
               ),
             ),
+          const AvatarProfil(),
           IconButton(
             icon: const Icon(Icons.logout),
             tooltip: 'Déconnexion',

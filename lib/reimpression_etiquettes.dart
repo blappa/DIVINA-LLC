@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 import 'messages_erreur.dart';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -988,6 +990,9 @@ class _CatalogueReimpressionEtiquettesState
     final selectionnes = _produits
         .where((produit) => selection.contains(produit.code))
         .toList();
+    final scannerDisponible =
+        defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1017,11 +1022,12 @@ class _CatalogueReimpressionEtiquettesState
           spacing: 8,
           runSpacing: 8,
           children: [
-            OutlinedButton.icon(
-              onPressed: widget.impressionEnCours ? null : _scanner,
-              icon: const Icon(Icons.qr_code_scanner),
-              label: const Text('SCANNER'),
-            ),
+            if (scannerDisponible)
+              OutlinedButton.icon(
+                onPressed: widget.impressionEnCours ? null : _scanner,
+                icon: const Icon(Icons.qr_code_scanner),
+                label: const Text('SCANNER'),
+              ),
             OutlinedButton.icon(
               onPressed: widget.impressionEnCours ? null : _photo,
               icon: const Icon(Icons.add_a_photo_outlined),

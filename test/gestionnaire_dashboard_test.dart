@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:divina_shopping/app.dart';
+import 'package:divina_shopping/avatar_profil.dart';
 import 'package:divina_shopping/approvisionnement.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/articles_stock.dart';
@@ -295,6 +296,15 @@ void main() {
         MaterialApp(builder: cadreApplication, home: page),
       );
       await tester.pumpAndSettle();
+      if ([
+        'propriétaire',
+        'gestionnaire',
+        'vendeur',
+        'livreur',
+      ].contains(role)) {
+        expect(find.byType(AvatarProfil), findsOneWidget);
+        expect(find.byTooltip('Déconnexion'), findsOneWidget);
+      }
       final scaffold = find.byType(Scaffold).first;
       expect(tester.getSize(scaffold).width, 1800);
       expect(tester.getTopLeft(scaffold).dx, 0);

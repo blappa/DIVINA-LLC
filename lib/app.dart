@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'biometric_service.dart';
+import 'avatar_profil.dart';
 import 'cadre_navigation.dart';
 import 'heure_cameroun.dart';
 import 'proprietaire.dart';
@@ -160,6 +161,7 @@ Widget pagePourRole(String role) {
                   ],
                 ),
           actions: [
+            const AvatarProfil(),
             IconButton(
               icon: const Icon(Icons.logout),
               tooltip: 'Déconnexion',

@@ -3644,125 +3644,137 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     );
   }
 
-  Widget _tableauCommandes(List<Map<String, dynamic>> commandes) {
+  Widget _tableauCommandes(
+    List<Map<String, dynamic>> commandes,
+    double largeurDisponible,
+  ) {
     return Card(
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
       color: const Color(0xFFFFFBFD),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: DataTable(
-          showCheckboxColumn: false,
-          headingRowHeight: 42,
-          dataRowMinHeight: 56,
-          dataRowMaxHeight: 72,
-          horizontalMargin: 14,
-          columnSpacing: 20,
-          headingTextStyle: const TextStyle(
-            color: Color(0xFF645A66),
-            fontSize: 12,
-            fontWeight: FontWeight.w700,
-          ),
-          columns: const [
-            DataColumn(label: Text('RÉFÉRENCE / DATE')),
-            DataColumn(label: Text('CLIENT')),
-            DataColumn(label: Text('CRÉATEUR')),
-            DataColumn(label: Text('STATUT')),
-            DataColumn(label: Text('TOTAL')),
-            DataColumn(label: Text('ACTIONS')),
-          ],
-          rows: [
-            for (final commande in commandes)
-              DataRow(
-                onSelectChanged: (selected) {
-                  if (selected == true) _ouvrirCommande(commande);
-                },
-                cells: [
-                  DataCell(
-                    KeyedSubtree(
-                      key: _positionCommandes.cle(commande['id'].toString()),
-                      child: SizedBox(
-                        width: 145,
-                        child: Row(
-                          children: [
-                            if (_commandesAvecDocument.contains(
-                              commande['id'].toString(),
-                            ))
-                              const Padding(
-                                padding: EdgeInsets.only(right: 5),
-                                child: Tooltip(
-                                  message: 'Document associé disponible',
-                                  child: Icon(
-                                    Icons.star,
-                                    color: Color(0xFFFFB900),
-                                    size: 15,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: largeurDisponible),
+          child: DataTable(
+            showCheckboxColumn: false,
+            headingRowHeight: 42,
+            dataRowMinHeight: 56,
+            dataRowMaxHeight: 72,
+            horizontalMargin: 14,
+            columnSpacing: 20,
+            headingTextStyle: const TextStyle(
+              color: Color(0xFF645A66),
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+            columns: const [
+              DataColumn(label: Text('RÉFÉRENCE / DATE')),
+              DataColumn(
+                label: Text('CLIENT'),
+                columnWidth: IntrinsicColumnWidth(flex: 1),
+              ),
+              DataColumn(
+                label: Text('CRÉATEUR'),
+                columnWidth: IntrinsicColumnWidth(flex: 1),
+              ),
+              DataColumn(label: Text('STATUT')),
+              DataColumn(label: Text('TOTAL')),
+              DataColumn(label: Text('ACTIONS')),
+            ],
+            rows: [
+              for (final commande in commandes)
+                DataRow(
+                  onSelectChanged: (selected) {
+                    if (selected == true) _ouvrirCommande(commande);
+                  },
+                  cells: [
+                    DataCell(
+                      KeyedSubtree(
+                        key: _positionCommandes.cle(commande['id'].toString()),
+                        child: SizedBox(
+                          width: 145,
+                          child: Row(
+                            children: [
+                              if (_commandesAvecDocument.contains(
+                                commande['id'].toString(),
+                              ))
+                                const Padding(
+                                  padding: EdgeInsets.only(right: 5),
+                                  child: Tooltip(
+                                    message: 'Document associé disponible',
+                                    child: Icon(
+                                      Icons.star,
+                                      color: Color(0xFFFFB900),
+                                      size: 15,
+                                    ),
                                   ),
                                 ),
-                              ),
-                            Expanded(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    '${commande['reference']}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${commande['reference']}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
                                     ),
-                                  ),
-                                  Text(
-                                    'Créée le ${dateHeureCommandeVente(commande['cree_le'])}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Color(0xFF777078),
-                                      fontSize: 11,
+                                    Text(
+                                      'Créée le ${dateHeureCommandeVente(commande['cree_le'])}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Color(0xFF777078),
+                                        fontSize: 11,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  DataCell(
-                    SizedBox(
-                      width: 150,
-                      child: Text(
-                        '${commande['client']}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    DataCell(
+                      SizedBox(
+                        width: 150,
+                        child: Text(
+                          '${commande['client']}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
-                  ),
-                  DataCell(
-                    SizedBox(
-                      width: 130,
-                      child: Text(
-                        _createurCommande(commande),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    DataCell(
+                      SizedBox(
+                        width: 130,
+                        child: Text(
+                          _createurCommande(commande),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
-                  ),
-                  DataCell(
-                    StatutCommandeVente(statut: _statutAffiche(commande)),
-                  ),
-                  DataCell(
-                    Text(
-                      '${commande['total'].toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ' ')} FCFA',
-                      maxLines: 1,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    DataCell(
+                      StatutCommandeVente(statut: _statutAffiche(commande)),
                     ),
-                  ),
-                  DataCell(_actionsCommande(commande)),
-                ],
-              ),
-          ],
+                    DataCell(
+                      Text(
+                        '${commande['total'].toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ' ')} FCFA',
+                        maxLines: 1,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    DataCell(_actionsCommande(commande)),
+                  ],
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -4289,7 +4301,10 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                         LayoutBuilder(
                           builder: (context, constraints) =>
                               constraints.maxWidth >= 840
-                              ? _tableauCommandes(commandesFiltrees)
+                              ? _tableauCommandes(
+                                  commandesFiltrees,
+                                  constraints.maxWidth,
+                                )
                               : _cartesCommandes(commandesFiltrees),
                         ),
                     ],

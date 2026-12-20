@@ -1819,6 +1819,7 @@ class _CommandesFournisseursEnAttenteBanniereState
 
 class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   final _listeController = ScrollController();
+  final _tableauController = ScrollController();
   final _rechercheController = TextEditingController();
   List<Map<String, dynamic>> commandes = [];
   List<Map<String, dynamic>> fournisseurs = [];
@@ -1851,6 +1852,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   void dispose() {
     _actualisationGestionnaire?.cancel();
     _listeController.dispose();
+    _tableauController.dispose();
     _rechercheController.dispose();
     super.dispose();
   }
@@ -3626,156 +3628,195 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                             );
                           }
                           return Scrollbar(
+                            controller: _tableauController,
                             thumbVisibility: true,
                             child: SingleChildScrollView(
+                              controller: _tableauController,
                               scrollDirection: Axis.horizontal,
-                              child: DataTable(
-                                showCheckboxColumn: false,
-                                columnSpacing: 18,
-                                horizontalMargin: 12,
-                                headingRowHeight: 44,
-                                dataRowMinHeight: 60,
-                                dataRowMaxHeight: 88,
-                                columns: const [
-                                  DataColumn(label: Text('BON / FOURNISSEUR')),
-                                  DataColumn(label: Text('LIVRAISON PRÉVUE')),
-                                  DataColumn(label: Text('CONTENU')),
-                                  DataColumn(
-                                    label: Text('PAIEMENT / LIVRAISON'),
-                                  ),
-                                  DataColumn(
-                                    label: Text('TOTAL'),
-                                    numeric: true,
-                                  ),
-                                  DataColumn(
-                                    label: Text('AUTORISATION'),
-                                    numeric: true,
-                                  ),
-                                  DataColumn(label: Text('ACTIONS')),
-                                ],
-                                rows: [
-                                  for (final commande in commandesFiltrees)
-                                    DataRow(
-                                      onSelectChanged: _peutOuvrirBon(commande)
-                                          ? (_) => _ouvrirDepuisListe(commande)
-                                          : null,
-                                      cells: [
-                                        DataCell(
-                                          SizedBox(
-                                            width: 190,
-                                            child: Column(
-                                              mainAxisAlignment:
-                                                  MainAxisAlignment.center,
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                Text(
-                                                  commande['reference']
-                                                      .toString(),
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w800,
-                                                  ),
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                ),
-                                                Text(
-                                                  [
-                                                    nomFournisseur(
-                                                      commande['fournisseur_id'],
-                                                    ),
-                                                    if (_libellesGroupes[(_groupesBons[commande['id']
-                                                                    .toString()] ??
-                                                                commande['groupe_id'])
-                                                            ?.toString()] !=
-                                                        null)
-                                                      'Groupe : ${_libellesGroupes[(_groupesBons[commande['id'].toString()] ?? commande['groupe_id'])?.toString()]}',
-                                                  ].join(' · '),
-                                                  style: Theme.of(
-                                                    context,
-                                                  ).textTheme.bodySmall,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                        DataCell(
-                                          SizedBox(
-                                            width: 128,
-                                            child: Wrap(
-                                              spacing: 4,
-                                              crossAxisAlignment:
-                                                  WrapCrossAlignment.center,
-                                              children: [
-                                                Text(
-                                                  commande['date_prevue']
-                                                          ?.toString() ??
-                                                      'Non définie',
-                                                ),
-                                                if ([
-                                                      'EN_ATTENTE',
-                                                      'PARTIELLE',
-                                                    ].contains(
-                                                      commande['statut'],
-                                                    ) &&
-                                                    _livraisonDepassee(
-                                                      commande,
-                                                    ))
-                                                  const Text(
-                                                    'RETARD',
-                                                    style: TextStyle(
-                                                      color: Colors.red,
+                              child: ConstrainedBox(
+                                constraints: BoxConstraints(
+                                  minWidth: contraintes.maxWidth,
+                                ),
+                                child: DataTable(
+                                  showCheckboxColumn: false,
+                                  columnSpacing: 18,
+                                  horizontalMargin: 12,
+                                  headingRowHeight: 44,
+                                  dataRowMinHeight: 60,
+                                  dataRowMaxHeight: 88,
+                                  columns: const [
+                                    DataColumn(
+                                      label: Text('BON / FOURNISSEUR'),
+                                      columnWidth: IntrinsicColumnWidth(
+                                        flex: 1.2,
+                                      ),
+                                    ),
+                                    DataColumn(
+                                      label: Text('LIVRAISON PRÉVUE'),
+                                      columnWidth: IntrinsicColumnWidth(
+                                        flex: 1,
+                                      ),
+                                    ),
+                                    DataColumn(
+                                      label: Text('CONTENU'),
+                                      columnWidth: IntrinsicColumnWidth(
+                                        flex: 1.1,
+                                      ),
+                                    ),
+                                    DataColumn(
+                                      label: Text('PAIEMENT / LIVRAISON'),
+                                      columnWidth: IntrinsicColumnWidth(
+                                        flex: 1.3,
+                                      ),
+                                    ),
+                                    DataColumn(
+                                      label: Text('TOTAL'),
+                                      numeric: true,
+                                      columnWidth: IntrinsicColumnWidth(
+                                        flex: 0.8,
+                                      ),
+                                    ),
+                                    DataColumn(
+                                      label: Text('AUTORISATION'),
+                                      numeric: true,
+                                      columnWidth: IntrinsicColumnWidth(
+                                        flex: 1.3,
+                                      ),
+                                    ),
+                                    DataColumn(
+                                      label: Text('ACTIONS'),
+                                      columnWidth: IntrinsicColumnWidth(
+                                        flex: 1,
+                                      ),
+                                    ),
+                                  ],
+                                  rows: [
+                                    for (final commande in commandesFiltrees)
+                                      DataRow(
+                                        onSelectChanged:
+                                            _peutOuvrirBon(commande)
+                                            ? (_) =>
+                                                  _ouvrirDepuisListe(commande)
+                                            : null,
+                                        cells: [
+                                          DataCell(
+                                            SizedBox(
+                                              width: 190,
+                                              child: Column(
+                                                mainAxisAlignment:
+                                                    MainAxisAlignment.center,
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    commande['reference']
+                                                        .toString(),
+                                                    style: const TextStyle(
                                                       fontWeight:
-                                                          FontWeight.bold,
+                                                          FontWeight.w800,
                                                     ),
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
                                                   ),
-                                              ],
-                                            ),
-                                          ),
-                                        ),
-                                        DataCell(
-                                          SizedBox(
-                                            width: 140,
-                                            child: Text(
-                                              _resumeContenu(commande),
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
-                                          ),
-                                        ),
-                                        DataCell(
-                                          SizedBox(
-                                            width: 210,
-                                            child: _statutsBon(commande),
-                                          ),
-                                        ),
-                                        DataCell(
-                                          SizedBox(
-                                            width: 100,
-                                            child: Text(
-                                              peutCreer
-                                                  ? '${commande['total_devise']} ${_deviseBon(commande)}'
-                                                  : '—',
-                                              textAlign: TextAlign.right,
-                                              style: const TextStyle(
-                                                fontWeight: FontWeight.w800,
+                                                  Text(
+                                                    [
+                                                      nomFournisseur(
+                                                        commande['fournisseur_id'],
+                                                      ),
+                                                      if (_libellesGroupes[(_groupesBons[commande['id']
+                                                                      .toString()] ??
+                                                                  commande['groupe_id'])
+                                                              ?.toString()] !=
+                                                          null)
+                                                        'Groupe : ${_libellesGroupes[(_groupesBons[commande['id'].toString()] ?? commande['groupe_id'])?.toString()]}',
+                                                    ].join(' · '),
+                                                    style: Theme.of(
+                                                      context,
+                                                    ).textTheme.bodySmall,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ],
                                               ),
                                             ),
                                           ),
-                                        ),
-                                        DataCell(
-                                          Align(
-                                            alignment: Alignment.centerRight,
-                                            child: _autorisationReception(
-                                              commande,
+                                          DataCell(
+                                            SizedBox(
+                                              width: 128,
+                                              child: Wrap(
+                                                spacing: 4,
+                                                crossAxisAlignment:
+                                                    WrapCrossAlignment.center,
+                                                children: [
+                                                  Text(
+                                                    commande['date_prevue']
+                                                            ?.toString() ??
+                                                        'Non définie',
+                                                  ),
+                                                  if ([
+                                                        'EN_ATTENTE',
+                                                        'PARTIELLE',
+                                                      ].contains(
+                                                        commande['statut'],
+                                                      ) &&
+                                                      _livraisonDepassee(
+                                                        commande,
+                                                      ))
+                                                    const Text(
+                                                      'RETARD',
+                                                      style: TextStyle(
+                                                        color: Colors.red,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                      ),
+                                                    ),
+                                                ],
+                                              ),
                                             ),
                                           ),
-                                        ),
-                                        DataCell(_actionsBon(commande)),
-                                      ],
-                                    ),
-                                ],
+                                          DataCell(
+                                            SizedBox(
+                                              width: 140,
+                                              child: Text(
+                                                _resumeContenu(commande),
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                          ),
+                                          DataCell(
+                                            SizedBox(
+                                              width: 210,
+                                              child: _statutsBon(commande),
+                                            ),
+                                          ),
+                                          DataCell(
+                                            SizedBox(
+                                              width: 100,
+                                              child: Text(
+                                                peutCreer
+                                                    ? '${commande['total_devise']} ${_deviseBon(commande)}'
+                                                    : '—',
+                                                textAlign: TextAlign.right,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                          DataCell(
+                                            Align(
+                                              alignment: Alignment.centerLeft,
+                                              child: _autorisationReception(
+                                                commande,
+                                              ),
+                                            ),
+                                          ),
+                                          DataCell(_actionsBon(commande)),
+                                        ],
+                                      ),
+                                  ],
+                                ),
                               ),
                             ),
                           );

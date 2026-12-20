@@ -5,6 +5,7 @@ import 'messages_erreur.dart';
 import 'package:flutter/material.dart';
 
 import 'app.dart';
+import 'avatar_profil.dart';
 import 'cadre_liste_vide.dart';
 import 'heure_cameroun.dart';
 import 'notification_service.dart';
@@ -303,6 +304,7 @@ class _LivreurPageState extends State<LivreurPage> {
             tooltip: 'Actualiser',
             icon: const Icon(Icons.refresh),
           ),
+          const AvatarProfil(),
           IconButton(
             onPressed: () => fermerSession(context),
             tooltip: 'Déconnexion',
