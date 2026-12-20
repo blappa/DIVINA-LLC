@@ -1229,7 +1229,10 @@ class Supa {
     return ventes;
   }
 
-  static Future<List<Map<String, dynamic>>> getMesVentesDuJour() async {
+  static Future<List<Map<String, dynamic>>> getMesVentesDuJour({
+    DateTime? debutJour,
+    DateTime? finJour,
+  }) async {
     final employe = await getEmployeConnecte();
     final voitTout =
         employe != null &&
@@ -1241,8 +1244,14 @@ class Supa {
       throw StateError('Aucun compte vendeur actif associé à la session.');
     }
 
-    final debut = debutJourCameroun(DateTime.now());
-    final fin = debut.add(const Duration(days: 1));
+    if ((debutJour == null) != (finJour == null)) {
+      throw ArgumentError('Les deux bornes de la journée sont requises.');
+    }
+    final debut = debutJour ?? debutJourCameroun(DateTime.now());
+    final fin = finJour ?? debut.add(const Duration(days: 1));
+    if (!fin.isAfter(debut)) {
+      throw ArgumentError('La période des ventes doit être valide.');
+    }
     var requete = client
         .from('ventes')
         .select(

@@ -786,12 +786,14 @@ class FormulaireFormatEtiquettes extends StatefulWidget {
     required this.onEnregistrerFormat,
     this.indisponible = false,
     this.avecBoutonEnregistrer = true,
+    this.compact = false,
   });
 
   final PdfPageFormat? formatEnregistre;
   final Future<void> Function(PdfPageFormat?) onEnregistrerFormat;
   final bool indisponible;
   final bool avecBoutonEnregistrer;
+  final bool compact;
 
   @override
   State<FormulaireFormatEtiquettes> createState() =>
@@ -804,6 +806,7 @@ class FormulaireFormatEtiquettesState
   final _largeur = TextEditingController();
   final _hauteur = TextEditingController();
   bool _formatPersonnalise = false;
+  String _formatChoisi = 'A4';
   bool _enregistrement = false;
 
   @override
@@ -814,6 +817,18 @@ class FormulaireFormatEtiquettesState
 
   void _appliquerFormat(PdfPageFormat? format) {
     _formatPersonnalise = format != null;
+    if (format == null) {
+      _formatChoisi = 'A4';
+    } else {
+      final largeurMm = format.width / PdfPageFormat.mm;
+      final hauteurMm = format.height / PdfPageFormat.mm;
+      _formatChoisi =
+          (largeurMm - 50).abs() < 0.01 && (hauteurMm - 30).abs() < 0.01
+          ? '50x30'
+          : (largeurMm - 40).abs() < 0.01 && (hauteurMm - 25).abs() < 0.01
+          ? '40x25'
+          : 'PERSONNALISE';
+    }
     _largeur.text = format == null
         ? ''
         : (format.width / PdfPageFormat.mm)
@@ -847,6 +862,20 @@ class FormulaireFormatEtiquettesState
   /// Valide la saisie ; renvoie false si elle est invalide. Les champs
   /// vides équivalent à aucun format personnalisé.
   bool lireFormat(void Function(PdfPageFormat?) recevoir) {
+    if (widget.compact) {
+      if (_formatChoisi == 'A4') {
+        recevoir(null);
+        return true;
+      }
+      if (_formatChoisi == '50x30') {
+        recevoir(PdfPageFormat(50 * PdfPageFormat.mm, 30 * PdfPageFormat.mm));
+        return true;
+      }
+      if (_formatChoisi == '40x25') {
+        recevoir(PdfPageFormat(40 * PdfPageFormat.mm, 25 * PdfPageFormat.mm));
+        return true;
+      }
+    }
     if (!_formatPersonnalise ||
         (_largeur.text.trim().isEmpty && _hauteur.text.trim().isEmpty)) {
       recevoir(null);
@@ -862,15 +891,72 @@ class FormulaireFormatEtiquettesState
     return true;
   }
 
+  void _choisirFormat(String? valeur) {
+    if (valeur == null) return;
+    setState(() {
+      _formatChoisi = valeur;
+      _formatPersonnalise = valeur != 'A4';
+      if (valeur == '50x30') {
+        _largeur.text = '50';
+        _hauteur.text = '30';
+      } else if (valeur == '40x25') {
+        _largeur.text = '40';
+        _hauteur.text = '25';
+      } else if (valeur == 'PERSONNALISE' &&
+          _largeur.text.trim().isEmpty &&
+          _hauteur.text.trim().isEmpty) {
+        _largeur.text = '50';
+        _hauteur.text = '30';
+      }
+    });
+  }
+
+  Widget _champsDimensions() => Form(
+    key: _formKey,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          children: [
+            SizedBox(
+              width: 170,
+              child: TextFormField(
+                controller: _largeur,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(labelText: 'Largeur (mm)'),
+                validator: _validerDimension,
+              ),
+            ),
+            SizedBox(
+              width: 170,
+              child: TextFormField(
+                controller: _hauteur,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(labelText: 'Hauteur (mm)'),
+                validator: _validerDimension,
+              ),
+            ),
+          ],
+        ),
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text(
+            'Une étiquette par page. Choisissez le même format dans les réglages de l’imprimante et imprimez à taille réelle.',
+          ),
+        ),
+      ],
+    ),
+  );
+
   Future<void> _enregistrer() async {
     PdfPageFormat? format;
-    if (_formatPersonnalise) {
-      if (!_formKey.currentState!.validate()) return;
-      format = PdfPageFormat(
-        _dimension(_largeur.text)! * PdfPageFormat.mm,
-        _dimension(_hauteur.text)! * PdfPageFormat.mm,
-      );
-    }
+    if (!lireFormat((valeur) => format = valeur)) return;
     setState(() => _enregistrement = true);
     try {
       await widget.onEnregistrerFormat(format);
@@ -904,6 +990,49 @@ class FormulaireFormatEtiquettesState
 
   @override
   Widget build(BuildContext context) {
+    final dimensionsPersonnalisees = widget.compact
+        ? _formatChoisi == 'PERSONNALISE'
+        : _formatPersonnalise;
+    if (widget.compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          DropdownButtonFormField<String>(
+            initialValue: _formatChoisi,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Format',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            items: const [
+              DropdownMenuItem(value: 'A4', child: Text('PDF A4 (par défaut)')),
+              DropdownMenuItem(
+                value: '50x30',
+                child: Text('50 × 30 mm (Standard)'),
+              ),
+              DropdownMenuItem(value: '40x25', child: Text('40 × 25 mm')),
+              DropdownMenuItem(
+                value: 'PERSONNALISE',
+                child: Text('Personnalisé'),
+              ),
+            ],
+            onChanged: widget.indisponible || _enregistrement
+                ? null
+                : _choisirFormat,
+          ),
+          if (dimensionsPersonnalisees) _champsDimensions(),
+          if (widget.avecBoutonEnregistrer)
+            FilledButton.icon(
+              onPressed: widget.indisponible || _enregistrement
+                  ? null
+                  : _enregistrer,
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('ENREGISTRER LE FORMAT POUR TOUS'),
+            ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -915,55 +1044,12 @@ class FormulaireFormatEtiquettesState
           value: _formatPersonnalise,
           onChanged: widget.indisponible || _enregistrement
               ? null
-              : (value) => setState(() => _formatPersonnalise = value),
+              : (value) => setState(() {
+                  _formatPersonnalise = value;
+                  _formatChoisi = value ? 'PERSONNALISE' : 'A4';
+                }),
         ),
-        if (_formatPersonnalise)
-          Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: 12,
-                  runSpacing: 8,
-                  children: [
-                    SizedBox(
-                      width: 170,
-                      child: TextFormField(
-                        controller: _largeur,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Largeur (mm)',
-                        ),
-                        validator: _validerDimension,
-                      ),
-                    ),
-                    SizedBox(
-                      width: 170,
-                      child: TextFormField(
-                        controller: _hauteur,
-                        keyboardType: const TextInputType.numberWithOptions(
-                          decimal: true,
-                        ),
-                        decoration: const InputDecoration(
-                          labelText: 'Hauteur (mm)',
-                        ),
-                        validator: _validerDimension,
-                      ),
-                    ),
-                  ],
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 8),
-                  child: Text(
-                    'Une étiquette par page. Choisissez le même format dans les réglages de l’imprimante et imprimez à taille réelle.',
-                  ),
-                ),
-              ],
-            ),
-          ),
+        if (dimensionsPersonnalisees) _champsDimensions(),
         if (widget.avecBoutonEnregistrer)
           FilledButton.icon(
             onPressed: widget.indisponible || _enregistrement

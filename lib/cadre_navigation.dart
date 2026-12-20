@@ -10,6 +10,10 @@ class CadreNavigation extends StatefulWidget {
   final PreferredSizeWidget barre;
   final Widget Function(GlobalKey<ScaffoldState>) pageInitiale;
 
+  static bool actionsCompteDejaAffichees(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_CadreNavigationScope>() !=
+      null;
+
   @override
   State<CadreNavigation> createState() => _CadreNavigationState();
 }
@@ -32,20 +36,29 @@ class _CadreNavigationState extends State<CadreNavigation> {
     key: _cleCadre,
     appBar: widget.barre,
     drawer: _cleTableau.currentState?.widget.drawer,
-    body: NavigatorPopHandler<Object?>(
-      onPopWithResult: (result) {
-        if (_cleCadre.currentState?.isDrawerOpen == true) {
-          _cleCadre.currentState!.closeDrawer();
-        } else {
-          _navigation.currentState?.maybePop(result);
-        }
-      },
-      child: Navigator(
-        key: _navigation,
-        onGenerateRoute: (_) => MaterialPageRoute<void>(
-          builder: (_) => widget.pageInitiale(_cleTableau),
+    body: _CadreNavigationScope(
+      child: NavigatorPopHandler<Object?>(
+        onPopWithResult: (result) {
+          if (_cleCadre.currentState?.isDrawerOpen == true) {
+            _cleCadre.currentState!.closeDrawer();
+          } else {
+            _navigation.currentState?.maybePop(result);
+          }
+        },
+        child: Navigator(
+          key: _navigation,
+          onGenerateRoute: (_) => MaterialPageRoute<void>(
+            builder: (_) => widget.pageInitiale(_cleTableau),
+          ),
         ),
       ),
     ),
   );
+}
+
+class _CadreNavigationScope extends InheritedWidget {
+  const _CadreNavigationScope({required super.child});
+
+  @override
+  bool updateShouldNotify(_CadreNavigationScope oldWidget) => false;
 }

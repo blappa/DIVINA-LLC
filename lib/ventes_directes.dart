@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'app.dart';
-import 'liste_cinq_elements.dart';
 import 'messages_erreur.dart';
 import 'supabase_service.dart';
 
@@ -22,6 +21,7 @@ class FormulaireValidationVentesState
   List<Employe> _employes = [];
   Set<String> _exclusions = {};
   Set<String> _exclusionsInitiales = {};
+  final ScrollController _controleurEmployes = ScrollController();
 
   @override
   void initState() {
@@ -77,6 +77,12 @@ class FormulaireValidationVentesState
   }
 
   @override
+  void dispose() {
+    _controleurEmployes.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     if (_chargement) {
       return const Center(child: CircularProgressIndicator());
@@ -94,7 +100,8 @@ class FormulaireValidationVentesState
       children: [
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
-          title: const Text('Autoriser les ventes sans validation'),
+          visualDensity: VisualDensity.compact,
+          title: const Text('Autoriser les ventes sans versement'),
           subtitle: const Text(
             'Désactivé : votre validation est exigée pour toutes les ventes.',
           ),
@@ -103,11 +110,11 @@ class FormulaireValidationVentesState
         ),
         const Divider(),
         const Text(
-          'EXCEPTIONS PAR EMPLOYÉ',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          'Exceptions par employé',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
         ),
         const Text(
-          'Les employés bloqués doivent toujours obtenir votre validation.',
+          'Les exceptions bloquées doivent toujours obtenir votre validation.',
         ),
         if (_employes.isEmpty)
           const Padding(
@@ -115,29 +122,143 @@ class FormulaireValidationVentesState
             child: Text('Aucun vendeur ou gestionnaire.'),
           )
         else
-          ListeCinqElements(
-            nombreVisible: 4,
-            elements: [
-              for (final employe in _employes)
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('${employe.prenom} ${employe.nom}'),
-                  subtitle: Text(
-                    '${employe.role}${employe.actif ? '' : ' · inactif'}\n'
-                    '${_exclusions.contains(employe.id) ? 'Validation obligatoire' : 'Autorisé si le réglage général est activé'}',
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final colonnes = constraints.maxWidth >= 560 ? 2 : 1;
+              final lignes = (_employes.length + colonnes - 1) ~/ colonnes;
+              final hauteurContenu = lignes * 72 + (lignes - 1) * 8;
+              final hauteur = hauteurContenu > 168
+                  ? 168.0
+                  : hauteurContenu.toDouble();
+              return SizedBox(
+                key: const ValueKey('exceptions-employes'),
+                height: hauteur,
+                child: Scrollbar(
+                  controller: _controleurEmployes,
+                  thumbVisibility: hauteurContenu > 168,
+                  child: GridView.builder(
+                    controller: _controleurEmployes,
+                    padding: EdgeInsets.zero,
+                    itemCount: _employes.length,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: colonnes,
+                      mainAxisExtent: 72,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 8,
+                    ),
+                    itemBuilder: (context, index) =>
+                        _carteException(_employes[index]),
                   ),
-                  value: !_exclusions.contains(employe.id),
-                  onChanged: (value) => setState(() {
-                    if (value) {
-                      _exclusions.remove(employe.id);
-                    } else {
-                      _exclusions.add(employe.id);
-                    }
-                  }),
                 ),
-            ],
+              );
+            },
           ),
       ],
+    );
+  }
+
+  Widget _carteException(Employe employe) {
+    const couleurs = [
+      Color(0xFF0F766E),
+      Color(0xFF2563EB),
+      Color(0xFF65A30D),
+      Color(0xFFDB2777),
+      Color(0xFF7C3AED),
+    ];
+    final couleur = couleurs[employe.id.hashCode.abs() % couleurs.length];
+    final initiales =
+        ('${employe.prenom.isEmpty ? '' : employe.prenom.substring(0, 1)}'
+                '${employe.nom.isEmpty ? '' : employe.nom.substring(0, 1)}')
+            .toUpperCase();
+    final autorisee = !_exclusions.contains(employe.id);
+    final nom = '${employe.prenom} ${employe.nom}'.trim();
+
+    return Container(
+      key: ValueKey('exception-employe-${employe.id}'),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAFBFC),
+        border: Border.all(color: const Color(0xFFE1E5EB)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            radius: 16,
+            backgroundColor: couleur,
+            child: Text(
+              initiales.isEmpty ? '?' : initiales,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        nom,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEAF2FF),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
+                      child: Text(
+                        employe.role,
+                        style: const TextStyle(
+                          color: Color(0xFF1D4ED8),
+                          fontWeight: FontWeight.bold,
+                          fontSize: 8,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                Text(
+                  '${autorisee ? 'Autorisé si le réglage général est activé' : 'Validation obligatoire'}'
+                  '${employe.actif ? '' : ' · inactif'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10, color: Colors.black54),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 4),
+          Switch(
+            value: autorisee,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            onChanged: (value) => setState(() {
+              if (value) {
+                _exclusions.remove(employe.id);
+              } else {
+                _exclusions.add(employe.id);
+              }
+            }),
+          ),
+        ],
+      ),
     );
   }
 }

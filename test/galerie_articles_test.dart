@@ -5,6 +5,8 @@ import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/articles_stock.dart';
 import 'package:divina_shopping/galerie_articles.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -284,6 +286,28 @@ void main() {
     expect(find.text('1 / 1 · Pincez pour zoomer'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  for (final (plateforme, scannerVisible) in [
+    (TargetPlatform.windows, false),
+    (TargetPlatform.android, true),
+  ]) {
+    testWidgets('scanner articles & stock sur $plateforme', (tester) async {
+      final anciennePlateforme = debugDefaultTargetPlatformOverride;
+      debugDefaultTargetPlatformOverride = plateforme;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = anciennePlateforme;
+      });
+      await tester.pumpWidget(
+        const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byTooltip('Scanner un article'),
+        scannerVisible ? findsOneWidget : findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('actualise les prix uniquement après un taux valide', (
     tester,

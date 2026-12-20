@@ -4000,6 +4000,198 @@ class _CommandesVentePageState extends State<CommandesVentePage>
         : widget.livraisonsSeulement
         ? 'LIVRAISONS À EFFECTUER'
         : 'COMMANDES DE VENTE';
+    final filtres = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (widget.integre)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    titrePage,
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                if (_proprietaire && !widget.archives)
+                  FilledButton.icon(
+                    onPressed: _nouvelleCommande,
+                    icon: const Icon(Icons.add_shopping_cart, size: 18),
+                    label: const Text('NOUVELLE COMMANDE'),
+                  ),
+                if (!widget.archives && !widget.livraisonsSeulement)
+                  IconButton(
+                    tooltip: 'Archives',
+                    onPressed: _ouvrirArchives,
+                    icon: const Icon(Icons.archive_outlined),
+                  ),
+              ],
+            ),
+          ),
+        TextField(
+          controller: _rechercheCommande,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            labelText: 'Rechercher une référence ou un client',
+            border: const OutlineInputBorder(),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: IconButton(
+              tooltip: 'Scanner un reçu',
+              onPressed: _scannerCommande,
+              icon: const Icon(Icons.qr_code_scanner),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final filtre in const {
+              'TOUTES': 'Toutes',
+              'EN_ATTENTE': 'En attente',
+              'EXPEDIEES': 'Expédiées',
+              'ANNULEES': 'Annulées',
+            }.entries)
+              ChoiceChip(
+                label: Text(filtre.value),
+                selected: _filtreRapide == filtre.key,
+                onSelected: (_) => setState(() {
+                  _filtreRapide = filtre.key;
+                  _filtre = 'TOUS';
+                }),
+                visualDensity: VisualDensity.compact,
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ExpansionTile(
+          leading: const Icon(Icons.tune),
+          title: const Text('Filtres'),
+          childrenPadding: const EdgeInsets.only(bottom: 8),
+          children: [
+            DropdownButtonFormField<String>(
+              key: ValueKey(_createur),
+              initialValue: _createur,
+              decoration: const InputDecoration(
+                labelText: 'Créé par',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final createur in createursTries)
+                  DropdownMenuItem(
+                    value: createur.key,
+                    child: Text(createur.value),
+                  ),
+              ],
+              onChanged: (value) => setState(() => _createur = value),
+            ),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              key: ValueKey('employe-$_employeFiltre'),
+              initialValue: _employeFiltre,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Employé affecté',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final employe in employesTries)
+                  DropdownMenuItem(
+                    value: employe.key,
+                    child: Text(employe.value, overflow: TextOverflow.ellipsis),
+                  ),
+              ],
+              onChanged: (value) => setState(() => _employeFiltre = value),
+            ),
+            FiltreGroupe(
+              visible: _proprietaire,
+              valeur: _groupeFiltre,
+              onChanged: (v) => setState(() => _groupeFiltre = v),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _choisirPeriode,
+                  icon: const Icon(Icons.date_range),
+                  label: Text(
+                    _periode == null
+                        ? 'Date de création'
+                        : '${_dateCivileCommande(_periode!.start)} – ${_dateCivileCommande(_periode!.end)}',
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() {
+                    _createur = null;
+                    _employeFiltre = null;
+                    _groupeFiltre = null;
+                    _periode = null;
+                    _filtre = 'TOUS';
+                    _filtreRapide = 'TOUTES';
+                    _rechercheCommande.clear();
+                  }),
+                  child: const Text('RÉINITIALISER LES FILTRES'),
+                ),
+              ],
+            ),
+            DropdownButtonFormField<String>(
+              key: ValueKey('statut-$_filtre'),
+              initialValue: _filtre,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'Statut',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final filtre
+                    in widget.livraisonsSeulement
+                        ? const [
+                            'TOUS',
+                            'A_VALIDER',
+                            'EN_ATTENTE',
+                            'EN_LIVRAISON',
+                          ]
+                        : const [
+                            'TOUS',
+                            'A_VALIDER',
+                            'VALIDEE',
+                            'EN_PREPARATION',
+                            'EN_ATTENTE',
+                            'EN_LIVRAISON',
+                            'NON_LIVREE',
+                            'EN_PAIEMENT',
+                            'LIVREE',
+                            'RETOUR_DEMANDE',
+                            'IMPRESSION_CODE_BARRE',
+                            'RETOURNEE',
+                            'ANNULEE',
+                            'REJETEE',
+                          ])
+                  DropdownMenuItem(
+                    value: filtre,
+                    child: Text(
+                      _libelleStatut(filtre),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: (value) {
+                if (value != null)
+                  setState(() {
+                    _filtre = value;
+                    _filtreRapide = 'TOUTES';
+                  });
+              },
+            ),
+          ],
+        ),
+      ],
+    );
     return Scaffold(
       backgroundColor: const Color(0xFFF5E7F5),
       appBar: widget.integre
@@ -4086,230 +4278,56 @@ class _CommandesVentePageState extends State<CommandesVentePage>
             )
           : RefreshIndicator(
               onRefresh: _charger,
-              child: NotificationListener<UserScrollNotification>(
-                onNotification: _positionCommandes.notifierDefilement,
-                child: Scrollbar(
-                  controller: _positionCommandes.controller,
-                  thumbVisibility: true,
-                  child: ListView(
-                    controller: _positionCommandes.controller,
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-                    children: [
-                      if (widget.integre)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  titrePage,
-                                  style: Theme.of(context).textTheme.titleLarge
-                                      ?.copyWith(fontWeight: FontWeight.w800),
-                                ),
-                              ),
-                              if (_proprietaire && !widget.archives)
-                                FilledButton.icon(
-                                  onPressed: _nouvelleCommande,
-                                  icon: const Icon(
-                                    Icons.add_shopping_cart,
-                                    size: 18,
-                                  ),
-                                  label: const Text('NOUVELLE COMMANDE'),
-                                ),
-                              if (!widget.archives &&
-                                  !widget.livraisonsSeulement)
-                                IconButton(
-                                  tooltip: 'Archives',
-                                  onPressed: _ouvrirArchives,
-                                  icon: const Icon(Icons.archive_outlined),
-                                ),
-                            ],
-                          ),
-                        ),
-                      TextField(
-                        controller: _rechercheCommande,
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          labelText: 'Rechercher une référence ou un client',
-                          border: const OutlineInputBorder(),
-                          prefixIcon: const Icon(Icons.search),
-                          suffixIcon: IconButton(
-                            tooltip: 'Scanner un reçu',
-                            onPressed: _scannerCommande,
-                            icon: const Icon(Icons.qr_code_scanner),
-                          ),
+              child: Column(
+                children: [
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(context).height * 0.45,
+                    ),
+                    child: Material(
+                      color: Colors.white,
+                      child: SingleChildScrollView(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                          child: filtres,
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          for (final filtre in const {
-                            'TOUTES': 'Toutes',
-                            'EN_ATTENTE': 'En attente',
-                            'EXPEDIEES': 'Expédiées',
-                            'ANNULEES': 'Annulées',
-                          }.entries)
-                            ChoiceChip(
-                              label: Text(filtre.value),
-                              selected: _filtreRapide == filtre.key,
-                              onSelected: (_) => setState(() {
-                                _filtreRapide = filtre.key;
-                                _filtre = 'TOUS';
-                              }),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 4),
-                      ExpansionTile(
-                        leading: const Icon(Icons.tune),
-                        title: const Text('Filtres'),
-                        childrenPadding: const EdgeInsets.only(bottom: 8),
-                        children: [
-                          DropdownButtonFormField<String>(
-                            key: ValueKey(_createur),
-                            initialValue: _createur,
-                            decoration: const InputDecoration(
-                              labelText: 'Créé par',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: [
-                              for (final createur in createursTries)
-                                DropdownMenuItem(
-                                  value: createur.key,
-                                  child: Text(createur.value),
-                                ),
-                            ],
-                            onChanged: (value) =>
-                                setState(() => _createur = value),
-                          ),
-                          const SizedBox(height: 8),
-                          DropdownButtonFormField<String>(
-                            key: ValueKey('employe-$_employeFiltre'),
-                            initialValue: _employeFiltre,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Employé affecté',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: [
-                              for (final employe in employesTries)
-                                DropdownMenuItem(
-                                  value: employe.key,
-                                  child: Text(
-                                    employe.value,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                            ],
-                            onChanged: (value) =>
-                                setState(() => _employeFiltre = value),
-                          ),
-                          FiltreGroupe(
-                            visible: _proprietaire,
-                            valeur: _groupeFiltre,
-                            onChanged: (v) => setState(() => _groupeFiltre = v),
-                          ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: _choisirPeriode,
-                                icon: const Icon(Icons.date_range),
-                                label: Text(
-                                  _periode == null
-                                      ? 'Date de création'
-                                      : '${_dateCivileCommande(_periode!.start)} – ${_dateCivileCommande(_periode!.end)}',
-                                ),
-                              ),
-                              TextButton(
-                                onPressed: () => setState(() {
-                                  _createur = null;
-                                  _employeFiltre = null;
-                                  _groupeFiltre = null;
-                                  _periode = null;
-                                  _filtre = 'TOUS';
-                                  _filtreRapide = 'TOUTES';
-                                  _rechercheCommande.clear();
-                                }),
-                                child: const Text('RÉINITIALISER LES FILTRES'),
-                              ),
-                            ],
-                          ),
-                          DropdownButtonFormField<String>(
-                            key: ValueKey('statut-$_filtre'),
-                            initialValue: _filtre,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Statut',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: [
-                              for (final filtre
-                                  in widget.livraisonsSeulement
-                                      ? const [
-                                          'TOUS',
-                                          'A_VALIDER',
-                                          'EN_ATTENTE',
-                                          'EN_LIVRAISON',
-                                        ]
-                                      : const [
-                                          'TOUS',
-                                          'A_VALIDER',
-                                          'VALIDEE',
-                                          'EN_PREPARATION',
-                                          'EN_ATTENTE',
-                                          'EN_LIVRAISON',
-                                          'NON_LIVREE',
-                                          'EN_PAIEMENT',
-                                          'LIVREE',
-                                          'RETOUR_DEMANDE',
-                                          'IMPRESSION_CODE_BARRE',
-                                          'RETOURNEE',
-                                          'ANNULEE',
-                                          'REJETEE',
-                                        ])
-                                DropdownMenuItem(
-                                  value: filtre,
-                                  child: Text(
-                                    _libelleStatut(filtre),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                            ],
-                            onChanged: (value) {
-                              if (value != null)
-                                setState(() {
-                                  _filtre = value;
-                                  _filtreRapide = 'TOUTES';
-                                });
-                            },
-                          ),
-                        ],
-                      ),
-                      if (commandesFiltrees.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 16),
-                          child: CadreListeVide(
-                            'Aucune commande ne correspond aux filtres.',
-                          ),
-                        ),
-                      if (commandesFiltrees.isNotEmpty)
-                        LayoutBuilder(
-                          builder: (context, constraints) =>
-                              constraints.maxWidth >= 840
-                              ? _tableauCommandes(
-                                  commandesFiltrees,
-                                  constraints.maxWidth,
-                                )
-                              : _cartesCommandes(commandesFiltrees),
-                        ),
-                    ],
+                    ),
                   ),
-                ),
+                  Expanded(
+                    child: NotificationListener<UserScrollNotification>(
+                      onNotification: _positionCommandes.notifierDefilement,
+                      child: Scrollbar(
+                        controller: _positionCommandes.controller,
+                        thumbVisibility: true,
+                        child: ListView(
+                          controller: _positionCommandes.controller,
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
+                          children: [
+                            if (commandesFiltrees.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.only(top: 16),
+                                child: CadreListeVide(
+                                  'Aucune commande ne correspond aux filtres.',
+                                ),
+                              ),
+                            if (commandesFiltrees.isNotEmpty)
+                              LayoutBuilder(
+                                builder: (context, constraints) =>
+                                    constraints.maxWidth >= 840
+                                    ? _tableauCommandes(
+                                        commandesFiltrees,
+                                        constraints.maxWidth,
+                                      )
+                                    : _cartesCommandes(commandesFiltrees),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
     );

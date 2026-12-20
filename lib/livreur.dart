@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import 'app.dart';
 import 'avatar_profil.dart';
+import 'cadre_navigation.dart';
 import 'cadre_liste_vide.dart';
 import 'heure_cameroun.dart';
 import 'notification_service.dart';
@@ -20,10 +21,12 @@ class LivreurPage extends StatefulWidget {
   const LivreurPage({
     super.key,
     this.role = 'LIVREUR',
+    this.afficherActionsCompte = true,
     this.commandeInitialeId,
   });
 
   final String role;
+  final bool afficherActionsCompte;
   final String? commandeInitialeId;
 
   @override
@@ -281,6 +284,9 @@ class _LivreurPageState extends State<LivreurPage> {
             false);
     final livraisonsFiltrees = _livraisons.where(correspond).toList();
     final historiqueFiltre = _historique.where(correspond).toList();
+    final afficherActionsCompte =
+        widget.afficherActionsCompte &&
+        !CadreNavigation.actionsCompteDejaAffichees(context);
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -304,12 +310,14 @@ class _LivreurPageState extends State<LivreurPage> {
             tooltip: 'Actualiser',
             icon: const Icon(Icons.refresh),
           ),
-          const AvatarProfil(),
-          IconButton(
-            onPressed: () => fermerSession(context),
-            tooltip: 'Déconnexion',
-            icon: const Icon(Icons.logout),
-          ),
+          if (afficherActionsCompte) ...[
+            const AvatarProfil(),
+            IconButton(
+              onPressed: () => fermerSession(context),
+              tooltip: 'Déconnexion',
+              icon: const Icon(Icons.logout),
+            ),
+          ],
         ],
       ),
       body: _chargement

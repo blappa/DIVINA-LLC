@@ -11,6 +11,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:divina_shopping/app.dart';
 import 'avatar_profil.dart';
+import 'cadre_navigation.dart';
 import 'article_image.dart';
 import 'details_article.dart';
 import 'indicateurs_article.dart';
@@ -67,10 +68,12 @@ class VendeusePage extends StatefulWidget {
   const VendeusePage({
     super.key,
     this.role = 'VENDEUR',
+    this.afficherActionsCompte = true,
     this.ouvrirScanner,
     this.suivrePanier,
   });
   final String role;
+  final bool afficherActionsCompte;
   final Future<String?> Function(BuildContext)? ouvrirScanner;
   final Stream<void> Function(String)? suivrePanier;
   @override
@@ -1694,6 +1697,9 @@ class _VendeusePageState extends State<VendeusePage> {
     final cameraScannerDisponible =
         defaultTargetPlatform == TargetPlatform.android ||
         defaultTargetPlatform == TargetPlatform.iOS;
+    final afficherActionsCompte =
+        widget.afficherActionsCompte &&
+        !CadreNavigation.actionsCompteDejaAffichees(context);
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -1715,12 +1721,14 @@ class _VendeusePageState extends State<VendeusePage> {
                 child: const Icon(Icons.shopping_cart_outlined),
               ),
             ),
-          const AvatarProfil(),
-          IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Déconnexion',
-            onPressed: () => fermerSession(context),
-          ),
+          if (afficherActionsCompte) ...[
+            const AvatarProfil(),
+            IconButton(
+              icon: const Icon(Icons.logout),
+              tooltip: 'Déconnexion',
+              onPressed: () => fermerSession(context),
+            ),
+          ],
         ],
       ),
       body: IndexedStack(

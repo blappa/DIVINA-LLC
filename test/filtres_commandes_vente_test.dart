@@ -787,6 +787,54 @@ void main() {
     expect(find.textContaining('CMD-'), findsNWidgets(4));
   });
 
+  testWidgets('les filtres restent fixes pendant le défilement', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final initiales = List<Map<String, dynamic>>.from(commandes);
+    addTearDown(() {
+      commandes
+        ..clear()
+        ..addAll(initiales);
+    });
+    commandes
+      ..clear()
+      ..addAll([
+        for (var index = 1; index <= 40; index++)
+          {
+            'id': 'sticky-$index',
+            'cree_par': 'a',
+            'reference': 'STICKY-$index',
+            'client': 'Client commun',
+            'adresse_livraison': 'Adresse',
+            'total': 100,
+            'statut': 'EN_ATTENTE',
+            'cree_le': maintenant.toIso8601String(),
+          },
+      ]);
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesVentePage(role: 'VENDEUR')),
+    );
+    await tester.pumpAndSettle();
+
+    final recherche = find.widgetWithText(
+      TextField,
+      'Rechercher une référence ou un client',
+    );
+    final filtre = find.text('Filtres');
+    final positionRecherche = tester.getTopLeft(recherche).dy;
+    final positionFiltre = tester.getTopLeft(filtre).dy;
+    await tester.drag(find.byType(ListView).last, const Offset(0, -500));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(recherche).dy, closeTo(positionRecherche, 1));
+    expect(tester.getTopLeft(filtre).dy, closeTo(positionFiltre, 1));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('le scan de facture retrouve la commande malgré les filtres', (
     tester,
   ) async {

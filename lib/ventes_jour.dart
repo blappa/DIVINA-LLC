@@ -34,6 +34,7 @@ class VentesJourPage extends StatefulWidget {
 class _VentesJourPageState extends State<VentesJourPage> {
   List<Map<String, dynamic>> _commandes = [];
   List<Map<String, dynamic>> _ventes = [];
+  late DateTime _jourSelectionne;
   String? _erreur;
   bool _chargement = true;
   int _generation = 0;
@@ -42,6 +43,8 @@ class _VentesJourPageState extends State<VentesJourPage> {
   @override
   void initState() {
     super.initState();
+    final jour = heureCameroun(DateTime.now());
+    _jourSelectionne = DateTime(jour.year, jour.month, jour.day);
     unawaited(_charger());
   }
 
@@ -57,13 +60,13 @@ class _VentesJourPageState extends State<VentesJourPage> {
       _chargement = true;
       _erreur = null;
     });
-    final debut = debutJourCameroun(DateTime.now());
+    final debut = debutDateCameroun(_jourSelectionne);
     final fin = debut.add(const Duration(days: 1));
     try {
       final commandes = await Supa.getCommandesVentesJour(debut, fin);
       final ventes = widget.role == 'LIVREUR'
           ? <Map<String, dynamic>>[]
-          : await Supa.getMesVentesDuJour();
+          : await Supa.getMesVentesDuJour(debutJour: debut, finJour: fin);
       if (!mounted || generation != _generation) return;
       setState(() {
         _commandes = commandes;
@@ -77,6 +80,28 @@ class _VentesJourPageState extends State<VentesJourPage> {
         _chargement = false;
       });
     }
+  }
+
+  DateTime get _aujourdhui {
+    final jour = heureCameroun(DateTime.now());
+    return DateTime(jour.year, jour.month, jour.day);
+  }
+
+  void _changerJour(DateTime jour) {
+    final selection = DateTime(jour.year, jour.month, jour.day);
+    if (selection.isAfter(_aujourdhui)) return;
+    setState(() => _jourSelectionne = selection);
+    unawaited(_charger());
+  }
+
+  Future<void> _choisirJour() async {
+    final jour = await showDatePicker(
+      context: context,
+      initialDate: _jourSelectionne,
+      firstDate: DateTime(2000),
+      lastDate: _aujourdhui,
+    );
+    if (jour != null && mounted) _changerJour(jour);
   }
 
   Future<void> _ouvrirCommande(Map<String, dynamic> commande) async {
@@ -116,7 +141,12 @@ class _VentesJourPageState extends State<VentesJourPage> {
       body: SuiviVentesJour(
         ventes: _ventes,
         commandes: _commandes,
-        maintenant: DateTime.now(),
+        maintenant: DateTime.utc(
+          _jourSelectionne.year,
+          _jourSelectionne.month,
+          _jourSelectionne.day,
+          12,
+        ),
         chargement: _chargement,
         erreur: _erreur,
         actualiser: _charger,
@@ -126,6 +156,9 @@ class _VentesJourPageState extends State<VentesJourPage> {
         estLivreur: widget.role == 'LIVREUR',
         masquerRetournees: true,
         role: widget.role,
+        dateSelectionnee: _jourSelectionne,
+        ouvrirCalendrier: _choisirJour,
+        changerDate: _changerJour,
       ),
       floatingActionButton: widget.onRapport == null
           ? null

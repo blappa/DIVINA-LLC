@@ -2,7 +2,9 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:divina_shopping/app.dart';
+import 'package:divina_shopping/avatar_profil.dart';
 import 'package:divina_shopping/article_image.dart';
+import 'package:divina_shopping/cadre_navigation.dart';
 import 'package:divina_shopping/cadre_liste_vide.dart';
 import 'package:divina_shopping/indicateurs_article.dart';
 import 'package:divina_shopping/photo_commande.dart';
@@ -209,6 +211,42 @@ void main() {
   const connectivity = MethodChannel(
     'dev.fluttercommunity.plus/connectivity_status',
   );
+
+  testWidgets('le cadre global évite le doublon dans la page Vendre', (
+    tester,
+  ) async {
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      connectivity,
+      (_) async => null,
+    );
+    addTearDown(() {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        connectivity,
+        null,
+      );
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CadreNavigation(
+          barre: AppBar(
+            actions: [
+              const AvatarProfil(),
+              IconButton(
+                tooltip: 'Déconnexion',
+                onPressed: () {},
+                icon: const Icon(Icons.logout),
+              ),
+            ],
+          ),
+          pageInitiale: (_) => const VendeusePage(role: 'PROPRIETAIRE'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AvatarProfil), findsOneWidget);
+    expect(find.byTooltip('Déconnexion'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('la recherche reste visible sans scanner sur ordinateur', (
     tester,

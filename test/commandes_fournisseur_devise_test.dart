@@ -182,18 +182,6 @@ String _textePdf(Uint8List bytes) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  Future<void> ouvrirFiltresBons(WidgetTester tester) async {
-    final filtres = find.descendant(
-      of: find.byKey(const ValueKey('filtres-bons-fournisseur')),
-      matching: find.text('Filtres'),
-    );
-    if (find.widgetWithText(ChoiceChip, 'TOUS').evaluate().isEmpty) {
-      await tester.ensureVisible(filtres);
-      await tester.tap(filtres);
-      await tester.pumpAndSettle();
-    }
-  }
-
   Future<void> choisirGroupe(WidgetTester tester) async {
     final groupe = find.byKey(const ValueKey('groupe-null'));
     await tester.ensureVisible(groupe);
@@ -2710,22 +2698,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Archives'), findsNothing);
-    await ouvrirFiltresBons(tester);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'RECUE'));
+    final filtreRecus = find.widgetWithText(ChoiceChip, 'Reçus');
+    await tester.tap(filtreRecus);
     await tester.pumpAndSettle();
     expect(find.text('BON-ATTENTE'), findsNothing);
     expect(find.text('BON-RECU'), findsOneWidget);
-    await tester.tap(find.text('Filtres'));
-    await tester.pumpAndSettle();
-    expect(find.widgetWithText(ChoiceChip, 'RECUE'), findsNothing);
-    expect(find.text('BON-RECU'), findsOneWidget);
-    await ouvrirFiltresBons(tester);
-    expect(
-      tester
-          .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'RECUE'))
-          .selected,
-      isTrue,
-    );
+    expect(tester.widget<ChoiceChip>(filtreRecus).selected, isTrue);
   });
 
   testWidgets('archive et restaure un bon reçu sans changer son statut', (
@@ -3372,19 +3350,54 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('CMD-6'),
       200,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: find.descendant(
+        of: find.byType(Scrollbar),
+        matching: find.byType(Scrollable),
+      ),
     );
     expect(find.text('CMD-6'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.widgetWithText(ChoiceChip, 'RECUE'),
-      -200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.tap(find.widgetWithText(ChoiceChip, 'RECUE'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Reçus'));
     await tester.pumpAndSettle();
     expect(find.byType(Scrollbar), findsNothing);
     expect(find.text('CMD-6'), findsNothing);
   });
+
+  testWidgets(
+    'la recherche et les statuts restent fixes pendant le défilement',
+    (tester) async {
+      tester.view.physicalSize = const Size(400, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      bons = [
+        for (var index = 1; index <= 20; index++)
+          {
+            'id': 'sticky-$index',
+            'reference': 'STICKY-$index',
+            'statut': 'RECUE',
+          },
+      ];
+      await tester.pumpWidget(
+        const MaterialApp(home: CommandesFournisseurPage(role: 'GESTIONNAIRE')),
+      );
+      await tester.pumpAndSettle();
+
+      final recherche = find.byType(TextField).first;
+      final filtreRecus = find.widgetWithText(ChoiceChip, 'Reçus');
+      final positionRecherche = tester.getTopLeft(recherche).dy;
+      final positionFiltre = tester.getTopLeft(filtreRecus).dy;
+      final liste = find.descendant(
+        of: find.byType(Scrollbar),
+        matching: find.byType(Scrollable),
+      );
+      await tester.drag(liste, const Offset(0, -500));
+      await tester.pumpAndSettle();
+
+      expect(tester.getTopLeft(recherche).dy, closeTo(positionRecherche, 1));
+      expect(tester.getTopLeft(filtreRecus).dy, closeTo(positionFiltre, 1));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('place les sous-bons et l’ajout en tête de modification', (
     tester,

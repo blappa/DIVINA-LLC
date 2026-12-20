@@ -97,9 +97,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
 
       if (taux != null) {
         if (coefficient != null) {
-          await Supa.actualiserPrixArticles(taux, coefficient);
-          await Supa.definirCoefficientVente(coefficient);
-          Donnees.produits = await Supa.getArticles();
+          await _actualiserPrixEtEnregistrerCoefficient(taux, coefficient);
         } else {
           await Supa.definirTauxChangeUsd(taux);
         }
@@ -139,6 +137,65 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
     }
   }
 
+  Future<void> _actualiserPrixEtEnregistrerCoefficient(
+    String taux,
+    String coefficient,
+  ) async {
+    await Supa.actualiserPrixArticles(taux, coefficient);
+    await Supa.definirCoefficientVente(coefficient);
+    Donnees.produits = await Supa.getArticles();
+  }
+
+  Future<void> _actualiserPrix() async {
+    final taux = normaliserDecimal(_tauxUsdCtrl.text, positif: true);
+    final coefficient = normaliserDecimal(
+      _coefficientVenteCtrl.text,
+      positif: true,
+    );
+    if (taux == null || coefficient == null) {
+      setState(() {
+        _erreur =
+            'Renseignez un taux USD et un coefficient valides pour actualiser les prix.';
+      });
+      return;
+    }
+
+    setState(() {
+      _enregistrement = true;
+      _erreur = null;
+    });
+    try {
+      await _actualiserPrixEtEnregistrerCoefficient(taux, coefficient);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Prix des articles actualisés.')),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _erreur = texteErreur(error));
+    } finally {
+      if (mounted) setState(() => _enregistrement = false);
+    }
+  }
+
+  String _apercuPrix() {
+    final taux = normaliserDecimal(_tauxUsdCtrl.text, positif: true);
+    final coefficient = normaliserDecimal(
+      _coefficientVenteCtrl.text,
+      positif: true,
+    );
+    if (taux == null || coefficient == null) {
+      return 'Aperçu : 10 USD × — × — FCFA = — FCFA';
+    }
+    final montant = (10 * double.parse(coefficient) * double.parse(taux))
+        .round();
+    final montantFormate = montant.toString().replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (_) => ' ',
+    );
+    return 'Aperçu : 10 USD × $coefficient × $taux FCFA = $montantFormate FCFA';
+  }
+
   @override
   void dispose() {
     _tauxUsdCtrl.dispose();
@@ -150,31 +207,86 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Paramètres - Configurations'),
-        backgroundColor: rougeC,
-        foregroundColor: Colors.white,
+        title: const Text(
+          'Paramètres · Configurations',
+          overflow: TextOverflow.ellipsis,
+        ),
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xFF1F2937),
+        elevation: 0,
+        surfaceTintColor: Colors.transparent,
+        bottom: const PreferredSize(
+          preferredSize: Size.fromHeight(1),
+          child: Divider(height: 1, color: Color(0xFFE5E7EB)),
+        ),
+        actions: [
+          if (MediaQuery.sizeOf(context).width < 520)
+            IconButton(
+              tooltip: 'ENREGISTRER',
+              onPressed: _chargement || _enregistrement
+                  ? null
+                  : _enregistrerConfigurations,
+              icon: _enregistrement
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.save_outlined),
+            )
+          else
+            Padding(
+              padding: const EdgeInsetsDirectional.only(end: 12),
+              child: FilledButton.icon(
+                onPressed: _chargement || _enregistrement
+                    ? null
+                    : _enregistrerConfigurations,
+                style: FilledButton.styleFrom(
+                  backgroundColor: rougeC,
+                  foregroundColor: Colors.white,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                ),
+                icon: _enregistrement
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.save_outlined, size: 18),
+                label: const Text('ENREGISTRER'),
+              ),
+            ),
+        ],
       ),
+      backgroundColor: const Color(0xFFF5F6F8),
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: Center(
-                child: SizedBox(
-                  width: double.infinity,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 920),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (_erreur != null) ...[
                         Container(
                           padding: const EdgeInsets.all(12),
                           decoration: BoxDecoration(
-                            color: Colors.red.shade100,
-                            borderRadius: BorderRadius.circular(8),
-                            border: Border.all(color: Colors.red),
+                            color: Colors.red.shade50,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: Colors.red.shade200),
                           ),
                           child: Row(
                             children: [
-                              const Icon(Icons.error, color: Colors.red),
+                              const Icon(
+                                Icons.error_outline,
+                                color: Colors.red,
+                              ),
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
@@ -185,107 +297,190 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                             ],
                           ),
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 16),
                       ],
                       _sectionFormulaire(
-                        titre: 'Validation des ventes',
+                        titre: 'Validation des ventes & Permissions',
                         icone: Icons.verified_user_outlined,
                         enfants: [
                           FormulaireValidationVentes(key: _validationKey),
                         ],
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 16),
                       _sectionFormulaire(
                         titre: 'Actualiser les prix',
                         icone: Icons.currency_exchange,
                         enfants: [
-                          Container(
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade100,
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.grey.shade300),
-                            ),
-                            child: const Text(
-                              'Pour les fournisseurs étrangers, l\'achat en FCFA est recalculé depuis le prix USD. Pour les autres, le prix FCFA est conservé. La vente est recalculée avec le coefficient. Les articles étrangers sans prix USD sont ignorés.',
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: Colors.black87,
-                                height: 1.5,
-                              ),
+                          Text(
+                            'Pour les fournisseurs étrangers, l’achat en FCFA est recalculé depuis le prix USD. Pour les autres, le prix FCFA est conservé. Les articles étrangers sans prix USD sont ignorés.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Colors.blueGrey.shade700,
+                              height: 1.4,
                             ),
                           ),
                           const SizedBox(height: 16),
-                          const Text(
-                            'Coefficient de vente',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                            ),
+                          LayoutBuilder(
+                            builder: (context, contraintes) {
+                              final coefficient = _champDecimal(
+                                label: 'Coefficient de vente',
+                                hint: 'Ex: 2',
+                                controller: _coefficientVenteCtrl,
+                              );
+                              final taux = _champDecimal(
+                                label: 'Taux : 1 USD en FCFA',
+                                hint: 'Ex: 600',
+                                controller: _tauxUsdCtrl,
+                                suffix: 'FCFA',
+                              );
+                              if (contraintes.maxWidth < 560) {
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    coefficient,
+                                    const SizedBox(height: 12),
+                                    taux,
+                                  ],
+                                );
+                              }
+                              return Row(
+                                children: [
+                                  Expanded(child: coefficient),
+                                  const SizedBox(width: 16),
+                                  Expanded(child: taux),
+                                ],
+                              );
+                            },
                           ),
-                          const SizedBox(height: 8),
-                          TextFormField(
-                            controller: _coefficientVenteCtrl,
-                            decoration: const InputDecoration(
-                              hintText: 'Ex: 3',
-                              border: OutlineInputBorder(),
-                            ),
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          const Text(
-                            'Taux : 1 USD en FCFA',
-                            style: TextStyle(
-                              fontWeight: FontWeight.bold,
-                              fontSize: 14,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          TextFormField(
-                            controller: _tauxUsdCtrl,
-                            decoration: const InputDecoration(
-                              hintText: 'Ex: 655.5',
-                              border: OutlineInputBorder(),
-                            ),
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
+                          const SizedBox(height: 12),
+                          LayoutBuilder(
+                            builder: (context, contraintes) {
+                              final bouton = OutlinedButton.icon(
+                                onPressed: _enregistrement
+                                    ? null
+                                    : _actualiserPrix,
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: const Color(0xFF475569),
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                ),
+                                icon: const Icon(Icons.sync, size: 16),
+                                label: const Text('ACTUALISER LES PRIX'),
+                              );
+                              final apercu = Row(
+                                children: [
+                                  const Icon(
+                                    Icons.lightbulb_outline,
+                                    size: 18,
+                                    color: Color(0xFF2563EB),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _apercuPrix(),
+                                      style: const TextStyle(
+                                        color: Color(0xFF1E3A5F),
+                                        fontSize: 13,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              );
+                              return Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEFF6FF),
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    color: const Color(0xFFDBEAFE),
+                                  ),
+                                ),
+                                child: contraintes.maxWidth < 560
+                                    ? Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          apercu,
+                                          const SizedBox(height: 8),
+                                          Align(
+                                            alignment: Alignment.centerRight,
+                                            child: bouton,
+                                          ),
+                                        ],
+                                      )
+                                    : Row(
+                                        children: [
+                                          Expanded(child: apercu),
+                                          const SizedBox(width: 12),
+                                          bouton,
+                                        ],
+                                      ),
+                              );
+                            },
                           ),
                         ],
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 16),
                       _sectionFormulaire(
                         titre: 'Dimensions des étiquettes',
                         icone: Icons.straighten,
                         enfants: [
-                          FormulaireFormatEtiquettes(
-                            key: _formatKey,
-                            avecBoutonEnregistrer: false,
-                            formatEnregistre: _formatEtiquette,
-                            onEnregistrerFormat: (_) async {},
+                          LayoutBuilder(
+                            builder: (context, contraintes) {
+                              const description = Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Format d’étiquette par défaut',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  ),
+                                  SizedBox(height: 4),
+                                  Text(
+                                    'Appliqué automatiquement lors de l’impression des étiquettes',
+                                    style: TextStyle(
+                                      color: Colors.black54,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ],
+                              );
+                              final selection = FormulaireFormatEtiquettes(
+                                key: _formatKey,
+                                avecBoutonEnregistrer: false,
+                                formatEnregistre: _formatEtiquette,
+                                onEnregistrerFormat: (_) async {},
+                                compact: true,
+                              );
+                              if (contraintes.maxWidth < 600) {
+                                return Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    description,
+                                    const SizedBox(height: 12),
+                                    selection,
+                                  ],
+                                );
+                              }
+                              return Row(
+                                children: [
+                                  const Expanded(child: description),
+                                  const SizedBox(width: 20),
+                                  SizedBox(width: 240, child: selection),
+                                ],
+                              );
+                            },
                           ),
                         ],
-                      ),
-                      const SizedBox(height: 24),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: _enregistrement
-                              ? null
-                              : _enregistrerConfigurations,
-                          icon: _enregistrement
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.save),
-                          label: const Text('ENREGISTRER'),
-                        ),
                       ),
                       const SizedBox(height: 20),
                     ],
@@ -296,15 +491,45 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
     );
   }
 
+  Widget _champDecimal({
+    required String label,
+    required String hint,
+    required TextEditingController controller,
+    String? suffix,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+      const SizedBox(height: 6),
+      TextFormField(
+        controller: controller,
+        onChanged: (_) => setState(() {}),
+        decoration: InputDecoration(
+          hintText: hint,
+          suffixText: suffix,
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      ),
+    ],
+  );
+
   Widget _sectionFormulaire({
     required String titre,
     required IconData icone,
     required List<Widget> enfants,
   }) {
     return Card(
-      elevation: 2,
+      color: Colors.white,
+      elevation: 1,
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFFE1E5EB)),
+      ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(18),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

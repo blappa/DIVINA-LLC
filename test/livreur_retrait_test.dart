@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:divina_shopping/avatar_profil.dart';
+import 'package:divina_shopping/cadre_navigation.dart';
 import 'package:divina_shopping/livreur.dart';
 import 'package:divina_shopping/messages_erreur.dart';
 import 'package:flutter/material.dart';
@@ -95,6 +97,32 @@ void main() {
         );
       }),
     );
+  });
+
+  testWidgets('le cadre global évite le doublon dans la page Livraisons', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CadreNavigation(
+          barre: AppBar(
+            actions: [
+              const AvatarProfil(),
+              IconButton(
+                tooltip: 'Déconnexion',
+                onPressed: () {},
+                icon: const Icon(Icons.logout),
+              ),
+            ],
+          ),
+          pageInitiale: (_) => const LivreurPage(role: 'PROPRIETAIRE'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(AvatarProfil), findsOneWidget);
+    expect(find.byTooltip('Déconnexion'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('le livreur ne peut pas imprimer le reçu de sa livraison', (

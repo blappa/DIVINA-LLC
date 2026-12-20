@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart'
+    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'messages_erreur.dart';
@@ -961,11 +963,13 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                         }),
                         icon: const Icon(Icons.clear),
                       ),
-                    IconButton(
-                      tooltip: 'Scanner un article',
-                      onPressed: _scannerArticle,
-                      icon: const Icon(Icons.qr_code_scanner),
-                    ),
+                    if (defaultTargetPlatform == TargetPlatform.android ||
+                        defaultTargetPlatform == TargetPlatform.iOS)
+                      IconButton(
+                        tooltip: 'Scanner un article',
+                        onPressed: _scannerArticle,
+                        icon: const Icon(Icons.qr_code_scanner),
+                      ),
                     IconButton(
                       tooltip: 'Rechercher par photo',
                       onPressed: _rechercherParPhoto,

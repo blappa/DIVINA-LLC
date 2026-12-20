@@ -1316,7 +1316,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => const LivreurPage(role: 'PROPRIETAIRE'),
+            builder: (_) => const LivreurPage(
+              role: 'PROPRIETAIRE',
+              afficherActionsCompte: false,
+            ),
           ),
         );
         return;
@@ -1341,7 +1344,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => const VendeusePage(role: 'PROPRIETAIRE'),
+            builder: (_) => const VendeusePage(
+              role: 'PROPRIETAIRE',
+              afficherActionsCompte: false,
+            ),
           ),
         );
         return;
@@ -2286,8 +2292,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         onPressed: () => Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) =>
-                                const VendeusePage(role: 'PROPRIETAIRE'),
+                            builder: (_) => const VendeusePage(
+                              role: 'PROPRIETAIRE',
+                              afficherActionsCompte: false,
+                            ),
                           ),
                         ),
                         icon: const Icon(Icons.point_of_sale),

@@ -1,7 +1,6 @@
 import 'dart:convert';
 
 import 'package:divina_shopping/configuration_page.dart';
-import 'package:divina_shopping/liste_cinq_elements.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -21,6 +20,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   var format = <String, dynamic>{};
   final taux = <Map<String, dynamic>>[];
+  final prix = <Map<String, dynamic>>[];
+  final coefficients = <Map<String, dynamic>>[];
   var employes = <Map<String, dynamic>>[];
 
   setUpAll(() async {
@@ -42,6 +43,14 @@ void main() {
           case '/rest/v1/rpc/definir_taux_change_usd':
             taux.add(jsonDecode(request.body) as Map<String, dynamic>);
             response = null;
+          case '/rest/v1/rpc/actualiser_prix_articles_coefficient':
+            prix.add(jsonDecode(request.body) as Map<String, dynamic>);
+            response = {'modifies': 1, 'sans_usd': 0};
+          case '/rest/v1/rpc/definir_coefficient_vente':
+            coefficients.add(jsonDecode(request.body) as Map<String, dynamic>);
+            response = null;
+          case '/rest/v1/rpc/get_articles_localisation':
+            response = [];
           case '/rest/v1/parametres_ventes_directes':
             response = [
               {'autorisees': false},
@@ -68,6 +77,8 @@ void main() {
   setUp(() {
     format = {'largeur_mm': 30, 'hauteur_mm': 50};
     taux.clear();
+    prix.clear();
+    coefficients.clear();
     employes = [];
   });
 
@@ -78,24 +89,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<TextFormField>(
-            find.widgetWithText(TextFormField, 'Ex: 655.5'),
-          )
+          .widget<TextFormField>(find.byType(TextFormField).at(1))
           .controller!
           .text,
       '600',
     );
     expect(
       tester
-          .widget<TextFormField>(
-            find.widgetWithText(TextFormField, 'Largeur (mm)'),
-          )
+          .widget<TextFormField>(find.byType(TextFormField).at(2))
           .controller!
           .text,
       '30',
     );
     expect(find.text('Montant minimum validation'), findsNothing);
-    expect(find.text('Autoriser les ventes sans validation'), findsOneWidget);
+    expect(find.text('Autoriser les ventes sans versement'), findsOneWidget);
     expect(find.text('ENREGISTRER'), findsOneWidget);
   });
 
@@ -120,7 +127,7 @@ void main() {
   });
 
   testWidgets(
-    'limite les exceptions à quatre employés et permet le défilement',
+    'affiche les exceptions en grille compacte avec défilement après 168 px',
     (tester) async {
       tester.view.physicalSize = const Size(800, 1200);
       tester.view.devicePixelRatio = 1;
@@ -138,12 +145,21 @@ void main() {
       ];
       await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
       await tester.pumpAndSettle();
-      final liste = find.byType(ListeCinqElements);
-      expect(
-        find.descendant(of: liste, matching: find.byType(Scrollbar)),
-        findsNothing,
+      final liste = find.byKey(const ValueKey('exceptions-employes'));
+      final grille = find.descendant(
+        of: liste,
+        matching: find.byType(GridView),
       );
-      final hauteurQuatre = tester.getSize(liste).height;
+      expect(tester.getSize(grille).height, lessThanOrEqualTo(168));
+      final hauteurQuatre = tester.getSize(grille).height;
+      final barreDefilement = find.descendant(
+        of: liste,
+        matching: find.byType(Scrollbar),
+      );
+      expect(
+        tester.widget<Scrollbar>(barreDefilement).thumbVisibility,
+        isFalse,
+      );
 
       employes = [
         ...employes,
@@ -158,37 +174,55 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
       await tester.pumpAndSettle();
-      expect(tester.getSize(liste).height, hauteurQuatre);
-      expect(
-        find.descendant(of: liste, matching: find.byType(Scrollbar)),
-        findsOneWidget,
-      );
-      await tester.ensureVisible(liste);
+      expect(tester.getSize(grille).height, 168);
+      expect(tester.getSize(grille).height, greaterThan(hauteurQuatre));
+      expect(tester.widget<Scrollbar>(barreDefilement).thumbVisibility, isTrue);
+      await tester.drag(grille, const Offset(0, -350));
       await tester.pumpAndSettle();
-      await tester.drag(
-        find.descendant(of: liste, matching: find.byType(ListView)),
-        const Offset(0, -350),
-      );
-      await tester.pumpAndSettle();
-      final dernier = find.widgetWithText(SwitchListTile, 'Employé 5 Test');
+      final dernier = find.byKey(const ValueKey('exception-employe-5'));
       expect(dernier, findsOneWidget);
-      expect(tester.widget<SwitchListTile>(dernier).value, isTrue);
-      await tester.tap(dernier);
+      final interrupteur = find.descendant(
+        of: dernier,
+        matching: find.byType(Switch),
+      );
+      expect(tester.widget<Switch>(interrupteur).value, isTrue);
+      await tester.tap(interrupteur);
       await tester.pumpAndSettle();
-      expect(tester.widget<SwitchListTile>(dernier).value, isFalse);
+      expect(tester.widget<Switch>(interrupteur).value, isFalse);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('prévisualise et actualise les prix avec les valeurs saisies', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
+    await tester.pumpAndSettle();
+
+    final champs = find.byType(TextFormField);
+    await tester.enterText(champs.at(0), '2');
+    await tester.enterText(champs.at(1), '600');
+    expect(
+      find.text('Aperçu : 10 USD × 2 × 600 FCFA = 12 000 FCFA'),
+      findsOneWidget,
+    );
+
+    final bouton = find.text('ACTUALISER LES PRIX');
+    await tester.ensureVisible(bouton);
+    await tester.tap(bouton);
+    await tester.pumpAndSettle();
+
+    expect(prix.single, {'p_taux': '600', 'p_coefficient': '2'});
+    expect(coefficients.single, {'p_coefficient': '2'});
+    expect(find.text('Prix des articles actualisés.'), findsOneWidget);
+  });
 
   testWidgets('enregistre le taux sans exiger les autres champs', (
     tester,
   ) async {
     await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Ex: 655.5'),
-      '650,5',
-    );
+    await tester.enterText(find.byType(TextFormField).at(1), '650,5');
     await tester.ensureVisible(find.text('ENREGISTRER'));
     await tester.tap(find.text('ENREGISTRER'));
     await tester.pumpAndSettle();

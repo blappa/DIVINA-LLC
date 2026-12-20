@@ -255,7 +255,10 @@ class _GestionnairePageState extends State<GestionnairePage> {
         await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => const VendeusePage(role: 'GESTIONNAIRE'),
+            builder: (_) => const VendeusePage(
+              role: 'GESTIONNAIRE',
+              afficherActionsCompte: false,
+            ),
           ),
         );
         return;
@@ -619,8 +622,10 @@ class _GestionnairePageState extends State<GestionnairePage> {
                           Navigator.push(
                             context,
                             MaterialPageRoute(
-                              builder: (context) =>
-                                  const VendeusePage(role: 'GESTIONNAIRE'),
+                              builder: (context) => const VendeusePage(
+                                role: 'GESTIONNAIRE',
+                                afficherActionsCompte: false,
+                              ),
                             ),
                           );
                         },

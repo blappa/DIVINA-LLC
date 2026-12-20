@@ -80,6 +80,63 @@ void main() {
     );
   });
 
+  test('totalise les commandes en cours sans compter les annulations', () {
+    final commandes = [
+      commande('attente', 'EN_ATTENTE'),
+      commande('confirmee', 'LIVREE', livree: maintenant, paiement: 'ESPECES'),
+      commande('annulee', 'ANNULEE', annulee: maintenant),
+      commande('retournee', 'RETOURNEE'),
+    ];
+
+    expect(totalCommandesEnCoursNonConfirmees(commandes, maintenant), 2200);
+  });
+
+  testWidgets('la date et la recherche restent fixes au défilement', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    DateTime? dateModifiee;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SuiviVentesJour(
+            ventes: const [],
+            commandes: [
+              for (var index = 1; index <= 30; index++)
+                commande('fixe-$index', 'EN_ATTENTE'),
+            ],
+            maintenant: maintenant,
+            chargement: false,
+            erreur: null,
+            actualiser: () async {},
+            dateSelectionnee: DateTime(2020, 1, 1),
+            ouvrirCalendrier: () {},
+            changerDate: (date) => dateModifiee = date,
+          ),
+        ),
+      ),
+    );
+
+    final recherche = find.widgetWithText(
+      TextField,
+      'Rechercher une référence, un client ou un article',
+    );
+    final date = find.text('01/01/2020');
+    final positionRecherche = tester.getTopLeft(recherche).dy;
+    final positionDate = tester.getTopLeft(date).dy;
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -700));
+    await tester.pumpAndSettle();
+
+    expect(tester.getTopLeft(recherche).dy, closeTo(positionRecherche, 1));
+    expect(tester.getTopLeft(date).dy, closeTo(positionDate, 1));
+    await tester.tap(find.byTooltip('Jour précédent'));
+    expect(dateModifiee, DateTime(2019, 12, 31));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('shows each status and only counts confirmed deliveries', (
     tester,
   ) async {
@@ -111,7 +168,7 @@ void main() {
     expect(find.text('0 FCFA'), findsWidgets);
     expect(find.text('À valider'), findsOneWidget);
     expect(find.text('En paiement'), findsOneWidget);
-    await tester.tap(find.text('CMD-1 · Client 1'));
+    await tester.tap(find.text('CMD-1'));
     expect(opened, same(pending));
 
     final confirmed = commande(
@@ -121,7 +178,7 @@ void main() {
       paiement: 'ESPECES',
     );
     await tester.pumpWidget(page([pending, delivered, confirmed]));
-    expect(find.text('2000 FCFA'), findsOneWidget);
+    expect(find.text('2 000 FCFA'), findsOneWidget);
     expect(find.text('200 FCFA'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('Livrée et confirmée'),
@@ -220,9 +277,9 @@ void main() {
         ),
       ),
     );
-    expect(find.text('TOTAL DES LIVRAISONS AUJOURD’HUI'), findsOneWidget);
+    expect(find.text('Livraisons confirmées'), findsOneWidget);
     expect(find.text('200 FCFA'), findsOneWidget);
-    expect(find.text('1 livraison(s)'), findsOneWidget);
+    expect(find.text('1 livraison(s) encaissée(s)'), findsOneWidget);
     expect(
       find.text(
         'Seules les livraisons confirmées et payées sont comptées dans le total.',
@@ -308,14 +365,14 @@ void main() {
       );
       final recherche = find.widgetWithText(
         TextField,
-        'Rechercher un article ou un code-barres',
+        'Rechercher une référence, un client ou un article',
       );
       await tester.ensureVisible(recherche);
       await tester.enterText(recherche, '002 ROUGE');
       await tester.pumpAndSettle();
       expect(find.text('Robe rouge'), findsOneWidget);
       expect(find.text('Robe bleue'), findsNothing);
-      expect(find.text('0 FCFA'), findsOneWidget);
+      expect(find.text('0 FCFA'), findsWidgets);
     },
   );
 
