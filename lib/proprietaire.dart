@@ -48,6 +48,49 @@ import 'xlsx_import.dart';
 
 int _entier(Object? valeur) => valeur is num ? valeur.toInt() : 0;
 
+({int ca, int cout, int depenses}) calculerBilanMensuel({
+  required List<Map<String, dynamic>> ventes,
+  required List<Map<String, dynamic>> depenses,
+  required DateTime mois,
+}) {
+  bool dansMois(Object? valeur) {
+    final date = lireHeureCameroun(valeur);
+    if (date == null) {
+      throw const FormatException('Date comptable manquante ou invalide.');
+    }
+    return date.year == mois.year && date.month == mois.month;
+  }
+
+  int montant(Object? valeur) {
+    if (valeur is! num ||
+        !valeur.isFinite ||
+        valeur < 0 ||
+        valeur != valeur.truncateToDouble()) {
+      throw const FormatException('Montant financier manquant ou invalide.');
+    }
+    return valeur.toInt();
+  }
+
+  var ca = 0;
+  var cout = 0;
+  var totalDepenses = 0;
+  for (final vente in ventes) {
+    if (vente['is_delivery_fee'] == true || vente['annulee_le'] != null) {
+      continue;
+    }
+    if (!dansMois(vente['date_comptable'] ?? vente['created_at'])) continue;
+    ca += montant(vente['total']);
+    cout += montant(vente['cout']);
+  }
+  for (final depense in depenses) {
+    final statut = depense['statut_validation'];
+    if (statut != null && statut != 'VALIDEE') continue;
+    if (!dansMois(depense['date_depense'] ?? depense['created_at'])) continue;
+    totalDepenses += montant(depense['montant']);
+  }
+  return (ca: ca, cout: cout, depenses: totalDepenses);
+}
+
 class ProprietairePage extends StatefulWidget {
   const ProprietairePage({
     super.key,
@@ -289,30 +332,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   int get recompensesTotal => recompensesValideesDuJour(Donnees.depenses);
   int get beneficeNetJour => profitJour - depensesTotal + recompensesTotal;
   double get marge => ventesTotal == 0 ? 0 : profitJour / ventesTotal * 100;
-  int get caMoisActuel =>
-      Donnees.caMois.isEmpty ? 0 : _entier(Donnees.caMois.last['ca']);
-  int get caMoisPrec => Donnees.caMois.length < 2
-      ? 0
-      : _entier(Donnees.caMois[Donnees.caMois.length - 2]['ca']);
-  double get evolMois =>
-      caMoisPrec == 0 ? 0 : (caMoisActuel - caMoisPrec) / caMoisPrec * 100;
-  int get beneficeMois {
-    final maintenant = heureCameroun(DateTime.now());
-    final ventesDuMois = Donnees.ventesJour
-        .where((vente) {
-          final instant = DateTime.tryParse(
-            (vente['date_comptable'] ?? vente['created_at'])?.toString() ?? '',
-          );
-          final date = instant == null ? null : heureCameroun(instant);
-          return vente['is_delivery_fee'] != true &&
-              date != null &&
-              date.year == maintenant.year &&
-              date.month == maintenant.month;
-        })
-        .fold<int>(0, (total, vente) => total + _entier(vente['total']));
-    return ventesDuMois - (depensesTotal - recompensesTotal) * 30;
-  }
-
   String get topProduit {
     final ventes = ventesProduitsDuJour(Donnees.ventesJour);
     if (ventes.isEmpty) return 'Aucune vente';
@@ -2875,6 +2894,36 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         const SizedBox(height: 12),
                         LayoutBuilder(
                           builder: (context, constraints) {
+                            final maintenant = heureCameroun(DateTime.now());
+                            final ({int ca, int cout, int depenses}) bilan;
+                            final int caMoisPrec;
+                            try {
+                              bilan = calculerBilanMensuel(
+                                ventes: Donnees.ventesJour,
+                                depenses: Donnees.depenses,
+                                mois: maintenant,
+                              );
+                              caMoisPrec = calculerBilanMensuel(
+                                ventes: Donnees.ventesJour,
+                                depenses: const [],
+                                mois: DateTime.utc(
+                                  maintenant.year,
+                                  maintenant.month - 1,
+                                ),
+                              ).ca;
+                            } on FormatException catch (erreur) {
+                              return Text(
+                                'Calcul mensuel indisponible : ${erreur.message}',
+                              );
+                            }
+                            final caMoisActuel = bilan.ca;
+                            final beneficeMois =
+                                bilan.ca - bilan.cout - bilan.depenses;
+                            final evolMois = caMoisPrec == 0
+                                ? 0.0
+                                : (caMoisActuel - caMoisPrec) /
+                                      caMoisPrec *
+                                      100;
                             final metrics = [
                               _metriqueMois(
                                 titre: 'CA Mois',

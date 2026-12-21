@@ -1213,8 +1213,8 @@ class Supa {
     });
     for (final vente in ventes) {
       vente['qte'] = (vente['qte'] as num?)?.toInt() ?? 0;
-      vente['total'] = (vente['total'] as num?)?.toInt() ?? 0;
-      vente['cout'] = (vente['cout'] as num?)?.toInt() ?? 0;
+      vente['total'] = (vente['total'] as num?)?.toInt();
+      vente['cout'] = (vente['cout'] as num?)?.toInt();
     }
     final employe = await getEmployeConnecte();
     if (employe == null) return ventes;

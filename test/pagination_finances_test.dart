@@ -18,6 +18,7 @@ class _StockageTest extends GotrueAsyncStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final requetes = <String, List<int>>{};
+  var montantsVenteManquants = false;
 
   setUpAll(() async {
     await Supabase.initialize(
@@ -83,8 +84,8 @@ void main() {
             {
               'id': '$i',
               'qte': 1,
-              'total': 100,
-              'cout': 50,
+              'total': table == 'ventes' && montantsVenteManquants ? null : 100,
+              'cout': table == 'ventes' && montantsVenteManquants ? null : 50,
               if (table == 'obtenir_ventes_comptables')
                 'date_comptable': '2026-12-10T12:00:00Z',
             },
@@ -115,6 +116,14 @@ void main() {
     expect(requetes['ventes'], [0, 500]);
     expect(requetes['obtenir_ventes_comptables'], [0, 500]);
     expect(ventes.first['date_comptable'], '2026-12-10T12:00:00Z');
+  });
+
+  test('conserve les montants de vente manquants', () async {
+    montantsVenteManquants = true;
+    addTearDown(() => montantsVenteManquants = false);
+    final ventes = await Supa.getVentes();
+    expect(ventes.first['total'], isNull);
+    expect(ventes.first['cout'], isNull);
   });
 
   test('charge tous les mouvements de CA', () async {

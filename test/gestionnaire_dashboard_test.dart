@@ -1339,6 +1339,60 @@ void main() {
     },
   );
 
+  testWidgets('carte mensuelle calcule le bénéfice sur le CA des ventes', (
+    tester,
+  ) async {
+    final anciennesVentes = Donnees.ventesJour;
+    final anciennesDepenses = Donnees.depenses;
+    final ancienCa = Donnees.caMois;
+    addTearDown(() {
+      Donnees.ventesJour = anciennesVentes;
+      Donnees.depenses = anciennesDepenses;
+      Donnees.caMois = ancienCa;
+    });
+    final maintenant = DateTime.now().toUtc().toIso8601String();
+    Donnees.ventesJour = [
+      {'total': 1000, 'cout': 400, 'date_comptable': maintenant},
+    ];
+    Donnees.depenses = [
+      {
+        'montant': 150,
+        'statut_validation': 'VALIDEE',
+        'date_depense': maintenant,
+      },
+    ];
+    Donnees.caMois = [
+      {'ca': 9000},
+    ];
+
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+
+    final ca = find
+        .ancestor(of: find.text('CA Mois'), matching: find.byType(Column))
+        .first;
+    final benefice = find
+        .ancestor(
+          of: find.text('Bénéfice Net Mois'),
+          matching: find.byType(Column),
+        )
+        .first;
+    expect(
+      find.descendant(of: ca, matching: find.text('1 000 FCFA')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: benefice, matching: find.text('450 FCFA')),
+      findsOneWidget,
+    );
+    expect(find.text('9 000 FCFA'), findsNothing);
+
+    Donnees.depenses.first['montant'] = -150;
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Calcul mensuel indisponible'), findsOneWidget);
+  });
+
   testWidgets('les dépenses supplémentaires défilent chez le propriétaire', (
     tester,
   ) async {
