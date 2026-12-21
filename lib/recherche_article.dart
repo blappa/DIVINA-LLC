@@ -68,9 +68,11 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
     required this.construire,
     this.actionsRecherche = const [],
     this.resultatsSupplementaires,
+    this.actionRechercheExterne,
   });
 
   final List<Widget> actionsRecherche;
+  final Widget? actionRechercheExterne;
   final Iterable<T> articles;
   final String Function(T article) texteRecherche;
   final Widget Function(BuildContext context, T article) construire;
@@ -99,18 +101,37 @@ class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        TextField(
-          onChanged: (valeur) => setState(() => _recherche = valeur),
-          decoration: InputDecoration(
-            labelText: 'Rechercher un article ou un code-barres',
-            prefixIcon: const Icon(Icons.search),
-            suffixIcon: widget.actionsRecherche.isEmpty
-                ? null
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: widget.actionsRecherche,
-                  ),
-          ),
+        LayoutBuilder(
+          builder: (context, contraintes) {
+            final recherche = TextField(
+              onChanged: (valeur) => setState(() => _recherche = valeur),
+              decoration: InputDecoration(
+                labelText: 'Rechercher un article ou un code-barres',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: widget.actionsRecherche.isEmpty
+                    ? null
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: widget.actionsRecherche,
+                      ),
+              ),
+            );
+            final action = widget.actionRechercheExterne;
+            if (action == null) return recherche;
+            if (contraintes.maxWidth < 650) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [recherche, const SizedBox(height: 8), action],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(child: recherche),
+                const SizedBox(width: 12),
+                action,
+              ],
+            );
+          },
         ),
         if (correspondances.isEmpty &&
             supplementaires.isEmpty &&

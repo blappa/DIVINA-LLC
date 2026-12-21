@@ -2213,6 +2213,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
           resultat['client_telephone'] ?? _telephoneCtrl.text.trim(),
       'adresse_livraison':
           resultat['adresse_livraison'] ?? _adresseCtrl.text.trim(),
+      'paiement':
+          resultat['paiement'] ??
+          (_proprietaire ? _modePaiementBrouillon : null),
     };
     unawaited(
       Navigator.pushReplacement<bool, bool>(

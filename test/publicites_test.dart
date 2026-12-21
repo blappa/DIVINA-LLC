@@ -8,6 +8,7 @@ import 'package:divina_shopping/elements_import_manquants.dart';
 import 'package:divina_shopping/galerie_articles.dart';
 import 'package:divina_shopping/photo_commande.dart';
 import 'package:divina_shopping/publicites.dart';
+import 'package:divina_shopping/supabase_service.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -158,6 +159,23 @@ void main() {
         }
         Object? response;
         switch (request.url.path) {
+          case '/rest/v1/rpc/rechercher_article_scan_vente':
+            final code = (jsonDecode(request.body) as Map)['p_code'];
+            response = [
+              for (final produit in Donnees.produits)
+                if (produit.code == code)
+                  {
+                    'code': produit.code,
+                    'nom': produit.nom,
+                    'prix_vente': produit.prixVente,
+                    'quantite': produit.stock,
+                    'categorie': produit.categorie,
+                    'actif': true,
+                    'supprime_definitivement': false,
+                  },
+            ];
+          case '/rest/v1/rpc/obtenir_groupes_entites':
+            response = [];
           case '/rest/v1/rpc/get_remises_articles':
             response = [];
           case '/rest/v1/rpc/get_photos_article':
@@ -293,7 +311,7 @@ void main() {
             response = {
               'id': 'commande',
               'reference': 'CV-TEST',
-              'statut': 'A_VALIDER',
+              'statut': 'EN_ATTENTE',
             };
           case '/rest/v1/rpc/count_commandes_vente_by_publicite':
             if (refuserComptage) {
@@ -335,8 +353,15 @@ void main() {
                 'cmd-a' => 'EN_ATTENTE',
                 'cmd-b' => 'LIVREE',
                 'cmd-g' => 'EN_LIVRAISON',
+                'cmd-paiement' => 'A_VALIDER',
                 _ => 'ANNULEE',
               },
+              if (id == 'cmd-paiement' &&
+                  (request.url.queryParameters['select'] ?? '')
+                      .split(',')
+                      .map((v) => v.trim())
+                      .contains('paiement'))
+                'paiement': 'MOMO',
               'total': 900,
             };
           case '/rest/v1/commandes_vente_lignes':
@@ -590,6 +615,101 @@ void main() {
       },
     );
   }
+
+  testWidgets('conserve le paiement choisi après création de commande', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('A', 'Premier', 900, 10, 'Divers', 400)];
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: NouvelleCommandeVentePage(
+          role: 'PROPRIETAIRE',
+          quantitesInitiales: {'A': 1},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final scroll = find.byType(Scrollable).first;
+    await tester.scrollUntilVisible(
+      find.text('Nom du client *'),
+      200,
+      scrollable: scroll,
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Nom du client *'),
+      'Client',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Adresse de livraison *'),
+      'Adresse',
+    );
+    await tester.scrollUntilVisible(
+      find.text('Mode de paiement'),
+      200,
+      scrollable: scroll,
+    );
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mobile Money').last);
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Bob Test'),
+      200,
+      scrollable: scroll,
+    );
+    await tester.tap(find.text('Bob Test'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('CRÉER ET ENVOYER POUR LIVRAISON'),
+      200,
+      scrollable: scroll,
+    );
+    await tester.tap(find.text('CRÉER ET ENVOYER POUR LIVRAISON'));
+    await tester.pumpAndSettle();
+    expect(creations, hasLength(1));
+    expect(creations.single['p_paiement'], 'MOMO');
+    final detail = tester.widget<DetailCommandeVentePage>(
+      find.byType(DetailCommandeVentePage),
+    );
+    expect(detail.commande['paiement'], 'MOMO');
+    await tester.scrollUntilVisible(
+      find.text('Mode de paiement : Mobile Money'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Mode de paiement : Mobile Money'), findsOneWidget);
+  });
+
+  testWidgets('préremplit le paiement enregistré à la réouverture', (
+    tester,
+  ) async {
+    final commande = await Supa.getCommandeVente('cmd-paiement');
+    expect(commande['paiement'], 'MOMO');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DetailCommandeVentePage(commande: commande, role: 'PROPRIETAIRE'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Mode de paiement *'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(
+      tester
+          .widget<DropdownButtonFormField<String>>(
+            find.widgetWithText(
+              DropdownButtonFormField<String>,
+              'Mode de paiement *',
+            ),
+          )
+          .initialValue,
+      'MOMO',
+    );
+  });
 
   testWidgets('refuse une commande ne contenant que des articles absents', (
     tester,

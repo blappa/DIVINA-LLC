@@ -947,7 +947,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('SCANNER UN ARTICLE'));
+    await tester.tap(find.text('Scanner un code-barres'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<MobileScanner>(find.byType(MobileScanner)).scanWindow,
@@ -1029,7 +1029,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Reçu : 0 / 2'), findsOneWidget);
+    expect(find.text('Reçu : 0 / 2'), findsNWidgets(2));
     lignesBon = [
       {
         'code': '001',
@@ -1041,14 +1041,14 @@ void main() {
     ];
     evenements.add(null);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Reçu : 1 / 2'), findsOneWidget);
+    expect(find.text('Reçu : 1 / 2'), findsNWidgets(2));
     evenements.addError(StateError('Connexion perdue'));
     await tester.pumpAndSettle();
     expect(
       find.textContaining('Synchronisation en temps réel indisponible'),
       findsOneWidget,
     );
-    expect(find.text('SCANNER UN ARTICLE'), findsNothing);
+    expect(find.text('Scanner un code-barres'), findsNothing);
     lignesBon[0]['qte_recue'] = 2;
     bons[0]['statut'] = 'RECUE';
     evenements.add(null);
@@ -1057,9 +1057,9 @@ void main() {
       find.textContaining('Synchronisation en temps réel indisponible'),
       findsNothing,
     );
-    expect(find.textContaining('Reçu : 2 / 2'), findsOneWidget);
-    expect(find.textContaining('Statut : RECUE'), findsOneWidget);
-    expect(find.text('SCANNER UN ARTICLE'), findsNothing);
+    expect(find.text('Reçu : 2 / 2'), findsNWidgets(2));
+    expect(find.text('RECUE'), findsOneWidget);
+    expect(find.text('Scanner un code-barres'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -1088,15 +1088,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('SCANNER UN ARTICLE'), findsOneWidget);
+    expect(find.text('Scanner un code-barres'), findsOneWidget);
     bons.single['archive'] = true;
     evenements.add(null);
     await tester.pumpAndSettle();
-    expect(find.text('SCANNER UN ARTICLE'), findsNothing);
+    expect(find.text('Scanner un code-barres'), findsNothing);
     bons.single['archive'] = false;
     evenements.add(null);
     await tester.pumpAndSettle();
-    expect(find.text('SCANNER UN ARTICLE'), findsOneWidget);
+    expect(find.text('Scanner un code-barres'), findsOneWidget);
   });
 
   testWidgets('anime seulement la ligne reçue et redémarre au scan suivant', (
@@ -1160,8 +1160,8 @@ void main() {
 
     await saisir();
     final premiereCouleur = tester.widget<Card>(articleCard).color;
-    expect(premiereCouleur, isNotNull);
-    expect(tester.widget<Card>(autreCard).color, isNull);
+    expect(premiereCouleur, isNot(Colors.white));
+    expect(tester.widget<Card>(autreCard).color, Colors.white);
     final dynamic etat = tester.state(find.byType(ReceptionCommandePage));
     await etat.receptionner('001');
     await tester.pump();
@@ -1169,15 +1169,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.widget<Card>(articleCard).color, isNot(premiereCouleur));
     await tester.pump(const Duration(milliseconds: 700));
-    expect(tester.widget<Card>(articleCard).color, isNull);
+    expect(tester.widget<Card>(articleCard).color, Colors.white);
     await saisir();
-    expect(tester.widget<Card>(articleCard).color, isNotNull);
+    expect(tester.widget<Card>(articleCard).color, isNot(Colors.white));
     await tester.pump(const Duration(milliseconds: 700));
-    expect(tester.widget<Card>(articleCard).color, isNull);
+    expect(tester.widget<Card>(articleCard).color, Colors.white);
     receptionEchoue = true;
     await saisir();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(tester.widget<Card>(articleCard).color, isNull);
+    expect(tester.widget<Card>(articleCard).color, Colors.white);
     expect(find.textContaining('Réception impossible'), findsOneWidget);
   });
 
@@ -1711,6 +1711,66 @@ void main() {
     expect((badge.decoration as BoxDecoration).color, Colors.amber.shade100);
   });
 
+  for (final largeur in [375.0, 1200.0]) {
+    testWidgets('présente le pointage de réception à ${largeur}px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(largeur, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      lignesBon = [
+        {
+          'id': 'l1',
+          'code': '001',
+          'produit': 'Article',
+          'qte_commandee': 4,
+          'qte_recue': 1,
+          'receptionnable': true,
+        },
+        {
+          'id': 'l2',
+          'code': '002',
+          'produit': 'Autre',
+          'qte_commandee': 2,
+          'qte_recue': 0,
+          'receptionnable': true,
+        },
+      ];
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ReceptionCommandePage(
+            suivreReception: _pasDeSuivi,
+            nomFournisseur: 'Fournisseur test',
+            commande: {
+              'id': 'bon',
+              'reference': 'CF-1',
+              'statut': 'EN_ATTENTE',
+              'payee': true,
+              'livre': true,
+              'date_prevue': '2026-12-25',
+              'total_devise': 25,
+              'devise': 'USD',
+            },
+            role: 'PROPRIETAIRE',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('BON DE RÉCEPTION'), findsOneWidget);
+      expect(find.text('Réception CF-1'), findsOneWidget);
+      expect(find.text('Livraison prévue : 25 déc. 2026'), findsOneWidget);
+      expect(find.text('Reçu : 1 / 6'), findsOneWidget);
+      expect(find.text('Articles pointés : 1 / 2'), findsOneWidget);
+      expect(find.text('Achat total : 25 USD'), findsOneWidget);
+      expect(find.text('Fournisseur : Fournisseur test'), findsOneWidget);
+      expect(find.text('Scanner un code-barres'), findsOneWidget);
+      expect(find.text('Reçu : 1 / 4'), findsOneWidget);
+      expect(find.text('Restant : 3'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('partage le lien du bon et affiche son total d’articles', (
     tester,
   ) async {
@@ -1735,11 +1795,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(partage.params?.text, endsWith('/bon-fournisseur/$id'));
     await tester.scrollUntilVisible(
-      find.text('TOTAL D’ARTICLES : 7'),
+      find.text('TOTAL D’ARTICLES : 7 Articles'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('TOTAL D’ARTICLES : 7'), findsOneWidget);
+    expect(find.text('TOTAL D’ARTICLES : 7 Articles'), findsOneWidget);
     expect(find.textContaining('Fiche en lecture seule'), findsNothing);
   });
 
@@ -2779,7 +2839,7 @@ void main() {
     await tester.tap(find.byTooltip('Voir le bon de commande'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Fiche en lecture seule'), findsNothing);
-    expect(find.text('SCANNER UN ARTICLE'), findsNothing);
+    expect(find.text('Scanner un code-barres'), findsNothing);
     expect(find.text('IMPRIMER LA FICHE CODES-BARRES'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -3026,7 +3086,7 @@ void main() {
     await tester.tap(find.text('CMD-TEST'));
     await tester.pumpAndSettle();
     expect(find.text('PRÊT POUR RÉCEPTION'), findsOneWidget);
-    expect(find.text('SCANNER UN ARTICLE'), findsOneWidget);
+    expect(find.text('Scanner un code-barres'), findsOneWidget);
     expect(find.textContaining('Reçu : 0 / 2'), findsOneWidget);
   });
 
@@ -3069,7 +3129,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('CMD-TEST'));
       await tester.pumpAndSettle();
-      expect(find.text('SCANNER UN ARTICLE'), findsOneWidget);
+      expect(find.text('Scanner un code-barres'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       bons[0]['statut'] = 'RECUE';
@@ -3093,7 +3153,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('CMD-TEST'));
       await tester.pumpAndSettle();
-      expect(find.text('SCANNER UN ARTICLE'), findsNothing);
+      expect(find.text('Scanner un code-barres'), findsNothing);
     },
   );
 
@@ -3268,7 +3328,7 @@ void main() {
     expect(find.text('FICHE CODES-BARRES'), findsNothing);
     await tester.tap(find.text('CMD-TEST'));
     await tester.pumpAndSettle();
-    expect(find.text('SCANNER UN ARTICLE'), findsNothing);
+    expect(find.text('Scanner un code-barres'), findsNothing);
   });
 
   testWidgets(
@@ -3290,20 +3350,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('SCANNER UN ARTICLE'), findsOneWidget);
+      expect(find.text('Scanner un code-barres'), findsOneWidget);
 
       final attente = Completer<bool>();
       verificationDifferee = attente;
-      await tester.tap(find.text('SCANNER UN ARTICLE'));
+      await tester.tap(find.text('Scanner un code-barres'));
       await tester.pump();
       accesReception = false;
       await tester.pump(const Duration(seconds: 5));
       await tester.pump();
-      expect(find.text('SCANNER UN ARTICLE'), findsNothing);
+      expect(find.text('Scanner un code-barres'), findsNothing);
       attente.complete(true);
       await tester.pumpAndSettle();
       expect(find.text('Scanner le code-barres'), findsNothing);
-      expect(find.text('SCANNER UN ARTICLE'), findsNothing);
+      expect(find.text('Scanner un code-barres'), findsNothing);
     },
   );
 

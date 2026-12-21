@@ -152,6 +152,7 @@ class _ListeArticlesFamille<T> extends StatefulWidget {
     required this.construire,
     required this.sousBons,
     required this.ouvrirSousBon,
+    this.actionRechercheExterne,
   });
 
   final Iterable<T> articles;
@@ -159,6 +160,7 @@ class _ListeArticlesFamille<T> extends StatefulWidget {
   final Widget Function(BuildContext, T) construire;
   final List<Map<String, dynamic>> sousBons;
   final Future<void> Function(Map<String, dynamic>)? ouvrirSousBon;
+  final Widget? actionRechercheExterne;
 
   @override
   State<_ListeArticlesFamille<T>> createState() =>
@@ -284,6 +286,7 @@ class _ListeArticlesFamilleState<T> extends State<_ListeArticlesFamille<T>> {
     texteRecherche: widget.texteRecherche,
     construire: widget.construire,
     resultatsSupplementaires: _resultats,
+    actionRechercheExterne: widget.actionRechercheExterne,
   );
 }
 
@@ -2670,6 +2673,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         builder: (_) => ReceptionCommandePage(
           commande: commande,
           role: widget.role,
+          nomFournisseur: nomFournisseur(commande['fournisseur_id']),
           lectureSeule: lectureSeule || consultationForcee,
           consultation: consultation || consultationForcee,
           sousBons: commandes
@@ -6936,6 +6940,7 @@ class ReceptionCommandePage extends StatefulWidget {
     this.exporterExcel,
     this.ouvrirCibleReglement,
     this.suivreReception,
+    this.nomFournisseur,
   });
 
   final Map<String, dynamic> commande;
@@ -6949,6 +6954,7 @@ class ReceptionCommandePage extends StatefulWidget {
   final Future<void> Function(Map<String, dynamic>, Map<String, dynamic>?)?
   ouvrirCibleReglement;
   final Stream<void> Function(String)? suivreReception;
+  final String? nomFournisseur;
 
   @override
   State<ReceptionCommandePage> createState() => _ReceptionCommandePageState();
@@ -7419,23 +7425,140 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     }
   }
 
+  Widget _recapitulatifReception() {
+    final total = lignes.fold<int>(
+      0,
+      (somme, ligne) => somme + (ligne['qte_commandee'] as num).toInt(),
+    );
+    final recu = lignes.fold<int>(
+      0,
+      (somme, ligne) => somme + (ligne['qte_recue'] as num).toInt(),
+    );
+    final pointees = lignes
+        .where((ligne) => (ligne['qte_recue'] as num) > 0)
+        .length;
+    final date = DateTime.tryParse(_commande['date_prevue']?.toString() ?? '');
+    const mois = [
+      'janv.',
+      'févr.',
+      'mars',
+      'avr.',
+      'mai',
+      'juin',
+      'juil.',
+      'août',
+      'sept.',
+      'oct.',
+      'nov.',
+      'déc.',
+    ];
+    final livraison = date == null
+        ? 'Non définie'
+        : '${date.day} ${mois[date.month - 1]} ${date.year}';
+    return Card(
+      color: Colors.white,
+      elevation: 2,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  'Réception ${_commande['reference']}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w900,
+                    fontSize: 18,
+                  ),
+                ),
+                Chip(
+                  label: Text(
+                    (_commande['statut']?.toString() ?? 'INDISPONIBLE')
+                        .replaceAll('_', ' '),
+                  ),
+                  backgroundColor: Colors.amber.shade100,
+                  labelStyle: TextStyle(
+                    color: Colors.amber.shade900,
+                    fontWeight: FontWeight.w700,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+                Text('Livraison prévue : $livraison'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 20,
+              runSpacing: 8,
+              children: [
+                Text(
+                  'TOTAL D’ARTICLES : ${_commande['nombre_articles'] ?? lignes.length} Articles',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+                Text('Reçu : $recu / $total'),
+                Text('Articles pointés : $pointees / ${lignes.length}'),
+              ],
+            ),
+            const SizedBox(height: 8),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: total == 0 ? 0 : (recu / total).clamp(0.0, 1.0),
+                minHeight: 8,
+                color: vertC,
+                backgroundColor: Colors.grey.shade200,
+              ),
+            ),
+            if (widget.role == 'PROPRIETAIRE') ...[
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  Chip(
+                    label: Text(
+                      'Achat total : ${_commande['total_devise'] ?? '—'} ${_deviseBon(_commande)}',
+                    ),
+                  ),
+                  Chip(
+                    label: Text(
+                      'Fournisseur : ${widget.nomFournisseur ?? 'indisponible'}',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
-        title: Text(
-          _commande['bon_principal_id'] != null
-              ? 'SOUS BON DE COMMANDE'
-              : widget.lectureSeule && !widget.consultation
-              ? 'BON ARCHIVÉ'
-              : _famillePretePourReception(_commande) ||
-                    widget.sousBons.any(_bonPayeEtLivre)
-              ? 'PRÊT POUR RÉCEPTION'
-              : 'BON DE COMMANDE',
+        title: const Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'BON DE RÉCEPTION',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              'Pointage de réception',
+              style: TextStyle(fontSize: 12, color: Colors.black54),
+            ),
+          ],
         ),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        foregroundColor: bleuNuit,
         actions: [
           IconButton(
             tooltip: 'Partager le bon de commande',
@@ -7455,21 +7578,9 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Card(
-                  child: ListTile(
-                    title: Text(
-                      widget.commande['reference'].toString(),
-                      style: const TextStyle(fontWeight: FontWeight.w900),
-                    ),
-                    subtitle: Text(
-                      'Statut : ${_commande['statut']}\n'
-                      'Livraison prévue : ${_commande['date_prevue'] ?? 'Non définie'}',
-                    ),
-                    trailing: _commande['bon_principal_id'] != null
-                        ? _BadgePaiementSousBon(bon: _commande)
-                        : null,
-                  ),
-                ),
+                _recapitulatifReception(),
+                if (_commande['bon_principal_id'] != null)
+                  _BadgePaiementSousBon(bon: _commande),
                 if (_erreurSynchronisation != null)
                   Text(
                     'Synchronisation en temps réel indisponible : '
@@ -7535,30 +7646,7 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                       ),
                     ),
                 ],
-                if (widget.role == 'PROPRIETAIRE' &&
-                    _commande['bon_principal_id'] == null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 4, bottom: 8),
-                    child: Text(
-                      'TOTAL D’ARTICLES : ${_commande['nombre_articles'] ?? lignes.length}',
-                      style: const TextStyle(
-                        color: bleuNuit,
-                        fontSize: 17,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                  ),
                 if (receptionOuverte) ...[
-                  FilledButton.icon(
-                    onPressed: scanEnCours ? null : scannerArticle,
-                    icon: const Icon(Icons.qr_code_scanner),
-                    label: const Text('SCANNER UN ARTICLE'),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: bleuNuit,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                  ),
                   TextButton.icon(
                     onPressed: scanEnCours ? null : saisirCode,
                     icon: const Icon(Icons.keyboard),
@@ -7568,7 +7656,7 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                   const SizedBox(height: 8),
                 ],
                 const Text(
-                  'POINTAGE DE LA COMMANDE',
+                  'POINTAGE DE LA RÉCEPTION',
                   style: TextStyle(fontWeight: FontWeight.w900),
                 ),
                 _ListeArticlesFamille<Map<String, dynamic>>(
@@ -7577,6 +7665,17 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                       '${ligne['produit']} ${ligne['code']}',
                   sousBons: widget.sousBons,
                   ouvrirSousBon: widget.ouvrirSousBon,
+                  actionRechercheExterne: receptionOuverte
+                      ? FilledButton.icon(
+                          onPressed: scanEnCours ? null : scannerArticle,
+                          icon: const Icon(Icons.qr_code_scanner),
+                          label: const Text('Scanner un code-barres'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: vertC,
+                            foregroundColor: Colors.white,
+                          ),
+                        )
+                      : null,
                   construire: (context, ligne) => AnimatedBuilder(
                     animation: _animationScan,
                     builder: (context, child) {
@@ -7601,7 +7700,11 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                                   const Color(0xFFC8E6C9),
                                   intensite,
                                 )
-                              : null,
+                              : Colors.white,
+                          elevation: 1,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
                           child: child,
                         ),
                       );
@@ -7611,55 +7714,125 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                         final produit = Donnees.produits
                             .where((produit) => produit.code == ligne['code'])
                             .firstOrNull;
-                        return ListTile(
-                          leading: ArticleImage(
-                            chemin:
-                                ligne['photo_commande_url']?.toString() ??
-                                produit?.imageUrl,
-                            code: ligne['code']?.toString(),
-                            conserverPhotoHistorique:
-                                ligne['photo_commande_url'] != null,
-                          ),
-                          title: Text(ligne['produit'].toString()),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Code : ${ligne['code']}\n'
-                                'Reçu : ${ligne['qte_recue']} / ${ligne['qte_commandee']}\n'
-                                'Restant : ${(ligne['qte_commandee'] as num) - (ligne['qte_recue'] as num)}',
+                        final commande = (ligne['qte_commandee'] as num)
+                            .toInt();
+                        final recu = (ligne['qte_recue'] as num).toInt();
+                        final details = Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            ArticleImage(
+                              chemin:
+                                  ligne['photo_commande_url']?.toString() ??
+                                  produit?.imageUrl,
+                              code: ligne['code']?.toString(),
+                              conserverPhotoHistorique:
+                                  ligne['photo_commande_url'] != null,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    ligne['produit'].toString(),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  Text('Code : ${ligne['code']}'),
+                                  Text('Quantité : $commande'),
+                                  if (produit != null) ...[
+                                    Text('Stock actuel : ${produit.stock}'),
+                                    if (widget.role.toUpperCase().startsWith(
+                                      'PROPRI',
+                                    ))
+                                      Text(
+                                        'Achat : ${prixAchatAffiche(produit)}',
+                                      ),
+                                    Text('Vente : ${produit.prixVente} FCFA'),
+                                  ],
+                                ],
                               ),
-                              if (produit != null)
-                                DetailsArticle(
-                                  produit: produit,
-                                  role: widget.role,
-                                  quantite: (ligne['qte_commandee'] as num)
-                                      .toInt(),
-                                ),
-                            ],
-                          ),
-                          isThreeLine: true,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (ligne['est_payee'] == true ||
-                                  _bonPayePourReception(_commande))
-                                Tooltip(
-                                  message: 'Article payé',
-                                  child: Icon(Icons.check_circle, color: vertC),
-                                ),
-                              Icon(
-                                (ligne['qte_recue'] as num) ==
-                                        (ligne['qte_commandee'] as num)
+                            ),
+                          ],
+                        );
+                        final progression = Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Reçu : $recu / $commande',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text('Restant : ${commande - recu}'),
+                            const SizedBox(height: 8),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(6),
+                              child: LinearProgressIndicator(
+                                value: commande == 0
+                                    ? 0
+                                    : (recu / commande).clamp(0.0, 1.0),
+                                minHeight: 6,
+                                color: vertC,
+                                backgroundColor: Colors.grey.shade200,
+                              ),
+                            ),
+                          ],
+                        );
+                        final indicateurs = Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (ligne['est_payee'] == true ||
+                                _bonPayePourReception(_commande))
+                              Tooltip(
+                                message: 'Article payé',
+                                child: Icon(Icons.check_circle, color: vertC),
+                              ),
+                            const SizedBox(width: 8),
+                            Tooltip(
+                              message: recu == commande
+                                  ? 'Réception complète'
+                                  : 'Réception en attente',
+                              child: Icon(
+                                recu == commande
                                     ? Icons.check_circle
-                                    : Icons.pending,
-                                color:
-                                    (ligne['qte_recue'] as num) ==
-                                        (ligne['qte_commandee'] as num)
-                                    ? vertC
-                                    : Colors.orange,
+                                    : Icons.more_horiz,
+                                color: recu == commande ? vertC : Colors.orange,
                               ),
-                            ],
+                            ),
+                          ],
+                        );
+                        return Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: LayoutBuilder(
+                            builder: (context, contraintes) {
+                              if (contraintes.maxWidth < 620) {
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(child: details),
+                                        indicateurs,
+                                      ],
+                                    ),
+                                    const SizedBox(height: 12),
+                                    progression,
+                                  ],
+                                );
+                              }
+                              return Row(
+                                children: [
+                                  Expanded(flex: 5, child: details),
+                                  const SizedBox(width: 20),
+                                  Expanded(flex: 3, child: progression),
+                                  const SizedBox(width: 20),
+                                  indicateurs,
+                                ],
+                              );
+                            },
                           ),
                         );
                       },
