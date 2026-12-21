@@ -4,7 +4,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'messages_erreur.dart';
 
-import 'package:flutter/foundation.dart' show compute, listEquals;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, compute, defaultTargetPlatform, listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:pdf/pdf.dart';
@@ -30,6 +31,7 @@ import 'montants.dart';
 import 'prix_achat.dart';
 import 'photo_commande.dart';
 import 'police_pdf.dart';
+import 'position_liste.dart';
 import 'recherche_article.dart';
 import 'reconnaissance_photo.dart';
 import 'selection_fournisseur.dart';
@@ -1875,7 +1877,7 @@ class _CommandesFournisseursEnAttenteBanniereState
 }
 
 class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
-  final _listeController = ScrollController();
+  final _positionBons = PositionListe();
   final _tableauController = ScrollController();
   final _rechercheController = TextEditingController();
   List<Map<String, dynamic>> commandes = [];
@@ -1886,6 +1888,11 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   String? erreur;
   String statutFiltre = 'TOUS';
   String _rechercheCommande = '';
+  String? _codeArticleRecherche;
+  Set<String> _bonsPourArticle = {};
+  bool _rechercheArticleEnCours = false;
+  String? _erreurRechercheArticle;
+  int _generationRechercheArticle = 0;
   String? _groupeFiltre;
   bool afficherArchives = false;
   final Set<String> _autorisationsEnCours = {};
@@ -1908,7 +1915,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   @override
   void dispose() {
     _actualisationGestionnaire?.cancel();
-    _listeController.dispose();
+    _positionBons.dispose();
     _tableauController.dispose();
     _rechercheController.dispose();
     super.dispose();
@@ -1919,11 +1926,28 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     _actualisationGestionnaireEnCours = true;
     try {
       final nouvellesCommandes = await Supa.getCommandesFournisseurs();
+      final bonsModifies = !listEquals(
+        commandes
+            .map(
+              (bon) =>
+                  (bon['id'], bon['updated_at'], bon['statut'], bon['archive']),
+            )
+            .toList(),
+        nouvellesCommandes
+            .map(
+              (bon) =>
+                  (bon['id'], bon['updated_at'], bon['statut'], bon['archive']),
+            )
+            .toList(),
+      );
       if (mounted)
         setState(() {
           commandes = nouvellesCommandes;
           _erreurActualisation = null;
         });
+      if (mounted && bonsModifies && _codeArticleRecherche != null) {
+        unawaited(_rechercherBonsPourArticle(_codeArticleRecherche!));
+      }
     } catch (error) {
       if (mounted) setState(() => _erreurActualisation = texteErreur(error));
     } finally {
@@ -1958,6 +1982,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         commandes = donneesCommandes;
         chargement = false;
       });
+      if (_codeArticleRecherche != null) {
+        await _rechercherBonsPourArticle(_codeArticleRecherche!);
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() {
@@ -1976,6 +2003,10 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   }
 
   Future<void> modifierBon(Map<String, dynamic> commande) async {
+    if (commande['statut'] == 'RECUE') {
+      await ouvrirReception(commande, lectureSeule: true, consultation: true);
+      return;
+    }
     await Navigator.push<bool>(
       context,
       MaterialPageRoute(
@@ -3257,6 +3288,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   }
 
   bool _correspondRecherche(Map<String, dynamic> commande) {
+    if (_codeArticleRecherche != null) {
+      return _bonsPourArticle.contains(commande['id'].toString());
+    }
     final recherche = _rechercheCommande.trim().toLowerCase();
     if (recherche.isEmpty) return true;
     final groupeId =
@@ -3275,10 +3309,103 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
       (_famillePretePourReception(commande) &&
           commande['reception_gestionnaire_autorisee'] == true);
 
+  Future<void> _conserverPositionBon(
+    Map<String, dynamic> commande,
+    Future<void> Function() ouvrir,
+  ) async {
+    final position = _positionBons.capturer(commande['id'].toString());
+    await ouvrir();
+    if (mounted) await _positionBons.restaurer(position);
+  }
+
   Future<void> _ouvrirDepuisListe(Map<String, dynamic> commande) =>
-      afficherArchives
-      ? ouvrirReception(commande, lectureSeule: true, consultation: true)
-      : ouvrirReception(commande);
+      _conserverPositionBon(
+        commande,
+        () => afficherArchives || commande['statut'] == 'RECUE'
+            ? ouvrirReception(commande, lectureSeule: true, consultation: true)
+            : ouvrirReception(commande),
+      );
+
+  void _modifierRecherche(String valeur) {
+    _generationRechercheArticle++;
+    setState(() {
+      _rechercheCommande = valeur;
+      _codeArticleRecherche = null;
+      _bonsPourArticle = {};
+      _rechercheArticleEnCours = false;
+      _erreurRechercheArticle = null;
+    });
+  }
+
+  Future<void> _rechercherBonsPourArticle(String code) async {
+    final generation = ++_generationRechercheArticle;
+    final bons = List<Map<String, dynamic>>.of(commandes);
+    setState(() {
+      _codeArticleRecherche = code;
+      _rechercheCommande = code;
+      _rechercheController.text = code;
+      _rechercheArticleEnCours = true;
+      _erreurRechercheArticle = null;
+      _bonsPourArticle = {};
+    });
+    try {
+      final correspondances = <String>{};
+      for (var debut = 0; debut < bons.length; debut += 8) {
+        final lot = bons.skip(debut).take(8);
+        final resultats = await Future.wait(
+          lot.map((bon) async {
+            final id = bon['id']?.toString();
+            if (id == null || id.isEmpty) {
+              throw StateError('Identifiant du bon indisponible.');
+            }
+            final lignes = await Supa.getLignesCommandeFournisseur(id);
+            return MapEntry(bon, lignes);
+          }),
+        );
+        if (!mounted || generation != _generationRechercheArticle) return;
+        for (final resultat in resultats) {
+          if (resultat.value.any(
+            (ligne) => ligne['code']?.toString() == code,
+          )) {
+            final bon = resultat.key;
+            correspondances.add(
+              (bon['bon_principal_id'] ?? bon['id']).toString(),
+            );
+          }
+        }
+      }
+      if (!mounted || generation != _generationRechercheArticle) return;
+      setState(() {
+        _bonsPourArticle = correspondances;
+        _rechercheArticleEnCours = false;
+      });
+    } catch (error) {
+      if (!mounted || generation != _generationRechercheArticle) return;
+      setState(() {
+        _erreurRechercheArticle = texteErreur(error);
+        _rechercheArticleEnCours = false;
+      });
+    }
+  }
+
+  Future<void> _scannerArticlePourRecherche() async {
+    final code = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const ScannerPage()),
+    );
+    if (!mounted || code == null || code.trim().isEmpty) return;
+    await _rechercherBonsPourArticle(code.trim());
+  }
+
+  Future<void> _photographierArticlePourRecherche() async {
+    final produit = await rechercherArticleParPhoto(
+      context,
+      Donnees.produits,
+      role: widget.role,
+    );
+    if (!mounted || produit == null) return;
+    await _rechercherBonsPourArticle(produit.code);
+  }
 
   String _statutLivraison(Map<String, dynamic> commande) {
     if (commande['livraison_reportee'] == true &&
@@ -3292,10 +3419,8 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     return 'À LIVRER';
   }
 
-  Widget _statutsBon(Map<String, dynamic> commande) => Wrap(
-    spacing: 4,
-    runSpacing: 2,
-    children: [
+  Widget _statutsBon(Map<String, dynamic> commande, {bool enLigne = false}) {
+    final statuts = <Widget>[
       if (widget.role == 'PROPRIETAIRE') _BadgePaiementFamille(bon: commande),
       Chip(
         visualDensity: VisualDensity.compact,
@@ -3316,8 +3441,20 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         side: BorderSide.none,
       ),
       _StatutCommande(statut: commande['statut'].toString()),
-    ],
-  );
+    ];
+    if (enLigne) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var index = 0; index < statuts.length; index++) ...[
+            if (index > 0) const SizedBox(width: 4),
+            statuts[index],
+          ],
+        ],
+      );
+    }
+    return Wrap(spacing: 4, runSpacing: 2, children: statuts);
+  }
 
   Widget _autorisationReception(Map<String, dynamic> commande) {
     if (!peutAutoriserReception(commande)) {
@@ -3345,7 +3482,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   }
 
   bool peutAutoriserReception(Map<String, dynamic> commande) =>
-      widget.role == 'PROPRIETAIRE' && !afficherArchives;
+      widget.role == 'PROPRIETAIRE' &&
+      !afficherArchives &&
+      commande['statut'] != 'RECUE';
 
   Widget _actionsBon(Map<String, dynamic> commande) {
     final peutVoir =
@@ -3361,18 +3500,24 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
             tooltip: 'Voir le bon de commande',
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.visibility_outlined),
-            onPressed: () => ouvrirReception(
+            onPressed: () => _conserverPositionBon(
               commande,
-              lectureSeule: true,
-              consultation: true,
+              () => ouvrirReception(
+                commande,
+                lectureSeule: true,
+                consultation: true,
+              ),
             ),
           ),
-        if (widget.role == 'PROPRIETAIRE' && !afficherArchives)
+        if (widget.role == 'PROPRIETAIRE' &&
+            !afficherArchives &&
+            commande['statut'] != 'RECUE')
           IconButton(
             tooltip: 'Modifier le bon',
             visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.edit_outlined),
-            onPressed: () => modifierBon(commande),
+            onPressed: () =>
+                _conserverPositionBon(commande, () => modifierBon(commande)),
           ),
         if (afficherArchives && widget.role == 'PROPRIETAIRE')
           PopupMenuButton<String>(
@@ -3427,6 +3572,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         ['EN_ATTENTE', 'PARTIELLE'].contains(commande['statut']) &&
         _livraisonDepassee(commande);
     return Card(
+      key: _positionBons.cle(commande['id'].toString()),
       margin: const EdgeInsets.only(bottom: 8),
       child: InkWell(
         onTap: _peutOuvrirBon(commande)
@@ -3550,6 +3696,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
           (afficherArchives || _correspondStatutFiltre(commande)) &&
           _correspondRecherche(commande);
     }).toList();
+    _positionBons.ids = [
+      for (final commande in commandesFiltrees) commande['id'].toString(),
+    ];
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -3567,8 +3716,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                 FilledButton.icon(
                   onPressed: nouvelleCommande,
                   style: FilledButton.styleFrom(
-                    backgroundColor: rougeC,
-                    foregroundColor: Colors.white,
+                    backgroundColor: Colors.white,
+                    foregroundColor: bleuNuit,
+                    shape: const StadiumBorder(),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
                   ),
@@ -3640,36 +3790,74 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                           decoration: InputDecoration(
                             hintText: 'Rechercher par référence ou fournisseur',
                             prefixIcon: const Icon(Icons.search),
-                            suffixIcon: _rechercheCommande.isEmpty
-                                ? null
-                                : IconButton(
+                            suffixIcon: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (defaultTargetPlatform ==
+                                        TargetPlatform.android ||
+                                    defaultTargetPlatform ==
+                                        TargetPlatform.iOS) ...[
+                                  IconButton(
+                                    tooltip: 'Rechercher un article par photo',
+                                    onPressed:
+                                        _photographierArticlePourRecherche,
+                                    icon: const Icon(
+                                      Icons.add_a_photo_outlined,
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Scanner un article',
+                                    onPressed: _scannerArticlePourRecherche,
+                                    icon: const Icon(Icons.qr_code_scanner),
+                                  ),
+                                ],
+                                if (_rechercheCommande.isNotEmpty)
+                                  IconButton(
                                     tooltip: 'Effacer la recherche',
                                     onPressed: () {
                                       _rechercheController.clear();
-                                      setState(() => _rechercheCommande = '');
+                                      _modifierRecherche('');
                                     },
                                     icon: const Icon(Icons.close),
                                   ),
+                              ],
+                            ),
                             border: const OutlineInputBorder(),
                             isDense: true,
                           ),
-                          onChanged: (value) =>
-                              setState(() => _rechercheCommande = value),
+                          onChanged: _modifierRecherche,
                         ),
                         if (!afficherArchives)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: Wrap(
-                              spacing: 8,
-                              runSpacing: 4,
+                          Material(
+                            color: Colors.white,
+                            child: ExpansionTile(
+                              title: const Text('Filtres'),
+                              tilePadding: EdgeInsets.zero,
+                              childrenPadding: const EdgeInsets.only(bottom: 8),
+                              maintainState: true,
                               children: [
-                                for (final (valeur, libelle) in statusChips)
-                                  ChoiceChip(
-                                    label: Text(libelle),
-                                    selected: statutFiltre == valeur,
-                                    onSelected: (_) =>
-                                        setState(() => statutFiltre = valeur),
+                                DropdownButtonFormField<String>(
+                                  key: const ValueKey('filtre-statut-bon'),
+                                  initialValue: statutFiltre,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Statut',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
                                   ),
+                                  items: [
+                                    for (final (valeur, libelle) in statusChips)
+                                      DropdownMenuItem(
+                                        value: valeur,
+                                        child: Text(libelle),
+                                      ),
+                                  ],
+                                  onChanged: (valeur) {
+                                    if (valeur != null) {
+                                      setState(() => statutFiltre = valeur);
+                                    }
+                                  },
+                                ),
                                 if (widget.role == 'PROPRIETAIRE')
                                   FiltreGroupe(
                                     valeur: _groupeFiltre,
@@ -3685,8 +3873,31 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                   Expanded(
                     child: Builder(
                       builder: (context) {
+                        if (_rechercheArticleEnCours) {
+                          return const Center(
+                            child: CircularProgressIndicator(),
+                          );
+                        }
+                        if (_erreurRechercheArticle != null) {
+                          return Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Recherche des bons impossible : $_erreurRechercheArticle',
+                                ),
+                                TextButton(
+                                  onPressed: () => _rechercherBonsPourArticle(
+                                    _codeArticleRecherche!,
+                                  ),
+                                  child: const Text('RÉESSAYER'),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
                         final liste = ListView(
-                          controller: _listeController,
+                          controller: _positionBons.controller,
                           physics: const AlwaysScrollableScrollPhysics(),
                           padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                           children: <Widget>[
@@ -3784,47 +3995,57 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                                   : null,
                                               cells: [
                                                 DataCell(
-                                                  SizedBox(
-                                                    width: 190,
-                                                    child: Column(
-                                                      mainAxisAlignment:
-                                                          MainAxisAlignment
-                                                              .center,
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        Text(
-                                                          commande['reference']
-                                                              .toString(),
-                                                          style:
-                                                              const TextStyle(
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w800,
+                                                  KeyedSubtree(
+                                                    key: _positionBons.cle(
+                                                      commande['id'].toString(),
+                                                    ),
+                                                    child: SizedBox(
+                                                      width: 190,
+                                                      child: Column(
+                                                        mainAxisAlignment:
+                                                            MainAxisAlignment
+                                                                .center,
+                                                        crossAxisAlignment:
+                                                            CrossAxisAlignment
+                                                                .start,
+                                                        children: [
+                                                          Text(
+                                                            commande['reference']
+                                                                .toString(),
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w800,
+                                                                ),
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                          ),
+                                                          Text(
+                                                            [
+                                                              nomFournisseur(
+                                                                commande['fournisseur_id'],
                                                               ),
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                        ),
-                                                        Text(
-                                                          [
-                                                            nomFournisseur(
-                                                              commande['fournisseur_id'],
-                                                            ),
-                                                            if (_libellesGroupes[(_groupesBons[commande['id']
-                                                                            .toString()] ??
-                                                                        commande['groupe_id'])
-                                                                    ?.toString()] !=
-                                                                null)
-                                                              'Groupe : ${_libellesGroupes[(_groupesBons[commande['id'].toString()] ?? commande['groupe_id'])?.toString()]}',
-                                                          ].join(' · '),
-                                                          style: Theme.of(
-                                                            context,
-                                                          ).textTheme.bodySmall,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                        ),
-                                                      ],
+                                                              if (_libellesGroupes[(_groupesBons[commande['id']
+                                                                              .toString()] ??
+                                                                          commande['groupe_id'])
+                                                                      ?.toString()] !=
+                                                                  null)
+                                                                'Groupe : ${_libellesGroupes[(_groupesBons[commande['id'].toString()] ?? commande['groupe_id'])?.toString()]}',
+                                                            ].join(' · '),
+                                                            style:
+                                                                Theme.of(
+                                                                      context,
+                                                                    )
+                                                                    .textTheme
+                                                                    .bodySmall,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                          ),
+                                                        ],
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
@@ -3876,11 +4097,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                                   ),
                                                 ),
                                                 DataCell(
-                                                  SizedBox(
-                                                    width: 210,
-                                                    child: _statutsBon(
-                                                      commande,
-                                                    ),
+                                                  _statutsBon(
+                                                    commande,
+                                                    enLigne: true,
                                                   ),
                                                 ),
                                                 DataCell(
@@ -3921,11 +4140,15 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                             ),
                           ],
                         );
-                        if (commandesFiltrees.length <= 5) return liste;
-                        return Scrollbar(
-                          controller: _listeController,
-                          thumbVisibility: true,
-                          child: liste,
+                        return NotificationListener<UserScrollNotification>(
+                          onNotification: _positionBons.notifierDefilement,
+                          child: commandesFiltrees.length <= 5
+                              ? liste
+                              : Scrollbar(
+                                  controller: _positionBons.controller,
+                                  thumbVisibility: true,
+                                  child: liste,
+                                ),
                         );
                       },
                     ),

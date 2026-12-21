@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart'
-    show RenderAbstractViewport, ScrollDirection;
+    show
+        RenderAbstractViewport,
+        RenderObject,
+        RenderViewportBase,
+        ScrollDirection;
 
 typedef PositionElementListe = ({
   String id,
@@ -22,6 +26,20 @@ class PositionListe {
     return false;
   }
 
+  RenderAbstractViewport _viewport(RenderObject render) {
+    var viewport = RenderAbstractViewport.of(render);
+    if (!controller.hasClients) return viewport;
+    while (true) {
+      if (viewport is RenderViewportBase &&
+          identical(viewport.offset, controller.position)) {
+        return viewport;
+      }
+      final parent = RenderAbstractViewport.maybeOf(viewport.parent);
+      if (parent == null) return RenderAbstractViewport.of(render);
+      viewport = parent;
+    }
+  }
+
   PositionElementListe capturer(String id) {
     final render = _cles[id]?.currentContext?.findRenderObject();
     final offset = controller.hasClients ? controller.offset : 0.0;
@@ -30,10 +48,7 @@ class PositionListe {
       offset: offset,
       positionRelative: render == null
           ? null
-          : RenderAbstractViewport.of(
-                  render,
-                ).getOffsetToReveal(render, 0).offset -
-                offset,
+          : _viewport(render).getOffsetToReveal(render, 0).offset - offset,
       revision: ++_revision,
     );
   }
@@ -54,9 +69,7 @@ class PositionListe {
       final render = _cles[sauvegarde.id]?.currentContext?.findRenderObject();
       if (render != null && render.attached) {
         final destination =
-            RenderAbstractViewport.of(
-              render,
-            ).getOffsetToReveal(render, 0).offset -
+            _viewport(render).getOffsetToReveal(render, 0).offset -
             sauvegarde.positionRelative!;
         controller.jumpTo(destination.clamp(0.0, defilement.maxScrollExtent));
         return;

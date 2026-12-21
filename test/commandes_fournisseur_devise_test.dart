@@ -11,6 +11,8 @@ import 'package:divina_shopping/photo_commande.dart';
 import 'package:divina_shopping/reconnaissance_photo.dart';
 import 'package:divina_shopping/vendeuse.dart' show ScannerPage;
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart'
     show FlutterSecureStorage;
@@ -182,6 +184,15 @@ String _textePdf(Uint8List bytes) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  Future<void> choisirStatutBon(WidgetTester tester, String statut) async {
+    await tester.tap(find.text('Filtres'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('filtre-statut-bon')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(statut).last);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> choisirGroupe(WidgetTester tester) async {
     final groupe = find.byKey(const ValueKey('groupe-null'));
     await tester.ensureVisible(groupe);
@@ -237,6 +248,7 @@ void main() {
   var bons = <Map<String, dynamic>>[];
   var lignesBon = <Map<String, dynamic>>[];
   var lignesParBon = <String, List<Map<String, dynamic>>>{};
+  var erreurLignesBon = false;
   var reglementsFournisseur = <Map<String, dynamic>>[
     {
       'reference': 'CMD-TEST',
@@ -582,6 +594,7 @@ void main() {
               'total_devise': 2.468,
             };
           case '/rest/v1/rpc/get_lignes_bon_fournisseur_devise':
+            if (erreurLignesBon) throw StateError('Lignes indisponibles');
             final params = jsonDecode(request.body) as Map<String, dynamic>;
             result =
                 lignesParBon[params['p_commande_id']?.toString()] ?? lignesBon;
@@ -745,6 +758,7 @@ void main() {
       },
     ];
     lignesParBon = {};
+    erreurLignesBon = false;
     reglementsFournisseur = [
       {
         'reference': 'CMD-TEST',
@@ -846,6 +860,8 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Filtres'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('filtre-groupe')), findsOneWidget);
     expect(find.textContaining('Groupe : A'), findsOneWidget);
@@ -2790,13 +2806,260 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Archives'), findsNothing);
-    final filtreRecus = find.widgetWithText(ChoiceChip, 'Reçus');
-    await tester.tap(filtreRecus);
-    await tester.pumpAndSettle();
+    await choisirStatutBon(tester, 'Reçus');
     expect(find.text('BON-ATTENTE'), findsNothing);
     expect(find.text('BON-RECU'), findsOneWidget);
-    expect(tester.widget<ChoiceChip>(filtreRecus).selected, isTrue);
+    await tester.tap(find.text('Filtres'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Filtres'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<DropdownButtonFormField<String>>(
+            find.byKey(const ValueKey('filtre-statut-bon')),
+          )
+          .initialValue,
+      'RECUE',
+    );
   });
+
+  testWidgets('recherche les bons par scan d’article et réinitialise', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    const canauxScanner = [
+      MethodChannel('dev.steenbakker.mobile_scanner/scanner/method'),
+      MethodChannel('dev.steenbakker.mobile_scanner/scanner/event'),
+      MethodChannel('dev.steenbakker.mobile_scanner/scanner/deviceOrientation'),
+    ];
+    for (final canal in canauxScanner) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        canal,
+        (appel) async => appel.method == 'state'
+            ? 0
+            : (appel.method == 'request' ? false : null),
+      );
+    }
+    addTearDown(() {
+      for (final canal in canauxScanner) {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          canal,
+          null,
+        );
+      }
+    });
+    bons = [
+      {'id': 'parent', 'reference': 'BON-PARENT', 'statut': 'EN_ATTENTE'},
+      {'id': 'autre', 'reference': 'BON-AUTRE', 'statut': 'EN_ATTENTE'},
+      {
+        'id': 'sous',
+        'reference': 'BON-SOUS',
+        'bon_principal_id': 'parent',
+        'statut': 'EN_ATTENTE',
+      },
+    ];
+    lignesParBon = {
+      'parent': [],
+      'autre': [
+        {'code': '999'},
+      ],
+      'sous': [
+        {'code': '001'},
+      ],
+    };
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesFournisseurPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    Future<void> scanner() async {
+      await tester.tap(find.byTooltip('Scanner un article'));
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byType(ScannerPage))).pop('001');
+      await tester.pumpAndSettle();
+    }
+
+    await scanner();
+    expect(find.text('BON-PARENT'), findsOneWidget);
+    expect(find.text('BON-AUTRE'), findsNothing);
+    await tester.tap(find.byTooltip('Effacer la recherche'));
+    await tester.pumpAndSettle();
+    expect(find.text('BON-PARENT'), findsOneWidget);
+    expect(find.text('BON-AUTRE'), findsOneWidget);
+    erreurLignesBon = true;
+    await scanner();
+    expect(
+      find.textContaining('Recherche des bons impossible'),
+      findsOneWidget,
+    );
+    erreurLignesBon = false;
+    await tester.tap(find.text('RÉESSAYER'));
+    await tester.pumpAndSettle();
+    expect(find.text('BON-PARENT'), findsOneWidget);
+    expect(find.text('BON-AUTRE'), findsNothing);
+  });
+
+  testWidgets('recherche les bons par photo d’article', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    selecteur.contenu = photoAvecCodeBarres(
+      Uint8List.fromList(image.encodeJpg(image.Image(width: 720, height: 480))),
+      '001',
+    );
+    addTearDown(() => selecteur.contenu = null);
+    bons = [
+      {'id': 'a', 'reference': 'BON-ARTICLE', 'statut': 'EN_ATTENTE'},
+      {'id': 'b', 'reference': 'BON-AUTRE', 'statut': 'EN_ATTENTE'},
+    ];
+    lignesParBon = {
+      'a': [
+        {'code': '001'},
+      ],
+      'b': [
+        {'code': '002'},
+      ],
+    };
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesFournisseurPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Rechercher un article par photo'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Choisir dans la galerie'));
+      for (var i = 0; i < 120; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+        if (find.text('BON-AUTRE').evaluate().isEmpty &&
+            find.text('BON-ARTICLE').evaluate().isNotEmpty) {
+          return;
+        }
+      }
+      throw StateError('La recherche par photo ne s’est pas terminée.');
+    });
+  });
+
+  testWidgets('masque la photo et le scan sur ordinateur', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesFournisseurPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Rechercher un article par photo'), findsNothing);
+    expect(find.byTooltip('Scanner un article'), findsNothing);
+    expect(find.text('Filtres'), findsOneWidget);
+  });
+
+  testWidgets('présente nouveau bon en bouton blanc', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesFournisseurPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    final bouton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'NOUVEAU BON'),
+    );
+    expect(bouton.style!.backgroundColor!.resolve({}), Colors.white);
+    expect(bouton.style!.foregroundColor!.resolve({}), bleuNuit);
+    expect(bouton.style!.shape!.resolve({}), isA<StadiumBorder>());
+  });
+
+  testWidgets('aligne les statuts du bon dans le tableau sur ordinateur', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    bons = [
+      {
+        'id': 'bon',
+        'reference': 'BON-STATUT',
+        'statut': 'EN_ATTENTE',
+        'statut_paiement': 'PARTIEL',
+      },
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesFournisseurPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    final paiement = tester.getCenter(find.text('PAIEMENT PARTIEL'));
+    final livraison = tester.getCenter(find.text('À LIVRER'));
+    final reception = tester.getCenter(find.text('EN_ATTENTE'));
+    expect(livraison.dy, closeTo(paiement.dy, 2));
+    expect(reception.dy, closeTo(paiement.dy, 2));
+    expect(livraison.dx, greaterThan(paiement.dx));
+    expect(reception.dx, greaterThan(livraison.dx));
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final (largeur, action) in [
+    (400.0, 'ligne'),
+    (400.0, 'oeil'),
+    (400.0, 'modifier'),
+    (1200.0, 'ligne'),
+  ]) {
+    testWidgets('retrouve la position du bon après $action à $largeur px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(largeur, 650);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      bons = [
+        for (var index = 0; index < 20; index++)
+          {
+            'id': 'position-$index',
+            'reference': 'POSITION-$index',
+            'statut': 'EN_ATTENTE',
+          },
+      ];
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: CommandesFournisseurPage(
+            role: 'PROPRIETAIRE',
+            suivreReception: _pasDeSuivi,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final bon = find.text('POSITION-12');
+      final liste = find.descendant(
+        of: find.byType(RefreshIndicator),
+        matching: find.byType(ListView),
+      );
+      final controller = tester.widget<ListView>(liste).controller!;
+      controller.jumpTo(
+        (controller.offset + tester.getTopLeft(bon).dy - 300).clamp(
+          0.0,
+          controller.position.maxScrollExtent,
+        ),
+      );
+      await tester.pumpAndSettle();
+      final positionAvant = tester.getTopLeft(bon).dy;
+      final cible = switch (action) {
+        'oeil' => find.byTooltip('Voir le bon de commande').at(12),
+        'modifier' => find.byTooltip('Modifier le bon').at(12),
+        _ => bon,
+      };
+      await tester.tap(cible);
+      await tester.pumpAndSettle();
+      bons = [
+        {
+          'id': 'nouveau',
+          'reference': 'POSITION-NOUVEAU',
+          'statut': 'EN_ATTENTE',
+        },
+        ...bons,
+      ];
+      final page = action == 'modifier'
+          ? find.byType(ModifierBonCommandePage)
+          : find.byType(ReceptionCommandePage);
+      Navigator.of(tester.element(page)).pop(true);
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(bon).dy, closeTo(positionAvant, 2));
+    });
+  }
 
   testWidgets('archive et restaure un bon reçu sans changer son statut', (
     tester,
@@ -2973,7 +3236,7 @@ void main() {
     expect(bons.single['archive'], isTrue);
   });
 
-  testWidgets('un bon reçu ne permet de modifier que ses justificatifs', (
+  testWidgets('un bon reçu est consultable sans action de modification', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 720);
@@ -2998,6 +3261,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(
+      find.byTooltip('Autoriser la réception par les gestionnaires'),
+      findsNothing,
+    );
     await tester.tap(find.byTooltip('Actions du bon'));
     await tester.pumpAndSettle();
     expect(find.text('MODIFIER LE BON'), findsNothing);
@@ -3005,17 +3272,14 @@ void main() {
     expect(find.text('Archiver'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Modifier le bon'));
+    expect(find.byTooltip('Modifier le bon'), findsNothing);
+    await tester.tap(find.byTooltip('Voir le bon de commande'));
     await tester.pumpAndSettle();
-    expect(
-      find.textContaining('articles de ce bon sont verrouillés'),
-      findsOneWidget,
+    final page = tester.widget<ReceptionCommandePage>(
+      find.byType(ReceptionCommandePage),
     );
-    expect(
-      find.text('IMPORTER UN REÇU OU UNE PREUVE DE PAIEMENT'),
-      findsOneWidget,
-    );
-    expect(find.text('ENREGISTRER LES MODIFICATIONS'), findsNothing);
+    expect(page.lectureSeule, isTrue);
+    expect(page.consultation, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -3448,8 +3712,7 @@ void main() {
       ),
     );
     expect(find.text('CMD-6'), findsOneWidget);
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Reçus'));
-    await tester.pumpAndSettle();
+    await choisirStatutBon(tester, 'Reçus');
     expect(find.byType(Scrollbar), findsNothing);
     expect(find.text('CMD-6'), findsNothing);
   });
@@ -3475,7 +3738,7 @@ void main() {
       await tester.pumpAndSettle();
 
       final recherche = find.byType(TextField).first;
-      final filtreRecus = find.widgetWithText(ChoiceChip, 'Reçus');
+      final filtreRecus = find.text('Filtres');
       final positionRecherche = tester.getTopLeft(recherche).dy;
       final positionFiltre = tester.getTopLeft(filtreRecus).dy;
       final liste = find.descendant(
