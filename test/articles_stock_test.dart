@@ -388,11 +388,58 @@ void main() {
     expect(find.text('Code-barres : 04593819 95151'), findsOneWidget);
     expect(find.text('Fournisseur : Alibaba'), findsOneWidget);
     expect(find.text('Achat : 10.55 USD'), findsOneWidget);
+    final prixAchat = tester.widget<Text>(find.text('Achat : 10.55 USD'));
+    expect(prixAchat.style?.fontWeight, FontWeight.w700);
+    final carte = find.byKey(const ValueKey('article-row-04593819 95151'));
+    expect(
+      find.descendant(of: carte, matching: find.byIcon(Icons.barcode_reader)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: carte,
+        matching: find.byIcon(Icons.inventory_2_outlined),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Stock : 24'), findsOneWidget);
     expect(find.text('19149 FCFA'), findsOneWidget);
     expect(find.byTooltip('Modifier l’article'), findsOneWidget);
     expect(find.byTooltip('Générer un nouveau code-barres'), findsOneWidget);
     expect(find.byTooltip('Supprimer l’article'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('carte mobile compacte avec nom et fournisseur longs', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.produits = anciensProduits;
+    });
+    Donnees.produits = [
+      Produit(
+        '1234567891234',
+        'Un article avec un nom suffisamment long pour occuper deux lignes',
+        150000,
+        2,
+        'Divers',
+        123456,
+        fournisseur: 'Fournisseur avec un nom très long',
+        localisationFournisseur: 'CAMEROUN',
+      ),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    final carte = find.byKey(const ValueKey('article-row-1234567891234'));
+    expect(tester.getSize(carte).height, 300);
+    expect(find.text('Achat : 123456 FCFA'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

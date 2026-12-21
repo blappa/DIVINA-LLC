@@ -5,7 +5,8 @@ import 'messages_erreur.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart'
+    show compute, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
@@ -51,11 +52,13 @@ class ProprietairePage extends StatefulWidget {
   const ProprietairePage({
     super.key,
     this.reconnaissance,
+    this.ouvrirScanner,
     this.cleCadre,
     this.integreAuCadre = false,
   });
 
   final ReconnaissancePhoto? reconnaissance;
+  final Future<String?> Function(BuildContext context)? ouvrirScanner;
   final GlobalKey<ScaffoldState>? cleCadre;
   final bool integreAuCadre;
   @override
@@ -67,6 +70,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   bool enLigne = true;
   bool synchronisationEnCours = false;
   String _rechercheAlertes = '';
+  String? _codeAlerteRechercheExacte;
+  final TextEditingController _controleurRechercheAlertes =
+      TextEditingController();
   bool notificationsEnCours = false;
   int commandesFournisseursEnAttente = 0;
   int livraisonsEnAttente = 0;
@@ -105,8 +111,37 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     _suiviObjectifTimer?.cancel();
     _notificationsTimer?.cancel();
     _actualisationJourTimer?.cancel();
+    _controleurRechercheAlertes.dispose();
     _dashboardScrollController.dispose();
     super.dispose();
+  }
+
+  void _appliquerRechercheAlerte(Produit? produit) {
+    if (!mounted || produit == null) return;
+    setState(() {
+      _codeAlerteRechercheExacte = produit.code;
+      _rechercheAlertes = produit.code;
+      _controleurRechercheAlertes.text = produit.code;
+    });
+  }
+
+  Future<void> _scannerAlerteStock() async {
+    final produit = await scannerArticleCatalogue(
+      context,
+      Donnees.produits,
+      ouvrirScanner: widget.ouvrirScanner,
+    );
+    _appliquerRechercheAlerte(produit);
+  }
+
+  Future<void> _rechercherAlerteParPhoto() async {
+    final produit = await rechercherArticleParPhoto(
+      context,
+      Donnees.produits,
+      reconnaissance: widget.reconnaissance,
+      role: 'PROPRIETAIRE',
+    );
+    _appliquerRechercheAlerte(produit);
   }
 
   void _programmerSuiviObjectif() {
@@ -1625,6 +1660,15 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (e != null)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: AvatarEmploye(
+                      employeId: e.id,
+                      prenom: e.prenom,
+                      rayon: 36,
+                    ),
+                  ),
                 if (erreurFormulaire != null)
                   Text(
                     erreurFormulaire!,
@@ -2222,7 +2266,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ventesAujourdhui.any((vente) => vente['vendeuse'] == employe.prenom),
     );
     final toutesAlertes = Donnees.produits.where((p) => p.stock < 5).toList();
-    final alertes = filtrerArticles(toutesAlertes, _rechercheAlertes);
+    final alertes = _codeAlerteRechercheExacte == null
+        ? filtrerArticles(toutesAlertes, _rechercheAlertes)
+        : toutesAlertes
+              .where((produit) => produit.code == _codeAlerteRechercheExacte)
+              .toList();
     return Scaffold(
       key: widget.cleCadre,
       backgroundColor: const Color(0xFFF5F6F8),
@@ -3144,15 +3192,43 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                                     : double.infinity,
                                 child: TextField(
                                   key: const ValueKey('dashboard-stock-search'),
-                                  onChanged: (valeur) => setState(
-                                    () => _rechercheAlertes = valeur,
-                                  ),
-                                  decoration: const InputDecoration(
+                                  controller: _controleurRechercheAlertes,
+                                  onChanged: (valeur) => setState(() {
+                                    _rechercheAlertes = valeur;
+                                    _codeAlerteRechercheExacte = null;
+                                  }),
+                                  decoration: InputDecoration(
                                     hintText:
                                         'Rechercher un article ou un code-barres...',
-                                    prefixIcon: Icon(Icons.search),
+                                    prefixIcon: const Icon(Icons.search),
                                     isDense: true,
-                                    border: OutlineInputBorder(),
+                                    border: const OutlineInputBorder(),
+                                    suffixIcon:
+                                        defaultTargetPlatform ==
+                                                TargetPlatform.android ||
+                                            defaultTargetPlatform ==
+                                                TargetPlatform.iOS
+                                        ? Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              IconButton(
+                                                tooltip: 'Scanner un article',
+                                                onPressed: _scannerAlerteStock,
+                                                icon: const Icon(
+                                                  Icons.qr_code_scanner,
+                                                ),
+                                              ),
+                                              IconButton(
+                                                tooltip: 'Rechercher par photo',
+                                                onPressed:
+                                                    _rechercherAlerteParPhoto,
+                                                icon: const Icon(
+                                                  Icons.add_a_photo_outlined,
+                                                ),
+                                              ),
+                                            ],
+                                          )
+                                        : null,
                                   ),
                                 ),
                               );

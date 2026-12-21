@@ -160,7 +160,7 @@ Color _couleurProgressionSimulation(
   final statut = simulation['statut_calcul'];
   if (statut == 'ECHOUEE') return Colors.red.shade700;
   if (statut == 'REUSSIE' || statut == 'REUSSIE_EN_RETARD') {
-    return const Color(0xFF00B89C);
+    return const Color(0xFF10B981);
   }
   if (statut != 'EN_COURS' && statut != 'A_VENIR') {
     return Colors.grey.shade600;
@@ -186,7 +186,7 @@ Color _couleurProgressionSimulation(
       : math.min(nombreJours, jour.difference(debutCivil).inDays + 1);
   return realise < cible * joursEcoules / nombreJours
       ? Colors.amber.shade800
-      : const Color(0xFF00B89C);
+      : const Color(0xFF10B981);
 }
 
 int _chiffreAffaires(
@@ -2355,551 +2355,864 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
 
   @override
   Widget build(BuildContext context) {
-    return PopScope<Object?>(
-      canPop: !_ouverteDepuisListe || _simulationSelectionneeId == null,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop &&
-            _ouverteDepuisListe &&
-            _simulationSelectionneeId != null) {
-          unawaited(_retourListeSimulations());
+    return LayoutBuilder(
+      builder: (context, contraintesPage) {
+        final grandEcran = contraintesPage.maxWidth >= 768;
+
+        Widget champDate({required bool debut}) {
+          final actif = !_formulaireVerrouille && !_chargement;
+          return InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: actif ? () => _choisirDate(debut: debut) : null,
+            child: InputDecorator(
+              decoration: InputDecoration(
+                labelText: debut ? 'Début de période' : 'Fin de période',
+                prefixIcon: Icon(debut ? Icons.calendar_month : Icons.event),
+                border: const OutlineInputBorder(),
+                enabled: actif,
+              ),
+              child: Text(_dateTexte(debut ? _debut : _fin)),
+            ),
+          );
         }
-      },
-      child: Scaffold(
-        backgroundColor: fond,
-        appBar: AppBar(
-          leading: _ouverteDepuisListe && _simulationSelectionneeId != null
-              ? BackButton(onPressed: _retourListeSimulations)
-              : null,
-          title: const Text('SIMULATION D’OBJECTIF'),
-          backgroundColor: bleuNuit,
-          foregroundColor: Colors.white,
-        ),
-        body: _initialisation
-            ? const Center(child: CircularProgressIndicator())
-            : Center(
-                child: SizedBox(
-                  width: double.infinity,
-                  child: ListView(
-                    controller: _defilement,
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Objectif de chiffre d’affaires',
-                                style: TextStyle(fontWeight: FontWeight.w900),
-                              ),
-                              const SizedBox(height: 12),
-                              TextField(
-                                controller: _montantCtrl,
-                                enabled: !_formulaireVerrouille && !_chargement,
-                                keyboardType: TextInputType.number,
-                                decoration: const InputDecoration(
-                                  labelText: 'Montant visé (FCFA)',
-                                  border: OutlineInputBorder(),
-                                ),
-                                onChanged: (_) =>
-                                    setState(_marquerFormulaireModifie),
-                              ),
-                              const SizedBox(height: 14),
-                              ListTile(
-                                enabled: !_formulaireVerrouille && !_chargement,
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(Icons.calendar_month),
-                                title: const Text('Début de période'),
-                                subtitle: Text(_dateTexte(_debut)),
-                                onTap: _formulaireVerrouille || _chargement
-                                    ? null
-                                    : () => _choisirDate(debut: true),
-                              ),
-                              ListTile(
-                                enabled: !_formulaireVerrouille && !_chargement,
-                                contentPadding: EdgeInsets.zero,
-                                leading: const Icon(Icons.event),
-                                title: const Text('Fin de période'),
-                                subtitle: Text(_dateTexte(_fin)),
-                                onTap: _formulaireVerrouille || _chargement
-                                    ? null
-                                    : () => _choisirDate(debut: false),
-                              ),
-                              DropdownButtonFormField<String?>(
-                                key: ValueKey(_fournisseurSimulationId),
-                                initialValue: _fournisseurSimulationId,
-                                isExpanded: true,
-                                decoration: InputDecoration(
-                                  labelText: 'Fournisseur',
-                                  suffixIcon: IconButton(
-                                    tooltip: 'Filtres facultatifs',
-                                    onPressed: () => setState(
-                                      () =>
-                                          _filtresVisibles = !_filtresVisibles,
-                                    ),
-                                    icon: const Icon(Icons.filter_list),
-                                  ),
-                                ),
-                                items: [
-                                  const DropdownMenuItem<String?>(
-                                    value: null,
-                                    child: Text('Tous les fournisseurs'),
-                                  ),
-                                  for (final f in _fournisseursSimulation)
-                                    DropdownMenuItem<String?>(
-                                      value: f['fournisseur_id'].toString(),
-                                      child: Text(
-                                        '${f['fournisseur_nom']} · ${f['localisation'] == 'CAMEROUN'
-                                            ? 'FCFA'
-                                            : f['localisation'] == 'ETRANGER'
-                                            ? 'USD'
-                                            : 'devise inconnue'}',
-                                      ),
-                                    ),
-                                ],
-                                onChanged: _formulaireVerrouille || _chargement
-                                    ? null
-                                    : (value) => setState(() {
-                                        _marquerFormulaireModifie();
-                                        _fournisseurSimulationId = value;
-                                        _prixMinCtrl.clear();
-                                        _prixMaxCtrl.clear();
-                                      }),
-                              ),
-                              if (_groupes.isNotEmpty ||
-                                  _groupeSimulationId != null)
-                                DropdownButtonFormField<String?>(
-                                  key: ValueKey('groupe-$_groupeSimulationId'),
-                                  initialValue: _groupeSimulationId,
-                                  isExpanded: true,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Groupe',
-                                  ),
-                                  items: [
-                                    const DropdownMenuItem<String?>(
-                                      value: null,
-                                      child: Text('Aucun groupe'),
-                                    ),
-                                    for (final g in _groupes)
-                                      DropdownMenuItem<String?>(
-                                        value: g['id'].toString(),
-                                        child: Text(g['label'].toString()),
-                                      ),
-                                  ],
-                                  onChanged:
-                                      _formulaireVerrouille || _chargement
-                                      ? null
-                                      : _changerGroupeSimulation,
-                                ),
-                              if (_criteresInconnus)
-                                const Text(
-                                  'Les anciens critères de sélection n’ont pas été enregistrés.',
-                                ),
-                              if (_filtresVisibles) ...[
-                                if (_fournisseursSimulation.any(
-                                  (f) =>
-                                      f['fournisseur_id']?.toString() ==
-                                          _fournisseurSimulationId &&
-                                      f['localisation'] == 'ETRANGER',
-                                ))
-                                  const Text(
-                                    'Les filtres USD excluent les articles sans prix d’achat USD.',
-                                  ),
-                                TextField(
-                                  controller: _prixMinCtrl,
-                                  enabled:
-                                      !_formulaireVerrouille && !_chargement,
-                                  onChanged: (_) =>
-                                      setState(_marquerFormulaireModifie),
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                        decimal: true,
-                                      ),
-                                  decoration: const InputDecoration(
-                                    labelText: 'Prix d’achat minimum',
-                                    helperText:
-                                        'Dans la devise du fournisseur sélectionné',
-                                  ),
-                                ),
-                                TextField(
-                                  controller: _prixMaxCtrl,
-                                  enabled:
-                                      !_formulaireVerrouille && !_chargement,
-                                  onChanged: (_) =>
-                                      setState(_marquerFormulaireModifie),
-                                  keyboardType:
-                                      const TextInputType.numberWithOptions(
-                                        decimal: true,
-                                      ),
-                                  decoration: const InputDecoration(
-                                    labelText: 'Prix d’achat maximum',
-                                    helperText:
-                                        'Dans la devise du fournisseur sélectionné',
-                                  ),
-                                ),
-                                TextField(
-                                  controller: _nombreArticlesCtrl,
-                                  enabled:
-                                      !_formulaireVerrouille && !_chargement,
-                                  onChanged: (_) =>
-                                      setState(_marquerFormulaireModifie),
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Nombre de références',
-                                    helperText:
-                                        'Sélection aléatoire parmi les articles admissibles',
-                                  ),
-                                ),
-                              ],
-                              DropdownButtonFormField<String>(
-                                isExpanded: true,
-                                key: ValueKey(
-                                  '$_frequenceInconnue-$_frequence',
-                                ),
-                                initialValue: _frequenceInconnue
-                                    ? null
-                                    : _frequence,
-                                decoration: const InputDecoration(
-                                  labelText: 'Fréquence de suivi',
-                                ),
-                                hint: const Text('Non enregistrée'),
-                                items: const [
-                                  DropdownMenuItem(
-                                    value: 'QUOTIDIENNE',
-                                    child: Text('Quotidienne'),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'HEBDOMADAIRE',
-                                    child: Text('Hebdomadaire'),
-                                  ),
-                                ],
-                                onChanged: _formulaireVerrouille || _chargement
-                                    ? null
-                                    : (value) => setState(() {
-                                        if (value == null) return;
-                                        _marquerFormulaireModifie();
-                                        _frequence = value;
-                                        _frequenceInconnue = false;
-                                      }),
-                              ),
-                              SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: const Text(
-                                  'Suivre l’objectif et notifier',
-                                ),
-                                subtitle: _suiviInconnu
-                                    ? const Text(
-                                        'Valeur non enregistrée : choisissez le suivi.',
-                                      )
-                                    : null,
-                                value: _suivre,
-                                onChanged: _formulaireVerrouille || _chargement
-                                    ? null
-                                    : (value) => setState(() {
-                                        _marquerFormulaireModifie();
-                                        _suivre = value;
-                                        _suiviInconnu = false;
-                                      }),
-                              ),
-                              SizedBox(
-                                width: double.infinity,
-                                child: FilledButton(
-                                  onPressed:
-                                      _chargement || _formulaireVerrouille
-                                      ? null
-                                      : _lancerSimulation,
-                                  child: _chargement && !_calculEnCours
-                                      ? const CircularProgressIndicator()
-                                      : const Text('LANCER LA SIMULATION'),
-                                ),
-                              ),
-                              if (_calculEnCours) ...[
-                                const SizedBox(height: 8),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: LinearProgressIndicator(
-                                        value: _progressionCalcul,
-                                      ),
-                                    ),
-                                    if (_progressionCalcul != null) ...[
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '${(_progressionCalcul! * 100).round()} %',
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ],
-                            ],
-                          ),
+
+        Widget grilleTroisColonnes(List<Widget> enfants) {
+          if (!grandEcran) {
+            return Column(
+              children: [
+                for (var index = 0; index < enfants.length; index++)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      bottom: index == enfants.length - 1 ? 0 : 12,
+                    ),
+                    child: enfants[index],
+                  ),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (var index = 0; index < enfants.length; index++) ...[
+                if (index > 0) const SizedBox(width: 14),
+                Expanded(child: enfants[index]),
+              ],
+            ],
+          );
+        }
+
+        return PopScope<Object?>(
+          canPop: !_ouverteDepuisListe || _simulationSelectionneeId == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop &&
+                _ouverteDepuisListe &&
+                _simulationSelectionneeId != null) {
+              unawaited(_retourListeSimulations());
+            }
+          },
+          child: Scaffold(
+            backgroundColor: const Color(0xFFF4F6F9),
+            appBar: AppBar(
+              leading: _ouverteDepuisListe && _simulationSelectionneeId != null
+                  ? BackButton(onPressed: _retourListeSimulations)
+                  : const BackButton(),
+              title: const Text('SIMULATION D’OBJECTIF'),
+              actions: [
+                if (grandEcran)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 20),
+                    child: Center(
+                      child: Text(
+                        'Tableau de bord / Simulations',
+                        style: TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
-                      if (_erreur != null)
-                        Card(
-                          color: Colors.red.shade50,
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Text(_erreur!),
-                          ),
+                    ),
+                  ),
+              ],
+              backgroundColor: const Color(0xFFF4F6F9),
+              foregroundColor: bleuNuit,
+              elevation: 0,
+              scrolledUnderElevation: 0,
+            ),
+            body: _initialisation
+                ? const Center(child: CircularProgressIndicator())
+                : Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1180),
+                      child: ListView(
+                        controller: _defilement,
+                        padding: EdgeInsets.fromLTRB(
+                          grandEcran ? 24 : 12,
+                          16,
+                          grandEcran ? 24 : 12,
+                          32,
                         ),
-                      if (_formulaireModifie)
-                        const Card(
-                          child: Padding(
-                            padding: EdgeInsets.all(12),
-                            child: Text(
-                              'Relancez la simulation pour recalculer le rapport avant de l’enregistrer.',
+                        children: [
+                          Container(
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              border: Border.all(
+                                color: const Color(0xFFE2E8F0),
+                              ),
+                              borderRadius: BorderRadius.circular(12),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x0A0F172A),
+                                  blurRadius: 12,
+                                  offset: Offset(0, 3),
+                                ),
+                              ],
+                            ),
+                            child: Padding(
+                              padding: EdgeInsets.all(grandEcran ? 22 : 16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.track_changes,
+                                        color: bleuNuit,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      const Expanded(
+                                        child: Text(
+                                          'Objectif de chiffre d’affaires',
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.w900,
+                                            fontSize: 17,
+                                            color: bleuNuit,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 20),
+                                  grilleTroisColonnes([
+                                    TextField(
+                                      controller: _montantCtrl,
+                                      enabled:
+                                          !_formulaireVerrouille &&
+                                          !_chargement,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Montant visé (FCFA)',
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      onChanged: (_) =>
+                                          setState(_marquerFormulaireModifie),
+                                    ),
+                                    champDate(debut: true),
+                                    champDate(debut: false),
+                                  ]),
+                                  const SizedBox(height: 14),
+                                  grilleTroisColonnes([
+                                    DropdownButtonFormField<String?>(
+                                      key: ValueKey(_fournisseurSimulationId),
+                                      initialValue: _fournisseurSimulationId,
+                                      isExpanded: true,
+                                      decoration: InputDecoration(
+                                        labelText: 'Fournisseur',
+                                        border: const OutlineInputBorder(),
+                                        suffixIcon: IconButton(
+                                          tooltip: 'Filtres facultatifs',
+                                          onPressed: () => setState(
+                                            () => _filtresVisibles =
+                                                !_filtresVisibles,
+                                          ),
+                                          icon: const Icon(Icons.filter_list),
+                                        ),
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem<String?>(
+                                          value: null,
+                                          child: Text('Tous les fournisseurs'),
+                                        ),
+                                        for (final f in _fournisseursSimulation)
+                                          DropdownMenuItem<String?>(
+                                            value: f['fournisseur_id']
+                                                .toString(),
+                                            child: Text(
+                                              '${f['fournisseur_nom']} · ${f['localisation'] == 'CAMEROUN'
+                                                  ? 'FCFA'
+                                                  : f['localisation'] == 'ETRANGER'
+                                                  ? 'USD'
+                                                  : 'devise inconnue'}',
+                                            ),
+                                          ),
+                                      ],
+                                      onChanged:
+                                          _formulaireVerrouille || _chargement
+                                          ? null
+                                          : (value) => setState(() {
+                                              _marquerFormulaireModifie();
+                                              _fournisseurSimulationId = value;
+                                              _prixMinCtrl.clear();
+                                              _prixMaxCtrl.clear();
+                                            }),
+                                    ),
+                                    DropdownButtonFormField<String?>(
+                                      key: ValueKey(
+                                        'groupe-$_groupeSimulationId',
+                                      ),
+                                      initialValue: _groupeSimulationId,
+                                      isExpanded: true,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Groupe',
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      items: [
+                                        const DropdownMenuItem<String?>(
+                                          value: null,
+                                          child: Text('Aucun groupe'),
+                                        ),
+                                        for (final g in _groupes)
+                                          DropdownMenuItem<String?>(
+                                            value: g['id'].toString(),
+                                            child: Text(g['label'].toString()),
+                                          ),
+                                      ],
+                                      onChanged:
+                                          _formulaireVerrouille ||
+                                              _chargement ||
+                                              _groupes.isEmpty
+                                          ? null
+                                          : _changerGroupeSimulation,
+                                    ),
+                                    DropdownButtonFormField<String>(
+                                      isExpanded: true,
+                                      key: ValueKey(
+                                        '$_frequenceInconnue-$_frequence',
+                                      ),
+                                      initialValue: _frequenceInconnue
+                                          ? null
+                                          : _frequence,
+                                      decoration: const InputDecoration(
+                                        labelText: 'Fréquence de suivi',
+                                        border: OutlineInputBorder(),
+                                      ),
+                                      hint: const Text('Non enregistrée'),
+                                      items: const [
+                                        DropdownMenuItem(
+                                          value: 'QUOTIDIENNE',
+                                          child: Text('Quotidienne'),
+                                        ),
+                                        DropdownMenuItem(
+                                          value: 'HEBDOMADAIRE',
+                                          child: Text('Hebdomadaire'),
+                                        ),
+                                      ],
+                                      onChanged:
+                                          _formulaireVerrouille || _chargement
+                                          ? null
+                                          : (value) => setState(() {
+                                              if (value == null) return;
+                                              _marquerFormulaireModifie();
+                                              _frequence = value;
+                                              _frequenceInconnue = false;
+                                            }),
+                                    ),
+                                  ]),
+                                  if (_criteresInconnus) ...[
+                                    const SizedBox(height: 10),
+                                    const Text(
+                                      'Les anciens critères de sélection n’ont pas été enregistrés.',
+                                    ),
+                                  ],
+                                  if (_filtresVisibles) ...[
+                                    const SizedBox(height: 12),
+                                    if (_fournisseursSimulation.any(
+                                      (f) =>
+                                          f['fournisseur_id']?.toString() ==
+                                              _fournisseurSimulationId &&
+                                          f['localisation'] == 'ETRANGER',
+                                    ))
+                                      const Padding(
+                                        padding: EdgeInsets.only(bottom: 8),
+                                        child: Text(
+                                          'Les filtres USD excluent les articles sans prix d’achat USD.',
+                                        ),
+                                      ),
+                                    grilleTroisColonnes([
+                                      TextField(
+                                        controller: _prixMinCtrl,
+                                        enabled:
+                                            !_formulaireVerrouille &&
+                                            !_chargement,
+                                        onChanged: (_) =>
+                                            setState(_marquerFormulaireModifie),
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Prix d’achat minimum',
+                                          helperText:
+                                              'Dans la devise du fournisseur sélectionné',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                      ),
+                                      TextField(
+                                        controller: _prixMaxCtrl,
+                                        enabled:
+                                            !_formulaireVerrouille &&
+                                            !_chargement,
+                                        onChanged: (_) =>
+                                            setState(_marquerFormulaireModifie),
+                                        keyboardType:
+                                            const TextInputType.numberWithOptions(
+                                              decimal: true,
+                                            ),
+                                        decoration: const InputDecoration(
+                                          labelText: 'Prix d’achat maximum',
+                                          helperText:
+                                              'Dans la devise du fournisseur sélectionné',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                      ),
+                                      TextField(
+                                        controller: _nombreArticlesCtrl,
+                                        enabled:
+                                            !_formulaireVerrouille &&
+                                            !_chargement,
+                                        onChanged: (_) =>
+                                            setState(_marquerFormulaireModifie),
+                                        keyboardType: TextInputType.number,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Nombre de références',
+                                          helperText:
+                                              'Sélection aléatoire parmi les articles admissibles',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                      ),
+                                    ]),
+                                  ],
+                                  const SizedBox(height: 18),
+                                  const Divider(height: 1),
+                                  const SizedBox(height: 12),
+                                  if (grandEcran)
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Material(
+                                            type: MaterialType.transparency,
+                                            child: SwitchListTile(
+                                              contentPadding: EdgeInsets.zero,
+                                              title: const Text(
+                                                'Suivre l’objectif et notifier',
+                                              ),
+                                              subtitle: _suiviInconnu
+                                                  ? const Text(
+                                                      'Valeur non enregistrée : choisissez le suivi.',
+                                                    )
+                                                  : null,
+                                              value: _suivre,
+                                              onChanged:
+                                                  _formulaireVerrouille ||
+                                                      _chargement
+                                                  ? null
+                                                  : (value) => setState(() {
+                                                      _marquerFormulaireModifie();
+                                                      _suivre = value;
+                                                      _suiviInconnu = false;
+                                                    }),
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 20),
+                                        SizedBox(
+                                          width: 280,
+                                          child: FilledButton(
+                                            style: FilledButton.styleFrom(
+                                              backgroundColor: bleuNuit,
+                                              foregroundColor: Colors.white,
+                                            ),
+                                            onPressed:
+                                                _chargement ||
+                                                    _formulaireVerrouille
+                                                ? null
+                                                : _lancerSimulation,
+                                            child:
+                                                _chargement && !_calculEnCours
+                                                ? const CircularProgressIndicator()
+                                                : const Text(
+                                                    'LANCER LA SIMULATION',
+                                                  ),
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  else ...[
+                                    Material(
+                                      type: MaterialType.transparency,
+                                      child: SwitchListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        title: const Text(
+                                          'Suivre l’objectif et notifier',
+                                        ),
+                                        subtitle: _suiviInconnu
+                                            ? const Text(
+                                                'Valeur non enregistrée : choisissez le suivi.',
+                                              )
+                                            : null,
+                                        value: _suivre,
+                                        onChanged:
+                                            _formulaireVerrouille || _chargement
+                                            ? null
+                                            : (value) => setState(() {
+                                                _marquerFormulaireModifie();
+                                                _suivre = value;
+                                                _suiviInconnu = false;
+                                              }),
+                                      ),
+                                    ),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: FilledButton(
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: bleuNuit,
+                                          foregroundColor: Colors.white,
+                                        ),
+                                        onPressed:
+                                            _chargement || _formulaireVerrouille
+                                            ? null
+                                            : _lancerSimulation,
+                                        child: _chargement && !_calculEnCours
+                                            ? const CircularProgressIndicator()
+                                            : const Text(
+                                                'LANCER LA SIMULATION',
+                                              ),
+                                      ),
+                                    ),
+                                  ],
+                                  if (_calculEnCours) ...[
+                                    const SizedBox(height: 8),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: LinearProgressIndicator(
+                                            value: _progressionCalcul,
+                                          ),
+                                        ),
+                                        if (_progressionCalcul != null) ...[
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            '${(_progressionCalcul! * 100).round()} %',
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
+                                ],
+                              ),
                             ),
                           ),
-                        ),
-                      if (_lignes.isNotEmpty && !_formulaireModifie) ...[
-                        const SizedBox(height: 12),
-                        _rapport(),
-                      ],
-                      const SizedBox(height: 12),
-                      Card(
-                        key: _historiqueKey,
-                        child: Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              const Text(
-                                'SIMULATIONS ENREGISTRÉES',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w900,
-                                  color: bleuNuit,
+                          if (_erreur != null)
+                            Card(
+                              color: Colors.red.shade50,
+                              child: Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: Text(_erreur!),
+                              ),
+                            ),
+                          if (_formulaireModifie)
+                            const Card(
+                              child: Padding(
+                                padding: EdgeInsets.all(12),
+                                child: Text(
+                                  'Relancez la simulation pour recalculer le rapport avant de l’enregistrer.',
                                 ),
                               ),
-                              if (_erreurHistorique != null)
-                                Text(
-                                  'Historique indisponible : $_erreurHistorique',
-                                  style: const TextStyle(color: Colors.red),
-                                ),
-                              FiltreGroupe(
-                                valeur: _groupeFiltreListe,
-                                onChanged: (v) =>
-                                    setState(() => _groupeFiltreListe = v),
-                              ),
-                              if (_simulationsAffichees.isEmpty &&
-                                  _erreurHistorique == null)
-                                const Padding(
-                                  padding: EdgeInsets.all(12),
-                                  child: CadreListeVide(
-                                    'Aucune simulation enregistrée.',
+                            ),
+                          if (_lignes.isNotEmpty && !_formulaireModifie) ...[
+                            const SizedBox(height: 12),
+                            _rapport(),
+                          ],
+                          const SizedBox(height: 20),
+                          Container(
+                            key: _historiqueKey,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (grandEcran)
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'SIMULATIONS ENREGISTRÉES (${_simulationsAffichees.length})',
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w900,
+                                            color: bleuNuit,
+                                            fontSize: 16,
+                                          ),
+                                        ),
+                                      ),
+                                      SizedBox(
+                                        width: 260,
+                                        child: FiltreGroupe(
+                                          valeur: _groupeFiltreListe,
+                                          onChanged: (v) => setState(
+                                            () => _groupeFiltreListe = v,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  )
+                                else
+                                  Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      Text(
+                                        'SIMULATIONS ENREGISTRÉES (${_simulationsAffichees.length})',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                          color: bleuNuit,
+                                          fontSize: 16,
+                                        ),
+                                      ),
+                                      Align(
+                                        alignment: Alignment.centerRight,
+                                        child: SizedBox(
+                                          width: 260,
+                                          child: FiltreGroupe(
+                                            valeur: _groupeFiltreListe,
+                                            onChanged: (v) => setState(
+                                              () => _groupeFiltreListe = v,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                )
-                              else if (_simulationsAffichees.isNotEmpty)
-                                SizedBox(
-                                  height: _simulationsAffichees.length > 5
-                                      ? 360
-                                      : null,
-                                  child: Scrollbar(
-                                    thumbVisibility:
-                                        _simulationsAffichees.length > 5,
-                                    child: ListView.builder(
-                                      shrinkWrap:
-                                          _simulationsAffichees.length <= 5,
-                                      physics: _simulationsAffichees.length > 5
-                                          ? const ClampingScrollPhysics()
-                                          : const NeverScrollableScrollPhysics(),
-                                      itemCount: _simulationsAffichees.length,
-                                      itemBuilder: (context, index) {
-                                        final simulation =
-                                            _simulationsAffichees[index];
-                                        final ouverte =
-                                            _simulationSelectionneeId ==
-                                            simulation['id'].toString();
-                                        final date = lireHeureCameroun(
-                                          simulation['created_at'],
-                                        );
-                                        final dateTexte = date == null
-                                            ? 'Date inconnue'
-                                            : '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
-                                        final statut =
-                                            simulation['statut_calcul'];
-                                        final libelleStatut = switch (statut) {
-                                          'A_VENIR' => 'À venir',
-                                          'EN_RETARD' => 'EN RETARD',
-                                          'EN_COURS' => 'En cours',
-                                          'ECHOUEE' => 'Échouée',
-                                          'REUSSIE' => 'Réussie',
-                                          'REUSSIE_EN_RETARD' =>
-                                            'Réussie mais en retard',
-                                          'ANNULEE' => 'Annulée',
-                                          _ => 'Statut indisponible',
-                                        };
-                                        final devises =
-                                            (simulation['devises_achat']
-                                                    as List?)
-                                                ?.whereType<String>()
-                                                .toSet() ??
-                                            <String>{};
-                                        if (devises.isEmpty &&
-                                            simulation['criteres_selection']
-                                                is Map) {
-                                          final devise =
-                                              (simulation['criteres_selection']
-                                                  as Map)['devise'];
-                                          if (devise is String &&
-                                              (devise == 'USD' ||
-                                                  devise == 'FCFA')) {
-                                            devises.add(devise);
+                                if (_erreurHistorique != null)
+                                  Text(
+                                    'Historique indisponible : $_erreurHistorique',
+                                    style: const TextStyle(color: Colors.red),
+                                  ),
+                                if (_simulationsAffichees.isEmpty &&
+                                    _erreurHistorique == null)
+                                  const Padding(
+                                    padding: EdgeInsets.all(16),
+                                    child: CadreListeVide(
+                                      'Aucune simulation enregistrée.',
+                                    ),
+                                  )
+                                else if (_simulationsAffichees.isNotEmpty)
+                                  SizedBox(
+                                    height: _simulationsAffichees.length > 5
+                                        ? 360
+                                        : null,
+                                    child: Scrollbar(
+                                      thumbVisibility:
+                                          _simulationsAffichees.length > 5,
+                                      child: ListView.builder(
+                                        shrinkWrap:
+                                            _simulationsAffichees.length <= 5,
+                                        physics:
+                                            _simulationsAffichees.length > 5
+                                            ? const ClampingScrollPhysics()
+                                            : const NeverScrollableScrollPhysics(),
+                                        itemCount: _simulationsAffichees.length,
+                                        itemBuilder: (context, index) {
+                                          final simulation =
+                                              _simulationsAffichees[index];
+                                          final ouverte =
+                                              _simulationSelectionneeId ==
+                                              simulation['id'].toString();
+                                          final date = lireHeureCameroun(
+                                            simulation['created_at'],
+                                          );
+                                          final dateTexte = date == null
+                                              ? 'Date inconnue'
+                                              : '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+                                          final statut =
+                                              simulation['statut_calcul'];
+                                          final libelleStatut =
+                                              switch (statut) {
+                                                'A_VENIR' => 'À venir',
+                                                'EN_RETARD' => 'EN RETARD',
+                                                'EN_COURS' => 'En cours',
+                                                'ECHOUEE' => 'Échouée',
+                                                'REUSSIE' => 'Réussie',
+                                                'REUSSIE_EN_RETARD' =>
+                                                  'Réussie mais en retard',
+                                                'ANNULEE' => 'Annulée',
+                                                _ => 'Statut indisponible',
+                                              };
+                                          final devises =
+                                              (simulation['devises_achat']
+                                                      as List?)
+                                                  ?.whereType<String>()
+                                                  .toSet() ??
+                                              <String>{};
+                                          if (devises.isEmpty &&
+                                              simulation['criteres_selection']
+                                                  is Map) {
+                                            final devise =
+                                                (simulation['criteres_selection']
+                                                    as Map)['devise'];
+                                            if (devise is String &&
+                                                (devise == 'USD' ||
+                                                    devise == 'FCFA')) {
+                                              devises.add(devise);
+                                            }
                                           }
-                                        }
-                                        final achat = formaterTotalAchat(
-                                          decimalEnMicros(
-                                            '${simulation['cout_achat_usd'] ?? 0}',
-                                          ),
-                                          ((simulation['cout_achat_fcfa'] ??
-                                                      simulation['cout_achat_total'] ??
-                                                      0)
-                                                  as num)
-                                              .round(),
-                                          inclureUsd: devises.contains('USD'),
-                                          inclureFcfa: devises.contains('FCFA'),
-                                        );
-                                        final achatTexte =
-                                            simulation['cout_achat_incomplet'] ==
-                                                true
-                                            ? '$achat (incomplet : prix ou devise manquant)'
-                                            : achat;
-                                        Widget ligneInfo(
-                                          String libelle,
-                                          String valeur,
-                                        ) => Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 5,
-                                          ),
-                                          child: Text.rich(
-                                            TextSpan(
-                                              children: [
-                                                TextSpan(text: '$libelle : '),
-                                                TextSpan(
-                                                  text: valeur,
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.w600,
-                                                    color: Color(0xFF0B1230),
+                                          final achat = formaterTotalAchat(
+                                            decimalEnMicros(
+                                              '${simulation['cout_achat_usd'] ?? 0}',
+                                            ),
+                                            ((simulation['cout_achat_fcfa'] ??
+                                                        simulation['cout_achat_total'] ??
+                                                        0)
+                                                    as num)
+                                                .round(),
+                                            inclureUsd: devises.contains('USD'),
+                                            inclureFcfa: devises.contains(
+                                              'FCFA',
+                                            ),
+                                          );
+                                          final achatTexte =
+                                              simulation['cout_achat_incomplet'] ==
+                                                  true
+                                              ? '$achat (incomplet : prix ou devise manquant)'
+                                              : achat;
+                                          Widget ligneInfo(
+                                            String libelle,
+                                            String valeur,
+                                          ) => Padding(
+                                            padding: const EdgeInsets.all(10),
+                                            child: Text.rich(
+                                              TextSpan(
+                                                children: [
+                                                  TextSpan(text: '$libelle\n'),
+                                                  TextSpan(
+                                                    text: valeur,
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                      color: Color(0xFF0B1230),
+                                                    ),
                                                   ),
+                                                ],
+                                              ),
+                                              style: const TextStyle(
+                                                fontSize: 13,
+                                                color: Color(0xFF4B5563),
+                                              ),
+                                            ),
+                                          );
+                                          final groupeId =
+                                              simulation['groupe_id'];
+                                          final groupeLabel = groupeId == null
+                                              ? null
+                                              : _groupes
+                                                    .where(
+                                                      (g) =>
+                                                          g['id'].toString() ==
+                                                          groupeId.toString(),
+                                                    )
+                                                    .map(
+                                                      (g) =>
+                                                          g['label'].toString(),
+                                                    )
+                                                    .firstOrNull;
+                                          final cible =
+                                              simulation['montant_cible'];
+                                          final realise =
+                                              simulation['ca_realise'];
+                                          final progression =
+                                              cible is num &&
+                                                  cible > 0 &&
+                                                  realise is num
+                                              ? realise / cible
+                                              : null;
+                                          final afficherBadgeAVenir =
+                                              simulation['sans_commande'] ==
+                                                  true
+                                              ? statut == 'A_VENIR'
+                                              : statut != 'EN_RETARD' &&
+                                                    (progression == 0 ||
+                                                        realise == 0);
+                                          final texteStatut = libelleStatut;
+                                          final couleurStatut =
+                                              statut == 'EN_RETARD'
+                                              ? Colors.red.shade700
+                                              : statut == 'ECHOUEE'
+                                              ? const Color(0xFFB91C1C)
+                                              : statut == 'REUSSIE' ||
+                                                    statut ==
+                                                        'REUSSIE_EN_RETARD'
+                                              ? const Color(0xFF047857)
+                                              : statut == 'ANNULEE'
+                                              ? const Color(0xFF64748B)
+                                              : const Color(0xFF2563EB);
+                                          final fondStatut =
+                                              statut == 'EN_RETARD' ||
+                                                  statut == 'ECHOUEE'
+                                              ? const Color(0xFFFEF2F2)
+                                              : statut == 'REUSSIE' ||
+                                                    statut ==
+                                                        'REUSSIE_EN_RETARD'
+                                              ? const Color(0xFFECFDF5)
+                                              : statut == 'ANNULEE'
+                                              ? const Color(0xFFF1F5F9)
+                                              : const Color(0xFFEFF6FF);
+                                          final verrouillee =
+                                              simulation['verrouillee'] == true;
+                                          final couleurProgression =
+                                              _couleurProgressionSimulation(
+                                                simulation,
+                                                heureCameroun(DateTime.now()),
+                                              );
+                                          return Container(
+                                            margin: const EdgeInsets.only(
+                                              top: 10,
+                                            ),
+                                            padding: const EdgeInsets.all(16),
+                                            decoration: BoxDecoration(
+                                              color: Colors.white,
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              border: Border.all(
+                                                color: const Color(0xFFE2E8F0),
+                                              ),
+                                              boxShadow: const [
+                                                BoxShadow(
+                                                  color: Color(0x0A0F172A),
+                                                  blurRadius: 12,
+                                                  offset: Offset(0, 3),
                                                 ),
                                               ],
                                             ),
-                                            style: const TextStyle(
-                                              fontSize: 14,
-                                              color: Color(0xFF4B5563),
-                                            ),
-                                          ),
-                                        );
-                                        final groupeId =
-                                            simulation['groupe_id'];
-                                        final groupeLabel = groupeId == null
-                                            ? null
-                                            : _groupes
-                                                  .where(
-                                                    (g) =>
-                                                        g['id'].toString() ==
-                                                        groupeId.toString(),
-                                                  )
-                                                  .map(
-                                                    (g) =>
-                                                        g['label'].toString(),
-                                                  )
-                                                  .firstOrNull;
-                                        final cible =
-                                            simulation['montant_cible'];
-                                        final realise =
-                                            simulation['ca_realise'];
-                                        final progression =
-                                            cible is num &&
-                                                cible > 0 &&
-                                                realise is num
-                                            ? realise / cible
-                                            : null;
-                                        final afficherBadgeAVenir =
-                                            simulation['sans_commande'] == true
-                                            ? statut == 'A_VENIR'
-                                            : statut != 'EN_RETARD' &&
-                                                  (progression == 0 ||
-                                                      realise == 0);
-                                        final verrouillee =
-                                            simulation['verrouillee'] == true;
-                                        final couleurProgression =
-                                            _couleurProgressionSimulation(
-                                              simulation,
-                                              heureCameroun(DateTime.now()),
-                                            );
-                                        return Container(
-                                          margin: const EdgeInsets.only(
-                                            top: 10,
-                                          ),
-                                          padding: const EdgeInsets.all(16),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white,
-                                            borderRadius: BorderRadius.circular(
-                                              16,
-                                            ),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: Colors.black.withValues(
-                                                  alpha: 0.06,
-                                                ),
-                                                blurRadius: 10,
-                                                offset: const Offset(0, 3),
-                                              ),
-                                            ],
-                                          ),
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Row(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  Expanded(
-                                                    child: Wrap(
-                                                      spacing: 6,
-                                                      runSpacing: 4,
-                                                      crossAxisAlignment:
-                                                          WrapCrossAlignment
-                                                              .center,
-                                                      children: [
-                                                        Text(
-                                                          'Simulation n° ${simulation['numero']}',
-                                                          style:
-                                                              const TextStyle(
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .bold,
-                                                                color: Color(
-                                                                  0xFF0B1230,
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Row(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Expanded(
+                                                      child: Wrap(
+                                                        spacing: 6,
+                                                        runSpacing: 4,
+                                                        crossAxisAlignment:
+                                                            WrapCrossAlignment
+                                                                .center,
+                                                        children: [
+                                                          Text(
+                                                            'Simulation n° ${simulation['numero']}',
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold,
+                                                                  color: Color(
+                                                                    0xFF0B1230,
+                                                                  ),
+                                                                  fontSize: 16,
                                                                 ),
-                                                                fontSize: 16,
-                                                              ),
-                                                        ),
-                                                        if (afficherBadgeAVenir)
+                                                          ),
                                                           Container(
                                                             padding:
                                                                 const EdgeInsets.symmetric(
-                                                                  horizontal: 8,
-                                                                  vertical: 3,
+                                                                  horizontal: 9,
+                                                                  vertical: 4,
+                                                                ),
+                                                            decoration:
+                                                                BoxDecoration(
+                                                                  color:
+                                                                      fondStatut,
+                                                                  borderRadius:
+                                                                      BorderRadius.circular(
+                                                                        20,
+                                                                      ),
+                                                                ),
+                                                            child: Text(
+                                                              texteStatut,
+                                                              style: TextStyle(
+                                                                color:
+                                                                    couleurStatut,
+                                                                fontSize: 12,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          if (afficherBadgeAVenir &&
+                                                              statut !=
+                                                                  'A_VENIR')
+                                                            Container(
+                                                              padding:
+                                                                  const EdgeInsets.symmetric(
+                                                                    horizontal:
+                                                                        8,
+                                                                    vertical: 3,
+                                                                  ),
+                                                              decoration: BoxDecoration(
+                                                                color:
+                                                                    const Color(
+                                                                      0xFFE7EFFA,
+                                                                    ),
+                                                                borderRadius:
+                                                                    BorderRadius.circular(
+                                                                      12,
+                                                                    ),
+                                                              ),
+                                                              child: const Text(
+                                                                'À venir',
+                                                                style: TextStyle(
+                                                                  color: Color(
+                                                                    0xFF4168A9,
+                                                                  ),
+                                                                  fontSize: 12,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w600,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          Text(
+                                                            '· $dateTexte',
+                                                            style:
+                                                                const TextStyle(
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .bold,
+                                                                  color: Color(
+                                                                    0xFF0B1230,
+                                                                  ),
+                                                                  fontSize: 16,
+                                                                ),
+                                                          ),
+                                                          Container(
+                                                            padding:
+                                                                const EdgeInsets.symmetric(
+                                                                  horizontal:
+                                                                      10,
+                                                                  vertical: 6,
                                                                 ),
                                                             decoration: BoxDecoration(
                                                               color:
                                                                   const Color(
-                                                                    0xFFE7EFFA,
+                                                                    0xFFF1F5F9,
                                                                   ),
                                                               borderRadius:
                                                                   BorderRadius.circular(
-                                                                    12,
+                                                                    8,
                                                                   ),
                                                             ),
-                                                            child: const Text(
-                                                              'À venir',
-                                                              style: TextStyle(
+                                                            child: Text(
+                                                              '${simulation['debut']} → ${simulation['fin']}',
+                                                              style: const TextStyle(
                                                                 color: Color(
-                                                                  0xFF4168A9,
+                                                                  0xFF475569,
                                                                 ),
                                                                 fontSize: 12,
                                                                 fontWeight:
@@ -2908,206 +3221,255 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                                               ),
                                                             ),
                                                           ),
-                                                        Text(
-                                                          '· $dateTexte',
-                                                          style:
-                                                              const TextStyle(
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .bold,
-                                                                color: Color(
-                                                                  0xFF0B1230,
+                                                        ],
+                                                      ),
+                                                    ),
+                                                    IconButton(
+                                                      tooltip: ouverte
+                                                          ? 'Fermer le résultat'
+                                                          : 'Voir le résultat',
+                                                      onPressed:
+                                                          _chargement ||
+                                                              _ouvertureSimulationEnCours ||
+                                                              (_simulationSelectionneeId !=
+                                                                      null &&
+                                                                  !ouverte)
+                                                          ? null
+                                                          : () =>
+                                                                _basculerSimulation(
+                                                                  simulation,
                                                                 ),
-                                                                fontSize: 16,
-                                                              ),
+                                                      icon: Icon(
+                                                        ouverte
+                                                            ? Icons.visibility
+                                                            : Icons
+                                                                  .visibility_outlined,
+                                                      ),
+                                                    ),
+                                                    IconButton(
+                                                      tooltip: verrouillee
+                                                          ? 'Simulation verrouillée'
+                                                          : 'Modifier',
+                                                      onPressed:
+                                                          verrouillee ||
+                                                              _chargement ||
+                                                              _ouvertureSimulationEnCours ||
+                                                              ouverte ||
+                                                              _simulationSelectionneeId !=
+                                                                  null
+                                                          ? null
+                                                          : () =>
+                                                                _basculerSimulation(
+                                                                  simulation,
+                                                                ),
+                                                      icon: const Icon(
+                                                        Icons.edit_outlined,
+                                                      ),
+                                                    ),
+                                                    IconButton(
+                                                      tooltip: verrouillee
+                                                          ? 'Simulation verrouillée'
+                                                          : 'Supprimer',
+                                                      onPressed: verrouillee
+                                                          ? null
+                                                          : () =>
+                                                                _supprimerSimulation(
+                                                                  simulation,
+                                                                ),
+                                                      icon: Icon(
+                                                        Icons.delete_outline,
+                                                        color: verrouillee
+                                                            ? Colors.grey
+                                                            : Colors.red,
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                                Row(
+                                                  mainAxisAlignment:
+                                                      MainAxisAlignment.end,
+                                                  children: [
+                                                    if (statut == 'ANNULEE')
+                                                      IconButton(
+                                                        tooltip: 'Re-simuler',
+                                                        onPressed: () =>
+                                                            _resimulerSimulation(
+                                                              simulation,
+                                                            ),
+                                                        icon: const Icon(
+                                                          Icons.restart_alt,
                                                         ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                  IconButton(
-                                                    tooltip: ouverte
-                                                        ? 'Fermer le résultat'
-                                                        : 'Voir le résultat',
-                                                    onPressed:
-                                                        _chargement ||
-                                                            _ouvertureSimulationEnCours ||
-                                                            (_simulationSelectionneeId !=
-                                                                    null &&
-                                                                !ouverte)
-                                                        ? null
-                                                        : () =>
-                                                              _basculerSimulation(
-                                                                simulation,
-                                                              ),
-                                                    icon: Icon(
-                                                      ouverte
-                                                          ? Icons.visibility
-                                                          : Icons
-                                                                .visibility_outlined,
-                                                    ),
-                                                  ),
-                                                  IconButton(
-                                                    tooltip: verrouillee
-                                                        ? 'Simulation verrouillée'
-                                                        : 'Supprimer',
-                                                    onPressed: verrouillee
-                                                        ? null
-                                                        : () =>
-                                                              _supprimerSimulation(
-                                                                simulation,
-                                                              ),
-                                                    icon: Icon(
-                                                      Icons.delete_outline,
-                                                      color: verrouillee
-                                                          ? Colors.grey
-                                                          : Colors.red,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              Text(
-                                                '${simulation['debut']} → ${simulation['fin']}',
-                                                style: const TextStyle(
-                                                  color: Color(0xFF4B5563),
-                                                ),
-                                              ),
-                                              Row(
-                                                children: [
-                                                  Expanded(
-                                                    child: Text(
-                                                      statut == 'A_VENIR'
-                                                          ? ''
-                                                          : libelleStatut,
-                                                      style: TextStyle(
-                                                        color:
-                                                            statut ==
-                                                                'EN_RETARD'
-                                                            ? Colors
-                                                                  .red
-                                                                  .shade700
-                                                            : couleurProgression,
-                                                        fontWeight:
-                                                            FontWeight.w600,
                                                       ),
+                                                    if (statut == 'ECHOUEE' ||
+                                                        statut == 'REUSSIE' ||
+                                                        statut ==
+                                                            'REUSSIE_EN_RETARD')
+                                                      IconButton(
+                                                        tooltip:
+                                                            'Relancer la simulation',
+                                                        onPressed: () =>
+                                                            _relancerSimulation(
+                                                              simulation,
+                                                            ),
+                                                        icon: const Icon(
+                                                          Icons.restart_alt,
+                                                        ),
+                                                      ),
+                                                  ],
+                                                ),
+                                                const SizedBox(height: 8),
+                                                Container(
+                                                  width: double.infinity,
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(
+                                                      0xFFF8FAFC,
                                                     ),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                          8,
+                                                        ),
                                                   ),
-                                                  if (statut == 'ANNULEE')
-                                                    IconButton(
-                                                      tooltip: 'Re-simuler',
-                                                      onPressed: () =>
-                                                          _resimulerSimulation(
-                                                            simulation,
+                                                  child: LayoutBuilder(
+                                                    builder: (context, contraintes) {
+                                                      final colonnes =
+                                                          contraintes
+                                                                  .maxWidth >=
+                                                              900
+                                                          ? 5
+                                                          : 1;
+                                                      final largeur =
+                                                          contraintes.maxWidth /
+                                                          colonnes;
+                                                      return Wrap(
+                                                        children: [
+                                                          SizedBox(
+                                                            width: largeur,
+                                                            child: ligneInfo(
+                                                              'Groupe',
+                                                              groupeLabel ??
+                                                                  (groupeId ==
+                                                                          null
+                                                                      ? 'Non attribué'
+                                                                      : 'Indisponible'),
+                                                            ),
                                                           ),
-                                                      icon: const Icon(
-                                                        Icons.restart_alt,
-                                                      ),
-                                                    ),
-                                                  if (statut == 'ECHOUEE' ||
-                                                      statut == 'REUSSIE' ||
-                                                      statut ==
-                                                          'REUSSIE_EN_RETARD')
-                                                    IconButton(
-                                                      tooltip:
-                                                          'Relancer la simulation',
-                                                      onPressed: () =>
-                                                          _relancerSimulation(
-                                                            simulation,
+                                                          SizedBox(
+                                                            width: largeur,
+                                                            child: ligneInfo(
+                                                              'Objectif',
+                                                              _montantFcfa(
+                                                                cible,
+                                                              ),
+                                                            ),
                                                           ),
-                                                      icon: const Icon(
-                                                        Icons.restart_alt,
-                                                      ),
-                                                    ),
-                                                ],
-                                              ),
-                                              const SizedBox(height: 8),
-                                              Align(
-                                                alignment:
-                                                    Alignment.centerRight,
-                                                child: Text(
-                                                  progression == null
-                                                      ? '—'
-                                                      : '${(progression * 100).round()} %',
-                                                  style: const TextStyle(
-                                                    fontWeight: FontWeight.bold,
-                                                    color: Color(0xFF0B1230),
+                                                          SizedBox(
+                                                            width: largeur,
+                                                            child: ligneInfo(
+                                                              'Atteint',
+                                                              _montantFcfa(
+                                                                realise,
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          SizedBox(
+                                                            width: largeur,
+                                                            child: ligneInfo(
+                                                              'Total coût d’achat',
+                                                              achatTexte,
+                                                            ),
+                                                          ),
+                                                          SizedBox(
+                                                            width: largeur,
+                                                            child: ligneInfo(
+                                                              'Revenu prévu',
+                                                              _montantFcfa(
+                                                                simulation['revenu_prevu_total'],
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ],
+                                                      );
+                                                    },
                                                   ),
                                                 ),
-                                              ),
-                                              const SizedBox(height: 4),
-                                              ClipRRect(
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
-                                                child: LinearProgressIndicator(
-                                                  value:
-                                                      progression?.clamp(
-                                                        0.0,
-                                                        1.0,
-                                                      ) ??
-                                                      0,
-                                                  minHeight: 8,
-                                                  color: couleurProgression,
-                                                  backgroundColor: const Color(
-                                                    0xFFE5E7EB,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 12),
-                                              ligneInfo(
-                                                'Groupe',
-                                                groupeLabel ??
-                                                    (groupeId == null
-                                                        ? 'Non attribué'
-                                                        : 'Indisponible'),
-                                              ),
-                                              ligneInfo(
-                                                'Objectif',
-                                                _montantFcfa(cible),
-                                              ),
-                                              ligneInfo(
-                                                'Réalisé',
-                                                _montantFcfa(realise),
-                                              ),
-                                              ligneInfo(
-                                                'Total coût d’achat',
-                                                achatTexte,
-                                              ),
-                                              ligneInfo(
-                                                'Revenu prévu',
-                                                _montantFcfa(
-                                                  simulation['revenu_prevu_total'],
-                                                ),
-                                              ),
-                                              if (simulation['bon_commande_cree'] ==
-                                                  true)
-                                                const Padding(
-                                                  padding: EdgeInsets.only(
-                                                    top: 2,
-                                                  ),
+                                                const SizedBox(height: 12),
+                                                Align(
+                                                  alignment:
+                                                      Alignment.centerRight,
                                                   child: Text(
-                                                    'Bon créé · modifiable jusqu’au paiement complet',
-                                                    style: TextStyle(
-                                                      fontSize: 13,
-                                                      fontStyle:
-                                                          FontStyle.italic,
+                                                    progression == null
+                                                        ? '—'
+                                                        : '${(progression * 100).round()} %',
+                                                    style: const TextStyle(
+                                                      fontWeight:
+                                                          FontWeight.bold,
+                                                      color: Color(0xFF0B1230),
                                                     ),
                                                   ),
                                                 ),
-                                            ],
-                                          ),
-                                        );
-                                      },
+                                                const SizedBox(height: 4),
+                                                ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  child:
+                                                      LinearProgressIndicator(
+                                                        value:
+                                                            progression?.clamp(
+                                                              0.0,
+                                                              1.0,
+                                                            ) ??
+                                                            0,
+                                                        minHeight: 8,
+                                                        color:
+                                                            couleurProgression,
+                                                        backgroundColor:
+                                                            const Color(
+                                                              0xFFE5E7EB,
+                                                            ),
+                                                      ),
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  progression == null
+                                                      ? 'Progression indisponible'
+                                                      : 'Progression : ${(progression * 100).round()} % (${_montantFcfa(realise)} / ${_montantFcfa(cible)})',
+                                                  style: const TextStyle(
+                                                    color: Color(0xFF64748B),
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                                if (simulation['bon_commande_cree'] ==
+                                                    true)
+                                                  const Padding(
+                                                    padding: EdgeInsets.only(
+                                                      top: 2,
+                                                    ),
+                                                    child: Text(
+                                                      'Bon créé · modifiable jusqu’au paiement complet',
+                                                      style: TextStyle(
+                                                        fontSize: 13,
+                                                        fontStyle:
+                                                            FontStyle.italic,
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          );
+                                        },
+                                      ),
                                     ),
                                   ),
-                                ),
-                            ],
+                              ],
+                            ),
                           ),
-                        ),
+                        ],
                       ),
-                    ],
+                    ),
                   ),
-                ),
-              ),
-      ),
+          ),
+        );
+      },
     );
   }
 

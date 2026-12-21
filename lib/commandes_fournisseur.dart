@@ -75,8 +75,6 @@ class _BadgePaiementFamille extends StatelessWidget {
         ? 'PAYÉE'
         : bon['livraison_partielle'] == true
         ? 'LIVRÉ PARTIEL'
-        : bon['livraison_complete'] == true && bon['statut_paiement'] == 'PAYE'
-        ? 'PAYÉE ET LIVRÉE'
         : switch (bon['statut_paiement']) {
             'PAYE' => 'PAYÉE',
             'PARTIEL' => 'PAIEMENT PARTIEL',
@@ -90,7 +88,6 @@ class _BadgePaiementFamille extends StatelessWidget {
                   : 'Statut de paiement indisponible',
           };
     final couleur = switch (libelle) {
-      'PAYÉE ET LIVRÉE' => Colors.green,
       'PAYÉE' => Colors.amber,
       'LIVRÉ PARTIEL' when _familleEntierementPayee(bon) => Colors.amber,
       _ => null,
@@ -3286,7 +3283,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     }
     if (commande['livraison_partielle'] == true) return 'LIVRÉ PARTIEL';
     if (commande['livre'] == true || commande['livraison_complete'] == true) {
-      return 'LIVRÉ';
+      return 'LIVRÉE';
     }
     return 'À LIVRER';
   }
@@ -3299,10 +3296,18 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
       Chip(
         visualDensity: VisualDensity.compact,
         label: Text(_statutLivraison(commande)),
-        labelStyle: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+        labelStyle: TextStyle(
+          fontSize: 10,
+          fontWeight: FontWeight.w700,
+          color:
+              commande['livre'] == true ||
+                  commande['livraison_complete'] == true
+              ? Colors.amber.shade900
+              : null,
+        ),
         backgroundColor:
             commande['livre'] == true || commande['livraison_complete'] == true
-            ? Colors.green.shade100
+            ? Colors.amber.shade100
             : Colors.blueGrey.shade100,
         side: BorderSide.none,
       ),
@@ -8038,7 +8043,7 @@ class _StatutCommande extends StatelessWidget {
       _ => bleuC,
     };
     return Chip(
-      label: Text(statut),
+      label: Text(statut == 'RECUE' ? 'REÇUE' : statut),
       labelStyle: const TextStyle(color: Colors.white, fontSize: 10),
       backgroundColor: couleur,
       side: BorderSide.none,

@@ -1,12 +1,55 @@
 import 'dart:convert';
 
 import 'package:divina_shopping/app.dart';
+import 'package:divina_shopping/heure_cameroun.dart';
 import 'package:divina_shopping/statistiques.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+const _moisFr = [
+  'janvier',
+  'février',
+  'mars',
+  'avril',
+  'mai',
+  'juin',
+  'juillet',
+  'août',
+  'septembre',
+  'octobre',
+  'novembre',
+  'décembre',
+];
+
+const _moisAbregesFr = [
+  'janv.',
+  'févr.',
+  'mars',
+  'avr.',
+  'mai',
+  'juin',
+  'juil.',
+  'août',
+  'sept.',
+  'oct.',
+  'nov.',
+  'déc.',
+];
+
+String _libelleSemaine(DateTime debut) {
+  final fin = DateTime(debut.year, debut.month, debut.day + 6);
+  return '${debut.day} ${_moisAbregesFr[debut.month - 1]}'
+      '${debut.year != fin.year ? ' ${debut.year}' : ''} – '
+      '${fin.day} ${_moisAbregesFr[fin.month - 1]} ${fin.year}';
+}
+
+String _libelleMois(DateTime debut) {
+  final mois = _moisFr[debut.month - 1];
+  return '${mois[0].toUpperCase()}${mois.substring(1)} ${debut.year}';
+}
 
 class _StockageTest extends GotrueAsyncStorage {
   @override
@@ -162,6 +205,271 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Bénéfice global : 1 000 FCFA'), findsOneWidget);
     expect(find.text('Marge globale : 62.5 %'), findsOneWidget);
+  });
+
+  testWidgets('navigue les semaines du chiffre d’affaires sans futur', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final anciensMouvements = Donnees.mouvementsCa;
+    final ancienCaMois = Donnees.caMois;
+    final anciennesVentes = Donnees.ventesJour;
+    addTearDown(() {
+      Donnees.mouvementsCa = anciensMouvements;
+      Donnees.caMois = ancienCaMois;
+      Donnees.ventesJour = anciennesVentes;
+      mouvementsCaTest.clear();
+    });
+
+    final maintenant = heureCameroun(DateTime.now());
+    final debutSemaine = DateTime(
+      maintenant.year,
+      maintenant.month,
+      maintenant.day,
+    ).subtract(Duration(days: maintenant.weekday - 1));
+    String horodatage(DateTime jour) =>
+        DateTime.utc(jour.year, jour.month, jour.day, 12).toIso8601String();
+    mouvementsCaTest.addAll([
+      {
+        'id': 'semaine-actuelle',
+        'total': 2000,
+        'created_at': horodatage(
+          DateTime(maintenant.year, maintenant.month, maintenant.day),
+        ),
+      },
+      {
+        'id': 'semaine-precedente',
+        'total': 1000,
+        'created_at': horodatage(
+          debutSemaine.subtract(const Duration(days: 2)),
+        ),
+      },
+    ]);
+    Donnees.ventesJour = [];
+
+    await tester.pumpWidget(const MaterialApp(home: StatistiquesPage()));
+    await tester.pumpAndSettle();
+    final carte = find.byKey(const ValueKey('carte_chiffre_affaires'));
+    await tester.ensureVisible(carte);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Chiffre d’affaires - Semaine'), findsOneWidget);
+    expect(find.text(_libelleSemaine(debutSemaine)), findsOneWidget);
+    expect(
+      find.descendant(of: carte, matching: find.text('2000 FCFA')),
+      findsOneWidget,
+    );
+    expect(
+      find.text('+1 000 FCFA (+100.0%) vs semaine précédente'),
+      findsOneWidget,
+    );
+    final suivant = find.byKey(const ValueKey('navigation_ca_suivante'));
+    expect(tester.widget<IconButton>(suivant).onPressed, isNull);
+
+    await tester.tap(find.byKey(const ValueKey('navigation_ca_precedente')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        _libelleSemaine(debutSemaine.subtract(const Duration(days: 7))),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: carte, matching: find.text('1000 FCFA')),
+      findsOneWidget,
+    );
+    expect(
+      find.text('+1 000 FCFA (+0.0%) vs semaine précédente'),
+      findsOneWidget,
+    );
+    expect(tester.widget<IconButton>(suivant).onPressed, isNotNull);
+
+    await tester.tap(suivant);
+    await tester.pumpAndSettle();
+    expect(find.text(_libelleSemaine(debutSemaine)), findsOneWidget);
+    expect(tester.widget<IconButton>(suivant).onPressed, isNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('navigation hebdomadaire respecte les jours civils', (
+    tester,
+  ) async {
+    final anciensMouvements = Donnees.mouvementsCa;
+    final ancienCaMois = Donnees.caMois;
+    final anciennesVentes = Donnees.ventesJour;
+    addTearDown(() {
+      Donnees.mouvementsCa = anciensMouvements;
+      Donnees.caMois = ancienCaMois;
+      Donnees.ventesJour = anciennesVentes;
+      mouvementsCaTest.clear();
+    });
+    final maintenant = heureCameroun(DateTime.now());
+    final lundiActuel = DateTime.utc(
+      maintenant.year,
+      maintenant.month,
+      maintenant.day - maintenant.weekday + 1,
+    );
+    DateTime semaineTransition(int annee) {
+      final huitMars = DateTime.utc(annee, 3, 8);
+      final dimanche = huitMars.add(
+        Duration(days: (DateTime.sunday - huitMars.weekday) % 7),
+      );
+      return dimanche.subtract(const Duration(days: 6));
+    }
+
+    var cible = semaineTransition(maintenant.year);
+    if (cible.isAfter(lundiActuel))
+      cible = semaineTransition(maintenant.year - 1);
+    final dimanche = cible.add(const Duration(days: 6));
+    mouvementsCaTest.addAll([
+      {
+        'id': 'lundi',
+        'total': 1000,
+        'created_at': cible.add(const Duration(hours: 12)).toIso8601String(),
+      },
+      {
+        'id': 'dimanche',
+        'total': 2000,
+        'created_at': dimanche.add(const Duration(hours: 12)).toIso8601String(),
+      },
+    ]);
+    Donnees.ventesJour = [];
+    await tester.pumpWidget(const MaterialApp(home: StatistiquesPage()));
+    await tester.pumpAndSettle();
+    final precedent = find.byKey(const ValueKey('navigation_ca_precedente'));
+    await tester.ensureVisible(precedent);
+    final nombreSemaines = lundiActuel.difference(cible).inDays ~/ 7;
+    for (var index = 0; index < nombreSemaines; index++) {
+      await tester.tap(precedent);
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(find.text(_libelleSemaine(cible)), findsOneWidget);
+    final carte = find.byKey(const ValueKey('carte_chiffre_affaires'));
+    expect(
+      find.descendant(of: carte, matching: find.text('3000 FCFA')),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('calcule les mois et années et réinitialise la navigation', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final anciensMouvements = Donnees.mouvementsCa;
+    final ancienCaMois = Donnees.caMois;
+    final anciennesVentes = Donnees.ventesJour;
+    addTearDown(() {
+      Donnees.mouvementsCa = anciensMouvements;
+      Donnees.caMois = ancienCaMois;
+      Donnees.ventesJour = anciennesVentes;
+      mouvementsCaTest.clear();
+    });
+
+    final maintenant = heureCameroun(DateTime.now());
+    final moisPrecedent = DateTime(maintenant.year, maintenant.month - 1, 15);
+    String horodatage(DateTime jour) =>
+        DateTime.utc(jour.year, jour.month, jour.day, 12).toIso8601String();
+    mouvementsCaTest.addAll([
+      {
+        'id': 'mois-actuel',
+        'total': 2000,
+        'created_at': horodatage(
+          DateTime(maintenant.year, maintenant.month, maintenant.day),
+        ),
+      },
+      {
+        'id': 'mois-precedent',
+        'total': 1000,
+        'created_at': horodatage(moisPrecedent),
+      },
+      {
+        'id': 'annee-precedente',
+        'total': 500,
+        'created_at': horodatage(DateTime(maintenant.year - 1, 6, 15)),
+      },
+    ]);
+    Donnees.ventesJour = [];
+
+    await tester.pumpWidget(const MaterialApp(home: StatistiquesPage()));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Mois').first);
+    await tester.tap(find.text('Mois').first);
+    await tester.pumpAndSettle();
+    final carte = find.byKey(const ValueKey('carte_chiffre_affaires'));
+    final libelleMois = _libelleMois(
+      DateTime(maintenant.year, maintenant.month),
+    );
+    expect(find.text('Chiffre d’affaires - Mois'), findsOneWidget);
+    expect(
+      find.descendant(of: carte, matching: find.text(libelleMois)),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: carte, matching: find.text('2000 FCFA')),
+      findsOneWidget,
+    );
+    expect(
+      find.text('+1 000 FCFA (+100.0%) vs mois précédent'),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const ValueKey('navigation_ca_precedente')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: carte, matching: find.text('1000 FCFA')),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(find.text('Année').first);
+    await tester.tap(find.text('Année').first);
+    await tester.pumpAndSettle();
+    final suivant = find.byKey(const ValueKey('navigation_ca_suivante'));
+    expect(find.text('Chiffre d’affaires - Année'), findsOneWidget);
+    expect(find.text('${maintenant.year}'), findsOneWidget);
+    expect(tester.widget<IconButton>(suivant).onPressed, isNull);
+    expect(find.textContaining('vs année précédente'), findsOneWidget);
+
+    final totalAnneeActuelle =
+        2000 + (moisPrecedent.year == maintenant.year ? 1000 : 0);
+    final totalAnneePrecedente =
+        500 + (moisPrecedent.year == maintenant.year - 1 ? 1000 : 0);
+    expect(
+      find.descendant(
+        of: carte,
+        matching: find.text('$totalAnneeActuelle FCFA'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byKey(const ValueKey('navigation_ca_precedente')));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: carte,
+        matching: find.text('$totalAnneePrecedente FCFA'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.widget<IconButton>(suivant).onPressed, isNotNull);
+
+    await tester.tap(suivant);
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: carte,
+        matching: find.text('$totalAnneeActuelle FCFA'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.widget<IconButton>(suivant).onPressed, isNull);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('la carte chiffre d’affaires garde son contour arrondi', (

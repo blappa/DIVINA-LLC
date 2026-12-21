@@ -1635,19 +1635,51 @@ void main() {
     await tester.tap(find.text('CONFIRMER'));
     await tester.pumpAndSettle();
     expect(requetes.single['p_bon_id'], 'bon');
-    expect(find.text('PAYÉE ET LIVRÉE'), findsOneWidget);
+    expect(find.text('PAYÉE'), findsOneWidget);
+    expect(find.text('PAYÉE ET LIVRÉE'), findsNothing);
     final badgeLivre = tester.widget<Container>(
       find
-          .ancestor(
-            of: find.text('PAYÉE ET LIVRÉE'),
-            matching: find.byType(Container),
-          )
+          .ancestor(of: find.text('PAYÉE'), matching: find.byType(Container))
           .first,
     );
     expect(
       (badgeLivre.decoration as BoxDecoration).color,
-      Colors.green.shade100,
+      Colors.amber.shade100,
     );
+    final livraison = tester.widget<Chip>(find.widgetWithText(Chip, 'LIVRÉE'));
+    expect(livraison.backgroundColor, Colors.amber.shade100);
+  });
+
+  testWidgets('affiche REÇUE en vert et LIVRÉE en jaune', (tester) async {
+    bons = [
+      {
+        'id': 'bon',
+        'reference': 'CMD-RECU',
+        'fournisseur_id': 'cm',
+        'statut': 'RECUE',
+        'payee': true,
+        'statut_paiement': 'PAYE',
+        'livre': true,
+        'livraison_complete': true,
+        'total_devise': 100,
+        'devise': 'FCFA',
+      },
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesFournisseurPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+
+    final paiement = tester.widget<Container>(
+      find
+          .ancestor(of: find.text('PAYÉE'), matching: find.byType(Container))
+          .first,
+    );
+    final livraison = tester.widget<Chip>(find.widgetWithText(Chip, 'LIVRÉE'));
+    final reception = tester.widget<Chip>(find.widgetWithText(Chip, 'REÇUE'));
+    expect((paiement.decoration as BoxDecoration).color, Colors.amber.shade100);
+    expect(livraison.backgroundColor, Colors.amber.shade100);
+    expect(reception.backgroundColor, vertC);
   });
 
   testWidgets('un bon payé partiellement livré reste en jaune', (tester) async {

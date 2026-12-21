@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'cadre_liste_vide.dart';
+import 'avatar_profil.dart';
 import 'groupes.dart';
 
 /// Liste des employés avec filtres par rôle, groupe et recherche.
@@ -370,15 +371,11 @@ class _PageEmployesState extends State<PageEmployes> {
                         width: 250,
                         child: Row(
                           children: [
-                            CircleAvatar(
-                              radius: 18,
-                              backgroundColor: _couleurRole(personne.role),
-                              child: Text(
-                                personne.prenom.isEmpty
-                                    ? '?'
-                                    : personne.prenom[0].toUpperCase(),
-                                style: const TextStyle(color: Colors.white),
-                              ),
+                            AvatarEmploye(
+                              employeId: personne.id,
+                              prenom: personne.prenom,
+                              rayon: 18,
+                              couleur: _couleurRole(personne.role),
                             ),
                             const SizedBox(width: 10),
                             Expanded(
@@ -462,15 +459,11 @@ class _PageEmployesState extends State<PageEmployes> {
               children: [
                 Row(
                   children: [
-                    CircleAvatar(
-                      radius: 19,
-                      backgroundColor: couleur,
-                      child: Text(
-                        personne.prenom.isEmpty
-                            ? '?'
-                            : personne.prenom[0].toUpperCase(),
-                        style: const TextStyle(color: Colors.white),
-                      ),
+                    AvatarEmploye(
+                      employeId: personne.id,
+                      prenom: personne.prenom,
+                      rayon: 19,
+                      couleur: couleur,
                     ),
                     const SizedBox(width: 10),
                     Expanded(

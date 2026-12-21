@@ -31,6 +31,8 @@ import 'package:divina_shopping/statistiques.dart';
 import 'package:divina_shopping/ventes_directes.dart';
 import 'package:divina_shopping/ventes_jour.dart';
 import 'package:divina_shopping/vendeuse.dart';
+import 'package:flutter/foundation.dart'
+    show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -117,6 +119,15 @@ void main() {
       authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
       httpClient: MockClient((request) async {
         Object? data;
+        if (request.url.path ==
+            '/storage/v1/object/avatars-profils/employe-test/avatar.jpg') {
+          return http.Response.bytes(
+            image.encodeJpg(image.Image(width: 4, height: 4)),
+            200,
+            request: request,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
         if (request.method == 'POST' &&
             request.url.path.startsWith('/storage/v1/object/divina-images/')) {
           final chemin = request.url.path.substring(
@@ -1082,6 +1093,129 @@ void main() {
     });
   }
 
+  testWidgets('alertes stock : scanner mobile et recherche exacte', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1;
+    final anciensProduits = Donnees.produits;
+    Donnees.produits = [
+      Produit('A', 'Article A', 100, 1, '', 50),
+      Produit('AB', 'Article AB', 100, 1, '', 50),
+      Produit('C', 'Article disponible', 100, 10, '', 50),
+    ];
+    String? code = 'A';
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.produits = anciensProduits;
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: ProprietairePage(ouvrirScanner: (_) async => code)),
+    );
+    await tester.pumpAndSettle();
+    ScaffoldMessenger.of(
+      tester.element(find.byType(ProprietairePage)),
+    ).clearSnackBars();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Alertes Stock'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Rechercher par photo'), findsOneWidget);
+    await tester.tap(find.byTooltip('Scanner un article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Article A'), findsOneWidget);
+    expect(find.text('Article AB'), findsNothing);
+    final recherche = find.byKey(const ValueKey('dashboard-stock-search'));
+    expect(tester.widget<TextField>(recherche).controller!.text, 'A');
+
+    code = null;
+    await tester.tap(find.byTooltip('Scanner un article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Article A'), findsOneWidget);
+    code = 'C';
+    await tester.tap(find.byTooltip('Scanner un article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Aucun article trouvé.'), findsOneWidget);
+    await tester.enterText(recherche, 'AB');
+    await tester.pumpAndSettle();
+    expect(find.text('Article AB'), findsOneWidget);
+  });
+
+  testWidgets('alertes stock : recherche par photo sur mobile', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    const connectivity = MethodChannel(
+      'dev.fluttercommunity.plus/connectivity_status',
+    );
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      connectivity,
+      (_) async => null,
+    );
+    final anciensProduits = Donnees.produits;
+    final ancienSelecteur = ImagePickerPlatform.instance;
+    final reconnaissance = _ReconnaissanceDoublonsTest();
+    Donnees.produits = [
+      Produit('A', 'Article A', 100, 1, '', 50),
+      Produit('AB', 'Article AB', 100, 1, '', 50),
+    ];
+    ImagePickerPlatform.instance = _SelecteurPhotoTest();
+    addTearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      ImagePickerPlatform.instance = ancienSelecteur;
+      Donnees.produits = anciensProduits;
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        connectivity,
+        null,
+      );
+    });
+    await tester.pumpWidget(
+      MaterialApp(home: ProprietairePage(reconnaissance: reconnaissance)),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Alertes Stock'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Rechercher par photo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choisir dans la galerie'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 1)),
+    );
+    await tester.pumpAndSettle();
+    reconnaissance.resultat.complete(
+      ResultatReconnaissancePhoto([
+        PropositionPhoto(Donnees.produits.first, 0.9),
+      ], 0),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Article A').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Article A'), findsOneWidget);
+    expect(find.text('Article AB'), findsNothing);
+    expect(
+      tester
+          .widget<TextField>(
+            find.byKey(const ValueKey('dashboard-stock-search')),
+          )
+          .controller!
+          .text,
+      'A',
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('alertes stock : pas de caméra sur ordinateur', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Alertes Stock'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Scanner un article'), findsNothing);
+    expect(find.byTooltip('Rechercher par photo'), findsNothing);
+  });
+
   for (final largeur in [320.0, 1200.0]) {
     testWidgets('alertes stock du propriétaire : indicateurs à ${largeur}px', (
       tester,
@@ -1350,6 +1484,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Aucune vente enregistrée aujourd’hui'), findsOneWidget);
     expect(find.text('0 ventes'), findsNothing);
+  });
+
+  testWidgets('modification employé : affiche sa photo', (tester) async {
+    final personne = Employe(
+      id: 'employe-test',
+      prenom: 'Alice',
+      nom: 'Martin',
+      email: 'alice@example.invalid',
+      role: 'VENDEUR',
+      actif: true,
+      dateEntree: '',
+    );
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    final dynamic proprietaire = tester.state(find.byType(ProprietairePage));
+    unawaited(proprietaire.employe(personne) as Future<void>);
+    await tester.pumpAndSettle();
+    final avatar = find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.byType(AvatarEmploye),
+    );
+    expect(tester.widget<AvatarEmploye>(avatar).employeId, personne.id);
+    expect(
+      tester
+          .widget<CircleAvatar>(
+            find.descendant(of: avatar, matching: find.byType(CircleAvatar)),
+          )
+          .foregroundImage,
+      isA<MemoryImage>(),
+    );
   });
 
   testWidgets('le propriétaire voit aussi les cadres des listes vides', (

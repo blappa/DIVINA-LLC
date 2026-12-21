@@ -1,11 +1,13 @@
 import 'dart:convert';
 
 import 'package:divina_shopping/app.dart';
+import 'package:divina_shopping/avatar_profil.dart';
 import 'package:divina_shopping/employes_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image/image.dart' as image;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class _StockageTest extends GotrueAsyncStorage {
@@ -28,6 +30,25 @@ void main() {
       authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
       httpClient: MockClient((request) async {
         expect(request.method, 'GET');
+        if (request.url.path ==
+            '/storage/v1/object/avatars-profils/manager/avatar.jpg') {
+          return http.Response.bytes(
+            image.encodeJpg(image.Image(width: 4, height: 4)),
+            200,
+            request: request,
+            headers: {'content-type': 'image/jpeg'},
+          );
+        }
+        if (request.url.path.startsWith(
+          '/storage/v1/object/avatars-profils/',
+        )) {
+          return http.Response(
+            '{"message":"Object not found"}',
+            404,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         expect(request.url.path, '/rest/v1/groupes');
         return http.Response(
           jsonEncode([]),
@@ -81,6 +102,17 @@ void main() {
     await tester.pumpWidget(page());
     await tester.pumpAndSettle();
 
+    final avatarEmploye = find.byWidgetPredicate(
+      (widget) => widget is AvatarEmploye && widget.employeId == 'manager',
+    );
+    final avatar = find.descendant(
+      of: avatarEmploye,
+      matching: find.byType(CircleAvatar),
+    );
+    expect(
+      tester.widget<CircleAvatar>(avatar).foregroundImage,
+      isA<MemoryImage>(),
+    );
     expect(find.byType(DataTable), findsOneWidget);
     expect(find.text('NOUVEL EMPLOYÉ'), findsOneWidget);
     expect(find.text('GROUPE'), findsOneWidget);
@@ -109,6 +141,19 @@ void main() {
     await tester.pumpWidget(page());
     await tester.pumpAndSettle();
 
+    final avatar = find.descendant(
+      of: find.byKey(const ValueKey('employee-row-manager')),
+      matching: find.byType(AvatarEmploye),
+    );
+    expect(tester.widget<AvatarEmploye>(avatar).employeId, 'manager');
+    expect(
+      tester
+          .widget<CircleAvatar>(
+            find.descendant(of: avatar, matching: find.byType(CircleAvatar)),
+          )
+          .foregroundImage,
+      isA<MemoryImage>(),
+    );
     expect(find.byType(DataTable), findsNothing);
     expect(find.byKey(const ValueKey('employee-row-owner')), findsOneWidget);
     expect(find.byTooltip('Copier l’adresse e-mail'), findsNWidgets(2));

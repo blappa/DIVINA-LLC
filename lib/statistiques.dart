@@ -83,6 +83,98 @@ int? calculerBeneficePeriode(
   return benefice;
 }
 
+const _nomsMoisFrancais = [
+  'janvier',
+  'février',
+  'mars',
+  'avril',
+  'mai',
+  'juin',
+  'juillet',
+  'août',
+  'septembre',
+  'octobre',
+  'novembre',
+  'décembre',
+];
+
+const _nomsMoisAbregesFrancais = [
+  'janv.',
+  'févr.',
+  'mars',
+  'avr.',
+  'mai',
+  'juin',
+  'juil.',
+  'août',
+  'sept.',
+  'oct.',
+  'nov.',
+  'déc.',
+];
+
+DateTime _debutPeriodeCa(DateTime maintenant, String periode, int decalage) {
+  return switch (periode) {
+    'Semaine' => DateTime(
+      maintenant.year,
+      maintenant.month,
+      maintenant.day - (maintenant.weekday - 1 + decalage * 7),
+    ),
+    'Mois' => DateTime(maintenant.year, maintenant.month - decalage, 1),
+    _ => DateTime(maintenant.year - decalage, 1, 1),
+  };
+}
+
+DateTime _finPeriodeCa(DateTime debut, String periode) {
+  return switch (periode) {
+    'Semaine' => DateTime(debut.year, debut.month, debut.day + 7),
+    'Mois' => DateTime(debut.year, debut.month + 1, 1),
+    _ => DateTime(debut.year + 1, 1, 1),
+  };
+}
+
+int _totalCaMouvementsPeriode(
+  List<Map<String, dynamic>> mouvements,
+  DateTime debut,
+  DateTime fin,
+) {
+  var total = 0;
+  for (final mouvement in mouvements) {
+    final date = lireHeureCameroun(mouvement['created_at']);
+    if (date == null) continue;
+    final jour = DateTime(date.year, date.month, date.day);
+    if (jour.isBefore(debut) || !jour.isBefore(fin)) continue;
+    total += (mouvement['total'] as num?)?.toInt() ?? 0;
+  }
+  return total;
+}
+
+String _libelleDatePeriodeCa(String periode, DateTime debut, DateTime fin) {
+  if (periode == 'Semaine') {
+    final dernierJour = DateTime(fin.year, fin.month, fin.day - 1);
+    String dateFormatee(DateTime date, {required bool avecAnnee}) =>
+        '${date.day} ${_nomsMoisAbregesFrancais[date.month - 1]}'
+        '${avecAnnee ? ' ${date.year}' : ''}';
+    final debutFormate = dateFormatee(
+      debut,
+      avecAnnee: debut.year != dernierJour.year,
+    );
+    final finFormate = dateFormatee(dernierJour, avecAnnee: true);
+    return '$debutFormate – $finFormate';
+  }
+  if (periode == 'Mois') {
+    final moisAnnee = '${_nomsMoisFrancais[debut.month - 1]} ${debut.year}';
+    return '${moisAnnee[0].toUpperCase()}${moisAnnee.substring(1)}';
+  }
+  return '${debut.year}';
+}
+
+String _libelleComparaisonPeriode(String periode) => switch (periode) {
+  'Semaine' => 'semaine précédente',
+  'Mois' => 'mois précédent',
+  _ => 'année précédente',
+};
+
 /// Taille de police du montant du chiffre d'affaires, réduite selon le
 /// nombre de chiffres pour rester lisible sans jamais faire passer
 /// « FCFA » à la ligne (le FittedBox qui l'entoure garantit en plus
@@ -103,6 +195,7 @@ class StatistiquesPage extends StatefulWidget {
 
 class _StatistiquesPageState extends State<StatistiquesPage> {
   String periode = 'Semaine'; // Semaine, Mois, Année
+  int _periodesPrecedentesCa = 0;
   int _semainesPrecedentes = 0;
   Map<String, int> soldesComptes = {};
   List<Map<String, dynamic>> historiqueMouvements = [];
@@ -404,15 +497,33 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final maintenant = heureCameroun(DateTime.now());
     final caMois = Donnees.caMois;
-    final moisActuel = caMois.isEmpty ? 0 : caMois.last['ca'] as int;
-    final moisPrecedent = caMois.length < 2
-        ? 0
-        : caMois[caMois.length - 2]['ca'] as int;
-    final diff = moisActuel - moisPrecedent;
-    final pct = moisPrecedent == 0
+    final debutPeriode = _debutPeriodeCa(
+      maintenant,
+      periode,
+      _periodesPrecedentesCa,
+    );
+    final finPeriode = _finPeriodeCa(debutPeriode, periode);
+    final debutPeriodePrecedente = _debutPeriodeCa(
+      maintenant,
+      periode,
+      _periodesPrecedentesCa + 1,
+    );
+    final totalPeriode = _totalCaMouvementsPeriode(
+      Donnees.mouvementsCa,
+      debutPeriode,
+      finPeriode,
+    );
+    final totalPeriodePrecedente = _totalCaMouvementsPeriode(
+      Donnees.mouvementsCa,
+      debutPeriodePrecedente,
+      debutPeriode,
+    );
+    final diff = totalPeriode - totalPeriodePrecedente;
+    final pct = totalPeriodePrecedente == 0
         ? '0.0'
-        : (diff / moisPrecedent * 100).toStringAsFixed(1);
+        : (diff / totalPeriodePrecedente * 100).toStringAsFixed(1);
     final maxCa = caMois.fold<int>(
       1,
       (maximum, e) => math.max(maximum, e['ca'] as int),
@@ -429,20 +540,6 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     final tops = calculerTopProduits(ventesComptables);
     final articlesParCode = {for (final p in Donnees.produits) p.code: p};
 
-    int totalPeriode = 0;
-    if (periode == 'Semaine')
-      totalPeriode = ventesSemaineActuelle.fold(
-        0,
-        (s, e) => s + (e['total'] as int),
-      );
-    if (periode == 'Mois') totalPeriode = moisActuel;
-    if (periode == 'Année') {
-      final annee = '${heureCameroun(DateTime.now()).year}-';
-      totalPeriode = caMois
-          .where((e) => (e['mois'] as String).startsWith(annee))
-          .fold(0, (s, e) => s + (e['ca'] as int));
-    }
-    final maintenant = heureCameroun(DateTime.now());
     final debutSemaineGraphique =
         DateTime(maintenant.year, maintenant.month, maintenant.day).subtract(
           Duration(days: maintenant.weekday - 1 + 7 * _semainesPrecedentes),
@@ -450,20 +547,6 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     final finSemaineGraphique = debutSemaineGraphique.add(
       const Duration(days: 6),
     );
-    final debutPeriode = switch (periode) {
-      'Semaine' => DateTime(
-        maintenant.year,
-        maintenant.month,
-        maintenant.day,
-      ).subtract(Duration(days: maintenant.weekday - 1)),
-      'Mois' => DateTime(maintenant.year, maintenant.month),
-      _ => DateTime(maintenant.year),
-    };
-    final finPeriode = switch (periode) {
-      'Semaine' => debutPeriode.add(const Duration(days: 7)),
-      'Mois' => DateTime(maintenant.year, maintenant.month + 1),
-      _ => DateTime(maintenant.year + 1),
-    };
     final benefice = calculerBeneficePeriode(
       ventesComptables,
       debutPeriode,
@@ -617,7 +700,13 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                       final actif = p == periode;
                       return Expanded(
                         child: GestureDetector(
-                          onTap: () => setState(() => periode = p),
+                          onTap: () {
+                            if (actif) return;
+                            setState(() {
+                              periode = p;
+                              _periodesPrecedentesCa = 0;
+                            });
+                          },
                           child: Container(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             decoration: BoxDecoration(
@@ -658,10 +747,60 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Text(
-                        'Chiffre d’affaires - $periode',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white70),
+                      Row(
+                        children: [
+                          IconButton(
+                            key: const ValueKey('navigation_ca_precedente'),
+                            tooltip: 'Période précédente',
+                            onPressed: () =>
+                                setState(() => _periodesPrecedentesCa++),
+                            icon: const Icon(Icons.chevron_left),
+                            style: IconButton.styleFrom(
+                              foregroundColor: Colors.white70,
+                              disabledForegroundColor: Colors.white24,
+                            ),
+                          ),
+                          Expanded(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Chiffre d’affaires - $periode',
+                                  key: const ValueKey('titre_periode_ca'),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(color: Colors.white70),
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  _libelleDatePeriodeCa(
+                                    periode,
+                                    debutPeriode,
+                                    finPeriode,
+                                  ),
+                                  key: const ValueKey('sous_titre_periode_ca'),
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Colors.white54,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            key: const ValueKey('navigation_ca_suivante'),
+                            tooltip: 'Période suivante',
+                            onPressed: _periodesPrecedentesCa == 0
+                                ? null
+                                : () =>
+                                      setState(() => _periodesPrecedentesCa--),
+                            icon: const Icon(Icons.chevron_right),
+                            style: IconButton.styleFrom(
+                              foregroundColor: Colors.white70,
+                              disabledForegroundColor: Colors.white24,
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 24),
                       FittedBox(
@@ -688,8 +827,10 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                           const SizedBox(width: 8),
                           Flexible(
                             child: Text(
-                              '${diff >= 0 ? '+' : ''}$diff FCFA '
-                              '(${diff >= 0 ? '+' : ''}$pct%) vs mois précédent',
+                              '${diff >= 0 ? '+' : ''}${_formatMontant(diff)} '
+                              '(${diff >= 0 ? '+' : ''}$pct%) vs '
+                              '${_libelleComparaisonPeriode(periode)}',
+                              key: const ValueKey('comparaison_periode_ca'),
                               textAlign: TextAlign.center,
                               style: const TextStyle(
                                 color: Color(0xFFF0C777),

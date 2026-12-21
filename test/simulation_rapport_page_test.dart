@@ -859,14 +859,14 @@ void main() {
     final jour = DateTime(maintenant.year, maintenant.month, maintenant.day);
     String date(DateTime value) => value.toIso8601String().substring(0, 10);
     final cas = [
-      (-1, 20, 'EN_COURS', 310500, const Color(0xFF00B89C), 0.3105),
+      (-1, 20, 'EN_COURS', 310500, const Color(0xFF10B981), 0.3105),
       (-15, 5, 'EN_COURS', 310500, Colors.amber.shade800, 0.3105),
       (-1, 20, 'EN_COURS', 0, Colors.amber.shade800, 0.0),
-      (2, 20, 'A_VENIR', 0, const Color(0xFF00B89C), 0.0),
+      (2, 20, 'A_VENIR', 0, const Color(0xFF10B981), 0.0),
       (-1, 20, 'EN_RETARD', 0, Colors.grey.shade600, 0.0),
       (-20, -1, 'ECHOUEE', 310500, Colors.red.shade700, 0.3105),
-      (-20, -1, 'REUSSIE', 1200000, const Color(0xFF00B89C), 1.0),
-      (-20, -1, 'REUSSIE_EN_RETARD', 1200000, const Color(0xFF00B89C), 1.0),
+      (-20, -1, 'REUSSIE', 1200000, const Color(0xFF10B981), 1.0),
+      (-20, -1, 'REUSSIE_EN_RETARD', 1200000, const Color(0xFF10B981), 1.0),
       (-20, -1, 'ANNULEE', 310500, Colors.grey.shade600, 0.3105),
       (-20, -1, 'INCONNU', 310500, Colors.grey.shade600, 0.3105),
     ];
@@ -899,7 +899,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Simulation n° 9'), findsOneWidget);
+      expect(find.text('SIMULATIONS ENREGISTRÉES (1)'), findsOneWidget);
       expect(find.text('· 11/12/2026'), findsOneWidget);
+      expect(find.byTooltip('Modifier'), findsOneWidget);
+      expect(find.textContaining('Progression :'), findsOneWidget);
       expect(
         find.text('À venir'),
         realise == 0 && statut != 'EN_RETARD' ? findsOneWidget : findsNothing,
@@ -909,14 +912,14 @@ void main() {
         final label = tester.widget<Text>(find.text('EN RETARD'));
         expect(label.style?.color, Colors.red.shade700);
       }
-      expect(find.textContaining('Groupe : A'), findsOneWidget);
-      expect(find.textContaining('Objectif : 1 000 000 FCFA'), findsOneWidget);
+      expect(find.textContaining('Groupe\nA'), findsOneWidget);
+      expect(find.textContaining('Objectif\n1 000 000 FCFA'), findsOneWidget);
       expect(
-        find.textContaining('Total coût d’achat : 54.08 USD'),
+        find.textContaining('Total coût d’achat\n54.08 USD'),
         findsOneWidget,
       );
       expect(
-        find.textContaining('Revenu prévu : 3 089 924 FCFA'),
+        find.textContaining('Revenu prévu\n3 089 924 FCFA'),
         findsOneWidget,
       );
       expect(
@@ -963,10 +966,64 @@ void main() {
       300,
       scrollable: find.byType(Scrollable).first,
     );
+    expect(find.textContaining('Total coût d’achat\n0.00 USD'), findsOneWidget);
+  });
+
+  testWidgets('simulation : grille et indicateurs sur grand écran', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1600, 1200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    simulations = [
+      {
+        'id': 'simulation',
+        'numero': 9,
+        'groupe_id': 'groupe-a',
+        'montant_cible': 1000000,
+        'debut': '2026-01-01',
+        'fin': '2026-12-31',
+        'ca_realise': 310500,
+        'statut_calcul': 'EN_COURS',
+        'cout_achat_usd': 54.08,
+        'cout_achat_fcfa': 0,
+        'revenu_prevu_total': 3089924,
+        'bon_commande_cree': false,
+        'created_at': '2026-12-11T10:00:00Z',
+      },
+    ];
+    await tester.pumpWidget(const MaterialApp(home: SimulationObjectifPage()));
+    await tester.pumpAndSettle();
+    Finder champ(String libelle) => find
+        .ancestor(of: find.text(libelle), matching: find.byType(InputDecorator))
+        .first;
+    final montant = tester.getTopLeft(champ('Montant visé (FCFA)'));
+    final debut = tester.getTopLeft(champ('Début de période'));
+    final fin = tester.getTopLeft(champ('Fin de période'));
+    expect(montant.dy, debut.dy);
+    expect(debut.dy, fin.dy);
+    expect(montant.dx, lessThan(debut.dx));
+    expect(debut.dx, lessThan(fin.dx));
+    expect(find.text('Tableau de bord / Simulations'), findsOneWidget);
+
+    final indicateurs = [
+      find.textContaining('Groupe\nA'),
+      find.textContaining('Objectif\n1 000 000 FCFA'),
+      find.textContaining('Atteint\n310 500 FCFA'),
+      find.textContaining('Total coût d’achat\n54.08 USD'),
+      find.textContaining('Revenu prévu\n3 089 924 FCFA'),
+    ];
+    final positions = indicateurs.map(tester.getTopLeft).toList();
+    for (var index = 1; index < positions.length; index++) {
+      expect(positions[index].dy, positions.first.dy);
+      expect(positions[index].dx, greaterThan(positions[index - 1].dx));
+    }
     expect(
-      find.textContaining('Total coût d’achat : 0.00 USD'),
-      findsOneWidget,
+      tester.getTopLeft(find.byType(LinearProgressIndicator)).dy,
+      greaterThan(positions.first.dy),
     );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('affiche la progression du calcul sans bloquer la page', (
@@ -1569,7 +1626,7 @@ void main() {
     );
     expect(
       find.text('Valeur non enregistrée : choisissez le suivi.'),
-      findsOneWidget,
+      findsWidgets,
     );
     expect(find.text('Non enregistrée'), findsOneWidget);
   });

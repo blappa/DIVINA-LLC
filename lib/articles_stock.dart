@@ -536,6 +536,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   }
 
   Widget _carteProduit(Produit produit, bool proprietaire) {
+    final mobile = MediaQuery.sizeOf(context).width < 600;
     return Card(
       key: ValueKey('article-row-${produit.code}'),
       margin: EdgeInsets.zero,
@@ -544,7 +545,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           SizedBox(
-            height: 116,
+            height: mobile ? 100 : 116,
             child: Stack(
               children: [
                 Positioned.fill(
@@ -554,7 +555,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                       child: ArticleImage(
                         chemin: produit.imageUrl,
                         code: produit.code,
-                        taille: 108,
+                        taille: mobile ? 92 : 108,
                         nombrePhotos: _nombresPhotos[produit.code],
                         onTap: proprietaire || widget.role == 'GESTIONNAIRE'
                             ? () => _gererPhotos(produit)
@@ -592,6 +593,12 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                     const SizedBox(height: 2),
                     Row(
                       children: [
+                        const Icon(
+                          Icons.barcode_reader,
+                          size: 16,
+                          color: Color(0xFF64748B),
+                        ),
+                        const SizedBox(width: 6),
                         Expanded(
                           child: Text(
                             'Code-barres : ${produit.code}',
@@ -624,22 +631,48 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                       ],
                     ),
                     if (produit.fournisseur != null)
-                      Text(
-                        'Fournisseur : ${produit.fournisseur}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall,
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.inventory_2_outlined,
+                            size: 16,
+                            color: Color(0xFF64748B),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Fournisseur : ${produit.fournisseur}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ),
+                        ],
                       ),
                     const Spacer(),
                     Row(
                       children: [
                         if (proprietaire)
                           Expanded(
-                            child: Text(
-                              'Achat : ${prixAchatAffiche(produit)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFFFF4D6),
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                'Achat : ${prixAchatAffiche(produit)}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(
+                                      color: const Color(0xFF854D0E),
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                              ),
                             ),
                           ),
                         if (proprietaire) const SizedBox(width: 8),
@@ -919,6 +952,8 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   @override
   Widget build(BuildContext context) {
     final proprietaire = widget.role == 'PROPRIETAIRE';
+    final mobile = MediaQuery.sizeOf(context).width < 600;
+    final echelleTexte = MediaQuery.textScalerOf(context).scale(1);
     final filtres = _filtrer(Donnees.produits);
     final produits = _codeRechercheExacte == null
         ? filtrerArticles(filtres, _recherche.text)
@@ -1067,13 +1102,14 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                   )
                 : GridView.builder(
                     padding: const EdgeInsets.all(12),
-                    gridDelegate:
-                        const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 430,
-                          mainAxisExtent: 320,
-                          crossAxisSpacing: 12,
-                          mainAxisSpacing: 12,
-                        ),
+                    gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                      maxCrossAxisExtent: 430,
+                      mainAxisExtent: mobile
+                          ? 300 + (echelleTexte - 1).clamp(0, 1) * 100
+                          : 320 + (echelleTexte - 1).clamp(0, 1) * 100,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 12,
+                    ),
                     itemCount: produits.length,
                     itemBuilder: (context, index) {
                       final produit = produits[index];

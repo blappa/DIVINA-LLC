@@ -21,9 +21,9 @@ import 'notification_service.dart';
 import 'navigation_notifications.dart';
 import 'liens_partage.dart';
 
-const _supabaseUrl = 'https://ufamochcgwxqwhbzetnz.supabase.co';
+const _supabaseUrl = 'https://vwptkubdxljzrvzmqfgf.supabase.co';
 const _supabasePublishableKey =
-    'sb_publishable_SWmMAtA3YcZ707QTQJK4ww_xtqdCAuZ';
+    'sb_publishable_C0geV-KC9CIxebEXeWeDJQ_FxyMSZUm';
 
 Future<void> initializeDivina() async {
   if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {

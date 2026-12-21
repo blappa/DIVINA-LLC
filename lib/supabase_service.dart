@@ -745,6 +745,43 @@ class Supa {
   }
 
   // ===== EMPLOYES =====
+  static Future<Uint8List?> chargerAvatarProfil(String employeId) async {
+    if (employeId.isEmpty) throw ArgumentError('Identifiant employé manquant.');
+    try {
+      return await client.storage
+          .from('avatars-profils')
+          .download(
+            '$employeId/avatar.jpg',
+            cacheNonce: DateTime.now().microsecondsSinceEpoch.toString(),
+          );
+    } on StorageException catch (error) {
+      final message = error.message.toLowerCase();
+      if (error.statusCode == '404' &&
+          (message.contains('object not found') ||
+              message.contains('nosuchkey'))) {
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  static Future<void> enregistrerAvatarProfil({
+    required String employeId,
+    required Uint8List contenu,
+  }) async {
+    if (employeId.isEmpty) throw ArgumentError('Identifiant employé manquant.');
+    await client.storage
+        .from('avatars-profils')
+        .uploadBinary(
+          '$employeId/avatar.jpg',
+          contenu,
+          fileOptions: const FileOptions(
+            contentType: 'image/jpeg',
+            upsert: true,
+          ),
+        );
+  }
+
   static Future<List<Employe>> getEmployes() async {
     final res = await client
         .from('employes')
