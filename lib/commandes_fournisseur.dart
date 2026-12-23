@@ -52,6 +52,15 @@ bool _bonPayePourReception(Map<String, dynamic> bon) =>
 bool _bonPayeEtLivre(Map<String, dynamic> bon) =>
     _bonPayePourReception(bon) && bon['livre'] == true;
 
+bool _peutMarquerLivre(Map<String, dynamic> bon) {
+  final enReception = ['EN_ATTENTE', 'PARTIELLE'].contains(bon['statut']);
+  return enReception &&
+      ((_bonPayePourReception(bon) && bon['livre'] != true) ||
+          (bon['livraison_reportee'] == true &&
+              bon['livraison_complete'] == true &&
+              _familleEntierementPayee(bon)));
+}
+
 bool _famillePretePourReception(Map<String, dynamic> bon) =>
     _bonPayeEtLivre(bon) ||
     bon['ligne_livree'] == true ||
@@ -2232,7 +2241,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
       );
       if (enregistre == true && mounted) await charger();
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) {
+        return null;
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -2276,7 +2287,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         const SnackBar(content: Text('Règlement retourné intégralement.')),
       );
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) return null;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -2655,7 +2666,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     }
   }
 
-  Future<void> marquerLivre(Map<String, dynamic> bon) async {
+  Future<bool> marquerLivre(Map<String, dynamic> bon) async {
     final confirme = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -2673,7 +2684,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         ],
       ),
     );
-    if (confirme != true || !mounted) return;
+    if (confirme != true || !mounted) return false;
     try {
       if (bon['livraison_reportee'] == true &&
           bon['livraison_complete'] == true &&
@@ -2688,6 +2699,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
           context,
         ).showSnackBar(const SnackBar(content: Text('Livraison confirmée.')));
       }
+      return true;
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2698,6 +2710,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
           ),
         );
       }
+      return false;
     }
   }
 
@@ -2715,6 +2728,18 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         builder: (_) => ReceptionCommandePage(
           commande: commande,
           role: widget.role,
+          marquerLivre:
+              widget.role == 'PROPRIETAIRE' &&
+                  commande['archive'] != true &&
+                  _peutMarquerLivre(commande)
+              ? marquerLivre
+              : null,
+          repousserLivraison:
+              widget.role == 'PROPRIETAIRE' &&
+                  commande['archive'] != true &&
+                  commande['statut'] == 'EN_ATTENTE'
+              ? repousserLivraison
+              : null,
           nomFournisseur: nomFournisseur(
             commande['fournisseur_id'],
             reference: commande['reference']?.toString(),
@@ -3104,7 +3129,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     }
   }
 
-  Future<void> repousserLivraison(Map<String, dynamic> commande) async {
+  Future<DateTime?> repousserLivraison(Map<String, dynamic> commande) async {
     final prevue = DateTime.tryParse(commande['date_prevue']?.toString() ?? '');
     final aujourdhui = heureCameroun(DateTime.now());
     final minimum = DateTime(aujourdhui.year, aujourdhui.month, aujourdhui.day);
@@ -3119,10 +3144,10 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
       lastDate: premiere.add(const Duration(days: 365)),
       helpText: 'Nouvelle date de livraison',
     );
-    if (date == null || !mounted) return;
+    if (date == null || !mounted) return null;
     try {
       await Supa.repousserBonFournisseur(commande['id'].toString(), date);
-      if (!mounted) return;
+      if (!mounted) return null;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -3133,8 +3158,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         ),
       );
       await charger();
+      return date;
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted) return null;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -3142,6 +3168,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
           ),
         ),
       );
+      return null;
     }
   }
 
@@ -3237,12 +3264,8 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
               message:
                   'Bonjour, à propos du bon de commande ${commande['reference']} :',
             );
-          case 'repousser':
-            repousserLivraison(commande);
           case 'etiquettes':
             imprimerEtiquettes(commande);
-          case 'livrer':
-            marquerLivre(commande);
           case 'archiver':
             archiverBon(commande);
         }
@@ -3251,13 +3274,6 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         if (proprietaire) ...[
           action('pdf', 'VOIR LE PDF', Icons.picture_as_pdf),
           action('excel', 'EXPORTER EXCEL', Icons.table_view),
-          if (enReception &&
-              ((payee && commande['livre'] != true) ||
-                  (commande['livraison_reportee'] == true &&
-                      commande['livraison_complete'] == true &&
-                      commande['livraison_complete'] == true &&
-                      _familleEntierementPayee(commande))))
-            action('livrer', 'MARQUER LIVRÉ', Icons.local_shipping_outlined),
           if (lienWhatsApp(
                 _fournisseurDuBon(
                   fournisseurs,
@@ -3266,8 +3282,6 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
               ) !=
               null)
             action('whatsapp', 'ÉCRIRE SUR WHATSAPP', Icons.chat),
-          if (commande['statut'] == 'EN_ATTENTE')
-            action('repousser', 'REPOUSSER LA LIVRAISON', Icons.event_repeat),
         ],
         if (gestionnaire &&
             payee &&
@@ -7232,6 +7246,8 @@ class ReceptionCommandePage extends StatefulWidget {
     this.ouvrirSousBon,
     this.exporterPdf,
     this.exporterExcel,
+    this.marquerLivre,
+    this.repousserLivraison,
     this.ouvrirCibleReglement,
     this.suivreReception,
     this.nomFournisseur,
@@ -7245,6 +7261,8 @@ class ReceptionCommandePage extends StatefulWidget {
   final Future<void> Function(Map<String, dynamic>)? ouvrirSousBon;
   final Future<void> Function()? exporterPdf;
   final Future<void> Function()? exporterExcel;
+  final Future<bool> Function(Map<String, dynamic>)? marquerLivre;
+  final Future<DateTime?> Function(Map<String, dynamic>)? repousserLivraison;
   final Future<void> Function(Map<String, dynamic>, Map<String, dynamic>?)?
   ouvrirCibleReglement;
   final Stream<void> Function(String)? suivreReception;
@@ -7272,6 +7290,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
   late Map<String, dynamic> _commande;
   int _generationCommande = 0;
   bool _etatCommandeDisponible = true;
+  bool _actionsLivraisonTerminees = false;
+  bool _actionLivraisonEnCours = false;
 
   String get commandeId => widget.commande['id'].toString();
   bool get receptionOuverte =>
@@ -7725,6 +7745,33 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     }
   }
 
+  Future<void> _marquerCommandeLivree() async {
+    final action = widget.marquerLivre;
+    if (action == null || _actionLivraisonEnCours) return;
+    setState(() => _actionLivraisonEnCours = true);
+    try {
+      if (await action(_commande) && mounted) {
+        setState(() => _actionsLivraisonTerminees = true);
+      }
+    } finally {
+      if (mounted) setState(() => _actionLivraisonEnCours = false);
+    }
+  }
+
+  Future<void> _repousserCommande() async {
+    final action = widget.repousserLivraison;
+    if (action == null || _actionLivraisonEnCours) return;
+    setState(() => _actionLivraisonEnCours = true);
+    try {
+      final date = await action(_commande);
+      if (date != null && mounted) {
+        setState(() => _commande['date_prevue'] = date.toIso8601String());
+      }
+    } finally {
+      if (mounted) setState(() => _actionLivraisonEnCours = false);
+    }
+  }
+
   Widget _recapitulatifReception() {
     final total = lignes.fold<int>(
       0,
@@ -7782,9 +7829,7 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                   label: Text(
                     statutRecue ? 'REÇUE' : statut.replaceAll('_', ' '),
                   ),
-                  backgroundColor: statutRecue
-                      ? vertC
-                      : Colors.amber.shade100,
+                  backgroundColor: statutRecue ? vertC : Colors.amber.shade100,
                   labelStyle: TextStyle(
                     color: statutRecue ? Colors.white : Colors.amber.shade900,
                     fontWeight: FontWeight.w700,
@@ -7844,25 +7889,63 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
 
   @override
   Widget build(BuildContext context) {
+    final compactToolbar = MediaQuery.sizeOf(context).width < 600;
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'BON DE RÉCEPTION',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-            Text(
-              'Pointage de réception',
-              style: TextStyle(fontSize: 12, color: Colors.black54),
-            ),
-          ],
-        ),
+        title: compactToolbar
+            ? const Text(
+                'BON DE RÉCEPTION',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+              )
+            : const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'BON DE RÉCEPTION',
+                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
+                  Text(
+                    'Pointage de réception',
+                    style: TextStyle(fontSize: 12, color: Colors.black54),
+                  ),
+                ],
+              ),
         backgroundColor: Colors.white,
         foregroundColor: bleuNuit,
         actions: [
+          if (widget.marquerLivre != null && !_actionsLivraisonTerminees)
+            Tooltip(
+              message: 'Marquer comme livrée',
+              child: TextButton.icon(
+                onPressed: _actionLivraisonEnCours
+                    ? null
+                    : _marquerCommandeLivree,
+                icon: const Icon(Icons.local_shipping_outlined, size: 18),
+                label: const Text('Livrer'),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
+          if (widget.repousserLivraison != null && !_actionsLivraisonTerminees)
+            Tooltip(
+              message: 'Repousser la livraison',
+              child: TextButton.icon(
+                onPressed: _actionLivraisonEnCours ? null : _repousserCommande,
+                icon: const Icon(Icons.event_repeat, size: 18),
+                label: const Text('Reporter'),
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ),
+            ),
           IconButton(
             tooltip: 'Partager le bon de commande',
             icon: const Icon(Icons.share),

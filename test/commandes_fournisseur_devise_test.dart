@@ -1658,11 +1658,21 @@ void main() {
     expect(find.text('RETARD'), findsNothing);
     await tester.tap(find.byTooltip('Actions du bon'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('MARQUER LIVRÉ'));
+    expect(find.text('MARQUER LIVRÉ'), findsNothing);
+    expect(find.text('REPOUSSER LA LIVRAISON'), findsNothing);
+    Navigator.of(tester.element(find.byTooltip('Actions du bon'))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Voir le bon de commande'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Livrer'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('CONFIRMER'));
     await tester.pumpAndSettle();
     expect(requetes.single['p_bon_id'], 'bon');
+    expect(find.text('Livrer'), findsNothing);
+    expect(find.text('Reporter'), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
     expect(find.text('PAYÉE'), findsOneWidget);
     expect(find.text('PAYÉE ET LIVRÉE'), findsNothing);
     final badgeLivre = tester.widget<Container>(
@@ -1829,6 +1839,56 @@ void main() {
     );
     expect(find.text('TOTAL D’ARTICLES : 7 Articles'), findsOneWidget);
     expect(find.textContaining('Fiche en lecture seule'), findsNothing);
+  });
+
+  testWidgets('affiche les actions de livraison sur mobile et desktop', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var livraisonsConfirmees = 0;
+    var reports = 0;
+    final page = MaterialApp(
+      home: ReceptionCommandePage(
+        commande: const {
+          'id': 'bon',
+          'reference': 'CF-1',
+          'statut': 'EN_ATTENTE',
+        },
+        role: 'PROPRIETAIRE',
+        marquerLivre: (_) async {
+          livraisonsConfirmees++;
+          return true;
+        },
+        repousserLivraison: (_) async {
+          reports++;
+          return DateTime(2026, 12, 30);
+        },
+        suivreReception: _pasDeSuivi,
+      ),
+    );
+
+    for (final largeur in [390.0, 1280.0]) {
+      tester.view.physicalSize = Size(largeur, 844);
+      await tester.pumpWidget(page);
+      await tester.pumpAndSettle();
+      expect(find.text('Livrer'), findsOneWidget);
+      expect(find.text('Reporter'), findsOneWidget);
+      expect(find.byTooltip('Marquer comme livrée'), findsOneWidget);
+      expect(find.byTooltip('Repousser la livraison'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    }
+
+    await tester.tap(find.text('Reporter'));
+    await tester.pumpAndSettle();
+    expect(reports, 1);
+    await tester.tap(find.text('Livrer'));
+    await tester.pumpAndSettle();
+    expect(livraisonsConfirmees, 1);
+    expect(find.text('Livrer'), findsNothing);
+    expect(find.text('Reporter'), findsNothing);
   });
 
   testWidgets('signale seulement que la réception est non autorisée', (
