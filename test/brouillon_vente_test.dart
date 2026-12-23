@@ -23,6 +23,13 @@ class _StockageTest extends GotrueAsyncStorage {
   Future<void> setItem({required String key, required String value}) async {}
 }
 
+Finder _champsPrixVente() => find.byWidgetPredicate((widget) {
+  if (widget is! TextFormField) return false;
+  final cle = widget.key;
+  return cle is ObjectKey ||
+      (cle is ValueKey<String> && cle.value.startsWith('prix-recu-'));
+});
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   var conflit = true;
@@ -189,6 +196,7 @@ void main() {
                 'id': 'draft-id',
                 'version': lectures,
                 'reference': 'BR-TEST',
+                'client': 'Client',
                 'role_creation': roleCreation,
                 'suppression_en_cours': suppressionEnCours,
                 'modifie_le': '2026-12-01T10:00:00Z',
@@ -261,10 +269,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Promotion : -20.0 % · 800 FCFA'), findsOneWidget);
-    await tester.enterText(
-      find.widgetWithText(TextFormField, 'Prix de vente'),
-      '700',
-    );
+    await tester.enterText(_champsPrixVente(), '700');
     await tester.pumpAndSettle();
     expect(find.text('Promotion : -20.0 % · 560 FCFA'), findsOneWidget);
   });
@@ -353,11 +358,13 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('MODIFIER LA COMMANDE'), findsOneWidget);
-    expect(
-      find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
-      findsNothing,
+    final proposition = find.widgetWithText(
+      TextFormField,
+      'Proposer un numéro',
     );
-    expect(find.text('Prix : 600 FCFA'), findsOneWidget);
+    expect(tester.widget<TextFormField>(proposition).controller!.text, isEmpty);
+    await tester.enterText(proposition, '611223344');
+    expect(find.text('Prix de vente : 600 FCFA'), findsOneWidget);
     expect(find.textContaining('Quantité : 2'), findsOneWidget);
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Nom du client *'),
@@ -368,7 +375,12 @@ void main() {
     await tester.scrollUntilVisible(
       find.text('ENREGISTRER LES MODIFICATIONS'),
       250,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: find
+          .descendant(
+            of: find.byType(SingleChildScrollView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first,
     );
     await tester.ensureVisible(find.text('ENREGISTRER LES MODIFICATIONS'));
     await tester.pumpAndSettle();
@@ -377,7 +389,7 @@ void main() {
     expect(modificationsCommandes, hasLength(1));
     expect(modificationsCommandes.single['p_commande_id'], 'commande-id');
     expect(modificationsCommandes.single['p_client'], 'Alice modifiée');
-    expect(modificationsCommandes.single['p_telephone'], '123');
+    expect(modificationsCommandes.single['p_telephone'], '611223344');
     expect(modificationsCommandes.single['p_lignes'], [
       {'id': 'ligne-123', 'code': '123', 'quantite': 3, 'prix_unitaire': 600},
     ]);
@@ -386,6 +398,10 @@ void main() {
   testWidgets('le propriétaire modifie le prix d’une commande existante', (
     tester,
   ) async {
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     final oldProducts = Donnees.produits;
     addTearDown(() => Donnees.produits = oldProducts);
     modificationsCommandes.clear();
@@ -395,6 +411,7 @@ void main() {
         home: NouvelleCommandeVentePage(
           role: 'PROPRIETAIRE',
           commandeExistante: {
+            'statut': 'A_VALIDER',
             'id': 'commande-id',
             'updated_at': '2026-12-07T10:00:00Z',
             'client': 'Alice',
@@ -409,6 +426,8 @@ void main() {
               'produit': 'Article test',
               'quantite': 2,
               'prix_unitaire': 600,
+              'prix_propose': 550,
+              'prix_a_valider': 650,
             },
           ],
         ),
@@ -417,21 +436,37 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
-      findsNothing,
+      findsOneWidget,
+    );
+    expect(find.text('Prix initial : 550 FCFA'), findsOneWidget);
+    expect(
+      tester.widget<TextFormField>(_champsPrixVente()).initialValue,
+      '650',
     );
     await tester.enterText(
-      find.widgetWithText(TextFormField, 'Prix de vente'),
-      '700',
+      find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
+      '612345678',
+    );
+    await tester.enterText(_champsPrixVente(), '700');
+    final scroll = find.descendant(
+      of: find
+          .ancestor(
+            of: find.text('Nom du client *'),
+            matching: find.byType(SingleChildScrollView),
+          )
+          .first,
+      matching: find.byType(Scrollable),
     );
     await tester.scrollUntilVisible(
       find.text('ENREGISTRER LES MODIFICATIONS'),
       250,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: scroll.first,
     );
-    await tester.ensureVisible(find.text('ENREGISTRER LES MODIFICATIONS'));
     await tester.pumpAndSettle();
+    expect(find.text('1250 FCFA'), findsOneWidget);
     await tester.tap(find.text('ENREGISTRER LES MODIFICATIONS'));
     await tester.pumpAndSettle();
+    expect(modificationsCommandes.single['p_telephone'], '612345678');
     expect(modificationsCommandes.single['p_lignes'], [
       {'id': 'ligne-123', 'code': '123', 'quantite': 2, 'prix_unitaire': 700},
     ]);
@@ -548,6 +583,7 @@ void main() {
         'code': '123',
         'quantite': 3,
         'prix_unitaire': 600,
+        'prix_recu_client': 0,
         'photo_proposition': 'draft-id/offre.jpg',
         'photo_selection_client': 'draft-id/retour.jpg',
       },
@@ -591,7 +627,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
-    expect(lectures, 2);
+    expect(lectures, 3);
   });
 
   testWidgets(
@@ -731,6 +767,9 @@ void main() {
     await tester.ensureVisible(find.text('ENREGISTRER EN BROUILLON'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('ENREGISTRER EN BROUILLON'));
+    await tester.pumpAndSettle();
+    expect(find.text('Catalogue BR-TEST enregistré.'), findsOneWidget);
+    await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.text('Mes catalogues'), findsOneWidget);
     expect(find.text('1'), findsOneWidget);

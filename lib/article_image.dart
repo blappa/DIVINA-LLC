@@ -15,6 +15,7 @@ class ArticleImage extends StatefulWidget {
     this.taille = 56,
     this.conserverPhotoHistorique = false,
     this.nombrePhotos,
+    this.ouvrirGalerie = true,
     this.onTap,
   });
 
@@ -23,6 +24,7 @@ class ArticleImage extends StatefulWidget {
   final double taille;
   final bool conserverPhotoHistorique;
   final int? nombrePhotos;
+  final bool ouvrirGalerie;
   final VoidCallback? onTap;
 
   @override
@@ -101,26 +103,33 @@ class _ArticleImageState extends State<ArticleImage> {
               );
             },
           );
-    if ((widget.chemin == null || widget.chemin!.isEmpty) &&
+    if ((!widget.ouvrirGalerie ||
+            (widget.chemin == null || widget.chemin!.isEmpty)) &&
         (widget.code == null || widget.code!.isEmpty)) {
       return contenu;
     }
+    if (!widget.ouvrirGalerie && widget.onTap == null) return contenu;
     final nombrePhotos = widget.nombrePhotos;
     return Semantics(
-      button: true,
-      label: 'Voir les photos de l’article',
+      button: widget.ouvrirGalerie || widget.onTap != null,
+      label: widget.ouvrirGalerie || widget.onTap != null
+          ? 'Voir les photos de l’article'
+          : '',
       child: InkWell(
         onTap:
             widget.onTap ??
-            () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (_) => GalerieArticlePage(
-                  code: widget.code,
-                  photoInitiale: widget.chemin,
-                  conserverPhotoHistorique: widget.conserverPhotoHistorique,
-                ),
-              ),
-            ),
+            (widget.ouvrirGalerie
+                ? () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => GalerieArticlePage(
+                        code: widget.code,
+                        photoInitiale: widget.chemin,
+                        conserverPhotoHistorique:
+                            widget.conserverPhotoHistorique,
+                      ),
+                    ),
+                  )
+                : null),
         child: Stack(
           children: [
             contenu,

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'messages_erreur.dart';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'app.dart';
 import 'commandes_vente.dart';
 import 'groupes.dart';
@@ -364,11 +365,19 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
   String? _groupeFiltre;
   String? _employeFiltre;
   DateTimeRange? _periode;
+  Map<String, dynamic>? _depenseSelectionnee;
+  final ScrollController _defilementDepenses = ScrollController();
 
   @override
   void initState() {
     super.initState();
     unawaited(_charger().then((_) {}));
+  }
+
+  @override
+  void dispose() {
+    _defilementDepenses.dispose();
+    super.dispose();
   }
 
   Future<bool> _charger() async {
@@ -395,6 +404,14 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
         Donnees.depenses = depenses;
         _depenses = depensesAffichees;
         _demandes = demandesAffichees;
+        final idSelectionne =
+            widget.depenseInitialeId ?? _depenseSelectionnee?['id']?.toString();
+        _depenseSelectionnee = idSelectionne == null
+            ? null
+            : [
+                ...depensesAffichees,
+                ...demandesAffichees,
+              ].where((d) => d['id'].toString() == idSelectionne).firstOrNull;
         if (_employeFiltre != null &&
             ![
               ..._depenses,
@@ -456,21 +473,16 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
 
   Future<String?> _demanderMotifRefus() async {
     var motif = '';
-    final formulaire = GlobalKey<FormState>();
     final resultat = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Refuser la dépense'),
-        content: Form(
-          key: formulaire,
-          child: TextFormField(
-            onChanged: (value) => motif = value,
-            autofocus: true,
-            maxLines: 3,
-            decoration: const InputDecoration(labelText: 'Motif du refus'),
-            validator: (value) => value == null || value.trim().isEmpty
-                ? 'Indiquez le motif du refus.'
-                : null,
+        content: TextField(
+          onChanged: (value) => motif = value,
+          autofocus: true,
+          maxLines: 3,
+          decoration: const InputDecoration(
+            labelText: 'Motif du refus (facultatif)',
           ),
         ),
         actions: [
@@ -479,10 +491,7 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
             child: const Text('ANNULER'),
           ),
           ElevatedButton(
-            onPressed: () {
-              if (!formulaire.currentState!.validate()) return;
-              Navigator.pop(dialogContext, motif.trim());
-            },
+            onPressed: () => Navigator.pop(dialogContext, motif.trim()),
             child: const Text('REFUSER'),
           ),
         ],
@@ -539,7 +548,10 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
       } else {
         final motif = await _demanderMotifRefus();
         if (motif == null) return;
-        await Supa.refuserDepense(id, motif);
+        await Supa.refuserDepense(
+          id,
+          motif.trim().isEmpty ? null : motif.trim(),
+        );
       }
       if (!await _charger()) return;
       if (!mounted) return;
@@ -620,6 +632,482 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
           (statut == 'EN_ATTENTE_GESTIONNAIRE' ||
               statut == 'EN_ATTENTE_PROPRIETAIRE')) ||
       (widget.role == 'GESTIONNAIRE' && statut == 'EN_ATTENTE_GESTIONNAIRE');
+
+  void _selectionnerDepense(Map<String, dynamic> depense) {
+    setState(() => _depenseSelectionnee = depense);
+    if (MediaQuery.sizeOf(context).width < 1000) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_defilementDepenses.hasClients) {
+          _defilementDepenses.animateTo(
+            0,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
+  }
+
+  String? _justificatifDepense(Map<String, dynamic> depense) {
+    for (final cle in const [
+      'justificatif_url',
+      'recu_url',
+      'receipt_url',
+      'piece_jointe_url',
+      'photo_url',
+    ]) {
+      final valeur = depense[cle];
+      if (valeur is String && valeur.trim().isNotEmpty) return valeur.trim();
+      if (valeur is Map) {
+        final chemin = valeur['url'] ?? valeur['chemin'] ?? valeur['path'];
+        if (chemin is String && chemin.trim().isNotEmpty) return chemin.trim();
+      }
+    }
+    return null;
+  }
+
+  String _dateDetailDepense(Map<String, dynamic> depense) {
+    final date = _dateDepense(depense);
+    if (date == null) return 'Date inconnue';
+    const mois = [
+      'janvier',
+      'février',
+      'mars',
+      'avril',
+      'mai',
+      'juin',
+      'juillet',
+      'août',
+      'septembre',
+      'octobre',
+      'novembre',
+      'décembre',
+    ];
+    return '${date.day} ${mois[date.month - 1]} ${date.year}';
+  }
+
+  String _modeDepense(Map<String, dynamic> depense) =>
+      switch ((depense['mode_retrait'] ?? depense['mode_paiement'])
+          ?.toString()) {
+        'ESPECE' || 'ESPECES' => 'Espèces',
+        'MOMO' || 'MOBILE_MONEY' => 'Mobile Money',
+        'ORANGE_MONEY' => 'Orange Money',
+        final mode? when mode.isNotEmpty => mode,
+        _ => '',
+      };
+
+  Future<void> _ouvrirJustificatifDepense(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !uri.hasScheme) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Justificatif indisponible.')),
+      );
+      return;
+    }
+    if (!await launchUrl(uri, mode: LaunchMode.externalApplication) &&
+        mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Impossible d’ouvrir le justificatif.')),
+      );
+    }
+  }
+
+  Widget _ligneDepense(Map<String, dynamic> depense) {
+    final id = depense['id'].toString();
+    final selectionnee = _depenseSelectionnee?['id'].toString() == id;
+    final statut = depense['statut_validation']?.toString() ?? 'VALIDEE';
+    final couleurStatut = switch (statut) {
+      'VALIDEE' => const Color(0xFF15803D),
+      'REFUSEE' => const Color(0xFFB91C1C),
+      _ => const Color(0xFFB45309),
+    };
+    final date = _dateDetailDepense(depense);
+    return Card(
+      margin: EdgeInsets.zero,
+      color: selectionnee ? const Color(0xFFF0F9F2) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: selectionnee
+              ? const Color(0xFF2E4F3E)
+              : const Color(0xFFE5E7EB),
+          width: selectionnee ? 2 : 1,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _selectionnerDepense(depense),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < 560;
+            final icone = Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
+                color: Color(0xFFF3F4F6),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                Icons.description_outlined,
+                color: Color(0xFF374151),
+              ),
+            );
+            final texte = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  depense['libelle']?.toString() ?? 'Dépense',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF111827),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                Text(
+                  date,
+                  style: const TextStyle(
+                    color: Color(0xFF6B7280),
+                    fontSize: 12,
+                  ),
+                ),
+              ],
+            );
+            final badge = Container(
+              constraints: compact ? const BoxConstraints(maxWidth: 145) : null,
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: couleurStatut.withValues(alpha: 0.13),
+                borderRadius: BorderRadius.circular(7),
+              ),
+              child: Text(
+                libelleStatutDepense(statut),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: couleurStatut,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            );
+            final montant = Text(
+              '${_montant(depense['montant'])} FCFA',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            );
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: compact
+                  ? Column(
+                      children: [
+                        Row(
+                          children: [
+                            icone,
+                            const SizedBox(width: 12),
+                            Expanded(child: texte),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            const SizedBox(width: 52),
+                            badge,
+                            const Spacer(),
+                            Flexible(child: montant),
+                            const SizedBox(width: 4),
+                            const Icon(
+                              Icons.chevron_right,
+                              color: Color(0xFF6B7280),
+                            ),
+                          ],
+                        ),
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        icone,
+                        const SizedBox(width: 12),
+                        Expanded(child: texte),
+                        const SizedBox(width: 10),
+                        badge,
+                        const SizedBox(width: 14),
+                        montant,
+                        const SizedBox(width: 8),
+                        const Icon(
+                          Icons.chevron_right,
+                          color: Color(0xFF6B7280),
+                        ),
+                      ],
+                    ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _detailDepenseRow(String titre, String valeur) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 10),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          flex: 5,
+          child: Text(
+            '$titre :',
+            style: const TextStyle(fontWeight: FontWeight.w500),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(flex: 6, child: Text(valeur, textAlign: TextAlign.end)),
+      ],
+    ),
+  );
+
+  Widget _panneauDetailDepense(
+    Map<String, dynamic>? depense, {
+    required double hauteurMin,
+  }) {
+    final statut = depense?['statut_validation']?.toString() ?? 'VALIDEE';
+    final couleurStatut = switch (statut) {
+      'VALIDEE' => const Color(0xFF15803D),
+      'REFUSEE' => const Color(0xFFB91C1C),
+      _ => const Color(0xFFB45309),
+    };
+    final justificatif = depense == null ? null : _justificatifDepense(depense);
+    final auteur = depense == null ? null : _nomCreateurDepense(depense);
+    final categorie = depense == null
+        ? ''
+        : [depense['categorie'], depense['motif'] ?? depense['libelle']]
+              .whereType<String>()
+              .map((partie) => partie.trim())
+              .where((partie) => partie.isNotEmpty)
+              .toSet()
+              .join(' / ');
+    final description = depense?['description']?.toString().trim() ?? '';
+    final peutTraiter = depense != null && _peutTraiter(statut);
+    final peutSupprimer =
+        depense != null &&
+        widget.archives &&
+        widget.role == 'PROPRIETAIRE' &&
+        depenseSupprimable(depense, DateTime.now());
+
+    return Card(
+      margin: EdgeInsets.zero,
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: Color(0xFFE5E7EB)),
+      ),
+      child: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: hauteurMin),
+          child: Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'DÉTAILS DE LA DÉPENSE',
+                        style: TextStyle(
+                          color: Color(0xFF111827),
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if (depense != null)
+                      IconButton(
+                        tooltip: 'Fermer',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () =>
+                            setState(() => _depenseSelectionnee = null),
+                        icon: const Icon(Icons.close),
+                      ),
+                  ],
+                ),
+                const Divider(height: 20),
+                if (depense == null)
+                  SizedBox(
+                    height: hauteurMin - 80,
+                    child: const Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          CircleAvatar(
+                            radius: 38,
+                            backgroundColor: Color(0xFFF3F4F6),
+                            child: Icon(
+                              Icons.receipt_long_outlined,
+                              color: Color(0xFF6B7280),
+                              size: 38,
+                            ),
+                          ),
+                          SizedBox(height: 18),
+                          Text(
+                            'Aucune dépense sélectionnée',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          SizedBox(height: 8),
+                          Text(
+                            'Cliquez sur une dépense dans la liste à gauche pour afficher ses détails complets.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              color: Color(0xFF6B7280),
+                              height: 1.5,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else ...[
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          '${_montant(depense['montant'])} FCFA',
+                          style: const TextStyle(
+                            color: Color(0xFF111827),
+                            fontSize: 24,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          color: couleurStatut.withValues(alpha: 0.13),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          libelleStatutDepense(statut),
+                          style: TextStyle(
+                            color: couleurStatut,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 24),
+                  _detailDepenseRow('Catégorie / Motif', categorie),
+                  const Divider(height: 1),
+                  _detailDepenseRow('Date', _dateDetailDepense(depense)),
+                  if (auteur != null) ...[
+                    const Divider(height: 1),
+                    _detailDepenseRow('Enregistré par', auteur),
+                  ],
+                  if (_modeDepense(depense).isNotEmpty) ...[
+                    const Divider(height: 1),
+                    _detailDepenseRow(
+                      'Mode de paiement',
+                      _modeDepense(depense),
+                    ),
+                  ],
+                  if (description.isNotEmpty) ...[
+                    const Divider(height: 1),
+                    _detailDepenseRow('Description', description),
+                  ],
+                  if (statut == 'REFUSEE' &&
+                      depense['motif_refus']?.toString().trim().isNotEmpty ==
+                          true) ...[
+                    const Divider(height: 1),
+                    _detailDepenseRow(
+                      'Motif du refus',
+                      depense['motif_refus'].toString(),
+                    ),
+                  ],
+                  if (justificatif != null) ...[
+                    const Divider(height: 20),
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Justificatif / Reçu',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          unawaited(_ouvrirJustificatifDepense(justificatif)),
+                      icon: const Icon(Icons.description_outlined),
+                      label: const Text(
+                        'Cliquer pour visualiser le justificatif',
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  const Divider(height: 1),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    alignment: WrapAlignment.end,
+                    children: [
+                      if (peutSupprimer)
+                        OutlinedButton.icon(
+                          onPressed: () => unawaited(_supprimer(depense)),
+                          icon: const Icon(Icons.delete_outline),
+                          label: const Text('Supprimer'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFB91C1C),
+                          ),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: () => unawaited(
+                          partagerParWhatsApp(
+                            context,
+                            TypeLienPartage.depense,
+                            depense['id'].toString(),
+                          ),
+                        ),
+                        icon: const Icon(Icons.share_outlined),
+                        label: const Text('PARTAGER PAR WHATSAPP'),
+                      ),
+                      if (peutTraiter)
+                        OutlinedButton.icon(
+                          onPressed: () =>
+                              unawaited(_traiter(depense, approuver: false)),
+                          icon: const Icon(Icons.close),
+                          label: const Text('Refuser'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFFB91C1C),
+                          ),
+                        ),
+                      if (peutTraiter)
+                        FilledButton.icon(
+                          onPressed: () =>
+                              unawaited(_traiter(depense, approuver: true)),
+                          icon: const Icon(Icons.check),
+                          label: const Text('Valider'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF2E4F3E),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _carteDepense(Map<String, dynamic> depense) {
     final statut = depense['statut_validation']?.toString() ?? 'VALIDEE';
@@ -788,6 +1276,140 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
     );
     final groupes = depensesGroupeesParDate(depenses);
     final dates = groupes.keys.toList()..sort((a, b) => b.compareTo(a));
+    final carteFiltres = Card(
+      child: ExpansionTile(
+        leading: const Icon(Icons.tune),
+        title: const Text('Filtres'),
+        childrenPadding: const EdgeInsets.all(16),
+        children: [
+          FiltreGroupe(
+            visible: widget.role == 'PROPRIETAIRE',
+            valeur: _groupeFiltre,
+            onChanged: (v) => setState(() => _groupeFiltre = v),
+          ),
+          DropdownButtonFormField<String?>(
+            key: const ValueKey('filtre-employe-depenses'),
+            initialValue: employeSelectionne,
+            isExpanded: true,
+            decoration: const InputDecoration(
+              labelText: 'Employé',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              const DropdownMenuItem<String?>(
+                value: null,
+                child: Text('Tous les employés'),
+              ),
+              for (final employe in employesTries)
+                DropdownMenuItem<String?>(
+                  value: employe.key,
+                  child: Text(employe.value),
+                ),
+            ],
+            onChanged: (v) => setState(() => _employeFiltre = v),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _choisirPeriode,
+                icon: const Icon(Icons.date_range),
+                label: Text(
+                  _periode == null
+                      ? 'Date'
+                      : '${_periode!.start.day}/${_periode!.start.month}/${_periode!.start.year} – ${_periode!.end.day}/${_periode!.end.month}/${_periode!.end.year}',
+                ),
+              ),
+              if (_periode != null)
+                TextButton(
+                  onPressed: () => setState(() => _periode = null),
+                  child: const Text('EFFACER'),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final carteTotal = Card(
+      child: ListTile(
+        leading: const Icon(Icons.payments_outlined, color: Colors.orange),
+        title: const Text('Total des dépenses validées'),
+        subtitle: enAttente.isEmpty
+            ? null
+            : Text(
+                '${enAttente.length} en attente · $totalEnAttente FCFA non comptabilisés',
+              ),
+        trailing: Text('$total FCFA'),
+      ),
+    );
+    final contenusDepenses = <Widget>[];
+    if (depenses.isEmpty) {
+      contenusDepenses.add(
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: Text('Aucune dépense enregistrée.')),
+          ),
+        ),
+      );
+    } else {
+      for (final date in dates) {
+        contenusDepenses.add(
+          ListTile(
+            title: Text(date == 'Unknown' ? 'Date inconnue' : date),
+            trailing: Text(
+              'Total : ${groupes[date]!.fold<int>(0, (somme, depense) => somme + _montant(depense['montant']))} FCFA',
+            ),
+          ),
+        );
+        contenusDepenses.add(const Divider(height: 1));
+        contenusDepenses.addAll(groupes[date]!.map(_ligneDepense));
+        contenusDepenses.add(const SizedBox(height: 8));
+      }
+    }
+    if (!widget.archives && demandes.isNotEmpty) {
+      contenusDepenses.addAll([
+        const SizedBox(height: 16),
+        const Text(
+          'Demandes des vendeurs à valider',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        const SizedBox(height: 8),
+        ...demandes.map(_ligneDepense),
+      ]);
+    }
+    final contenusJour = <Widget>[
+      carteFiltres,
+      carteTotal,
+      const SizedBox(height: 12),
+      if (depenses.isEmpty)
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: Text('Aucune dépense enregistrée.')),
+          ),
+        )
+      else
+        for (final date in dates) ...[
+          ListTile(
+            title: Text(date == 'Unknown' ? 'Date inconnue' : date),
+            trailing: Text(
+              'Total : ${groupes[date]!.fold<int>(0, (somme, depense) => somme + _montant(depense['montant']))} FCFA',
+            ),
+          ),
+          const Divider(),
+          ...groupes[date]!.map(_carteDepense),
+        ],
+      if (!widget.archives && demandes.isNotEmpty) ...[
+        const SizedBox(height: 16),
+        const Text(
+          'Demandes des vendeurs à valider',
+          style: TextStyle(fontWeight: FontWeight.bold),
+        ),
+        ...demandes.map(_carteDepense),
+      ],
+    ];
 
     return Scaffold(
       appBar: AppBar(
@@ -818,109 +1440,73 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
           ),
         ],
       ),
+      backgroundColor: const Color(0xFFF4F5F7),
       body: _chargement && depenses.isEmpty
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                Card(
-                  child: ExpansionTile(
-                    leading: const Icon(Icons.tune),
-                    title: const Text('Filtres'),
-                    childrenPadding: const EdgeInsets.all(16),
-                    children: [
-                      FiltreGroupe(
-                        visible: widget.role == 'PROPRIETAIRE',
-                        valeur: _groupeFiltre,
-                        onChanged: (v) => setState(() => _groupeFiltre = v),
-                      ),
-                      DropdownButtonFormField<String?>(
-                        key: const ValueKey('filtre-employe-depenses'),
-                        initialValue: employeSelectionne,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Employé',
-                          border: OutlineInputBorder(),
-                        ),
-                        items: [
-                          const DropdownMenuItem<String?>(
-                            value: null,
-                            child: Text('Tous les employés'),
-                          ),
-                          for (final employe in employesTries)
-                            DropdownMenuItem<String?>(
-                              value: employe.key,
-                              child: Text(employe.value),
-                            ),
-                        ],
-                        onChanged: (v) => setState(() => _employeFiltre = v),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
+          : widget.modeJour
+          ? ListView(padding: const EdgeInsets.all(16), children: contenusJour)
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final bureau = constraints.maxWidth >= 1000;
+                final hauteurPanneau = constraints.maxHeight > 380
+                    ? constraints.maxHeight - 40
+                    : 340.0;
+                if (bureau) {
+                  return Center(
+                    child: Container(
+                      width: double.infinity,
+                      height: constraints.maxHeight,
+                      constraints: const BoxConstraints(maxWidth: 1440),
+                      padding: const EdgeInsets.all(20),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          OutlinedButton.icon(
-                            onPressed: _choisirPeriode,
-                            icon: const Icon(Icons.date_range),
-                            label: Text(
-                              _periode == null
-                                  ? 'Date'
-                                  : '${_periode!.start.day}/${_periode!.start.month}/${_periode!.start.year} – ${_periode!.end.day}/${_periode!.end.month}/${_periode!.end.year}',
+                          Expanded(
+                            flex: 7,
+                            child: ListView(
+                              padding: EdgeInsets.zero,
+                              children: [
+                                carteFiltres,
+                                carteTotal,
+                                const SizedBox(height: 12),
+                                ...contenusDepenses,
+                              ],
                             ),
                           ),
-                          if (_periode != null)
-                            TextButton(
-                              onPressed: () => setState(() => _periode = null),
-                              child: const Text('EFFACER'),
+                          const SizedBox(width: 20),
+                          Expanded(
+                            flex: 5,
+                            child: SizedBox(
+                              height: hauteurPanneau,
+                              child: _panneauDetailDepense(
+                                _depenseSelectionnee,
+                                hauteurMin: hauteurPanneau,
+                              ),
                             ),
+                          ),
                         ],
+                      ),
+                    ),
+                  );
+                }
+                return ListView(
+                  controller: _defilementDepenses,
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    carteFiltres,
+                    carteTotal,
+                    if (_depenseSelectionnee != null) ...[
+                      const SizedBox(height: 12),
+                      _panneauDetailDepense(
+                        _depenseSelectionnee,
+                        hauteurMin: 340,
                       ),
                     ],
-                  ),
-                ),
-                Card(
-                  child: ListTile(
-                    leading: const Icon(
-                      Icons.payments_outlined,
-                      color: Colors.orange,
-                    ),
-                    title: const Text('Total des dépenses validées'),
-                    subtitle: enAttente.isEmpty
-                        ? null
-                        : Text(
-                            '${enAttente.length} en attente · $totalEnAttente FCFA non comptabilisés',
-                          ),
-                    trailing: Text('$total FCFA'),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                if (depenses.isEmpty)
-                  const Card(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(child: Text('Aucune dépense enregistrée.')),
-                    ),
-                  )
-                else
-                  for (final date in dates) ...[
-                    ListTile(
-                      title: Text(date == 'Unknown' ? 'Date inconnue' : date),
-                      trailing: Text(
-                        'Total : ${groupes[date]!.fold<int>(0, (somme, depense) => somme + _montant(depense['montant']))} FCFA',
-                      ),
-                    ),
-                    const Divider(),
-                    ...groupes[date]!.map(_carteDepense),
+                    const SizedBox(height: 12),
+                    ...contenusDepenses,
                   ],
-                if (!widget.archives && demandes.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  const Text(
-                    'Demandes des vendeurs à valider',
-                    style: TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                  ...demandes.map(_carteDepense),
-                ],
-              ],
+                );
+              },
             ),
       floatingActionButton: widget.archives
           ? null

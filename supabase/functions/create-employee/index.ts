@@ -11,7 +11,11 @@ const corsHeaders = {
 const jsonResponse = (status: number, body: Record<string, unknown>) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
+    headers: {
+      ...corsHeaders,
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+    },
   });
 
 const deno = (globalThis as typeof globalThis & {
@@ -38,13 +42,19 @@ deno.serve(async (request) => {
   const secretKeysJson = deno.env.get("SUPABASE_SECRET_KEYS");
   let serviceRoleKey: string | undefined;
   try {
-    serviceRoleKey = secretKeysJson
-      ? JSON.parse(secretKeysJson).default
-      : undefined;
+    if (secretKeysJson) {
+      const secretKeys: unknown = JSON.parse(secretKeysJson);
+      if (secretKeys && typeof secretKeys === "object") {
+        const keys = secretKeys as Record<string, unknown>;
+        const defaultKey = keys.default ?? keys.service_role;
+        if (typeof defaultKey === "string") serviceRoleKey = defaultKey;
+      }
+    }
   } catch (error) {
     console.error("Could not parse Supabase secret keys:", error);
     return jsonResponse(500, { error: "Configuration serveur invalide" });
   }
+  serviceRoleKey ??= deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
   if (!supabaseUrl || !serviceRoleKey) {
     console.error("Missing Supabase URL or injected secret API key");
     return jsonResponse(500, { error: "Configuration serveur incomplète" });
@@ -118,7 +128,7 @@ deno.serve(async (request) => {
     console.error("Could not check employee email:", emailCheckError.message);
     return jsonResponse(500, { error: "Vérification de l’e-mail impossible" });
   }
-  if (duplicateEmail) {
+  if (duplicateEmail && duplicateEmail.id !== employeeId) {
     return jsonResponse(409, { error: "Cette adresse e-mail est déjà utilisée" });
   }
 
@@ -165,15 +175,66 @@ deno.serve(async (request) => {
     return jsonResponse(409, { error: "Ce nom est déjà associé à un compte" });
   }
 
+  const createProfileWithoutAuthentication = async () => {
+    const result = existingEmployee
+      ? await adminClient
+          .from("employes")
+          .update({ email, prenom, nom, role, actif: true })
+          .eq("id", existingEmployee.id)
+          .select("id, prenom, nom, role, actif, date_entree, email")
+          .single()
+      : await adminClient
+          .from("employes")
+          .insert({
+            auth_user_id: null,
+            email,
+            prenom,
+            nom,
+            role,
+            actif: true,
+            date_entree: dateEntree || new Date().toISOString().slice(0, 10),
+            code: null,
+          })
+          .select("id, prenom, nom, role, actif, date_entree, email")
+          .single();
+    if (result.error || !result.data) {
+      console.error(
+        "Could not create employee without authentication:",
+        result.error?.code,
+      );
+      return jsonResponse(500, { error: "Création du profil employé impossible" });
+    }
+    return jsonResponse(201, {
+      employee: result.data,
+      invitation_error:
+        "Employé créé sans authentification, car l’invitation est temporairement indisponible.",
+    });
+  };
+
   const { data: invite, error: inviteError } =
-    await adminClient.auth.admin.inviteUserByEmail(email, {
-      data: { prenom, nom, role, password_set: false },
+    await adminClient.auth.admin.generateLink({
+      type: "invite",
+      email,
+      options: { data: { prenom, nom, role, password_set: false } },
     });
   if (inviteError || !invite.user) {
-    console.error("Could not invite employee:", inviteError?.message);
-    return jsonResponse(400, {
-      error: inviteError?.message ?? "Invitation impossible",
-    });
+    console.error("Could not generate invitation:", inviteError?.code);
+    return await createProfileWithoutAuthentication();
+  }
+
+  const invitedUserId = invite.user.id;
+  const rollbackInvitation = async () => {
+    const { error } = await adminClient.auth.admin.deleteUser(invitedUserId);
+    if (error) {
+      console.error("Could not remove orphaned invited user:", error.code);
+    }
+  };
+  const actionLink = invite.properties?.action_link;
+  const url = actionLink && URL.canParse(actionLink) ? new URL(actionLink) : null;
+  if (!url || url.origin !== new URL(supabaseUrl).origin ||
+      url.searchParams.get("type") !== "invite" || !url.searchParams.get("token")) {
+    await rollbackInvitation();
+    return await createProfileWithoutAuthentication();
   }
 
   const profileResult = existingEmployee
@@ -205,14 +266,10 @@ deno.serve(async (request) => {
   const { data: employee, error: insertError } = profileResult;
 
   if (insertError) {
-    const { error: rollbackError } =
-      await adminClient.auth.admin.deleteUser(invite.user.id);
-    if (rollbackError) {
-      console.error("Could not remove orphaned invited user:", rollbackError.message);
-    }
-    console.error("Could not create employee profile:", insertError.message);
+    await rollbackInvitation();
+    console.error("Could not create employee profile:", insertError.code);
     return jsonResponse(500, { error: "Création du profil employé impossible" });
   }
 
-  return jsonResponse(201, { employee });
+  return jsonResponse(201, { employee, action_link: actionLink });
 });

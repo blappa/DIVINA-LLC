@@ -5,8 +5,7 @@ import 'messages_erreur.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:barcode/barcode.dart' as code_barres;
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, compute, defaultTargetPlatform;
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -80,6 +79,21 @@ Future<Uint8List> _telechargerPhotoCatalogue(String chemin) async {
   return reponse.bodyBytes;
 }
 
+Object? _prixInitialVente(Map<String, dynamic> ligne) {
+  final prix = ligne['prix_propose'] ?? ligne['prix_recu_client'];
+  final prixReference = ligne['prix_unitaire'];
+  if (prix is num && prixReference is num && prix == prixReference) {
+    return null;
+  }
+  return prix;
+}
+
+int _prixEnValidation(Map<String, dynamic> ligne) =>
+    (ligne['prix_a_valider'] ??
+            _prixInitialVente(ligne) ??
+            ligne['prix_unitaire'])
+        as int;
+
 class _LigneSelectionVente {
   _LigneSelectionVente({
     required this.code,
@@ -144,6 +158,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   final _commentaireCtrl = TextEditingController();
   final _adresseCtrl = TextEditingController();
   final _livraisonCtrl = TextEditingController(text: '0');
+  final _articlesScrollController = ScrollController();
+  final _assigneesScrollController = ScrollController();
   final Map<String, int> _quantites = {};
   final Map<String, List<_LigneSelectionVente>> _lignesParCode = {};
   final Map<String, int> _prixUnitaires = {};
@@ -181,14 +197,15 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       widget.reconnaissancePhoto ?? ReconnaissancePhoto();
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
-  bool get _scannerCameraDisponible =>
-      defaultTargetPlatform == TargetPlatform.android ||
-      defaultTargetPlatform == TargetPlatform.iOS;
+  bool get _scannerCameraDisponible => scannerCodeBarresDisponible;
   bool get _editionCommande => widget.commandeExistante != null;
   bool get _creationProprietaire =>
       (widget.brouillon?['role_creation'] ?? widget.role) == 'PROPRIETAIRE';
   bool get _prixModifiables =>
-      _proprietaire && (_editionCommande || _creationProprietaire);
+      _proprietaire &&
+      (_editionCommande
+          ? widget.commandeExistante!['statut'] == 'A_VALIDER'
+          : _creationProprietaire);
   bool get _prixRecuClientVisible =>
       !_editionCommande &&
       const {'VENDEUR', 'GESTIONNAIRE'}.contains(widget.role);
@@ -207,19 +224,36 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     ),
   ];
 
-  int get _sousTotal {
+  int get _sousTotal => _montantArticles();
+
+  int _montantArticles({bool validerPrix = false}) {
     _synchroniserLignes();
     return _catalogueAvecHistorique.fold<int>(0, (total, produit) {
       if (!_quantites.containsKey(produit.code)) return total;
       for (final ligne
           in _lignesParCode[produit.code] ?? <_LigneSelectionVente>[]) {
-        total += _prixApresRemise(produit, ligne) * ligne.quantite;
+        final prix = validerPrix && _proprietaire
+            ? _prixApresRemise(produit, ligne)
+            : _prixReference(produit, ligne);
+        total += prix * ligne.quantite;
       }
       return total;
     });
   }
 
+  int _prixReference(Produit produit, _LigneSelectionVente ligne) {
+    if (ligne.prixInitial != null) return ligne.prixInitial!;
+    final tarif = _creationProprietaire && !_proprietaire
+        ? ligne.prix
+        : produit.prixVente;
+    return prixApresPromotion(tarif, _remises[produit.code] ?? 0);
+  }
+
   int _prixApresRemise(Produit produit, [_LigneSelectionVente? ligne]) {
+    if (_prixRecuClientVisible && ligne != null) {
+      final saisi = int.tryParse(ligne.prixRecuClientTexte.trim());
+      if (saisi != null) return saisi;
+    }
     final prix = _creationProprietaire || _editionCommande
         ? (ligne?.prix ?? _prixUnitaires[produit.code] ?? produit.prixVente)
         : produit.prixVente;
@@ -414,7 +448,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       throw const FormatException('Les données de la commande sont invalides.');
     }
     _clientCtrl.text = commande['client'] as String;
-    _telephoneCtrl.text = commande['client_telephone']?.toString() ?? '';
+    if (_proprietaire) {
+      _telephoneCtrl.text = commande['client_telephone']?.toString() ?? '';
+    }
     _commentaireCtrl.text = commande['commentaire']?.toString() ?? '';
     _adresseCtrl.text = commande['adresse_livraison'] as String;
     _livraisonCtrl.text = '${commande['frais_livraison']}';
@@ -436,7 +472,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         );
       }
       _quantites[code] = (_quantites[code] ?? 0) + quantite;
-      _prixUnitaires.putIfAbsent(code, () => prix);
+      final prixSaisi = _prixModifiables ? _prixEnValidation(ligne) : prix;
+      _prixUnitaires.putIfAbsent(code, () => prixSaisi);
       _prixInitiauxCommande.putIfAbsent(code, () => prix);
       if (ligne['image_produit_url'] case final String chemin) {
         _photosCommande.putIfAbsent(code, () => chemin);
@@ -448,8 +485,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
               code: code,
               id: ligne['id']?.toString(),
               quantite: quantite,
-              prix: prix,
+              prix: prixSaisi,
               prixInitial: prix,
+              prixRecuClientTexte: _prixInitialVente(ligne)?.toString() ?? '',
               photo: ligne['image_produit_url']?.toString(),
             ),
           );
@@ -580,7 +618,10 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
               prix: _creationProprietaire
                   ? ligne['prix_unitaire'] as int
                   : produit.prixVente,
-              prixRecuClientTexte: ligne['prix_recu_client']?.toString() ?? '',
+              prixRecuClientTexte:
+                  ligne['prix_recu_client'] == 0 && ligne['prix_saisi'] != true
+                  ? ''
+                  : ligne['prix_recu_client']?.toString() ?? '',
               photo: ligne['photo_commande']?.toString(),
             ),
           );
@@ -603,6 +644,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     _commentaireCtrl.dispose();
     _adresseCtrl.dispose();
     _livraisonCtrl.dispose();
+    _articlesScrollController.dispose();
+    _assigneesScrollController.dispose();
     super.dispose();
   }
 
@@ -615,6 +658,20 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                 ? await Supa.getGestionnairesPourCommande()
                 : await Supa.getEmployes())
           : <Employe>[];
+      String? groupeProprietaire;
+      if (_proprietaire && !_editionCommande) {
+        final proprietaireConnecte = await Supa.getEmployeConnecte();
+        if (proprietaireConnecte == null) {
+          throw StateError('Propriétaire connecté introuvable.');
+        }
+        final employeProprietaire = employes
+            .where((employe) => employe.id == proprietaireConnecte.id)
+            .firstOrNull;
+        if (employeProprietaire == null) {
+          throw StateError('Groupe du propriétaire connecté introuvable.');
+        }
+        groupeProprietaire = employeProprietaire.groupeId;
+      }
       await _chargerNombresPhotos();
       if (!mounted) return;
       setState(() {
@@ -623,7 +680,11 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
             .where(
               (employe) =>
                   employe.actif &&
-                  (employe.role == 'GESTIONNAIRE' || employe.role == 'VENDEUR'),
+                  (employe.role == 'GESTIONNAIRE' ||
+                      employe.role == 'VENDEUR') &&
+                  (!_proprietaire ||
+                      groupeProprietaire == null ||
+                      employe.groupeId == groupeProprietaire),
             )
             .toList();
         _chargement = false;
@@ -651,6 +712,43 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         ),
       );
     }
+  }
+
+  Widget _tuileEmployeSuivi(Employe employe) => CheckboxListTile(
+    value: _assignees.contains(employe.id),
+    title: Text('${employe.prenom} ${employe.nom}'),
+    subtitle: Text(employe.role),
+    onChanged: _enregistrement
+        ? null
+        : (value) => setState(() {
+            if (value == true) {
+              if (_choixGestionnairePublicite) _assignees.clear();
+              _assignees.add(employe.id);
+            } else {
+              _assignees.remove(employe.id);
+            }
+          }),
+  );
+
+  Widget _listeEmployesSuivi() {
+    if (_employes.length <= 5) {
+      return Column(
+        children: [for (final employe in _employes) _tuileEmployeSuivi(employe)],
+      );
+    }
+    return SizedBox(
+      height: 380,
+      child: Scrollbar(
+        controller: _assigneesScrollController,
+        thumbVisibility: true,
+        child: ListView.builder(
+          controller: _assigneesScrollController,
+          itemCount: _employes.length,
+          itemBuilder: (context, index) =>
+              _tuileEmployeSuivi(_employes[index]),
+        ),
+      ),
+    );
   }
 
   Future<bool> _verifierStockAjout(
@@ -756,40 +854,39 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                       TextField(
                         onChanged: (valeur) =>
                             actualiser(() => recherche = valeur),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Rechercher un article ou un code-barres',
-                          prefixIcon: Icon(Icons.search),
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _scannerCameraDisponible
+                              ? IconButton(
+                                  tooltip: 'Scanner un code-barres',
+                                  onPressed: () async {
+                                    final code = await ouvrirScannerCodeBarres(
+                                      sheetContext,
+                                    );
+                                    if (code == null || !sheetContext.mounted) {
+                                      return;
+                                    }
+                                    final articles = Donnees.produits.where(
+                                      (produit) => produit.code == code.trim(),
+                                    );
+                                    if (articles.isEmpty) {
+                                      actualiser(() {
+                                        erreurScan =
+                                            'Article introuvable pour le code $code.';
+                                      });
+                                    } else {
+                                      Navigator.pop(sheetContext, (
+                                        produit: articles.first,
+                                        photos: null,
+                                      ));
+                                    }
+                                  },
+                                  icon: const Icon(Icons.qr_code_scanner),
+                                )
+                              : null,
                         ),
                       ),
-                      if (_scannerCameraDisponible)
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            final code = await Navigator.push<String>(
-                              sheetContext,
-                              MaterialPageRoute(
-                                builder: (_) => const ScannerPage(),
-                              ),
-                            );
-                            if (code == null || !sheetContext.mounted) return;
-                            final articles = Donnees.produits.where(
-                              (produit) => produit.code == code.trim(),
-                            );
-                            if (articles.isEmpty) {
-                              actualiser(() {
-                                erreurScan =
-                                    'Article introuvable pour le code $code.';
-                              });
-                            } else {
-                              final produit = articles.first;
-                              Navigator.pop(sheetContext, (
-                                produit: produit,
-                                photos: null,
-                              ));
-                            }
-                          },
-                          icon: const Icon(Icons.qr_code_scanner),
-                          label: const Text('SCANNER UN ARTICLE'),
-                        ),
                       OutlinedButton.icon(
                         onPressed: () async {
                           final selection =
@@ -1016,6 +1113,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     final conflitPrix =
         identique != null &&
         (identique.prix != ligne.prix ||
+            _prixApresRemise(produit, identique) !=
+                _prixApresRemise(produit, ligne) ||
             (identique.prixInitial == null) != (ligne.prixInitial == null));
     int? prixChoisi;
     if (conflitPrix) {
@@ -1385,9 +1484,26 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                         recherche = valeur;
                         if (valeur.trim().isNotEmpty) afficherCatalogue = true;
                       }),
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Rechercher un article ou un code-barres',
-                        prefixIcon: Icon(Icons.search),
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: _scannerCameraDisponible
+                            ? IconButton(
+                                tooltip: 'Scanner un code-barres',
+                                onPressed: () async {
+                                  final code = await ouvrirScannerCodeBarres(
+                                    context,
+                                  );
+                                  if (code != null && context.mounted) {
+                                    actualiser(() {
+                                      recherche = code.trim();
+                                      afficherCatalogue = true;
+                                    });
+                                  }
+                                },
+                                icon: const Icon(Icons.qr_code_scanner),
+                              )
+                            : null,
                       ),
                     ),
                   ),
@@ -1865,6 +1981,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       'prix_unitaire': prix ?? (throw StateError('Prix manquant pour $code.')),
     if (_prixRecuClientVisible)
       'prix_recu_client': int.tryParse(prixRecuClientTexte.trim()) ?? 0,
+    if (_prixRecuClientVisible && int.tryParse(prixRecuClientTexte.trim()) == 0)
+      'prix_saisi': true,
     if (_photosProposition[code] case final String chemin)
       'photo_proposition': chemin,
     if (_photosSelection[code] case final String chemin)
@@ -1966,17 +2084,17 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('Client : ${_clientCtrl.text.trim()}'),
-              ListeArticlesFiltrable<Produit>(
-                articles: Donnees.produits.where(
-                  (produit) => _quantites.containsKey(produit.code),
-                ),
-                texteRecherche: (produit) => '${produit.nom} ${produit.code}',
-                construire: (context, produit) => Text(
-                  '${produit.nom} · ${produit.code} × ${_quantites[produit.code]}',
-                ),
-              ),
+              ...Donnees.produits
+                  .where((produit) => _quantites.containsKey(produit.code))
+                  .map(
+                    (produit) => Text(
+                      '${produit.nom} · ${produit.code} × ${_quantites[produit.code]}',
+                    ),
+                  ),
               const SizedBox(height: 8),
-              Text('Total : ${_sousTotal + _fraisLivraison} FCFA'),
+              Text(
+                'Total : ${_montantArticles(validerPrix: true) + _fraisLivraison} FCFA',
+              ),
               const SizedBox(height: 8),
               Text(
                 _creationProprietaire
@@ -2189,9 +2307,15 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         );
       }
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Commande modifiée.')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            !_proprietaire && _telephoneCtrl.text.trim().isNotEmpty
+                ? 'Commande modifiée. Numéro envoyé au propriétaire pour validation.'
+                : 'Commande modifiée.',
+          ),
+        ),
+      );
       Navigator.pop(context, true);
     } catch (error) {
       if (!mounted) return;
@@ -2209,8 +2333,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     final commande = <String, dynamic>{
       ...resultat,
       'client': resultat['client'] ?? _clientCtrl.text.trim(),
-      'client_telephone':
-          resultat['client_telephone'] ?? _telephoneCtrl.text.trim(),
+      'client_telephone': _proprietaire
+          ? resultat['client_telephone'] ?? _telephoneCtrl.text.trim()
+          : null,
       'adresse_livraison':
           resultat['adresse_livraison'] ?? _adresseCtrl.text.trim(),
       'paiement':
@@ -2262,6 +2387,28 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         if (!await _verifierStockAjout(produit, 0, verifierTotal: true)) return;
       }
       await _verifierRemises();
+      if (!mounted) return;
+      if (_proprietaire && _montantArticles(validerPrix: true) != _sousTotal) {
+        final total = _montantArticles(validerPrix: true) + _fraisLivraison;
+        final confirme = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Valider la commande'),
+            content: Text('Total après validation : $total FCFA'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('ANNULER'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('CONFIRMER LA VALIDATION'),
+              ),
+            ],
+          ),
+        );
+        if (confirme != true || !mounted) return;
+      }
       final photos = await _preparerPhotosCatalogue();
       final commande = await Supa.creerCommandeVente(
         nomClient: _clientCtrl.text.trim(),
@@ -2280,6 +2427,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                 if (_prixRecuClientVisible)
                   'prix_recu_client':
                       int.tryParse(ligne.prixRecuClientTexte.trim()) ?? 0,
+                if (_prixRecuClientVisible &&
+                    int.tryParse(ligne.prixRecuClientTexte.trim()) == 0)
+                  'prix_saisi': true,
                 if (ligne.photo case final String chemin)
                   'photo_commande': chemin,
               },
@@ -2348,7 +2498,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
         actions: [
-          if (_brouillonsActifs) _NotificationBrouillons(role: widget.role),
+          if (_brouillonsActifs && !_editionCommande)
+            _NotificationBrouillons(role: widget.role),
         ],
       ),
       body: _chargement
@@ -2360,769 +2511,1009 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                 child: Text('Impossible de charger la commande : $_erreur'),
               ),
             )
-          : Center(
-              child: SizedBox(
-                width: double.infinity,
-                child: Form(
-                  key: _formKey,
-                  child: ListView(
-                    padding: const EdgeInsets.all(16),
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                const clientEndKey = ValueKey<String>('vente-client-end');
+                const articlesEndKey = ValueKey<String>('vente-articles-end');
+                const livraisonEndKey = ValueKey<String>('vente-livraison-end');
+                const recapStartKey = ValueKey<String>('vente-recap-start');
+                const actionsStartKey = ValueKey<String>('vente-actions-start');
+                final contenu = <Widget>[
+                  TextFormField(
+                    controller: _clientCtrl,
+                    enabled: !_enregistrement,
+                    decoration: const InputDecoration(
+                      labelText: 'Nom du client *',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) => value == null || value.trim().isEmpty
+                        ? 'Le nom du client est obligatoire'
+                        : null,
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      TextFormField(
-                        controller: _clientCtrl,
-                        enabled: !_enregistrement,
-                        decoration: const InputDecoration(
-                          labelText: 'Nom du client *',
-                          border: OutlineInputBorder(),
-                        ),
-                        validator: (value) =>
-                            value == null || value.trim().isEmpty
-                            ? 'Le nom du client est obligatoire'
-                            : null,
-                      ),
-                      const SizedBox(height: 12),
-                      if (!_editionCommande) ...[
-                        TextFormField(
+                      Expanded(
+                        child: TextFormField(
                           controller: _telephoneCtrl,
                           enabled: !_enregistrement,
                           keyboardType: TextInputType.phone,
-                          decoration: const InputDecoration(
-                            labelText: 'Téléphone (facultatif)',
+                          validator: (value) =>
+                              (value ?? '').trim().isNotEmpty &&
+                                  lienWhatsApp(value) == null
+                              ? 'Numéro invalide'
+                              : null,
+                          decoration: InputDecoration(
+                            labelText: _editionCommande && !_proprietaire
+                                ? 'Proposer un numéro'
+                                : 'Téléphone (facultatif)',
                             border: OutlineInputBorder(),
+                            isDense: true,
                           ),
                         ),
-                        const SizedBox(height: 12),
-                      ],
-                      TextFormField(
-                        controller: _adresseCtrl,
-                        enabled: !_enregistrement,
-                        decoration: const InputDecoration(
-                          labelText: 'Adresse de livraison *',
-                          border: OutlineInputBorder(),
-                        ),
-                        validator: (value) =>
-                            value == null || value.trim().isEmpty
-                            ? 'L’adresse de livraison est obligatoire'
-                            : null,
                       ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              _creationProprietaire || _editionCommande
-                                  ? 'Articles et prix de cette commande'
-                                  : 'Articles au prix par défaut',
-                              style: TextStyle(
-                                fontWeight: FontWeight.w900,
-                                fontSize: 17,
-                              ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextFormField(
+                          controller: _adresseCtrl,
+                          enabled: !_enregistrement,
+                          decoration: const InputDecoration(
+                            labelText: 'Adresse de livraison *',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          validator: (value) =>
+                              value == null || value.trim().isEmpty
+                              ? 'L’adresse de livraison est obligatoire'
+                              : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_editionCommande && !_proprietaire)
+                    const Text(
+                      'Laissez le numéro vide pour conserver le contact actuel. Tout nouveau numéro sera soumis au propriétaire.',
+                    ),
+                  const SizedBox.shrink(key: clientEndKey),
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      Text(
+                        _creationProprietaire || _editionCommande
+                            ? 'Articles et prix de cette commande'
+                            : 'Articles et prix de vente',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w900,
+                          fontSize: 17,
+                        ),
+                      ),
+                      if (lignesChoisies.isNotEmpty) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            '${lignesChoisies.length} article(s) sélectionné(s)',
+                            style: const TextStyle(
+                              color: Color(0xFF1D4ED8),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
-                          FilledButton.icon(
-                            onPressed: _enregistrement ? null : _ajouterArticle,
-                            icon: const Icon(Icons.add),
-                            label: const Text('ARTICLE'),
-                          ),
-                        ],
-                      ),
-                      if (produitsChoisis.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
-                          child: CadreListeVide(
-                            'Ajoutez les articles de la commande.',
-                          ),
                         ),
-                      ListeArticlesFiltrable<_LigneSelectionVente>(
-                        articles: lignesChoisies,
-                        texteRecherche: (ligne) =>
-                            '${produitsParCode[ligne.code]!.nom} ${ligne.code}',
-                        construire: (context, ligne) {
-                          final produit = produitsParCode[ligne.code]!;
-                          final prixRecuClientTexte = ligne.prixRecuClientTexte
-                              .trim();
-                          final prixRecuClientSaisi = int.tryParse(
-                            prixRecuClientTexte,
-                          );
-                          final prixRecuClientParDefaut =
-                              prixRecuClientTexte.isEmpty ||
-                              prixRecuClientSaisi == 0;
-                          return Card(
-                            key: ValueKey(ligne.idTemporaire),
-                            child: InkWell(
-                              onTap: _enregistrement
-                                  ? null
-                                  : () => _choisirPhotoCommande(produit, ligne),
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Row(
-                                  children: [
-                                    ArticleImage(
-                                      chemin: ligne.photo ?? produit.imageUrl,
-                                      code: produit.code,
-                                      conserverPhotoHistorique:
-                                          ligne.photo != null,
-                                      nombrePhotos:
-                                          _nombresPhotos[produit.code],
-                                      taille: 52,
-                                      onTap: _enregistrement
-                                          ? null
-                                          : () => _choisirPhotoCommande(
-                                              produit,
-                                              ligne,
-                                            ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            produit.nom,
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                            ),
-                                          ),
-                                          Text('Code ${produit.code}'),
-                                          if (widget.codesArchivesConfirmes
-                                              .contains(produit.code))
-                                            const Text(
-                                              'Article archivé',
-                                              style: TextStyle(
-                                                color: rougeC,
-                                                fontWeight: FontWeight.bold,
+                      ],
+                      FilledButton.icon(
+                        onPressed: _enregistrement ? null : _ajouterArticle,
+                        icon: const Icon(Icons.add),
+                        label: const Text('ARTICLE'),
+                      ),
+                    ],
+                  ),
+                  if (produitsChoisis.isEmpty)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: CadreListeVide(
+                        'Ajoutez les articles de la commande.',
+                      ),
+                    ),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 210),
+                    child: Scrollbar(
+                      controller: _articlesScrollController,
+                      thumbVisibility: true,
+                      child: SingleChildScrollView(
+                        controller: _articlesScrollController,
+                        primary: false,
+                        child: ListeArticlesFiltrable<_LigneSelectionVente>(
+                          articles: lignesChoisies,
+                          scannerRecherche: true,
+                          texteRecherche: (ligne) =>
+                              '${produitsParCode[ligne.code]!.nom} ${ligne.code}',
+                          construire: (context, ligne) {
+                            final produit = produitsParCode[ligne.code]!;
+                            return Card(
+                              key: ValueKey(ligne.idTemporaire),
+                              child: InkWell(
+                                onTap: _enregistrement
+                                    ? null
+                                    : () =>
+                                          _choisirPhotoCommande(produit, ligne),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(8),
+                                  child: Wrap(
+                                    alignment: WrapAlignment.spaceBetween,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 8,
+                                    runSpacing: 6,
+                                    children: [
+                                      ArticleImage(
+                                        chemin: ligne.photo ?? produit.imageUrl,
+                                        code: produit.code,
+                                        conserverPhotoHistorique:
+                                            ligne.photo != null,
+                                        nombrePhotos:
+                                            _nombresPhotos[produit.code],
+                                        taille: 52,
+                                        onTap: _enregistrement
+                                            ? null
+                                            : () => _choisirPhotoCommande(
+                                                produit,
+                                                ligne,
                                               ),
-                                            ),
-                                          if (widget.articlesScannes
-                                                  .containsKey(produit.code) &&
-                                              (_quantites[produit.code] ?? 0) >
-                                                  produit.stock)
-                                            const Text(
-                                              'Stock insuffisant · validation du propriétaire',
-                                              style: TextStyle(
-                                                color: rougeC,
-                                                fontWeight: FontWeight.bold,
-                                              ),
-                                            ),
-                                          if (_prixModifiables)
-                                            SizedBox(
-                                              width: 150,
-                                              child: TextFormField(
-                                                key: ObjectKey(ligne),
-                                                enabled: !_enregistrement,
-                                                initialValue: '${ligne.prix}',
-                                                keyboardType:
-                                                    TextInputType.number,
-                                                decoration:
-                                                    const InputDecoration(
-                                                      labelText:
-                                                          'Prix de vente',
-                                                      suffixText: 'FCFA',
-                                                    ),
-                                                onChanged: (value) {
-                                                  final prix = int.tryParse(
-                                                    value.trim(),
-                                                  );
-                                                  if (prix != null &&
-                                                      prix >= 0) {
-                                                    setState(() {
-                                                      ligne.prix = prix;
-                                                      _prixUnitaires[produit
-                                                              .code] =
-                                                          prix;
-                                                    });
-                                                  }
-                                                },
-                                                validator: (value) {
-                                                  final prix = int.tryParse(
-                                                    value?.trim() ?? '',
-                                                  );
-                                                  return prix == null ||
-                                                          prix < 0
-                                                      ? 'Prix invalide'
-                                                      : null;
-                                                },
-                                              ),
-                                            )
-                                          else if (!_prixRecuClientVisible)
+                                      ),
+                                      const SizedBox(width: 10),
+                                      SizedBox(
+                                        width: 300,
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
                                             Text(
-                                              _creationProprietaire ||
-                                                      _editionCommande
-                                                  ? 'Prix : ${ligne.prix} FCFA'
-                                                  : 'Prix de vente : ${produit.prixVente} FCFA',
-                                            ),
-                                          if (_prixRecuClientVisible) ...[
-                                            const SizedBox(height: 6),
-                                            Row(
-                                              children: [
-                                                Icon(
-                                                  prixRecuClientParDefaut
-                                                      ? Icons.check_circle
-                                                      : Icons.cancel,
-                                                  color: prixRecuClientParDefaut
-                                                      ? vertC
-                                                      : rougeC,
-                                                  size: 18,
-                                                ),
-                                                const SizedBox(width: 4),
-                                                Expanded(
-                                                  child: Text(
-                                                    'Prix de vente : ${ligne.prix} FCFA',
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 6),
-                                            TextFormField(
-                                              key: ValueKey(
-                                                'prix-recu-${ligne.idTemporaire}',
-                                              ),
-                                              enabled: !_enregistrement,
-                                              initialValue:
-                                                  ligne.prixRecuClientTexte,
-                                              keyboardType:
-                                                  TextInputType.number,
-                                              inputFormatters: [
-                                                FilteringTextInputFormatter
-                                                    .digitsOnly,
-                                              ],
-                                              decoration: const InputDecoration(
-                                                suffixText: 'FCFA',
-                                              ),
-                                              onChanged: (value) => setState(
-                                                () =>
-                                                    ligne.prixRecuClientTexte =
-                                                        value,
-                                              ),
-                                              validator: (value) {
-                                                final texte =
-                                                    value?.trim() ?? '';
-                                                if (texte.isEmpty) return null;
-                                                final prix = int.tryParse(
-                                                  texte,
-                                                );
-                                                return prix == null || prix < 0
-                                                    ? 'Prix invalide'
-                                                    : null;
-                                              },
-                                            ),
-                                          ],
-                                          if ((_remises[produit.code] ?? 0) >
-                                                  0 &&
-                                              !(_editionCommande &&
-                                                  ligne.prixInitial != null))
-                                            Text(
-                                              'Promotion : -${_remises[produit.code]} % · '
-                                              '${_prixApresRemise(produit, ligne)} FCFA',
+                                              produit.nom,
                                               style: const TextStyle(
-                                                color: Colors.deepOrange,
-                                                fontWeight: FontWeight.w700,
+                                                fontWeight: FontWeight.w800,
                                               ),
                                             ),
-                                          DetailsArticle(
-                                            produit: produit,
-                                            role: widget.role,
-                                            quantite: ligne.quantite,
-                                          ),
-                                          if (_proprietaire)
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                top: 6,
+                                            Text('Code ${produit.code}'),
+                                            if (widget.codesArchivesConfirmes
+                                                .contains(produit.code))
+                                              const Text(
+                                                'Article archivé',
+                                                style: TextStyle(
+                                                  color: rougeC,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
                                               ),
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  if (produit
-                                                          .fournisseur
-                                                          ?.isNotEmpty ??
-                                                      false)
-                                                    Padding(
-                                                      padding:
-                                                          const EdgeInsets.only(
-                                                            bottom: 6,
-                                                          ),
-                                                      child: Container(
-                                                        padding:
-                                                            const EdgeInsets.symmetric(
-                                                              horizontal: 8,
-                                                              vertical: 4,
-                                                            ),
-                                                        decoration: BoxDecoration(
-                                                          color: Colors
-                                                              .purple
-                                                              .shade50,
-                                                          borderRadius:
-                                                              BorderRadius.circular(
-                                                                4,
-                                                              ),
-                                                          border: Border.all(
-                                                            color: Colors
-                                                                .purple
-                                                                .shade200,
-                                                          ),
-                                                        ),
-                                                        child: Text(
-                                                          'Fournisseur : ${produit.fournisseur}',
-                                                          style: TextStyle(
-                                                            fontSize: 12,
-                                                            color: Colors
-                                                                .purple
-                                                                .shade800,
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  Container(
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal: 8,
-                                                          vertical: 4,
-                                                        ),
-                                                    decoration: BoxDecoration(
-                                                      color:
-                                                          Colors.blue.shade50,
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            4,
-                                                          ),
-                                                      border: Border.all(
-                                                        color: Colors
-                                                            .blue
-                                                            .shade200,
-                                                      ),
-                                                    ),
-                                                    child: Text(
-                                                      'Prix achat : ${prixAchatAffiche(produit)}',
+                                            if (widget.articlesScannes
+                                                    .containsKey(
+                                                      produit.code,
+                                                    ) &&
+                                                (_quantites[produit.code] ??
+                                                        0) >
+                                                    produit.stock)
+                                              const Text(
+                                                'Stock insuffisant · validation du propriétaire',
+                                                style: TextStyle(
+                                                  color: rougeC,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            if ((_remises[produit.code] ?? 0) >
+                                                    0 &&
+                                                !(_editionCommande &&
+                                                    ligne.prixInitial != null))
+                                              Text(
+                                                'Promotion : -${_remises[produit.code]} % · '
+                                                '${_prixApresRemise(produit, _prixRecuClientVisible ? null : ligne)} FCFA',
+                                                style: const TextStyle(
+                                                  color: Colors.deepOrange,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            Text(
+                                              'Quantité : ${ligne.quantite}',
+                                            ),
+                                            DetailsArticle(
+                                              produit: produit,
+                                              role: widget.role,
+                                            ),
+                                            if (_editionCommande) ...[
+                                              if (!_prixModifiables)
+                                                Text(
+                                                  'Prix de vente : ${ligne.prix} FCFA',
+                                                ),
+                                              if (ligne
+                                                  .prixRecuClientTexte
+                                                  .isNotEmpty)
+                                                Text(
+                                                  'Prix initial : ${ligne.prixRecuClientTexte} FCFA',
+                                                ),
+                                            ],
+                                            if (_prixModifiables ||
+                                                _prixRecuClientVisible)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  top: 4,
+                                                ),
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    const Text(
+                                                      'Prix de vente',
                                                       style: TextStyle(
                                                         fontSize: 12,
-                                                        color: Colors
-                                                            .blue
-                                                            .shade800,
                                                         fontWeight:
                                                             FontWeight.w600,
                                                       ),
                                                     ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          if (_photosAssociees(
-                                            produit.code,
-                                          ).isNotEmpty) ...[
-                                            Column(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                const Row(
-                                                  mainAxisSize:
-                                                      MainAxisSize.min,
-                                                  children: [
-                                                    Icon(
-                                                      Icons.check_circle,
-                                                      color: vertC,
-                                                      size: 18,
+                                                    const SizedBox(height: 3),
+                                                    ConstrainedBox(
+                                                      constraints:
+                                                          const BoxConstraints(
+                                                            maxWidth: 170,
+                                                          ),
+                                                      child: Semantics(
+                                                        label: 'Prix de vente',
+                                                        child: _prixModifiables
+                                                            ? TextFormField(
+                                                                key: ObjectKey(
+                                                                  ligne,
+                                                                ),
+                                                                enabled:
+                                                                    !_enregistrement,
+                                                                initialValue:
+                                                                    '${ligne.prix}',
+                                                                keyboardType:
+                                                                    TextInputType
+                                                                        .number,
+                                                                inputFormatters: [
+                                                                  FilteringTextInputFormatter
+                                                                      .digitsOnly,
+                                                                ],
+                                                                decoration:
+                                                                    const InputDecoration(
+                                                                      suffixText:
+                                                                          'FCFA',
+                                                                      isDense:
+                                                                          true,
+                                                                    ),
+                                                                onChanged: (value) {
+                                                                  final prix =
+                                                                      int.tryParse(
+                                                                        value
+                                                                            .trim(),
+                                                                      );
+                                                                  if (prix !=
+                                                                          null &&
+                                                                      prix >=
+                                                                          0) {
+                                                                    setState(() {
+                                                                      ligne.prix =
+                                                                          prix;
+                                                                      _prixUnitaires[produit
+                                                                              .code] =
+                                                                          prix;
+                                                                    });
+                                                                  }
+                                                                },
+                                                                validator: (value) {
+                                                                  final prix =
+                                                                      int.tryParse(
+                                                                        value?.trim() ??
+                                                                            '',
+                                                                      );
+                                                                  return prix ==
+                                                                              null ||
+                                                                          prix <
+                                                                              0
+                                                                      ? 'Prix invalide'
+                                                                      : null;
+                                                                },
+                                                              )
+                                                            : TextFormField(
+                                                                key: ValueKey(
+                                                                  'prix-recu-${ligne.idTemporaire}',
+                                                                ),
+                                                                enabled:
+                                                                    !_enregistrement,
+                                                                initialValue: ligne
+                                                                    .prixRecuClientTexte,
+                                                                keyboardType:
+                                                                    TextInputType
+                                                                        .number,
+                                                                inputFormatters: [
+                                                                  FilteringTextInputFormatter
+                                                                      .digitsOnly,
+                                                                ],
+                                                                decoration:
+                                                                    InputDecoration(
+                                                                      hintText:
+                                                                          '${_prixApresRemise(produit)}',
+                                                                      suffixText:
+                                                                          'FCFA',
+                                                                      isDense:
+                                                                          true,
+                                                                    ),
+                                                                onChanged:
+                                                                    (
+                                                                      value,
+                                                                    ) => setState(
+                                                                      () => ligne.prixRecuClientTexte =
+                                                                          value,
+                                                                    ),
+                                                                validator: (value) {
+                                                                  final texte =
+                                                                      value
+                                                                          ?.trim() ??
+                                                                      '';
+                                                                  if (texte
+                                                                      .isEmpty) {
+                                                                    return null;
+                                                                  }
+                                                                  final prix =
+                                                                      int.tryParse(
+                                                                        texte,
+                                                                      );
+                                                                  return prix ==
+                                                                              null ||
+                                                                          prix <
+                                                                              0
+                                                                      ? 'Prix invalide'
+                                                                      : null;
+                                                                },
+                                                              ),
+                                                      ),
                                                     ),
-                                                    SizedBox(width: 4),
-                                                    Flexible(
+                                                  ],
+                                                ),
+                                              ),
+                                            if (_proprietaire)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                  top: 6,
+                                                ),
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    if (produit
+                                                            .fournisseur
+                                                            ?.isNotEmpty ??
+                                                        false)
+                                                      Padding(
+                                                        padding:
+                                                            const EdgeInsets.only(
+                                                              bottom: 6,
+                                                            ),
+                                                        child: Container(
+                                                          padding:
+                                                              const EdgeInsets.symmetric(
+                                                                horizontal: 8,
+                                                                vertical: 4,
+                                                              ),
+                                                          decoration: BoxDecoration(
+                                                            color: Colors
+                                                                .purple
+                                                                .shade50,
+                                                            borderRadius:
+                                                                BorderRadius.circular(
+                                                                  4,
+                                                                ),
+                                                            border: Border.all(
+                                                              color: Colors
+                                                                  .purple
+                                                                  .shade200,
+                                                            ),
+                                                          ),
+                                                          child: Text(
+                                                            'Fournisseur : ${produit.fournisseur}',
+                                                            style: TextStyle(
+                                                              fontSize: 12,
+                                                              color: Colors
+                                                                  .purple
+                                                                  .shade800,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w600,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    Container(
+                                                      padding:
+                                                          const EdgeInsets.symmetric(
+                                                            horizontal: 8,
+                                                            vertical: 4,
+                                                          ),
+                                                      decoration: BoxDecoration(
+                                                        color:
+                                                            Colors.blue.shade50,
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              4,
+                                                            ),
+                                                        border: Border.all(
+                                                          color: Colors
+                                                              .blue
+                                                              .shade200,
+                                                        ),
+                                                      ),
                                                       child: Text(
-                                                        'Article confirmé par le client',
+                                                        'Prix achat : ${prixAchatAffiche(produit)}',
                                                         style: TextStyle(
-                                                          color: vertC,
+                                                          fontSize: 12,
+                                                          color: Colors
+                                                              .blue
+                                                              .shade800,
+                                                          fontWeight:
+                                                              FontWeight.w600,
                                                         ),
                                                       ),
                                                     ),
                                                   ],
                                                 ),
-                                                TextButton.icon(
-                                                  onPressed: () => showDialog<void>(
-                                                    context: context,
-                                                    builder: (_) =>
-                                                        _PhotosClientAssocieesDialog(
-                                                          photos:
-                                                              _photosAssociees(
-                                                                produit.code,
-                                                              ),
+                                              ),
+                                            if (_photosAssociees(
+                                              produit.code,
+                                            ).isNotEmpty) ...[
+                                              Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                                  const Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Icon(
+                                                        Icons.check_circle,
+                                                        color: vertC,
+                                                        size: 18,
+                                                      ),
+                                                      SizedBox(width: 4),
+                                                      Flexible(
+                                                        child: Text(
+                                                          'Article confirmé par le client',
+                                                          style: TextStyle(
+                                                            color: vertC,
+                                                          ),
                                                         ),
+                                                      ),
+                                                    ],
                                                   ),
-                                                  icon: const Icon(
-                                                    Icons.photo_outlined,
+                                                  TextButton.icon(
+                                                    onPressed: () => showDialog<void>(
+                                                      context: context,
+                                                      builder: (_) =>
+                                                          _PhotosClientAssocieesDialog(
+                                                            photos:
+                                                                _photosAssociees(
+                                                                  produit.code,
+                                                                ),
+                                                          ),
+                                                    ),
+                                                    icon: const Icon(
+                                                      Icons.photo_outlined,
+                                                    ),
+                                                    label: const Text(
+                                                      'Photos associé',
+                                                    ),
                                                   ),
-                                                  label: const Text(
-                                                    'Photos associé',
-                                                  ),
-                                                ),
-                                              ],
+                                                ],
+                                              ),
+                                            ] else if (_photosEnAttente
+                                                    .containsKey(
+                                                      produit.code,
+                                                    ) ||
+                                                _photosProposition.containsKey(
+                                                  produit.code,
+                                                ))
+                                              const Text(
+                                                'Photo prête à enregistrer',
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          IconButton(
+                                            tooltip: 'Ajouter une unité',
+                                            padding: EdgeInsets.zero,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 30,
+                                              minHeight: 30,
                                             ),
-                                          ] else if (_photosEnAttente
-                                                  .containsKey(produit.code) ||
-                                              _photosProposition.containsKey(
-                                                produit.code,
-                                              ))
-                                            const Text(
-                                              'Photo prête à enregistrer',
+                                            onPressed:
+                                                _enregistrement ||
+                                                    _verificationStockEnCours
+                                                ? null
+                                                : () async {
+                                                    if (!await _verifierStockAjout(
+                                                          produit,
+                                                          1,
+                                                        ) ||
+                                                        !mounted) {
+                                                      return;
+                                                    }
+                                                    if (!(_lignesParCode[produit
+                                                                .code]
+                                                            ?.contains(ligne) ??
+                                                        false)) {
+                                                      return;
+                                                    }
+                                                    setState(() {
+                                                      ligne.quantite++;
+                                                      _quantites[produit.code] =
+                                                          _quantites[produit
+                                                              .code]! +
+                                                          1;
+                                                    });
+                                                  },
+                                            icon: const Icon(
+                                              Icons.add_circle_outline,
+                                              size: 20,
                                             ),
+                                          ),
+                                          SizedBox(
+                                            width: 24,
+                                            child: Text(
+                                              '${ligne.quantite}',
+                                              textAlign: TextAlign.center,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                          ),
+                                          IconButton(
+                                            tooltip: 'Retirer une unité',
+                                            padding: EdgeInsets.zero,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 30,
+                                              minHeight: 30,
+                                            ),
+                                            onPressed: _enregistrement
+                                                ? null
+                                                : () => setState(() {
+                                                    if (ligne.quantite == 1) {
+                                                      _retirerLigneSelection(
+                                                        ligne,
+                                                      );
+                                                    } else {
+                                                      ligne.quantite--;
+                                                      _quantites[produit.code] =
+                                                          _quantites[produit
+                                                              .code]! -
+                                                          1;
+                                                    }
+                                                  }),
+                                            icon: const Icon(
+                                              Icons.remove_circle_outline,
+                                              size: 20,
+                                            ),
+                                          ),
                                         ],
                                       ),
-                                    ),
-                                    Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        IconButton(
-                                          tooltip: 'Ajouter une unité',
-                                          onPressed:
-                                              _enregistrement ||
-                                                  _verificationStockEnCours
-                                              ? null
-                                              : () async {
-                                                  if (!await _verifierStockAjout(
-                                                        produit,
-                                                        1,
-                                                      ) ||
-                                                      !mounted) {
-                                                    return;
-                                                  }
-                                                  if (!(_lignesParCode[produit
-                                                              .code]
-                                                          ?.contains(ligne) ??
-                                                      false)) {
-                                                    return;
-                                                  }
-                                                  setState(() {
-                                                    ligne.quantite++;
-                                                    _quantites[produit.code] =
-                                                        _quantites[produit
-                                                            .code]! +
-                                                        1;
-                                                  });
-                                                },
-                                          icon: const Icon(
-                                            Icons.add_circle_outline,
-                                          ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '${_prixReference(produit, ligne) * ligne.quantite} FCFA',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 12,
                                         ),
-                                        IconButton(
-                                          tooltip: 'Retirer une unité',
-                                          onPressed: _enregistrement
-                                              ? null
-                                              : () => setState(() {
-                                                  if (ligne.quantite == 1) {
-                                                    _retirerLigneSelection(
-                                                      ligne,
-                                                    );
-                                                  } else {
-                                                    ligne.quantite--;
-                                                    _quantites[produit.code] =
-                                                        _quantites[produit
-                                                            .code]! -
-                                                        1;
-                                                  }
-                                                }),
-                                          icon: const Icon(
-                                            Icons.remove_circle_outline,
-                                          ),
+                                      ),
+                                      IconButton(
+                                        tooltip: 'Supprimer l’article',
+                                        padding: EdgeInsets.zero,
+                                        visualDensity: VisualDensity.compact,
+                                        constraints: const BoxConstraints(
+                                          minWidth: 30,
+                                          minHeight: 30,
                                         ),
-                                      ],
+                                        onPressed: _enregistrement
+                                            ? null
+                                            : () => setState(
+                                                () => _retirerLigneSelection(
+                                                  ligne,
+                                                ),
+                                              ),
+                                        icon: const Icon(Icons.close, size: 18),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
+                  ListeElementsImportManquants(
+                    elements: _elementsManquants,
+                    catalogue: _catalogueAvecHistorique,
+                    occupe: _enregistrement,
+                    autorise: _autoriserElementsManquants,
+                    onAutorise: (value) =>
+                        setState(() => _autoriserElementsManquants = value),
+                    onSupprimer: _supprimerElementManquant,
+                    onAssocier: (element) =>
+                        _associerElementManquant(element, scanner: false),
+                    onScanner: (element) =>
+                        _associerElementManquant(element, scanner: true),
+                  ),
+                  if (widget.brouillon != null ||
+                      (_brouillonsActifs && _reconnaissanceActive)) ...[
+                    if (_analysePhotoEnCours)
+                      BarreProgressionArticles(progression: _progressionPhoto),
+                    OutlinedButton.icon(
+                      onPressed: _enregistrement
+                          ? null
+                          : _ajouterArticleDepuisPhoto,
+                      icon: const Icon(Icons.add_photo_alternate_outlined),
+                      label: const Text('AJOUTER UN ARTICLE DEPUIS UNE PHOTO'),
+                    ),
+                  ],
+                  if (_brouillonId != null) ...[
+                    OutlinedButton.icon(
+                      onPressed: _enregistrement
+                          ? null
+                          : _importerSelectionClient,
+                      icon: const Icon(Icons.photo_library_outlined),
+                      label: const Text('IMPORTER LES PHOTOS DU CLIENT'),
+                    ),
+                  ],
+                  if (_erreurPhoto != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        _erreurPhoto!,
+                        style: TextStyle(color: Colors.red.shade800),
+                      ),
+                    ),
+                  const SizedBox.shrink(key: articlesEndKey),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _livraisonCtrl,
+                    enabled:
+                        !_enregistrement &&
+                        (!_editionCommande || _proprietaire),
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Coût de la livraison (FCFA) *',
+                      border: OutlineInputBorder(),
+                    ),
+                    onChanged: (_) => setState(() {}),
+                    validator: (value) {
+                      final montant = int.tryParse(value?.trim() ?? '');
+                      return montant == null || montant < 0
+                          ? 'Entrez un coût valide (0 ou plus)'
+                          : null;
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  if (_proprietaire && !_editionCommande) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: _modePaiementBrouillon,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Mode de paiement',
+                        border: OutlineInputBorder(),
+                      ),
+                      hint: const Text('Choisir le mode de paiement'),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'ESPECES',
+                          child: Text('Espèces'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'MOMO',
+                          child: Text('Mobile Money'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'ORANGE_MONEY',
+                          child: Text('Orange Money'),
+                        ),
+                      ],
+                      onChanged: _proprietaire && !_enregistrement
+                          ? (value) =>
+                                setState(() => _modePaiementBrouillon = value)
+                          : null,
+                      validator: (value) => _proprietaire && value == null
+                          ? 'Le mode de paiement est obligatoire'
+                          : null,
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (!_editionCommande &&
+                      const {
+                        'PROPRIETAIRE',
+                        'GESTIONNAIRE',
+                        'VENDEUR',
+                      }.contains(widget.role)) ...[
+                    OutlinedButton.icon(
+                      onPressed: _enregistrement
+                          ? null
+                          : _choisirPreuvePaiement,
+                      icon: const Icon(Icons.upload_file),
+                      label: Text(
+                        _preuveChoisie == null
+                            ? 'IMPORTER LA PREUVE DE PAIEMENT CLIENT'
+                            : 'CHANGER LA PREUVE DE PAIEMENT CLIENT',
+                      ),
+                    ),
+                    if (_preuveChoisie != null) ...[
+                      const Text(
+                        'Preuve sélectionnée. Elle sera enregistrée lors de la création de la commande, pas dans le catalogue.',
+                      ),
+                      TextButton(
+                        onPressed: _enregistrement
+                            ? null
+                            : () => setState(() => _preuveChoisie = null),
+                        child: const Text('RETIRER LA PREUVE SÉLECTIONNÉE'),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                  ],
+                  if (_proprietaire && !_editionCommande)
+                    CheckboxListTile(
+                      value: _retraitALaLivraison,
+                      onChanged: _enregistrement
+                          ? null
+                          : (value) => setState(
+                              () => _retraitALaLivraison = value ?? false,
+                            ),
+                      title: const Text('Associer un retrait à la livraison'),
+                      subtitle: const Text(
+                        'Montant des articles uniquement, sur le compte du paiement choisi.',
+                      ),
+                    ),
+                  const SizedBox.shrink(key: livraisonEndKey),
+                  const SizedBox.shrink(key: recapStartKey),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      children: [
+                        _ligneTotal(
+                          'Nombre d’articles',
+                          _quantites.values.fold<int>(
+                            0,
+                            (total, quantite) => total + quantite,
+                          ),
+                          unite: '',
+                        ),
+                        _ligneTotal('Marchandise', _sousTotal),
+                        _ligneTotal('Livraison', _fraisLivraison),
+                        const Divider(),
+                        _ligneTotal(
+                          'TOTAL FIXE',
+                          _sousTotal + _fraisLivraison,
+                          gras: true,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _commentaireCtrl,
+                    enabled: !_enregistrement,
+                    maxLength: 500,
+                    minLines: 1,
+                    maxLines: 3,
+                    textCapitalization: TextCapitalization.sentences,
+                    decoration: const InputDecoration(
+                      labelText: 'Commentaire (optionnel)',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (!_editionCommande &&
+                      (_prixModifiables || _choixGestionnairePublicite)) ...[
+                    const SizedBox(height: 20),
+                    const Text(
+                      'Attribuer le suivi de la commande à',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 17,
+                      ),
+                    ),
+                    if (_employes.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: CadreListeVide(
+                          'Aucun gestionnaire ou vendeur actif à affecter.',
+                        ),
+                      ),
+                    if (_employes.isNotEmpty) _listeEmployesSuivi(),
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 12),
+                      child: Text(
+                        'Une offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 6 h à 15 h, heure du Cameroun. Après acceptation, le retrait doit être confirmé dans les 2 heures, puis la livraison effectuée en 4 heures.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ] else if (!_creationProprietaire && !_editionCommande)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 16),
+                      child: Text(
+                        'Le propriétaire validera le prix, les frais et le numéro de téléphone renseigné.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  const SizedBox.shrink(key: actionsStartKey),
+                  const SizedBox(height: 8),
+                  if (!_editionCommande &&
+                      (_brouillonsActifs || widget.brouillon != null)) ...[
+                    OutlinedButton.icon(
+                      onPressed: _enregistrement ? null : _sauverBrouillon,
+                      icon: const Icon(Icons.save_outlined),
+                      label: const Text('ENREGISTRER EN BROUILLON'),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  if (_editionCommande)
+                    FilledButton(
+                      onPressed: _enregistrement
+                          ? null
+                          : _enregistrerCommandeExistante,
+                      child: const Text('ENREGISTRER LES MODIFICATIONS'),
+                    )
+                  else if (_brouillonId == null)
+                    FilledButton(
+                      onPressed: _enregistrement ? null : _enregistrer,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: vertC,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
+                      child: _enregistrement
+                          ? const CircularProgressIndicator()
+                          : Text(
+                              _proprietaire
+                                  ? 'CRÉER ET ENVOYER POUR LIVRAISON'
+                                  : 'SOUMETTRE POUR VALIDATION',
+                            ),
+                    )
+                  else ...[
+                    FilledButton(
+                      onPressed: _enregistrement ? null : _soumettreBrouillon,
+                      child: const Text('SOUMETTRE LA COMMANDE'),
+                    ),
+                  ],
+                  OutlinedButton(
+                    onPressed: _enregistrement
+                        ? null
+                        : () => Navigator.of(context).maybePop(),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF374151),
+                      side: const BorderSide(color: Color(0xFFD1D5DB)),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                    ),
+                    child: const Text('ANNULER'),
+                  ),
+                ];
+                int indexOf(Key key) =>
+                    contenu.indexWhere((widget) => widget.key == key);
+                List<Widget> entre(int debut, int fin) =>
+                    contenu.sublist(debut, fin);
+
+                final clientEnd = indexOf(clientEndKey);
+                final articlesEnd = indexOf(articlesEndKey);
+                final livraisonEnd = indexOf(livraisonEndKey);
+                final recapStart = indexOf(recapStartKey);
+                final actionsStart = indexOf(actionsStartKey);
+                final infosClient = entre(0, clientEnd);
+                final articles = entre(clientEnd + 1, articlesEnd);
+                final livraison = entre(articlesEnd + 1, livraisonEnd);
+                final recap = entre(recapStart + 1, actionsStart);
+                final actions = entre(actionsStart + 1, contenu.length);
+
+                Widget panneau(String? titre, List<Widget> enfants) => Card(
+                  margin: EdgeInsets.zero,
+                  color: Colors.white,
+                  elevation: 1,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: const BorderSide(color: Color(0xFFE5E7EB)),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (titre != null) ...[
+                          Text(
+                            titre,
+                            style: const TextStyle(
+                              color: Color(0xFF263238),
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                        ],
+                        ...enfants,
+                      ],
+                    ),
+                  ),
+                );
+
+                final contenuGauche = <Widget>[
+                  panneau('INFORMATIONS CLIENT', infosClient),
+                  const SizedBox(height: 10),
+                  panneau(null, articles),
+                  const SizedBox(height: 10),
+                  panneau('LIVRAISON & PAIEMENT', livraison),
+                ];
+                final contenuRecap = <Widget>[...recap, ...actions];
+                final bureau = constraints.maxWidth >= 1000;
+
+                return Form(
+                  key: _formKey,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1440),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 12,
+                        ),
+                        child: bureau
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    flex: 8,
+                                    child: SingleChildScrollView(
+                                      primary: false,
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: contenuGauche,
+                                      ),
                                     ),
-                                    IconButton(
-                                      tooltip: 'Supprimer l’article',
-                                      onPressed: _enregistrement
-                                          ? null
-                                          : () => setState(
-                                              () =>
-                                                  _retirerLigneSelection(ligne),
-                                            ),
-                                      icon: const Icon(Icons.close),
+                                  ),
+                                  const SizedBox(width: 16),
+                                  Expanded(
+                                    flex: 4,
+                                    child: panneau(
+                                      'RÉCAPITULATIF',
+                                      contenuRecap,
                                     ),
+                                  ),
+                                ],
+                              )
+                            : SingleChildScrollView(
+                                primary: false,
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    ...contenuGauche,
+                                    const SizedBox(height: 10),
+                                    panneau('RÉCAPITULATIF', contenuRecap),
                                   ],
                                 ),
                               ),
-                            ),
-                          );
-                        },
                       ),
-                      ListeElementsImportManquants(
-                        elements: _elementsManquants,
-                        catalogue: _catalogueAvecHistorique,
-                        occupe: _enregistrement,
-                        autorise: _autoriserElementsManquants,
-                        onAutorise: (value) =>
-                            setState(() => _autoriserElementsManquants = value),
-                        onSupprimer: _supprimerElementManquant,
-                        onAssocier: (element) =>
-                            _associerElementManquant(element, scanner: false),
-                        onScanner: (element) =>
-                            _associerElementManquant(element, scanner: true),
-                      ),
-                      if (widget.brouillon != null ||
-                          (_brouillonsActifs && _reconnaissanceActive)) ...[
-                        if (_analysePhotoEnCours)
-                          BarreProgressionArticles(
-                            progression: _progressionPhoto,
-                          ),
-                        OutlinedButton.icon(
-                          onPressed: _enregistrement
-                              ? null
-                              : _ajouterArticleDepuisPhoto,
-                          icon: const Icon(Icons.add_photo_alternate_outlined),
-                          label: const Text(
-                            'AJOUTER UN ARTICLE DEPUIS UNE PHOTO',
-                          ),
-                        ),
-                      ],
-                      if (_brouillonId != null) ...[
-                        OutlinedButton.icon(
-                          onPressed: _enregistrement
-                              ? null
-                              : _importerSelectionClient,
-                          icon: const Icon(Icons.photo_library_outlined),
-                          label: const Text('IMPORTER LES PHOTOS DU CLIENT'),
-                        ),
-                      ],
-                      if (_erreurPhoto != null)
-                        Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          child: Text(
-                            _erreurPhoto!,
-                            style: TextStyle(color: Colors.red.shade800),
-                          ),
-                        ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _livraisonCtrl,
-                        enabled:
-                            !_enregistrement &&
-                            (!_editionCommande || _proprietaire),
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Coût de la livraison (FCFA) *',
-                          border: OutlineInputBorder(),
-                        ),
-                        onChanged: (_) => setState(() {}),
-                        validator: (value) {
-                          final montant = int.tryParse(value?.trim() ?? '');
-                          return montant == null || montant < 0
-                              ? 'Entrez un coût valide (0 ou plus)'
-                              : null;
-                        },
-                      ),
-                      const SizedBox(height: 12),
-                      if (_proprietaire && !_editionCommande) ...[
-                        DropdownButtonFormField<String>(
-                          initialValue: _modePaiementBrouillon,
-                          isExpanded: true,
-                          decoration: const InputDecoration(
-                            labelText: 'Mode de paiement',
-                            border: OutlineInputBorder(),
-                          ),
-                          hint: const Text('Choisir le mode de paiement'),
-                          items: const [
-                            DropdownMenuItem(
-                              value: 'ESPECES',
-                              child: Text('Espèces'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'MOMO',
-                              child: Text('Mobile Money'),
-                            ),
-                            DropdownMenuItem(
-                              value: 'ORANGE_MONEY',
-                              child: Text('Orange Money'),
-                            ),
-                          ],
-                          onChanged: _proprietaire && !_enregistrement
-                              ? (value) => setState(
-                                  () => _modePaiementBrouillon = value,
-                                )
-                              : null,
-                          validator: (value) => _proprietaire && value == null
-                              ? 'Le mode de paiement est obligatoire'
-                              : null,
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      if (!_editionCommande &&
-                          const {
-                            'PROPRIETAIRE',
-                            'GESTIONNAIRE',
-                            'VENDEUR',
-                          }.contains(widget.role)) ...[
-                        OutlinedButton.icon(
-                          onPressed: _enregistrement
-                              ? null
-                              : _choisirPreuvePaiement,
-                          icon: const Icon(Icons.upload_file),
-                          label: Text(
-                            _preuveChoisie == null
-                                ? 'IMPORTER LA PREUVE DE PAIEMENT CLIENT'
-                                : 'CHANGER LA PREUVE DE PAIEMENT CLIENT',
-                          ),
-                        ),
-                        if (_preuveChoisie != null) ...[
-                          const Text(
-                            'Preuve sélectionnée. Elle sera enregistrée lors de la création de la commande, pas dans le catalogue.',
-                          ),
-                          TextButton(
-                            onPressed: _enregistrement
-                                ? null
-                                : () => setState(() => _preuveChoisie = null),
-                            child: const Text('RETIRER LA PREUVE SÉLECTIONNÉE'),
-                          ),
-                        ],
-                        const SizedBox(height: 12),
-                      ],
-                      if (_proprietaire && !_editionCommande)
-                        CheckboxListTile(
-                          value: _retraitALaLivraison,
-                          onChanged: _enregistrement
-                              ? null
-                              : (value) => setState(
-                                  () => _retraitALaLivraison = value ?? false,
-                                ),
-                          title: const Text(
-                            'Associer un retrait à la livraison',
-                          ),
-                          subtitle: const Text(
-                            'Montant des articles uniquement, sur le compte du paiement choisi.',
-                          ),
-                        ),
-                      Card(
-                        color: const Color(0xFFF0ECFF),
-                        child: Padding(
-                          padding: const EdgeInsets.all(16),
-                          child: Column(
-                            children: [
-                              _ligneTotal(
-                                'Nombre d’articles',
-                                _quantites.values.fold<int>(
-                                  0,
-                                  (total, quantite) => total + quantite,
-                                ),
-                                unite: '',
-                              ),
-                              _ligneTotal('Marchandise', _sousTotal),
-                              _ligneTotal('Livraison', _fraisLivraison),
-                              const Divider(),
-                              _ligneTotal(
-                                'TOTAL FIXE',
-                                _sousTotal + _fraisLivraison,
-                                gras: true,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: _commentaireCtrl,
-                        enabled: !_enregistrement,
-                        maxLength: 500,
-                        minLines: 1,
-                        maxLines: 3,
-                        textCapitalization: TextCapitalization.sentences,
-                        decoration: const InputDecoration(
-                          labelText: 'Commentaire (optionnel)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      if (!_editionCommande &&
-                          (_prixModifiables ||
-                              _choixGestionnairePublicite)) ...[
-                        const SizedBox(height: 20),
-                        const Text(
-                          'Attribuer le suivi de la commande à',
-                          style: TextStyle(
-                            fontWeight: FontWeight.w900,
-                            fontSize: 17,
-                          ),
-                        ),
-                        if (_employes.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 12),
-                            child: CadreListeVide(
-                              'Aucun gestionnaire ou vendeur actif à affecter.',
-                            ),
-                          ),
-                        for (final employe in _employes)
-                          CheckboxListTile(
-                            value: _assignees.contains(employe.id),
-                            title: Text('${employe.prenom} ${employe.nom}'),
-                            subtitle: Text(employe.role),
-                            onChanged: _enregistrement
-                                ? null
-                                : (value) => setState(() {
-                                    if (value == true) {
-                                      if (_choixGestionnairePublicite) {
-                                        _assignees.clear();
-                                      }
-                                      _assignees.add(employe.id);
-                                    } else {
-                                      _assignees.remove(employe.id);
-                                    }
-                                  }),
-                          ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 12),
-                          child: Text(
-                            'Une offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 8 h à 14 h, heure du Cameroun. Après acceptation, le retrait doit être confirmé dans les 2 heures, puis la livraison effectuée en 4 heures.',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      ] else if (!_creationProprietaire && !_editionCommande)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 16),
-                          child: Text(
-                            'Le prix et les frais seront validés avant un éventuel envoi en livraison.',
-                            textAlign: TextAlign.center,
-                          ),
-                        ),
-                      const SizedBox(height: 20),
-                      if (!_editionCommande &&
-                          (_brouillonsActifs || widget.brouillon != null)) ...[
-                        OutlinedButton.icon(
-                          onPressed: _enregistrement ? null : _sauverBrouillon,
-                          icon: const Icon(Icons.save_outlined),
-                          label: const Text('ENREGISTRER EN BROUILLON'),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      if (_editionCommande)
-                        FilledButton(
-                          onPressed: _enregistrement
-                              ? null
-                              : _enregistrerCommandeExistante,
-                          child: const Text('ENREGISTRER LES MODIFICATIONS'),
-                        )
-                      else if (_brouillonId == null)
-                        FilledButton(
-                          onPressed: _enregistrement ? null : _enregistrer,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: vertC,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                          ),
-                          child: _enregistrement
-                              ? const CircularProgressIndicator()
-                              : Text(
-                                  _proprietaire
-                                      ? 'CRÉER ET ENVOYER POUR LIVRAISON'
-                                      : 'SOUMETTRE POUR VALIDATION',
-                                ),
-                        )
-                      else ...[
-                        FilledButton(
-                          onPressed: _enregistrement
-                              ? null
-                              : _soumettreBrouillon,
-                          child: const Text('SOUMETTRE LA COMMANDE'),
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
-                ),
-              ),
+                );
+              },
             ),
     );
   }
@@ -3164,6 +3555,7 @@ DateTime _ilYaUnMois(DateTime maintenant) =>
 
 /// Une commande est archivée automatiquement un mois après sa création.
 bool commandeArchivee(Map<String, dynamic> commande, DateTime maintenant) {
+  if (commande['archive_le'] != null) return true;
   final creation = DateTime.tryParse(commande['cree_le']?.toString() ?? '');
   return creation != null && creation.isBefore(_ilYaUnMois(maintenant));
 }
@@ -3322,8 +3714,8 @@ class _CommandesVentePageState extends State<CommandesVentePage>
   int _requeteRetraits = 0;
   final _rechercheCommande = TextEditingController();
   final _positionCommandes = PositionListe();
-  String? _recuEnCours;
   Set<String> _commandesAvecDocument = {};
+  final Set<String> _archivagesEnCours = {};
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
 
@@ -3524,16 +3916,38 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     });
   }
 
-  Future<void> _imprimerRecu(Map<String, dynamic> commande) async {
+  Future<void> _archiverCommande(Map<String, dynamic> commande) async {
     final id = commande['id'].toString();
-    setState(() => _recuEnCours = id);
+    if (widget.archives || _archivagesEnCours.contains(id)) return;
+    setState(() => _archivagesEnCours.add(id));
+    try {
+      await Supa.archiverCommandeVente(id);
+      if (!mounted) return;
+      await _charger();
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Commande archivée.')));
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible d’archiver la commande : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _archivagesEnCours.remove(id));
+    }
+  }
+
+  Future<void> _imprimerRecuDepuisListe(Map<String, dynamic> commande) async {
     try {
       await imprimerFactureVente(
-        id,
-        afficherTelephone:
-            _proprietaire ||
-            (widget.role == 'GESTIONNAIRE' &&
-                commande['contact_gestionnaire_autorise'] == true),
+        commande['id'].toString(),
+        afficherTelephone: widget.role == 'PROPRIETAIRE',
         avertir: (message) {
           if (mounted) {
             ScaffoldMessenger.of(
@@ -3551,8 +3965,6 @@ class _CommandesVentePageState extends State<CommandesVentePage>
           ),
         ),
       );
-    } finally {
-      if (mounted) setState(() => _recuEnCours = null);
     }
   }
 
@@ -3570,44 +3982,39 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     return id == null || id.isEmpty ? '—' : 'Créateur inconnu ($id)';
   }
 
-  bool _peutImprimerRecu(Map<String, dynamic> commande) =>
-      const {'PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR'}.contains(widget.role) &&
-      const {
-        'EN_ATTENTE',
-        'EN_LIVRAISON',
-        'LIVREE',
-      }.contains(commande['statut']);
-
   Widget _menuCommande(Map<String, dynamic> commande) {
     return PopupMenuButton<String>(
       tooltip: 'Options de la commande',
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
-      enabled: _recuEnCours == null,
+      enabled: !_archivagesEnCours.contains(commande['id'].toString()),
       onSelected: (action) {
         switch (action) {
-          case 'partager':
-            unawaited(
-              partagerParWhatsApp(
-                context,
-                TypeLienPartage.commande,
-                commande['id'].toString(),
-              ),
-            );
-          case 'imprimer_recu':
-            _imprimerRecu(commande);
+          case 'archiver':
+            unawaited(_archiverCommande(commande));
+            break;
+          case 'recu':
+            unawaited(_imprimerRecuDepuisListe(commande));
+            break;
         }
       },
       itemBuilder: (_) => [
-        const PopupMenuItem(
-          value: 'partager',
-          child: Text('Partager par WhatsApp'),
-        ),
-        if (_peutImprimerRecu(commande))
+        if (const {
+              'PROPRIETAIRE',
+              'GESTIONNAIRE',
+              'VENDEUR',
+            }.contains(widget.role) &&
+            const {
+              'EN_ATTENTE',
+              'EN_LIVRAISON',
+              'LIVREE',
+            }.contains(commande['statut']))
           const PopupMenuItem(
-            value: 'imprimer_recu',
+            value: 'recu',
             child: Text('Imprimer le reçu PDF'),
           ),
+        if (!widget.archives)
+          const PopupMenuItem(value: 'archiver', child: Text('Archiver')),
       ],
     );
   }
@@ -3622,20 +4029,22 @@ class _CommandesVentePageState extends State<CommandesVentePage>
           onPressed: () => _ouvrirCommande(commande),
           icon: const Icon(Icons.visibility_outlined),
         ),
-        if (_peutImprimerRecu(commande))
+        if (const {
+          'PROPRIETAIRE',
+          'GESTIONNAIRE',
+          'VENDEUR',
+        }.contains(widget.role))
           IconButton(
-            tooltip: 'Imprimer le reçu PDF',
+            tooltip: 'Partager par WhatsApp',
             visualDensity: VisualDensity.compact,
-            onPressed: _recuEnCours == null
-                ? () => _imprimerRecu(commande)
-                : null,
-            icon: _recuEnCours == commande['id'].toString()
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.receipt_long_outlined),
+            onPressed: () => unawaited(
+              partagerParWhatsApp(
+                context,
+                TypeLienPartage.commande,
+                commande['id'].toString(),
+              ),
+            ),
+            icon: const Icon(Icons.share_outlined),
           ),
         if (const {
           'PROPRIETAIRE',
@@ -4003,6 +4412,25 @@ class _CommandesVentePageState extends State<CommandesVentePage>
         : widget.livraisonsSeulement
         ? 'LIVRAISONS À EFFECTUER'
         : 'COMMANDES DE VENTE';
+    final creationAutorisee =
+        !widget.archives &&
+        !widget.livraisonsSeulement &&
+        const {'PROPRIETAIRE', 'VENDEUR', 'GESTIONNAIRE'}.contains(widget.role);
+    final placerCommande = MediaQuery.sizeOf(context).width >= 900
+        ? FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: vertC,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: _nouvelleCommande,
+            icon: const Icon(Icons.add_shopping_cart),
+            label: const Text('Placer une commande'),
+          )
+        : IconButton(
+            tooltip: 'Placer une commande',
+            icon: const Icon(Icons.add_shopping_cart),
+            onPressed: _nouvelleCommande,
+          );
     final filtres = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -4019,12 +4447,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                     ),
                   ),
                 ),
-                if (_proprietaire && !widget.archives)
-                  FilledButton.icon(
-                    onPressed: _nouvelleCommande,
-                    icon: const Icon(Icons.add_shopping_cart, size: 18),
-                    label: const Text('NOUVELLE COMMANDE'),
-                  ),
+                if (creationAutorisee) placerCommande,
                 if (!widget.archives && !widget.livraisonsSeulement)
                   IconButton(
                     tooltip: 'Archives',
@@ -4041,11 +4464,13 @@ class _CommandesVentePageState extends State<CommandesVentePage>
             labelText: 'Rechercher une référence ou un client',
             border: const OutlineInputBorder(),
             prefixIcon: const Icon(Icons.search),
-            suffixIcon: IconButton(
-              tooltip: 'Scanner un reçu',
-              onPressed: _scannerCommande,
-              icon: const Icon(Icons.qr_code_scanner),
-            ),
+            suffixIcon: scannerCodeBarresDisponible
+                ? IconButton(
+                    tooltip: 'Scanner un reçu',
+                    onPressed: _scannerCommande,
+                    icon: const Icon(Icons.qr_code_scanner),
+                  )
+                : null,
           ),
         ),
         const SizedBox(height: 8),
@@ -4204,26 +4629,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
               backgroundColor: bleuNuit,
               foregroundColor: Colors.white,
               actions: [
-                if (_proprietaire && !widget.archives)
-                  if (MediaQuery.sizeOf(context).width > 650)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: OutlinedButton.icon(
-                        onPressed: _nouvelleCommande,
-                        icon: const Icon(Icons.add_shopping_cart, size: 18),
-                        label: const Text('NOUVELLE COMMANDE'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: Colors.white,
-                          side: const BorderSide(color: Colors.white70),
-                        ),
-                      ),
-                    )
-                  else
-                    IconButton(
-                      tooltip: 'NOUVELLE COMMANDE',
-                      icon: const Icon(Icons.add_shopping_cart),
-                      onPressed: _nouvelleCommande,
-                    ),
+                if (creationAutorisee) placerCommande,
                 if (!widget.archives && !widget.livraisonsSeulement)
                   IconButton(
                     tooltip: 'Archives',
@@ -4946,8 +5352,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   Map<String, dynamic>? _suivi;
   String? _monId;
   final Map<String, TextEditingController> _prixControllers = {};
-  final Map<String, TextEditingController> _prixRecuControllers = {};
-  final Map<String, bool> _validationPrixRecu = {};
   Map<String, double> _remisesNouveauxArticles = {};
   final Set<String> _assignees = {};
   bool _chargement = true;
@@ -4980,33 +5384,70 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       widget.commande['statut'] == 'EN_ATTENTE' ||
       widget.commande['statut'] == 'EN_LIVRAISON';
 
-  int? get _montantValidation {
+  Widget _champPrixVenteAvecValidation(Map<String, dynamic> ligne) {
+    final id = ligne['id'].toString();
+    final controleur = _prixControllers[id]!;
+    final proposition = _prixInitialVente(ligne);
+    final catalogue = ligne['prix_unitaire'];
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextFormField(
+            key: ValueKey('prix-validation-$id'),
+            controller: controleur,
+            enabled: !_actionEnCours,
+            onChanged: (_) => setState(() {}),
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            decoration: const InputDecoration(
+              labelText: 'Prix de vente',
+              suffixText: 'FCFA',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+          ),
+          if (proposition != null && proposition != catalogue)
+            Wrap(
+              spacing: 8,
+              children: [
+                TextButton.icon(
+                  onPressed: _actionEnCours
+                      ? null
+                      : () => setState(() => controleur.text = '$proposition'),
+                  icon: const Icon(Icons.check, size: 18),
+                  label: const Text('Accepter le prix proposé'),
+                ),
+                TextButton(
+                  onPressed: _actionEnCours
+                      ? null
+                      : () => setState(() => controleur.text = '$catalogue'),
+                  child: Text('Revenir à $catalogue FCFA'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  int? get _montantValidation => _montantArticlesCommande();
+
+  int? _montantArticlesCommande({bool validerPrix = false}) {
     var montant = 0;
     for (final ligne in _lignes) {
-      final prix = int.tryParse(
-        _prixControllers[ligne['id'].toString()]?.text.trim() ?? '',
-      );
+      final prix = validerPrix
+          ? int.tryParse(
+              _prixControllers[ligne['id'].toString()]?.text.trim() ?? '',
+            )
+          : int.tryParse('${ligne['prix_unitaire']}');
       if (prix == null || prix < 0) return null;
       final remise = ligne['article_id'] == null
           ? _remisesNouveauxArticles[ligne['code']] ?? 0
           : 0.0;
       montant +=
           prixApresPromotion(prix, remise) * (ligne['quantite'] as num).toInt();
-    }
-    return montant;
-  }
-
-  int? get _montantReelEncaisse {
-    var montant = 0;
-    for (final ligne in _lignes) {
-      final prix = int.tryParse(
-        _prixRecuControllers[ligne['id'].toString()]?.text.trim() ??
-            ligne['prix_recu_client']?.toString() ??
-            ligne['prix_unitaire'].toString(),
-      );
-      if (prix == null || prix < 0) return null;
-      montant += prix * (ligne['quantite'] as num).toInt();
-      if (montant > 2147483647) return null;
     }
     return montant;
   }
@@ -5046,9 +5487,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   @override
   void dispose() {
     for (final controller in _prixControllers.values) {
-      controller.dispose();
-    }
-    for (final controller in _prixRecuControllers.values) {
       controller.dispose();
     }
     super.dispose();
@@ -5368,17 +5806,12 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         _monId = moi?.id;
         for (final ligne in lignes) {
           final id = ligne['id'].toString();
+          final prix = _attenteValidation
+              ? _prixEnValidation(ligne)
+              : ligne['prix_unitaire'];
           _prixControllers.putIfAbsent(
             id,
-            () =>
-                TextEditingController(text: ligne['prix_unitaire'].toString()),
-          );
-          _prixRecuControllers.putIfAbsent(
-            id,
-            () => TextEditingController(
-              text: (ligne['prix_recu_client'] ?? ligne['prix_unitaire'])
-                  .toString(),
-            ),
+            () => TextEditingController(text: '$prix'),
           );
         }
         _chargement = false;
@@ -5452,9 +5885,23 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                         autofocus: true,
                         onChanged: (valeur) =>
                             actualiser(() => recherche = valeur),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           labelText: 'Rechercher un article ou un code-barres',
-                          prefixIcon: Icon(Icons.search),
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: scannerCodeBarresDisponible
+                              ? IconButton(
+                                  tooltip: 'Scanner un code-barres',
+                                  onPressed: () async {
+                                    final code = await ouvrirScannerCodeBarres(
+                                      sheetContext,
+                                    );
+                                    if (code != null && sheetContext.mounted) {
+                                      actualiser(() => recherche = code.trim());
+                                    }
+                                  },
+                                  icon: const Icon(Icons.qr_code_scanner),
+                                )
+                              : null,
                         ),
                       ),
                       if (filtrerArticles(Donnees.produits, recherche).isEmpty)
@@ -5557,9 +6004,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       _prixControllers[id] = TextEditingController(
         text: produit.prixVente.toString(),
       );
-      _prixRecuControllers[id] = TextEditingController(
-        text: produit.prixVente.toString(),
-      );
     });
   }
 
@@ -5602,25 +6046,21 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     final frais = int.tryParse(
       (_fraisModifies ?? widget.commande['frais_livraison'])?.toString() ?? '0',
     );
-    if (frais == null || frais < 0 || _assignees.isEmpty || _paiement == null) {
+    if (_paiement == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Vérifiez le coût de livraison, le paiement et l’affectation.',
-          ),
-        ),
+        const SnackBar(content: Text('Sélectionnez un mode de paiement.')),
       );
       return;
     }
-    if (_lignes.any(
-      (ligne) => _validationPrixRecu[ligne['id'].toString()] != true,
-    )) {
+    if (frais == null || frais < 0) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Validez ou corrigez le prix de vente de chaque article.',
-          ),
-        ),
+        const SnackBar(content: Text('Vérifiez le coût de livraison.')),
+      );
+      return;
+    }
+    if (_assignees.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Attribuez le suivi à un employé.')),
       );
       return;
     }
@@ -5629,23 +6069,10 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       final prix = int.tryParse(
         _prixControllers[ligne['id'].toString()]!.text.trim(),
       );
-      final prixRecu = int.tryParse(
-        _prixRecuControllers[ligne['id'].toString()]!.text.trim(),
-      );
       if (prix == null || prix < 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Entrez un prix valide pour ${ligne['produit']}.'),
-          ),
-        );
-        return;
-      }
-      if (prixRecu == null || prixRecu < 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Entrez un prix de vente valide pour ${ligne['produit']}.',
-            ),
           ),
         );
         return;
@@ -5658,7 +6085,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         'code': ligne['code'],
         'quantite': ligne['quantite'],
         'prix_unitaire': prix,
-        'prix_recu_client': prixRecu,
         if (ligne['_quantite_initiale'] == null)
           if (ligne['image_produit_url'] case final String chemin)
             'photo_commande': chemin,
@@ -5725,14 +6151,25 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         builder: (dialogContext) => StatefulBuilder(
           builder: (context, actualiser) => AlertDialog(
             title: const Text('Valider la commande'),
-            content: CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              value: retraitALaLivraison,
-              onChanged: (value) =>
-                  actualiser(() => retraitALaLivraison = value ?? false),
-              title: const Text('Associer un retrait à la livraison'),
-              subtitle: const Text(
-                'Montant des articles uniquement, sur le compte du paiement choisi.',
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Total après validation : ${_montantArticlesCommande(validerPrix: true)! + frais} FCFA',
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: retraitALaLivraison,
+                    onChanged: (value) =>
+                        actualiser(() => retraitALaLivraison = value ?? false),
+                    title: const Text('Associer un retrait à la livraison'),
+                    subtitle: const Text(
+                      'Montant des articles uniquement, sur le compte du paiement choisi.',
+                    ),
+                  ),
+                ],
               ),
             ),
             actions: [
@@ -5787,6 +6224,10 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       final id = widget.commande['id'].toString();
       final commande = await Supa.getCommandeVente(id);
       final lignes = await Supa.getLignesCommandeVente(id);
+      if (_proprietaire) {
+        final contact = await Supa.getDemandeContactCommandeVente(id);
+        commande['client_telephone'] = contact['telephone_actuel'];
+      }
       if (!mounted) return;
       final resultat = await Navigator.of(context).push<bool>(
         MaterialPageRoute(
@@ -6365,6 +6806,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   const SizedBox(height: 12),
                   ListeArticlesFiltrable<Map<String, dynamic>>(
                     articles: _lignes,
+                    scannerRecherche: true,
                     texteRecherche: (ligne) =>
                         '${ligne['produit']} ${ligne['code']}',
                     construire: (context, ligne) => Padding(
@@ -6911,118 +7353,93 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
             (const {'A_ACCEPTER', 'EXPIREE'}.contains(_livraison?['statut']) &&
                 _livraison?['livreur_id'] == null &&
                 _livraison?['retrait_confirme_le'] == null));
+    final peutContacter =
+        _telephonePresent &&
+        _contactCharge &&
+        lienWhatsApp(_telephoneClient) != null &&
+        (_proprietaire ||
+            (widget.role == 'GESTIONNAIRE' &&
+                _contactGestionnaireAutorise &&
+                !_contactEnAttente));
     final aMenu =
-        (_proprietaire &&
-            (_attenteValidation ||
-                _ouverte ||
-                commande['statut'] == 'LIVREE')) ||
-        peutAnnuler ||
         peutModifier ||
-        (widget.role == 'GESTIONNAIRE' && commande['statut'] == 'EN_ATTENTE');
-
+        peutContacter ||
+        peutAnnuler ||
+        (_proprietaire &&
+            (_attenteValidation || _ouverte || commande['statut'] == 'LIVREE'));
+    final menu = PopupMenuButton(
+      itemBuilder: (_) => [
+        if (peutContacter)
+          PopupMenuItem(
+            onTap: () => ecrireSurWhatsApp(
+              context,
+              _telephoneClient,
+              message:
+                  'Bonjour ${commande['client']}, à propos de votre commande ${commande['reference']} :',
+            ),
+            child: const Text('Contacter le client'),
+          ),
+        if (_attenteValidation && _proprietaire)
+          PopupMenuItem(
+            onTap: _actionEnCours ? null : _rejeterCommande,
+            child: const Text('Rejeter'),
+          ),
+        if (peutAnnuler)
+          PopupMenuItem(
+            onTap: _actionEnCours ? null : _annulerCommandeNonLivree,
+            child: const Text('Annuler'),
+          ),
+        if (_proprietaire && _ouverte)
+          PopupMenuItem(
+            onTap: _actionEnCours ? null : _modifierPaiement,
+            child: const Text('Modifier le mode de paiement'),
+          ),
+        if (peutModifier)
+          PopupMenuItem(
+            onTap: _actionEnCours ? null : _modifierCommande,
+            child: const Text('Modifier'),
+          ),
+        if (!_chargement &&
+            _proprietaire &&
+            (_attenteValidation || _ouverte) &&
+            !peutModifier)
+          PopupMenuItem(
+            onTap: _actionEnCours ? null : _modifierFraisLivraison,
+            child: const Text('Modifier le coût de livraison'),
+          ),
+        // Le propriétaire peut demander le retour sans limite de temps.
+        if (commande['statut'] == 'LIVREE' && widget.role == 'PROPRIETAIRE')
+          PopupMenuItem(
+            child: const Text('Demander le retour'),
+            onTap: () {
+              if (!_actionEnCours) {
+                _demanderRetour();
+              }
+            },
+          ),
+        if (commande['statut'] == 'EN_ATTENTE' &&
+            _proprietaire &&
+            commandeSupprimable(commande, DateTime.now()) &&
+            !livraisonConfirmee &&
+            commande['livree_le'] == null &&
+            _livraison?['statut'] != 'LIVREE')
+          PopupMenuItem(
+            child: const Text('Supprimer', style: TextStyle(color: Colors.red)),
+            onTap: () {
+              if (!_actionEnCours) {
+                _supprimerCommande();
+              }
+            },
+          ),
+      ],
+    );
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
         title: Text(commande['reference'].toString()),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
-        actions: [
-          if ((aMenu &&
-                  !(livraisonConfirmee && widget.role != 'PROPRIETAIRE')) ||
-              _proprietaire ||
-              widget.role == 'GESTIONNAIRE')
-            PopupMenuButton(
-              itemBuilder: (BuildContext context) => [
-                if (_proprietaire || widget.role == 'GESTIONNAIRE')
-                  PopupMenuItem(
-                    enabled: !_contactEnCours && _contactCharge,
-                    onTap: _modifierTelephoneClient,
-                    child: const Text('Contact client'),
-                  ),
-                if (_attenteValidation && _proprietaire)
-                  PopupMenuItem(
-                    onTap: _actionEnCours ? null : _rejeterCommande,
-                    child: const Text('Rejeter'),
-                  ),
-                if (peutAnnuler)
-                  PopupMenuItem(
-                    onTap: _actionEnCours ? null : _annulerCommandeNonLivree,
-                    child: const Text('Annuler'),
-                  ),
-                if (_proprietaire && _ouverte)
-                  PopupMenuItem(
-                    onTap: _actionEnCours ? null : _modifierPaiement,
-                    child: const Text('Modifier le mode de paiement'),
-                  ),
-                if (peutModifier)
-                  PopupMenuItem(
-                    child: const Text('Modifier'),
-                    onTap: () {
-                      if (!_actionEnCours) {
-                        _modifierCommande();
-                      }
-                    },
-                  ),
-                if (!_chargement &&
-                    _proprietaire &&
-                    (_attenteValidation || _ouverte) &&
-                    !peutModifier)
-                  PopupMenuItem(
-                    onTap: _actionEnCours ? null : _modifierFraisLivraison,
-                    child: const Text('Modifier le coût de livraison'),
-                  ),
-                // Le propriétaire peut demander le retour sans limite de temps.
-                if (commande['statut'] == 'LIVREE' &&
-                    widget.role == 'PROPRIETAIRE')
-                  PopupMenuItem(
-                    child: const Text('Demander le retour'),
-                    onTap: () {
-                      if (!_actionEnCours) {
-                        _demanderRetour();
-                      }
-                    },
-                  ),
-                if (commande['statut'] == 'EN_ATTENTE' &&
-                    _proprietaire &&
-                    commandeSupprimable(commande, DateTime.now()) &&
-                    !livraisonConfirmee &&
-                    commande['livree_le'] == null &&
-                    _livraison?['statut'] != 'LIVREE')
-                  PopupMenuItem(
-                    child: const Text(
-                      'Supprimer',
-                      style: TextStyle(color: Colors.red),
-                    ),
-                    onTap: () {
-                      if (!_actionEnCours) {
-                        _supprimerCommande();
-                      }
-                    },
-                  ),
-              ],
-            ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: Center(
-              child: IconButton(
-                tooltip: 'Fermer la commande',
-                style: IconButton.styleFrom(
-                  fixedSize: const Size(44, 44),
-                  padding: EdgeInsets.zero,
-                  backgroundColor: const Color(0x2EFFFFFF),
-                  foregroundColor: Colors.white,
-                  overlayColor: const Color(0x33FFFFFF),
-                  shape: const CircleBorder(
-                    side: BorderSide(color: Color(0x66FFFFFF)),
-                  ),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: const Icon(Icons.close_rounded, size: 22),
-                onPressed: () => Navigator.pop(context, true),
-              ),
-            ),
-          ),
-        ],
+        actions: [if (aMenu) menu],
       ),
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
@@ -7046,6 +7463,19 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                         _CodeBarresCommande(
                           reference: commande['reference'].toString(),
                         ),
+                        if ((_proprietaire || widget.role == 'GESTIONNAIRE') &&
+                            _contactCharge)
+                          TextButton.icon(
+                            onPressed: _contactEnCours
+                                ? null
+                                : _modifierTelephoneClient,
+                            icon: const Icon(Icons.add_call),
+                            label: Text(
+                              _telephonePresent
+                                  ? 'Modifier le numéro'
+                                  : 'Ajouter le numéro du client',
+                            ),
+                          ),
                         if (_telephonePresent &&
                             (_proprietaire ||
                                 (widget.role == 'GESTIONNAIRE' &&
@@ -7063,15 +7493,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                             ),
                           ),
                         ],
-                        if (widget.role == 'GESTIONNAIRE' &&
-                            (_telephonePresent || _contactEnAttente) &&
-                            (!_contactGestionnaireAutorise ||
-                                !_contactCharge ||
-                                _contactEnAttente))
-                          const OutlinedButton(
-                            onPressed: null,
-                            child: Text('ÉCRIRE SUR WHATSAPP'),
-                          ),
                         if (_proprietaire && _telephonePresent)
                           CheckboxListTile(
                             contentPadding: EdgeInsets.zero,
@@ -7182,25 +7603,12 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                               : _totalModifie ?? commande['total'],
                           bold: true,
                         ),
-                        if (_attenteValidation && _proprietaire)
-                          _total(
-                            'Montant réellement encaissé',
-                            _montantReelEncaisse == null
-                                ? '—'
-                                : _montantReelEncaisse! +
-                                      (_fraisModifies ??
-                                          int.parse(
-                                            (commande['frais_livraison'] ?? 0)
-                                                .toString(),
-                                          )),
-                          ),
                         if (const {
                               'PROPRIETAIRE',
                               'GESTIONNAIRE',
                               'VENDEUR',
                             }.contains(widget.role) &&
                             const {
-                              'A_VALIDER',
                               'EN_ATTENTE',
                               'EN_LIVRAISON',
                               'LIVREE',
@@ -7273,6 +7681,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                       articles: List<Map<String, dynamic>>.from(
                                         entree.$2['lignes'] as List,
                                       ),
+                                      scannerRecherche: true,
                                       texteRecherche: (ligne) =>
                                           '${ligne['produit']} ${ligne['code']}',
                                       construire: (context, ligne) => Text(
@@ -7290,6 +7699,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     ),
                   ),
                 ListeArticlesFiltrable<Map<String, dynamic>>(
+                  scannerRecherche: !(_attenteValidation && _proprietaire),
                   actionsRecherche: _attenteValidation && _proprietaire
                       ? [
                           IconButton(
@@ -7299,13 +7709,14 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                 : _rechercherArticleACommande,
                             icon: const Icon(Icons.add_circle_outline),
                           ),
-                          IconButton(
-                            tooltip: 'Scanner un article',
-                            onPressed: _actionEnCours
-                                ? null
-                                : _scannerArticleACommande,
-                            icon: const Icon(Icons.qr_code_scanner),
-                          ),
+                          if (scannerCodeBarresDisponible)
+                            IconButton(
+                              tooltip: 'Scanner un article',
+                              onPressed: _actionEnCours
+                                  ? null
+                                  : _scannerArticleACommande,
+                              icon: const Icon(Icons.qr_code_scanner),
+                            ),
                           IconButton(
                             tooltip: 'Importer une photo',
                             onPressed: _actionEnCours
@@ -7354,6 +7765,16 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                             ? 'PROPRIETAIRE'
                                             : widget.role,
                                       ),
+                                    if (_prixInitialVente(ligne) != null)
+                                      Text(
+                                        'Prix initial : ${_prixInitialVente(ligne)} FCFA',
+                                      ),
+                                    if (_attenteValidation && _proprietaire)
+                                      _champPrixVenteAvecValidation(ligne)
+                                    else
+                                      Text(
+                                        'Prix de vente : ${ligne['prix_unitaire']} FCFA',
+                                      ),
                                     if (_statutsArticles[ligne['code']]?['actif'] ==
                                         false)
                                       const Text(
@@ -7374,126 +7795,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                           color: rougeC,
                                           fontWeight: FontWeight.bold,
                                         ),
-                                      ),
-                                    if (_attenteValidation &&
-                                        _proprietaire) ...[
-                                      TextFormField(
-                                        controller:
-                                            _prixControllers[ligne['id']
-                                                .toString()],
-                                        onChanged: (_) => setState(() {}),
-                                        keyboardType: TextInputType.number,
-                                        decoration: const InputDecoration(
-                                          labelText: 'Prix de vente',
-                                          suffixText: 'FCFA',
-                                        ),
-                                        validator: (value) {
-                                          final prix = int.tryParse(
-                                            value?.trim() ?? '',
-                                          );
-                                          return prix == null || prix < 0
-                                              ? 'Prix invalide'
-                                              : null;
-                                        },
-                                      ),
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: TextFormField(
-                                              controller:
-                                                  _prixRecuControllers[ligne['id']
-                                                      .toString()],
-                                              onChanged: (_) => setState(
-                                                () =>
-                                                    _validationPrixRecu.remove(
-                                                      ligne['id'].toString(),
-                                                    ),
-                                              ),
-                                              keyboardType:
-                                                  TextInputType.number,
-                                              inputFormatters: [
-                                                FilteringTextInputFormatter
-                                                    .digitsOnly,
-                                              ],
-                                              style: const TextStyle(
-                                                color: rougeC,
-                                              ),
-                                              decoration: InputDecoration(
-                                                labelText: 'Prix de vente',
-                                                suffixText: 'FCFA',
-                                                enabledBorder:
-                                                    OutlineInputBorder(
-                                                      borderSide: BorderSide(
-                                                        color: rougeC,
-                                                      ),
-                                                    ),
-                                                focusedBorder:
-                                                    OutlineInputBorder(
-                                                      borderSide: BorderSide(
-                                                        color: rougeC,
-                                                        width: 2,
-                                                      ),
-                                                    ),
-                                              ),
-                                              validator: (value) {
-                                                final prix = int.tryParse(
-                                                  value?.trim() ?? '',
-                                                );
-                                                return prix == null || prix < 0
-                                                    ? 'Prix invalide'
-                                                    : null;
-                                              },
-                                            ),
-                                          ),
-                                          IconButton(
-                                            tooltip: 'Valider ce prix',
-                                            onPressed: _actionEnCours
-                                                ? null
-                                                : () => setState(
-                                                    () =>
-                                                        _validationPrixRecu[ligne['id']
-                                                                .toString()] =
-                                                            true,
-                                                  ),
-                                            icon: const Icon(
-                                              Icons.check_circle,
-                                              color: vertC,
-                                            ),
-                                          ),
-                                          IconButton(
-                                            tooltip: 'Rejeter ce prix',
-                                            onPressed: _actionEnCours
-                                                ? null
-                                                : () => setState(
-                                                    () =>
-                                                        _validationPrixRecu[ligne['id']
-                                                                .toString()] =
-                                                            false,
-                                                  ),
-                                            icon: const Icon(
-                                              Icons.cancel,
-                                              color: rougeC,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      if (_validationPrixRecu[ligne['id']
-                                              .toString()] ==
-                                          false)
-                                        const Text(
-                                          'Prix refusé : corrigez-le puis validez-le.',
-                                          style: TextStyle(color: rougeC),
-                                        )
-                                      else if (_validationPrixRecu[ligne['id']
-                                              .toString()] ==
-                                          true)
-                                        const Text(
-                                          'Prix validé',
-                                          style: TextStyle(color: vertC),
-                                        ),
-                                    ] else
-                                      Text(
-                                        'Prix de vente : ${ligne['prix_unitaire']} FCFA',
                                       ),
                                     if (_attenteValidation &&
                                         _proprietaire &&
@@ -7521,10 +7822,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                             _prixControllers
                                                 .remove(id)
                                                 ?.dispose();
-                                            _prixRecuControllers
-                                                .remove(id)
-                                                ?.dispose();
-                                            _validationPrixRecu.remove(id);
                                           });
                                         },
                                 ),
@@ -7669,7 +7966,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
                     child: Text(
-                      'Après validation, l’offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 8 h à 14 h, heure du Cameroun. Après acceptation, le retrait doit être confirmé dans les 2 heures, puis la livraison effectuée en 4 heures.',
+                      'Après validation, l’offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 6 h à 15 h, heure du Cameroun. Après acceptation, le retrait doit être confirmé dans les 2 heures, puis la livraison effectuée en 4 heures.',
                       textAlign: TextAlign.center,
                     ),
                   ),
@@ -7767,7 +8064,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                 ],
                 if (_jeLivre) ...[
                   const SizedBox(height: 12),
-                  if (_livraison?['livrer_avant'] == null)
+                  if (_livraison?['livrer_avant'] == null &&
+                      scannerCodeBarresDisponible)
                     FilledButton.icon(
                       onPressed: _actionEnCours ? null : _ouvrirRetrait,
                       icon: const Icon(Icons.qr_code_scanner),

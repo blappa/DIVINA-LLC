@@ -1705,16 +1705,17 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                           suffixIcon: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              IconButton(
-                                tooltip: 'Scanner',
-                                icon: const Icon(Icons.qr_code_scanner),
-                                onPressed: () async => _ajouter(
-                                  await scannerArticleCatalogue(
-                                    context,
-                                    _catalogueComplet,
+                              if (scannerCodeBarresDisponible)
+                                IconButton(
+                                  tooltip: 'Scanner un code-barres',
+                                  icon: const Icon(Icons.qr_code_scanner),
+                                  onPressed: () async => _ajouter(
+                                    await scannerArticleCatalogue(
+                                      context,
+                                      _catalogueComplet,
+                                    ),
                                   ),
                                 ),
-                              ),
                               IconButton(
                                 tooltip: 'Importer plusieurs photos',
                                 icon: const Icon(Icons.photo_camera_outlined),
@@ -2098,6 +2099,7 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
             children: [
               ListeArticlesFiltrable<({Produit produit, int quantite})>(
                 articles: cartItems,
+                scannerRecherche: true,
                 texteRecherche: (item) =>
                     '${item.produit.nom} ${item.produit.code}',
                 construire: (context, item) => Padding(

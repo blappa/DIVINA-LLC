@@ -121,6 +121,22 @@ class SuiviVentesJour extends StatefulWidget {
 
 class _SuiviVentesJourState extends State<SuiviVentesJour> {
   String _recherche = '';
+  final _rechercheController = TextEditingController();
+
+  @override
+  void dispose() {
+    _rechercheController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scannerRecherche() async {
+    final code = await ouvrirScannerCodeBarres(context);
+    if (code == null || !mounted) return;
+    setState(() {
+      _recherche = code.trim();
+      _rechercheController.text = _recherche;
+    });
+  }
 
   bool _correspondRechercheCommande(Map<String, dynamic> commande) {
     final recherche = _recherche.trim().toLowerCase();
@@ -195,10 +211,18 @@ class _SuiviVentesJourState extends State<SuiviVentesJour> {
               ],
             ),
           TextField(
+            controller: _rechercheController,
             onChanged: (valeur) => setState(() => _recherche = valeur),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: 'Rechercher une référence, un client ou un article',
-              prefixIcon: Icon(Icons.search),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: scannerCodeBarresDisponible
+                  ? IconButton(
+                      tooltip: 'Scanner un code-barres',
+                      onPressed: _scannerRecherche,
+                      icon: const Icon(Icons.qr_code_scanner),
+                    )
+                  : null,
               border: OutlineInputBorder(),
               isDense: true,
             ),

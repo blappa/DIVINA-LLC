@@ -150,7 +150,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('SCANNER'),
+        find.byTooltip('Scanner un code-barres'),
         scannerVisible ? findsOneWidget : findsNothing,
       );
       expect(tester.takeException(), isNull);
@@ -317,6 +317,7 @@ void main() {
     demandes.add({
       'id': 'demande-1',
       'reference': 'APP-TEST',
+      'code': '001',
       'produit': 'Article refusé',
       'quantite': 2,
       'statut': 'REFUSEE',
@@ -327,7 +328,7 @@ void main() {
       const MaterialApp(home: ApprovisionnementPage(role: 'Propriétaire')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('APP-TEST · Article refusé'), findsOneWidget);
+    expect(find.text('001 · Article refusé'), findsOneWidget);
     await tester.tap(find.byTooltip('Actions de la demande'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Archiver'));
@@ -335,7 +336,7 @@ void main() {
     expect(actionsDemandes, ['archiver']);
     await tester.tap(find.text('Archives'));
     await tester.pumpAndSettle();
-    expect(find.text('APP-TEST · Article refusé'), findsOneWidget);
+    expect(find.text('001 · Article refusé'), findsOneWidget);
     await tester.tap(find.byTooltip('Actions de la demande'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Supprimer définitivement'));
@@ -475,7 +476,7 @@ void main() {
       const MaterialApp(home: ApprovisionnementPage(role: 'Propriétaire')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('SCANNER'));
+    await tester.tap(find.byTooltip('Scanner un code-barres'));
     tester.state<NavigatorState>(find.byType(Navigator)).pop('00123');
     await tester.pumpAndSettle();
     expect(find.text('Local'), findsOneWidget);
@@ -504,18 +505,17 @@ void main() {
       ),
     );
 
-    expect(find.text('Produit : Article en rupture'), findsOneWidget);
+    expect(find.text('Article en rupture'), findsOneWidget);
     expect(find.text('IMPRIMER L’ÉTIQUETTE'), findsOneWidget);
     expect(find.text('Code 00123'), findsNothing);
-    expect(
+    final quantityField = tester.widget<TextField>(
       find.byWidgetPredicate(
         (widget) =>
             widget is TextField &&
-            widget.decoration?.labelText == 'Quantité reçue *' &&
-            widget.autofocus,
+            widget.decoration?.labelText == 'Quantité reçue *',
       ),
-      findsOneWidget,
     );
+    expect(quantityField.focusNode?.hasFocus, isTrue);
   });
 
   testWidgets('shows purchase prices in supplier currency only to the owner', (
@@ -603,14 +603,18 @@ void main() {
       tester.widget<ArticleImage>(find.byType(ArticleImage)).chemin,
       'https://example.com/article.png',
     );
-    await tester.tap(find.text('SCANNER'));
+    await tester.tap(find.byTooltip('Scanner un code-barres'));
     tester.state<NavigatorState>(find.byType(Navigator)).pop('00123');
     await tester.pumpAndSettle();
-    expect(find.text('Produit : Article'), findsOneWidget);
+    expect(find.text('Article'), findsWidgets);
     expect(find.text('IMPRIMER L’ÉTIQUETTE'), findsOneWidget);
     expect(
-      tester.widget<ArticleImage>(find.byType(ArticleImage)).chemin,
-      'https://example.com/article.png',
+      find
+          .byType(ArticleImage)
+          .evaluate()
+          .map((element) => (element.widget as ArticleImage).chemin)
+          .every((chemin) => chemin == 'https://example.com/article.png'),
+      isTrue,
     );
   });
 

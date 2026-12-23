@@ -42,7 +42,9 @@ void main() {
             }
             autorisees =
                 (jsonDecode(request.body) as Map)['autorisees'] as bool;
-            result = {'id': true};
+            result = [
+              {'id': true},
+            ];
           } else {
             result = [
               {'autorisees': autorisees},
@@ -63,6 +65,8 @@ void main() {
               for (final id in exclusions) {'employe_id': id},
             ];
           }
+        } else if (request.url.path == '/rest/v1/rpc/obtenir_groupes_entites') {
+          result = [];
         } else if (request.url.path == '/rest/v1/employes') {
           result = [
             {

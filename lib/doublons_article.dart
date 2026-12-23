@@ -159,6 +159,7 @@ Future<bool> confirmerCreationMalgreDoublons(
                   if (correspondances.isNotEmpty)
                     ListeArticlesFiltrable<CorrespondanceArticle>(
                       articles: correspondances,
+                      scannerRecherche: true,
                       texteRecherche: (correspondance) =>
                           '${correspondance.produit.nom} ${correspondance.produit.code}',
                       construire: (context, correspondance) => ListTile(

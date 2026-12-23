@@ -1,7 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'messages_erreur.dart';
@@ -1051,8 +1049,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                         }),
                         icon: const Icon(Icons.clear),
                       ),
-                    if (defaultTargetPlatform == TargetPlatform.android ||
-                        defaultTargetPlatform == TargetPlatform.iOS)
+                    if (scannerCodeBarresDisponible)
                       IconButton(
                         tooltip: 'Scanner un article',
                         onPressed: _scannerArticle,
@@ -1136,6 +1133,7 @@ class _ArticlesArchivesPageState extends State<ArticlesArchivesPage> {
   List<ArticleStockInfo>? _articles;
   String? _erreur;
   String _recherche = '';
+  final _rechercheController = TextEditingController();
   final Set<String> _enCours = {};
 
   @override
@@ -1155,6 +1153,21 @@ class _ArticlesArchivesPageState extends State<ArticlesArchivesPage> {
     } catch (error) {
       if (mounted) setState(() => _erreur = texteErreur(error));
     }
+  }
+
+  @override
+  void dispose() {
+    _rechercheController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scannerRecherche() async {
+    final code = await ouvrirScannerCodeBarres(context);
+    if (code == null || !mounted) return;
+    setState(() {
+      _recherche = code.trim();
+      _rechercheController.text = _recherche;
+    });
   }
 
   Future<void> _agir(ArticleStockInfo info, {required bool supprimer}) async {
@@ -1270,10 +1283,18 @@ class _ArticlesArchivesPageState extends State<ArticlesArchivesPage> {
               Padding(
                 padding: const EdgeInsets.all(12),
                 child: TextField(
+                  controller: _rechercheController,
                   onChanged: (valeur) => setState(() => _recherche = valeur),
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     labelText: 'Rechercher un article ou un code-barres',
-                    prefixIcon: Icon(Icons.search),
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: scannerCodeBarresDisponible
+                        ? IconButton(
+                            tooltip: 'Scanner un code-barres',
+                            onPressed: _scannerRecherche,
+                            icon: const Icon(Icons.qr_code_scanner),
+                          )
+                        : null,
                   ),
                 ),
               ),

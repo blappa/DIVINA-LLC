@@ -167,12 +167,12 @@ status = 302
 
 [[redirects]]
 from = "/divina.apk"
-to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.11/divina-1.0.11-arm64.apk"
+to = "/divina-1.0.19-arm64.apk"
 status = 302
 
 [[redirects]]
 from = "/divina-arm32.apk"
-to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.11/divina-1.0.11-arm32.apk"
+to = "/divina-1.0.19-arm32.apk"
 status = 302
 
 [[redirects]]

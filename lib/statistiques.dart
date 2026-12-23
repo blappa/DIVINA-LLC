@@ -499,6 +499,15 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
   Widget build(BuildContext context) {
     final maintenant = heureCameroun(DateTime.now());
     final caMois = Donnees.caMois;
+    final totalMoisCourant = caMois.isEmpty ? 0 : caMois.last['ca'] as int;
+    final totalMoisPrecedent = caMois.length < 2
+        ? 0
+        : caMois[caMois.length - 2]['ca'] as int;
+    final differenceMois = totalMoisCourant - totalMoisPrecedent;
+    final comparaisonMois = totalMoisPrecedent == 0
+        ? (totalMoisCourant == 0 ? '+0.0%' : 'Nouveau')
+        : '${differenceMois >= 0 ? '+' : ''}'
+              '${(differenceMois / totalMoisPrecedent * 100).toStringAsFixed(1)}%';
     final debutPeriode = _debutPeriodeCa(
       maintenant,
       periode,
@@ -1034,9 +1043,9 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                           ),
                           const SizedBox(width: 10),
                           Text(
-                            diff >= 0 ? '+$pct% ✅' : '$pct% 🔻',
+                            comparaisonMois,
                             style: TextStyle(
-                              color: diff >= 0 ? vertC : rougeC,
+                              color: differenceMois >= 0 ? vertC : rougeC,
                               fontWeight: FontWeight.w900,
                               fontSize: 16,
                             ),
@@ -1061,6 +1070,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 if (tops.isNotEmpty)
                   ListeArticlesFiltrable<MapEntry<int, TopProduit>>(
                     articles: tops.asMap().entries,
+                    scannerRecherche: true,
                     texteRecherche: (entry) =>
                         '${entry.value.nom} ${entry.value.code}',
                     construire: (context, entry) {

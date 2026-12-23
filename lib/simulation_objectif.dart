@@ -248,6 +248,7 @@ class SimulationObjectifPage extends StatefulWidget {
 
 class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   String _rechercheRapport = '';
+  final _rechercheRapportCtrl = TextEditingController();
   final _montantCtrl = TextEditingController();
   final _prixMinCtrl = TextEditingController();
   final _prixMaxCtrl = TextEditingController();
@@ -412,6 +413,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   @override
   void dispose() {
     _actualisationDebut?.cancel();
+    _rechercheRapportCtrl.dispose();
     _montantCtrl.dispose();
     _prixMinCtrl.dispose();
     _prixMaxCtrl.dispose();
@@ -3585,10 +3587,28 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           ),
         ),
         TextField(
+          controller: _rechercheRapportCtrl,
           onChanged: (valeur) => setState(() => _rechercheRapport = valeur),
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             labelText: 'Rechercher un article ou un code-barres',
-            prefixIcon: Icon(Icons.search),
+            prefixIcon: const Icon(Icons.search),
+            suffixIcon: scannerCodeBarresDisponible
+                ? IconButton(
+                    tooltip: 'Scanner un code-barres',
+                    onPressed: () async {
+                      final produit = await scannerArticleCatalogue(
+                        context,
+                        Donnees.produits,
+                      );
+                      if (produit == null || !mounted) return;
+                      setState(() {
+                        _rechercheRapport = produit.code;
+                        _rechercheRapportCtrl.text = produit.code;
+                      });
+                    },
+                    icon: const Icon(Icons.qr_code_scanner),
+                  )
+                : null,
           ),
         ),
         if (_bonSimulation != null)

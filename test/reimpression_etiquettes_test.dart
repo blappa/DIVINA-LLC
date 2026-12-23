@@ -97,6 +97,16 @@ void main() {
             result = [];
           case '/rest/v1/rpc/obtenir_groupes_entites':
             result = [];
+          case '/rest/v1/rpc/demander_reimpression_etiquette':
+            final params = jsonDecode(request.body) as Map<String, dynamic>;
+            final demande = {
+              'id': 'manager-${params['p_code']}',
+              'produit': 'Article ${params['p_code']}',
+              'code': params['p_code'],
+              'statut': 'A_VALIDER',
+            };
+            demandes.add(demande);
+            result = demande;
           case '/rest/v1/format_etiquettes':
             result = [
               {'largeur_mm': null, 'hauteur_mm': null},
@@ -170,12 +180,56 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.text('SCANNER'),
+        find.byTooltip('Scanner un code-barres'),
         scannerVisible ? findsOneWidget : findsNothing,
       );
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets(
+    'le gestionnaire voit sa demande en attente et peut l’ouvrir en aperçu',
+    (tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      Donnees.produits = [article(1)];
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ReimpressionEtiquettesPage(role: 'GESTIONNAIRE'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: 'état initial');
+      await tester.tap(find.byKey(const ValueKey('queue-1')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('DEMANDES À IMPRIMER (1)'), findsOneWidget);
+      expect(find.text('En attente de validation'), findsOneWidget);
+      expect(find.byKey(const ValueKey('print-selected')), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(find.byKey(const ValueKey('print-selected')))
+            .onPressed,
+        isNull,
+      );
+      expect(find.text('100 FCFA'), findsOneWidget);
+      final layoutException = tester.takeException();
+      expect(
+        layoutException,
+        isNull,
+        reason: layoutException is FlutterError
+            ? layoutException.toStringDeep()
+            : '$layoutException',
+      );
+    },
+  );
 
   testWidgets('le propriétaire annule ou supprime après confirmation', (
     tester,
@@ -488,17 +542,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('APERÇU DE L’ÉTIQUETTE'), findsOneWidget);
+    expect(find.text('PREVIEW'), findsOneWidget);
     expect(
       find.text(
-        'Sélectionnez un article à gauche pour prévisualiser son étiquette',
+        'Sélectionnez un article à gauche ou scannez un code-barres pour prévisualiser et imprimer son étiquette.',
       ),
       findsOneWidget,
     );
-    expect(
-      find.text('0 article sélectionné · 0 étiquette au total'),
-      findsOneWidget,
-    );
+    expect(find.text('Imprimer les étiquettes (0)'), findsOneWidget);
     expect(
       tester
           .widget<FilledButton>(find.byKey(const ValueKey('print-selected')))
@@ -506,29 +557,24 @@ void main() {
       isNull,
     );
 
-    await tester.tap(find.byKey(const ValueKey('select-all-visible')));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('2 articles sélectionnés · 2 étiquettes au total'),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const ValueKey('select-all-visible')));
-    await tester.pumpAndSettle();
-    expect(
-      find.text('0 article sélectionné · 0 étiquette au total'),
-      findsOneWidget,
-    );
-    await tester.tap(find.byKey(const ValueKey('select-1234567890123')));
+    await tester.tap(find.byKey(const ValueKey('queue-1234567890123')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('copies-plus-1234567890123')));
+    await tester.pump();
     await tester.tap(find.byKey(const ValueKey('copies-plus-1234567890123')));
-    await tester.tap(find.byKey(const ValueKey('copies-stock-1234567890123')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('copies-minus-1234567890123')));
     await tester.pumpAndSettle();
     expect(
-      find.text('1 article sélectionné · 5 étiquettes au total'),
+      find.text('Imprimer les étiquettes (2)'),
       findsOneWidget,
+      reason: tester
+          .widgetList<Text>(find.byType(Text))
+          .map((text) => text.data)
+          .toList()
+          .toString(),
     );
-    expect(find.text('Article de démonstration'), findsNWidgets(2));
+    expect(find.text('Article de démonstration'), findsWidgets);
 
     await tester.tap(find.byType(DropdownButton<String>));
     await tester.pumpAndSettle();
@@ -539,7 +585,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('print-selected')));
 
-    expect(aImprimer, hasLength(5));
+    expect(aImprimer, hasLength(2));
     expect(aImprimer!.every((item) => item.code == produit.code), isTrue);
     expect(formatImpression!.width, closeTo(40 * PdfPageFormat.mm, 0.001));
     expect(formatImpression!.height, closeTo(25 * PdfPageFormat.mm, 0.001));

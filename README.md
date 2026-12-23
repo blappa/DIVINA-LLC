@@ -143,11 +143,11 @@ app.
    ```
 
    Confirm the statement updates exactly one employee row.
-3. Configure the Supabase Auth Site URL and allowed redirect URLs for the
-   deployed application (`https://beautiful-sundae-68aea7.netlify.app/**`),
-   and configure email delivery so employee invitations and owner password
-   recovery links can be received. Set the Auth Site URL to the production app
-   URL so recovery emails return to DIVINA. The web client uses the implicit
+3. Set the Supabase Auth Site URL to the deployed application
+   (`https://beautiful-sundae-68aea7.netlify.app`) so employee invitations and
+   password recovery links return to DIVINA. Employee invitations use a
+   one-time link that the owner copies. Only email-based password recovery
+   requires an email delivery service. The web client uses the implicit
    auth flow for recovery links so they can be opened in a different browser
    from the one that requested them. Request a fresh reset email after
    deploying an auth-flow change. Expired or used links only allow requesting
@@ -169,23 +169,33 @@ app.
    supabase --version
    ```
 
-   Then link the project, apply the migration, and deploy the Edge Function.
-   Supabase injects the project's secret API key into Edge Functions; do not
-   copy it into Flutter, the terminal command, or chat.
+   Use the project reference from `_supabaseUrl` in `lib/app.dart`. Deploy the
+   invitation function separately from the Flutter builds and database
+   migrations. Supabase injects the secret API key into Edge Functions.
+   Keep it out of Flutter, terminal commands and chat.
 
    ```powershell
-   supabase link --project-ref lhivrbedpirukmzxyorx
-   supabase db push --remote
-   supabase functions deploy create-employee
+   $projectRef = 'vwptkubdxljzrvzmqfgf'
+   supabase link --project-ref $projectRef
+   # For database setup, review pending migrations before applying them.
+   supabase db push --dry-run --remote=$projectRef
+   supabase functions deploy create-employee --remote=$projectRef --use-api
+   supabase functions list --remote=$projectRef
+   curl.exe -i -X OPTIONS "https://$projectRef.supabase.co/functions/v1/create-employee"
    ```
+
+   Confirm that `create-employee` is active with JWT verification enabled and
+   that the preflight returns HTTP 200. This check sends no invitation.
 
 5. Open the app, select **PROPRIETAIRE**, and sign in with the owner's Auth
    email and temporary password. On first sign-in, the app asks the owner to
    choose a new password. The owner can then invite employees from the
    Employees section. Existing employees without an email can be invited by
    editing their profile and adding one; new employees can be invited from the
-   same section. Each employee accepts the email invitation and chooses a
-   password on first app entry, then signs in with that email and password.
+   same section. In **Lien d’invitation**, choose **COPIER LE LIEN** before
+   closing the dialog. Deliver the one-time link privately to the intended
+   employee. DIVINA sends no automatic email. The employee opens the link,
+   chooses a password, then signs in with their email and password.
    An email already registered in Auth cannot receive a new invitation; use
    another email or recover the existing account instead.
    Profile edits and access changes target the employee's unique ID, so

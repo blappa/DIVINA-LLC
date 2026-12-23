@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:divina_shopping/commandes_vente.dart';
+import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/ventes_jour.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -55,6 +56,7 @@ void main() {
   var retraitsIndisponibles = false;
   var recuInaccessible = false;
   var lecturesCommandes = 0;
+  final archivages = <String>[];
   final preuves = <String>{};
   final impression = _ImpressionTest();
   final maintenant = DateTime.now();
@@ -165,6 +167,12 @@ void main() {
           response = [
             for (final id in preuves) {'commande_id': id},
           ];
+        } else if (request.url.path == '/rest/v1/rpc/archiver_commande_vente') {
+          archivages.add(
+            (jsonDecode(request.body) as Map<String, dynamic>)['p_commande_id']
+                .toString(),
+          );
+          response = null;
         } else if (request.url.path ==
             '/rest/v1/rpc/get_suivi_commandes_vente') {
           if (suiviIndisponible) {
@@ -250,6 +258,41 @@ void main() {
       }),
     );
   });
+
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets('Placer une commande sur mobile et bureau pour $role', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CommandesVentePage(role: role, integre: role != 'PROPRIETAIRE'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Placer une commande'), findsOneWidget);
+      expect(find.text('Placer une commande'), findsNothing);
+      await tester.tap(find.byTooltip('Placer une commande'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<NouvelleCommandeVentePage>(
+              find.byType(NouvelleCommandeVentePage),
+            )
+            .role,
+        role,
+      );
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      tester.view.physicalSize = const Size(1200, 900);
+      await tester.pumpAndSettle();
+      expect(find.text('Placer une commande'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final largeur in [320.0, 390.0, 900.0, 1800.0]) {
     testWidgets('liste responsive avec et sans étoile à $largeur', (
@@ -385,7 +428,8 @@ void main() {
       expect(find.text('Voir la preuve de paiement'), findsNothing);
       expect(find.text('Remplacer la preuve de paiement'), findsNothing);
       expect(find.text('Supprimer la preuve de paiement'), findsNothing);
-      expect(find.text('Partager par WhatsApp'), findsOneWidget);
+      expect(find.text('Partager par WhatsApp'), findsNothing);
+      expect(find.text('Archiver'), findsOneWidget);
       expect(find.text('Imprimer le reçu PDF'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
@@ -553,19 +597,21 @@ void main() {
     await tester.pumpWidget(
       const MaterialApp(home: VentesJourPage(role: 'VENDEUR')),
     );
-    final cible = find.text('JOUR-20 · Client');
+    final cible = find.text('JOUR-20');
     await tester.runAsync(() async {
       for (var i = 0; i < 100; i++) {
         await Future<void>.delayed(const Duration(milliseconds: 30));
         await tester.pump();
-        if (find.text('Commandes du jour et en cours').evaluate().isNotEmpty)
-          break;
+        if (find.text('JOUR-0').evaluate().isNotEmpty) break;
       }
     });
     await tester.scrollUntilVisible(
       cible,
       400,
-      scrollable: find.byType(Scrollable).first,
+      scrollable: find.descendant(
+        of: find.byType(CustomScrollView),
+        matching: find.byType(Scrollable),
+      ),
     );
     await tester.pumpAndSettle();
     final avant = tester.getTopLeft(cible).dy;
@@ -591,7 +637,7 @@ void main() {
   });
 
   for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR']) {
-    testWidgets('$role imprime le reçu depuis le menu de la commande', (
+    testWidgets('$role imprime le reçu depuis le détail de la commande', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(1400, 1600);
@@ -604,14 +650,57 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Imprimer le reçu PDF'), findsNothing);
-      await tester.tap(find.byTooltip('Options de la commande').first);
+      await tester.tap(find.byTooltip('Voir la commande').first);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Imprimer le reçu PDF'));
+      await tester.tap(find.text('IMPRIMER LE REÇU CLIENT'));
       await tester.pumpAndSettle();
       expect(impression.name, 'recu-CMD-4.pdf');
       expect(ascii.decode(impression.bytes!.take(4).toList()), '%PDF');
     });
   }
+
+  testWidgets('le menu de commande archive sans ouvrir la trésorerie', (
+    tester,
+  ) async {
+    archivages.clear();
+    final anciennesVentes = List<Map<String, dynamic>>.from(Donnees.ventesJour);
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesVentePage(role: 'GESTIONNAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Options de la commande').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Archiver'), findsOneWidget);
+    expect(find.text('Imprimer le reçu PDF'), findsOneWidget);
+    await tester.tap(find.text('Archiver'));
+    await tester.pumpAndSettle();
+
+    expect(archivages, ['1']);
+    expect(Donnees.ventesJour, anciennesVentes);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('le reçu PDF peut être imprimé depuis le menu de la commande', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    impression.bytes = null;
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesVentePage(role: 'GESTIONNAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Options de la commande').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Imprimer le reçu PDF'));
+    await tester.pumpAndSettle();
+
+    expect(impression.name, 'recu-CMD-4.pdf');
+    expect(ascii.decode(impression.bytes!.take(4).toList()), '%PDF');
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('le reçu inaccessible est signalé sans impression', (
     tester,
@@ -627,9 +716,9 @@ void main() {
       const MaterialApp(home: CommandesVentePage(role: 'VENDEUR')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Options de la commande').first);
+    await tester.tap(find.byTooltip('Voir la commande').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Imprimer le reçu PDF'));
+    await tester.tap(find.text('IMPRIMER LE REÇU CLIENT'));
     await tester.pumpAndSettle();
     expect(impression.bytes, isNull);
     expect(
@@ -664,10 +753,9 @@ void main() {
       const MaterialApp(home: CommandesVentePage(role: 'VENDEUR')),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Options de la commande').first);
+    await tester.tap(find.byTooltip('Voir la commande').first);
     await tester.pumpAndSettle();
-    expect(find.text('Imprimer le reçu PDF'), findsNothing);
-    expect(find.text('Importer la preuve de paiement'), findsNothing);
+    expect(find.text('IMPRIMER LE REÇU CLIENT'), findsNothing);
   });
 
   for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR']) {
@@ -699,10 +787,11 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        expect(find.byTooltip('Partager par WhatsApp'), findsWidgets);
         await tester.tap(find.byTooltip('Options de la commande').first);
         await tester.pumpAndSettle();
-        expect(find.text('Partager par WhatsApp'), findsOneWidget);
-        Navigator.of(tester.element(find.text('Partager par WhatsApp'))).pop();
+        expect(find.text('Partager par WhatsApp'), findsNothing);
+        Navigator.of(tester.element(find.text('Archiver'))).pop();
         await tester.pumpAndSettle();
       }
     });
@@ -730,11 +819,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Options de la commande').first);
     await tester.pumpAndSettle();
+    expect(find.text('Archiver'), findsOneWidget);
     expect(find.text('Imprimer le reçu PDF'), findsOneWidget);
-    expect(find.text('Partager par WhatsApp'), findsOneWidget);
+    expect(find.text('Partager par WhatsApp'), findsNothing);
     expect(
-      tester.getSize(find.text('Imprimer le reçu PDF')).width,
-      greaterThanOrEqualTo(200),
+      tester.getSize(find.text('Archiver')).width,
+      greaterThanOrEqualTo(60),
     );
     expect(find.textContaining('Créée le ', skipOffstage: false), findsWidgets);
     expect(tester.takeException(), isNull);
@@ -753,12 +843,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Options de la commande').first);
     await tester.pumpAndSettle();
-    final libelle = find.text('Imprimer le reçu PDF');
+    final libelle = find.text('Archiver');
     expect(libelle, findsOneWidget);
-    expect(tester.getSize(libelle).width, greaterThanOrEqualTo(200));
+    expect(find.text('Imprimer le reçu PDF'), findsOneWidget);
+    expect(tester.getSize(libelle).width, greaterThanOrEqualTo(60));
     final paragraph = tester.renderObject<RenderParagraph>(libelle);
     final boxes = paragraph.getBoxesForSelection(
-      TextSelection(baseOffset: 0, extentOffset: 'Imprimer le reçu PDF'.length),
+      TextSelection(baseOffset: 0, extentOffset: 'Archiver'.length),
     );
     expect(boxes.map((box) => box.top).toSet().length, lessThanOrEqualTo(2));
     expect(tester.takeException(), isNull);
@@ -848,7 +939,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Filtres'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    final statut = find.byType(DropdownButtonFormField<String>).last;
+    await tester.ensureVisible(statut);
+    await tester.tap(statut);
     await tester.pumpAndSettle();
     await tester.tap(find.text('En livraison').last);
     await tester.pumpAndSettle();
@@ -929,19 +1022,22 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Filtres'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
+    final statut = find.byType(DropdownButtonFormField<String>).last;
+    await tester.ensureVisible(statut);
+    await tester.pumpAndSettle();
+    await tester.tap(statut);
     await tester.pumpAndSettle();
     await tester.tap(find.text('En livraison').last);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.textContaining('CMD-1'), findsOneWidget);
-    expect(find.textContaining('CMD-4'), findsNothing);
+    expect(find.text('CMD-1'), findsOneWidget);
+    expect(find.text('CMD-4'), findsNothing);
     await tester.scrollUntilVisible(
-      find.textContaining('CMD-3'),
+      find.text('CMD-3'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.textContaining('CMD-3'), findsOneWidget);
+    expect(find.text('CMD-3'), findsOneWidget);
   });
 
   testWidgets('combine créateur, statut et période puis réinitialise', (

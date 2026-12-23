@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io' show Directory;
 import 'dart:typed_data';
 
 import 'package:divina_shopping/app.dart';
@@ -9,6 +10,7 @@ import 'package:divina_shopping/reconnaissance_photo.dart';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -24,6 +26,13 @@ class _StockageTest extends GotrueAsyncStorage {
   @override
   Future<void> setItem({required String key, required String value}) async {}
 }
+
+Finder _champsPrixVente() => find.byWidgetPredicate((widget) {
+  if (widget is! TextFormField) return false;
+  final cle = widget.key;
+  return cle is ObjectKey ||
+      (cle is ValueKey<String> && cle.value.startsWith('prix-recu-'));
+});
 
 class _SelecteurPhotoTest extends ImagePickerPlatform {
   @override
@@ -57,6 +66,11 @@ void main() {
   final remises = <Map<String, dynamic>>[];
   Map<String, dynamic>? modification;
   setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (_) async => Directory.systemTemp.path,
+        );
     stocks.clear();
     remises.clear();
     modification = null;
@@ -181,7 +195,7 @@ void main() {
     testWidgets('$role shows photo counts in selection and order', (
       tester,
     ) async {
-      await tester.binding.setSurfaceSize(const Size(1000, 1000));
+      await tester.binding.setSurfaceSize(const Size(1000, 1200));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final oldProducts = Donnees.produits;
       addTearDown(() => Donnees.produits = oldProducts);
@@ -219,10 +233,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('Quantité : 1'), findsOneWidget);
       expect(find.text('3 photos'), findsOneWidget);
-      expect(
-        find.widgetWithText(TextFormField, 'Prix de vente'),
-        findsOneWidget,
-      );
+      expect(_champsPrixVente(), findsOneWidget);
     });
   }
 
@@ -264,15 +275,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Choisir dans la galerie'));
     await tester.pumpAndSettle();
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(seconds: 1)),
+    final choix = find.text(
+      'Vérifiez la photo et choisissez l’article correspondant.',
     );
+    for (var i = 0; i < 80 && choix.evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     await tester.pumpAndSettle();
     expect(find.textContaining('Impossible de traiter la photo'), findsNothing);
-    expect(
-      find.text('Vérifiez la photo et choisissez l’article correspondant.'),
-      findsOneWidget,
-    );
+    expect(choix, findsOneWidget);
     await tester.tap(find.byType(ArticleImage).last);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Photo suivante'));
@@ -312,7 +326,7 @@ void main() {
   ) async {
     final oldProducts = Donnees.produits;
     addTearDown(() => Donnees.produits = oldProducts);
-    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    await tester.binding.setSurfaceSize(const Size(800, 1100));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     Donnees.produits = [
       Produit(
@@ -330,10 +344,12 @@ void main() {
       const MaterialApp(home: NouvelleCommandeVentePage(role: 'VENDEUR')),
     );
     await tester.pumpAndSettle();
-    Finder totalArticles() => find.ancestor(
-      of: find.text('Nombre d’articles'),
-      matching: find.byType(Row),
-    );
+    Finder totalArticles() => find
+        .ancestor(
+          of: find.text('Nombre d’articles'),
+          matching: find.byType(Row),
+        )
+        .first;
     expect(
       find.descendant(of: totalArticles(), matching: find.text('0')),
       findsOneWidget,
@@ -365,7 +381,10 @@ void main() {
       find.descendant(of: totalArticles(), matching: find.text('3')),
       findsOneWidget,
     );
-    await tester.tap(find.byTooltip('Ajouter une unité').last);
+    final ajouterUnite = find.byTooltip('Ajouter une unité').last;
+    await tester.ensureVisible(ajouterUnite);
+    await tester.pumpAndSettle();
+    await tester.tap(ajouterUnite);
     await tester.pumpAndSettle();
     expect(find.text('Stock épuisé pour cet article'), findsOneWidget);
     expect(
@@ -449,6 +468,7 @@ void main() {
           home: NouvelleCommandeVentePage(
             role: role,
             commandeExistante: const {
+              'statut': 'A_VALIDER',
               'id': 'order-id',
               'updated_at': '2026-12-15T00:00:00Z',
               'client': 'Client',
@@ -488,9 +508,12 @@ void main() {
         find.descendant(of: total, matching: find.text('2')),
         findsOneWidget,
       );
-      final prices = find.widgetWithText(TextFormField, 'Prix de vente');
+      final prices = _champsPrixVente();
       expect(prices, role == 'PROPRIETAIRE' ? findsNWidgets(2) : findsNothing);
-      await tester.tap(find.byTooltip('Ajouter une unité').last);
+      final ajouterUnite = find.byTooltip('Ajouter une unité').last;
+      await tester.ensureVisible(ajouterUnite);
+      await tester.pumpAndSettle();
+      await tester.tap(ajouterUnite);
       await tester.pumpAndSettle();
       expect(find.text('Stock épuisé pour cet article'), findsOneWidget);
       expect(find.textContaining('Quantité : 1'), findsNWidgets(2));
@@ -626,7 +649,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Quantité : 1'), findsNWidgets(2));
-      expect(find.widgetWithText(TextFormField, 'Prix de vente'), findsNothing);
+      expect(find.bySemanticsLabel('Prix de vente'), findsNothing);
     });
   }
 
@@ -694,7 +717,7 @@ void main() {
   ) async {
     final oldProducts = Donnees.produits;
     addTearDown(() => Donnees.produits = oldProducts);
-    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    await tester.binding.setSurfaceSize(const Size(1000, 1300));
     addTearDown(() => tester.binding.setSurfaceSize(null));
     Donnees.produits = [
       Produit(
@@ -723,11 +746,20 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('VALIDER LA SÉLECTION'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Ajouter une unité').first);
+    final ajouterUnite = find.byTooltip('Ajouter une unité').first;
+    await tester.ensureVisible(ajouterUnite);
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Ajouter une unité').last);
+    await tester.tap(ajouterUnite);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Article test').first);
+    final ajouterDeuxiemeUnite = find.byTooltip('Ajouter une unité').last;
+    await tester.ensureVisible(ajouterDeuxiemeUnite);
+    await tester.pumpAndSettle();
+    await tester.tap(ajouterDeuxiemeUnite);
+    await tester.pumpAndSettle();
+    final articleTest = find.text('Article test').first;
+    await tester.ensureVisible(articleTest);
+    await tester.pumpAndSettle();
+    await tester.tap(articleTest);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Photo suivante'));
     await tester.pumpAndSettle();
@@ -852,7 +884,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('VALIDER LA SÉLECTION'));
     await tester.pumpAndSettle();
-    final prices = find.widgetWithText(TextFormField, 'Prix de vente');
+    final prices = _champsPrixVente();
     await tester.enterText(prices.first, '700');
     await tester.pumpAndSettle();
     await tester.tap(find.byType(ArticleImage).first);
@@ -868,7 +900,7 @@ void main() {
     await tester.tap(find.text('Prix de cette ligne : 700 FCFA'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Quantité : 2'), findsOneWidget);
-    expect(find.text('1400 FCFA'), findsWidgets);
+    expect(find.text('1000 FCFA'), findsWidgets);
     expect(find.byType(ArticleImage), findsOneWidget);
   });
 
@@ -896,6 +928,7 @@ void main() {
           home: NouvelleCommandeVentePage(
             role: 'PROPRIETAIRE',
             commandeExistante: const {
+              'statut': 'A_VALIDER',
               'id': 'order-id',
               'updated_at': '2026-12-15T00:00:00Z',
               'client': 'Client',
@@ -938,7 +971,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Prix de l’autre ligne : 400 FCFA'));
       await tester.pumpAndSettle();
-      expect(find.text('800 FCFA'), findsWidgets);
+      expect(find.text('1000 FCFA'), findsWidgets);
       await tester.ensureVisible(find.text('ENREGISTRER LES MODIFICATIONS'));
       await tester.tap(find.text('ENREGISTRER LES MODIFICATIONS'));
       await tester.pumpAndSettle();
@@ -1075,6 +1108,47 @@ void main() {
     expect(find.text('2500 FCFA'), findsWidgets);
   });
 
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets(
+      'total fixe de la commande $role avec prix proposé, remise et livraison',
+      (tester) async {
+        final produits = Donnees.produits;
+        addTearDown(() => Donnees.produits = produits);
+        await tester.binding.setSurfaceSize(const Size(1200, 1200));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        Donnees.produits = [
+          Produit('123', 'Article test', 500, 10, 'Divers', 200),
+        ];
+        remises.add({'code': '123', 'remise': 20});
+        await tester.pumpWidget(
+          MaterialApp(
+            home: NouvelleCommandeVentePage(
+              role: role,
+              quantitesInitiales: const {'123': 2},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
+          '612345678',
+        );
+        await tester.enterText(
+          find.widgetWithText(TextFormField, 'Coût de la livraison (FCFA) *'),
+          '1200',
+        );
+        await tester.pump();
+        expect(find.text('2000 FCFA'), findsOneWidget);
+        await tester.enterText(_champsPrixVente(), '450');
+        await tester.pump();
+        expect(find.text('2000 FCFA'), findsOneWidget);
+        await tester.enterText(_champsPrixVente(), '375');
+        await tester.pump();
+        expect(find.text('2000 FCFA'), findsOneWidget);
+      },
+    );
+  }
+
   testWidgets('prefills the order from the cart and lets it be edited', (
     tester,
   ) async {
@@ -1103,7 +1177,7 @@ void main() {
           (widget.key as ValueKey<String>).value.startsWith('prix-recu-'),
     );
     expect(prixClient, findsOneWidget);
-    expect(find.text('Prix de vente : 500 FCFA'), findsOneWidget);
+    expect(tester.widget<TextFormField>(_champsPrixVente()).initialValue, '');
     expect(
       tester
           .widget<InputDecorator>(
@@ -1116,21 +1190,35 @@ void main() {
           .labelText,
       isNull,
     );
-    expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    expect(find.byIcon(Icons.check_circle), findsNothing);
     await tester.enterText(prixClient, '450');
     await tester.pump();
-    expect(find.byIcon(Icons.cancel), findsOneWidget);
+    expect(find.text('450'), findsOneWidget);
+    expect(find.text('1000 FCFA'), findsWidgets);
     await tester.enterText(prixClient, '0');
     await tester.pump();
-    expect(find.byIcon(Icons.check_circle), findsOneWidget);
+    expect(
+      find.descendant(of: prixClient, matching: find.text('0')),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.byTooltip('Ajouter une unité'));
+    expect(find.text('1000 FCFA'), findsWidgets);
+    await tester.enterText(prixClient, '');
+    await tester.pump();
+    expect(find.text('1000 FCFA'), findsWidgets);
+    final ajouterUnite = find.byTooltip('Ajouter une unité');
+    await tester.ensureVisible(ajouterUnite);
+    await tester.pumpAndSettle();
+    await tester.tap(ajouterUnite);
     await tester.pumpAndSettle();
     expect(find.textContaining('Quantité : 3'), findsOneWidget);
     expect(find.text('1500 FCFA'), findsWidgets);
     expect(cart['123'], 2);
 
-    await tester.tap(find.byTooltip('Supprimer l’article'));
+    final supprimerArticle = find.byTooltip('Supprimer l’article');
+    await tester.ensureVisible(supprimerArticle);
+    await tester.pumpAndSettle();
+    await tester.tap(supprimerArticle);
     await tester.pumpAndSettle();
     expect(find.text('Ajoutez les articles de la commande.'), findsOneWidget);
     await tester.scrollUntilVisible(
@@ -1192,7 +1280,7 @@ void main() {
 
       await tester.tap(find.text('ARTICLE'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SCANNER UN ARTICLE'));
+      await tester.tap(find.byTooltip('Scanner un code-barres').last);
       tester.state<NavigatorState>(find.byType(Navigator)).pop('inconnu');
       await tester.pumpAndSettle();
       expect(
@@ -1201,12 +1289,12 @@ void main() {
       );
       expect(find.text('Choisir un article'), findsOneWidget);
 
-      await tester.tap(find.text('SCANNER UN ARTICLE'));
+      await tester.tap(find.byTooltip('Scanner un code-barres').last);
       tester.state<NavigatorState>(find.byType(Navigator)).pop();
       await tester.pumpAndSettle();
       expect(find.text('Choisir un article'), findsOneWidget);
 
-      await tester.tap(find.text('SCANNER UN ARTICLE'));
+      await tester.tap(find.byTooltip('Scanner un code-barres').last);
       tester.state<NavigatorState>(find.byType(Navigator)).pop(' 00123 ');
       await tester.pumpAndSettle();
       expect(find.text('Choisir un article'), findsNothing);
@@ -1215,7 +1303,7 @@ void main() {
 
       await tester.tap(find.text('ARTICLE'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SCANNER UN ARTICLE'));
+      await tester.tap(find.byTooltip('Scanner un code-barres').last);
       tester.state<NavigatorState>(find.byType(Navigator)).pop('00123');
       await tester.pumpAndSettle();
       expect(find.textContaining('Quantité : 2'), findsOneWidget);
@@ -1223,7 +1311,7 @@ void main() {
       stocks['00123'] = 2;
       await tester.tap(find.text('ARTICLE'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('SCANNER UN ARTICLE'));
+      await tester.tap(find.byTooltip('Scanner un code-barres').last);
       tester.state<NavigatorState>(find.byType(Navigator)).pop('00123');
       await tester.pumpAndSettle();
       expect(find.text('Stock épuisé pour cet article'), findsOneWidget);
@@ -1262,14 +1350,11 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('MODIFIER LE CATALOGUE'), findsOneWidget);
-    expect(find.text('Prix de vente : 600 FCFA'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('1200 FCFA'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
+    expect(tester.widget<TextFormField>(_champsPrixVente()).initialValue, '');
+    await tester.ensureVisible(find.text('1200 FCFA').first);
+    await tester.pumpAndSettle();
     expect(find.text('1200 FCFA'), findsWidgets);
-    expect(find.widgetWithText(TextFormField, 'Prix de vente'), findsOneWidget);
+    expect(_champsPrixVente(), findsOneWidget);
     expect(find.text('SOUMETTRE POUR VALIDATION'), findsNothing);
   });
 

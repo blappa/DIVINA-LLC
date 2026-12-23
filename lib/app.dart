@@ -1466,6 +1466,7 @@ class Employe {
   final String id;
   String prenom, nom, email, role, dateEntree;
   bool actif;
+  bool authentifie;
   String? groupeId;
   Employe({
     required this.id,
@@ -1475,6 +1476,7 @@ class Employe {
     required this.role,
     required this.actif,
     required this.dateEntree,
+    this.authentifie = true,
     this.groupeId,
   });
 }

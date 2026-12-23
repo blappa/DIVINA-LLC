@@ -168,6 +168,7 @@ class _RetraitsLivraisonPageState extends State<RetraitsLivraisonPage> {
                             articles: List<Map<String, dynamic>>.from(
                               retrait['lignes'] as List? ?? const [],
                             ),
+                            scannerRecherche: true,
                             texteRecherche: (ligne) =>
                                 '${ligne['produit']} ${ligne['code']}',
                             construire: (context, ligne) => Text(
@@ -398,6 +399,7 @@ class _RetraitLivraisonPageState extends State<RetraitLivraisonPage> {
                   const SizedBox(height: 12),
                   ListeArticlesFiltrable<Map<String, dynamic>>(
                     articles: lignes,
+                    scannerRecherche: true,
                     texteRecherche: (ligne) =>
                         '${ligne['produit']} ${ligne['code']}',
                     construire: (context, ligne) => Card(
@@ -434,7 +436,8 @@ class _RetraitLivraisonPageState extends State<RetraitLivraisonPage> {
                     const Text('Retrait confirmé : vous pouvez partir livrer.')
                   else ...[
                     const SizedBox(height: 12),
-                    if (retrait['peut_scanner'] == true)
+                    if (retrait['peut_scanner'] == true &&
+                        scannerCodeBarresDisponible)
                       FilledButton.icon(
                         onPressed: _actionEnCours ? null : _scanner,
                         icon: const Icon(Icons.qr_code_scanner),

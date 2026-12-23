@@ -193,7 +193,8 @@ void main() {
         await tester.ensureVisible(find.text('2 articles'));
         await tester.tap(find.text('2 articles'));
         await tester.pumpAndSettle();
-        final dialogue = find.byType(Dialog);
+        final dialogue = find.byKey(const ValueKey('groupe'));
+        expect(find.byType(Dialog), findsNothing);
         expect(
           find.descendant(of: dialogue, matching: find.text('Article A')),
           findsOneWidget,
@@ -253,7 +254,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Article A'));
     await tester.pumpAndSettle();
-    var dialogue = find.byType(Dialog);
+    var dialogue = find.byKey(const ValueKey('simple'));
+    expect(find.byType(Dialog), findsNothing);
     expect(
       find.descendant(of: dialogue, matching: find.text('Article A')),
       findsOneWidget,
@@ -262,11 +264,11 @@ void main() {
       find.descendant(of: dialogue, matching: find.text('Article B')),
       findsNothing,
     );
-    await tester.tap(find.text('FERMER'));
+    await tester.tap(find.byTooltip('FERMER'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Tous les articles'));
     await tester.pumpAndSettle();
-    dialogue = find.byType(Dialog);
+    dialogue = find.byKey(const ValueKey('globale'));
     expect(
       find.descendant(of: dialogue, matching: find.text('Article A')),
       findsOneWidget,
@@ -330,7 +332,8 @@ void main() {
     await tester.pumpAndSettle();
     Navigator.of(tester.element(find.byType(ScannerPage))).pop('B');
     await tester.pumpAndSettle();
-    final dialogue = find.byType(Dialog);
+    final dialogue = find.byKey(const ValueKey('groupe'));
+    expect(find.byType(Dialog), findsNothing);
     expect(
       find.descendant(of: dialogue, matching: find.text('Article A')),
       findsNothing,

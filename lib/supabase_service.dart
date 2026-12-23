@@ -785,9 +785,10 @@ class Supa {
   static Future<List<Employe>> getEmployes() async {
     final res = await client
         .from('employes')
-        .select('id, prenom, nom, email, role, actif, date_entree')
+        .select(
+          'id, prenom, nom, email, role, actif, date_entree, auth_user_id, groupe_id',
+        )
         .order('prenom');
-    final groupes = await getGroupesEntites('employes');
     return (res as List)
         .map(
           (e) => Employe(
@@ -798,7 +799,10 @@ class Supa {
             role: e['role'],
             actif: e['actif'] ?? true,
             dateEntree: e['date_entree'] ?? '',
-            groupeId: groupes[e['id'].toString()],
+            authentifie: e.containsKey('auth_user_id')
+                ? e['auth_user_id'] != null
+                : true,
+            groupeId: e['groupe_id']?.toString(),
           ),
         )
         .toList();
@@ -1004,12 +1008,14 @@ class Supa {
     );
   }
 
-  static Future<Employe> inviterEmploye(Employe e) async {
+  static Future<({Employe employe, String? lien, String? erreur})>
+  inviterEmploye(Employe e) async {
     final FunctionResponse response;
     try {
       response = await client.functions.invoke(
         'create-employee',
         body: {
+          'invitation_mode': 'manual',
           'employe_id': e.id.isEmpty ? null : e.id,
           'prenom': e.prenom,
           'nom': e.nom,
@@ -1033,8 +1039,9 @@ class Supa {
       rethrow;
     }
     final body = Map<String, dynamic>.from(response.data as Map);
+    final lien = body['action_link'];
     final employee = Map<String, dynamic>.from(body['employee'] as Map);
-    return Employe(
+    final employe = Employe(
       id: employee['id'].toString(),
       prenom: employee['prenom'],
       nom: employee['nom'],
@@ -1042,7 +1049,27 @@ class Supa {
       role: employee['role'],
       actif: employee['actif'] ?? true,
       dateEntree: employee['date_entree'] ?? '',
+      authentifie: lien is String && lien.isNotEmpty,
     );
+    if (lien == null) {
+      return (
+        employe: employe,
+        lien: null,
+        erreur:
+            body['invitation_error']?.toString() ??
+            'Employé créé sans authentification. L’invitation est indisponible.',
+      );
+    }
+    final uri = lien is String ? Uri.tryParse(lien) : null;
+    if (lien is! String ||
+        uri == null ||
+        uri.scheme != 'https' ||
+        uri.host.isEmpty ||
+        uri.queryParameters['type'] != 'invite' ||
+        (uri.queryParameters['token'] ?? '').isEmpty) {
+      throw StateError('Lien d’invitation manquant ou invalide.');
+    }
+    return (employe: employe, lien: lien, erreur: null);
   }
 
   static Future<void> modifierEmploye(Employe e) async {
@@ -1507,22 +1534,23 @@ class Supa {
     }
   }
 
-  static Future<void> refuserDepense(String depenseId, String motif) async {
+  static Future<void> refuserDepense(String depenseId, String? motif) async {
     final employe = await getEmployeConnecte();
     if (employe == null ||
         !{'GESTIONNAIRE', 'PROPRIETAIRE'}.contains(employe.role)) {
       throw StateError('Seul le gestionnaire ou le propriétaire peut refuser.');
     }
-    if (motif.trim().isEmpty) {
-      throw ArgumentError.value(motif, 'motif', 'Le motif est obligatoire.');
-    }
+    final motifSaisi = motif?.trim();
+    final motifFacultatif = motifSaisi == null || motifSaisi.isEmpty
+        ? null
+        : motifSaisi;
     if (employe.role == 'GESTIONNAIRE') {
       await client.rpc(
         'traiter_depense_gestionnaire',
         params: {
           'p_depense_id': depenseId,
           'p_approuver': false,
-          'p_motif': motif.trim(),
+          'p_motif': motifFacultatif,
         },
       );
       return;
@@ -1533,7 +1561,7 @@ class Supa {
       'statut_validation': 'REFUSEE',
       'refusee_par': employe.id,
       'refusee_le': maintenant,
-      'motif_refus': motif.trim(),
+      'motif_refus': motifFacultatif,
     };
     final result = await client
         .from('depenses')
@@ -2278,18 +2306,41 @@ class Supa {
   }
 
   static Future<List<Map<String, dynamic>>> getCommandesVente() async {
-    final lignes = await _lirePages((debut, fin) async {
+    Future<List<Map<String, dynamic>>> lire({
+      required bool avecArchive,
+    }) => _lirePages((debut, fin) async {
+      final colonnes = avecArchive
+          ? 'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, archive_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire'
+          : 'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire';
       final result = await client
           .from('commandes_vente')
-          .select(
-            'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire',
-          )
+          .select(colonnes)
           .order('cree_le', ascending: false)
           .order('id', ascending: false)
           .range(debut, fin);
       return List<Map<String, dynamic>>.from(result);
     });
+    late final List<Map<String, dynamic>> lignes;
+    try {
+      lignes = await lire(avecArchive: true);
+    } on PostgrestException catch (error) {
+      final colonneArchiveAbsente =
+          (error.code == '42703' || error.code == 'PGRST204') &&
+          error.message.contains('archive_le');
+      if (!colonneArchiveAbsente) rethrow;
+      lignes = await lire(avecArchive: false);
+      for (final commande in lignes) {
+        commande['archive_le'] = null;
+      }
+    }
     return _ajouterGroupeId(lignes, 'commandes_vente', avecLibelle: true);
+  }
+
+  static Future<void> archiverCommandeVente(String commandeId) async {
+    await client.rpc(
+      'archiver_commande_vente',
+      params: {'p_commande_id': commandeId},
+    );
   }
 
   static Future<void> modifierCommandeVenteEnAttente({
@@ -2552,7 +2603,7 @@ class Supa {
     bool inclurePhotosBrouillon = false,
   }) async {
     final colonnes =
-        'id, article_id, code, produit, quantite, quantite_confirmee, prix_unitaire, prix_recu_client, total, image_produit_url, photo_retour_url'
+        'id, article_id, code, produit, quantite, quantite_confirmee, prix_unitaire, prix_recu_client, prix_propose, prix_a_valider, total, image_produit_url, photo_retour_url'
         '${inclurePhotosBrouillon ? ', photo_proposition_url, photo_selection_client_url' : ''}';
     final result = await client
         .from('commandes_vente_lignes')

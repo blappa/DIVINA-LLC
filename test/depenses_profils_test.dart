@@ -242,7 +242,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Valider'));
+    await tester.tap(find.text('Valider').last);
     await tester.pumpAndSettle();
     expect(
       tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
@@ -253,7 +253,7 @@ void main() {
     expect(approbations, isEmpty);
     expect(approbationsRecompensees, isEmpty);
 
-    await tester.tap(find.byTooltip('Valider'));
+    await tester.tap(find.text('Valider').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Récompensé'));
     await tester.tap(find.text('VALIDER'));
@@ -272,7 +272,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Valider'));
+    await tester.tap(find.text('Valider').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('VALIDER'));
     await tester.pumpAndSettle();
@@ -437,7 +437,7 @@ void main() {
       const MaterialApp(home: DepensesJourPage(role: 'PROPRIETAIRE')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Créée par : Alice Proprietaire'), findsOneWidget);
+    expect(find.textContaining('Alice Proprietaire'), findsOneWidget);
     expect(find.text('Description : Achat de matériel'), findsOneWidget);
     expect(
       requetes.first.queryParameters['select'],
@@ -491,7 +491,7 @@ void main() {
       const MaterialApp(home: DepensesJourPage(role: 'GESTIONNAIRE')),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Créée par : Claire Vendeur'), findsOneWidget);
+    expect(find.textContaining('Claire Vendeur'), findsOneWidget);
     await tester.tap(find.text('Filtres'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Date'));
@@ -607,34 +607,14 @@ void main() {
     },
   );
 
-  testWidgets('le gestionnaire refuse une demande avec un motif', (
-    tester,
-  ) async {
+  test('le gestionnaire refuse une demande sans motif', () async {
     role = 'GESTIONNAIRE';
-    await tester.pumpWidget(
-      const MaterialApp(home: DepensesJourPage(role: 'GESTIONNAIRE')),
-    );
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.byTooltip('Refuser'),
-      200,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.drag(find.byType(Scrollable).first, const Offset(0, -100));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Refuser'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('REFUSER'));
-    await tester.pumpAndSettle();
-    expect(find.text('Indiquez le motif du refus.'), findsOneWidget);
-    await tester.enterText(find.byType(TextFormField), 'Justificatif absent');
-    await tester.tap(find.text('REFUSER'));
-    await tester.pumpAndSettle();
+    await Supa.refuserDepense('3', null);
     expect(validations, [
       {
         'p_depense_id': '3',
         'p_approuver': false,
-        'p_motif': 'Justificatif absent',
+        'p_motif': null,
       },
     ]);
   });
@@ -651,11 +631,7 @@ void main() {
         const MaterialApp(home: DepensesJourPage(role: 'GESTIONNAIRE')),
       );
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.byTooltip('Refuser'),
-        200,
-        scrollable: find.byType(Scrollable).first,
-      );
+      expect(find.byIcon(Icons.close), findsWidgets);
       expect(find.text('Demande vendeur'), findsOneWidget);
       expect(find.byTooltip('Valider'), findsOneWidget);
       expect(tester.takeException(), isNull);

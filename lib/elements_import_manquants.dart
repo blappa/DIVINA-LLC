@@ -182,8 +182,21 @@ Future<Produit?> choisirArticleManquant(
           child: Column(
             children: [
               TextField(
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: 'Rechercher un article',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: scannerCodeBarresDisponible
+                      ? IconButton(
+                          tooltip: 'Scanner un code-barres',
+                          onPressed: () async {
+                            final code = await ouvrirScannerCodeBarres(context);
+                            if (code != null) {
+                              actualiser(() => recherche = code.trim());
+                            }
+                          },
+                          icon: const Icon(Icons.qr_code_scanner),
+                        )
+                      : null,
                 ),
                 onChanged: (valeur) => actualiser(() => recherche = valeur),
               ),
@@ -252,6 +265,7 @@ class ListeElementsImportManquants extends StatelessWidget {
         ),
         ListeArticlesFiltrable<ElementImportManquant>(
           articles: elements,
+          scannerRecherche: true,
           texteRecherche: (element) =>
               '${element.libelle} ${element.code ?? ''} ${element.codeBarres ?? ''}',
           construire: (context, element) => Card(
@@ -321,11 +335,12 @@ class ListeElementsImportManquants extends StatelessWidget {
                     onPressed: occupe ? null : () => onAssocier(element),
                     icon: const Icon(Icons.search),
                   ),
-                  IconButton(
-                    tooltip: 'Associer par scan',
-                    onPressed: occupe ? null : () => onScanner(element),
-                    icon: const Icon(Icons.qr_code_scanner),
-                  ),
+                  if (scannerCodeBarresDisponible)
+                    IconButton(
+                      tooltip: 'Associer par scan',
+                      onPressed: occupe ? null : () => onScanner(element),
+                      icon: const Icon(Icons.qr_code_scanner),
+                    ),
                   IconButton(
                     tooltip: 'Supprimer l’élément non importé',
                     onPressed: occupe ? null : () => onSupprimer(element),

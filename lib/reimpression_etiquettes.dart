@@ -2,8 +2,6 @@ import 'dart:typed_data';
 import 'messages_erreur.dart';
 
 import 'package:barcode/barcode.dart' as code_barres;
-import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -248,6 +246,7 @@ class _ReimpressionEtiquettesPageState
   String? erreur;
   String? impressionEnCours;
   String? suppressionEnCours;
+  String? _demandeSelectionneeId;
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
 
@@ -334,6 +333,9 @@ class _ReimpressionEtiquettesPageState
         destinataireId: destinataire,
       );
       if (!mounted) return;
+      if (!_proprietaire) {
+        setState(() => _demandeSelectionneeId = demande['id']?.toString());
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
@@ -496,6 +498,12 @@ class _ReimpressionEtiquettesPageState
       if (mounted) setState(() => suppressionEnCours = null);
     }
   }
+
+  Future<void> _imprimerDemande(Map<String, dynamic> demande) => _imprimer(
+    code: demande['code'].toString(),
+    nom: demande['produit'].toString(),
+    demandeId: demande['id'].toString(),
+  );
 
   Widget _listeDemandes(List<Map<String, dynamic>> liste, String titre) {
     return Column(
@@ -675,6 +683,9 @@ class _ReimpressionEtiquettesPageState
     final demandesImprimees = demandes
         .where((demande) => demande['statut'] == 'TERMINEE')
         .toList();
+    final splitDesktop =
+        MediaQuery.sizeOf(context).width >= 960 &&
+        widget.demandeInitialeId == null;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Réimprimer étiquette'),
@@ -709,16 +720,21 @@ class _ReimpressionEtiquettesPageState
               child: ListView(
                 padding: const EdgeInsets.all(12),
                 children: [
-                  if (demandesAValider.isNotEmpty)
+                  if (demandesAValider.isNotEmpty &&
+                      (_proprietaire || !splitDesktop))
                     _listeDemandes(
                       demandesAValider,
                       _proprietaire
                           ? 'DEMANDES À VALIDER'
                           : 'EN ATTENTE DE VALIDATION',
                     ),
-                  if (demandesAImprimer.isNotEmpty)
+                  if (demandesAImprimer.isNotEmpty &&
+                      (_proprietaire || !splitDesktop))
                     _listeDemandes(demandesAImprimer, 'DEMANDES À IMPRIMER')
-                  else if (!_proprietaire && demandesAValider.isEmpty)
+                  else if (!_proprietaire &&
+                      !splitDesktop &&
+                      demandesAImprimer.isEmpty &&
+                      demandesAValider.isEmpty)
                     const CadreListeVide('Aucune demande à imprimer.'),
                   if (demandesImprimees.isNotEmpty)
                     _listeDemandes(
@@ -734,6 +750,12 @@ class _ReimpressionEtiquettesPageState
                       impressionEnCours: impressionEnCours != null,
                       onDemander: _demander,
                       onImprimer: _imprimerFichier,
+                      demandesAImprimer: splitDesktop && !_proprietaire
+                          ? [...demandesAValider, ...demandesAImprimer]
+                          : const [],
+                      demandeSelectionneeId: _demandeSelectionneeId,
+                      onImprimerDemande: _imprimerDemande,
+                      onSupprimerDemande: _supprimerDemande,
                     ),
                 ],
               ),
@@ -758,6 +780,10 @@ class CatalogueReimpressionEtiquettes extends StatefulWidget {
     required this.impressionEnCours,
     required this.onDemander,
     required this.onImprimer,
+    this.demandesAImprimer = const [],
+    this.demandeSelectionneeId,
+    this.onImprimerDemande,
+    this.onSupprimerDemande,
     this.ouvrirScanner,
     this.rechercherParPhoto,
   });
@@ -767,6 +793,10 @@ class CatalogueReimpressionEtiquettes extends StatefulWidget {
   final bool impressionEnCours;
   final ValueChanged<Produit> onDemander;
   final ImpressionEtiquettesCallback onImprimer;
+  final List<Map<String, dynamic>> demandesAImprimer;
+  final String? demandeSelectionneeId;
+  final Future<void> Function(Map<String, dynamic> demande)? onImprimerDemande;
+  final Future<void> Function(Map<String, dynamic> demande)? onSupprimerDemande;
   final Future<String?> Function(BuildContext context)? ouvrirScanner;
   final Future<Produit?> Function(
     BuildContext context,
@@ -859,8 +889,7 @@ class FormulaireFormatEtiquettesState
     return null;
   }
 
-  /// Valide la saisie ; renvoie false si elle est invalide. Les champs
-  /// vides équivalent à aucun format personnalisé.
+  /// Valide la saisie ; renvoie false si le format personnalisé est incomplet.
   bool lireFormat(void Function(PdfPageFormat?) recevoir) {
     if (widget.compact) {
       if (_formatChoisi == 'A4') {
@@ -876,8 +905,7 @@ class FormulaireFormatEtiquettesState
         return true;
       }
     }
-    if (!_formatPersonnalise ||
-        (_largeur.text.trim().isEmpty && _hauteur.text.trim().isEmpty)) {
+    if (!_formatPersonnalise) {
       recevoir(null);
       return true;
     }
@@ -1076,6 +1104,18 @@ class _CatalogueReimpressionEtiquettesState
   bool _afficherPrix = true;
   bool _afficherNom = true;
 
+  @override
+  void initState() {
+    super.initState();
+    final demandeSelectionnee = widget.demandeSelectionneeId;
+    if (demandeSelectionnee != null &&
+        widget.demandesAImprimer.any(
+          (demande) => demande['id']?.toString() == demandeSelectionnee,
+        )) {
+      _apercuCode = demandeSelectionnee;
+    }
+  }
+
   PdfPageFormat get _formatEtiquette => _formatSelectionne == '40x25'
       ? PdfPageFormat(40 * PdfPageFormat.mm, 25 * PdfPageFormat.mm)
       : PdfPageFormat(50 * PdfPageFormat.mm, 30 * PdfPageFormat.mm);
@@ -1102,6 +1142,13 @@ class _CatalogueReimpressionEtiquettesState
     } else if (!_produits.any((produit) => produit.code == _apercuCode)) {
       _apercuCode = _premierCodeSelectionne();
     }
+    final demandeSelectionnee = widget.demandeSelectionneeId;
+    if (demandeSelectionnee != null &&
+        widget.demandesAImprimer.any(
+          (demande) => demande['id']?.toString() == demandeSelectionnee,
+        )) {
+      _apercuCode = demandeSelectionnee;
+    }
   }
 
   List<Produit> get _produits => [...widget.produits, ..._produitsAjoutes];
@@ -1124,24 +1171,6 @@ class _CatalogueReimpressionEtiquettesState
         if (_apercuCode == produit.code) {
           _apercuCode = _premierCodeSelectionne();
         }
-      }
-    });
-  }
-
-  void _selectionnerTout(List<Produit> visibles, bool selectionner) {
-    setState(() {
-      for (final produit in visibles) {
-        if (selectionner) {
-          selection.add(produit.code);
-          _copies.putIfAbsent(produit.code, () => 1);
-        } else {
-          selection.remove(produit.code);
-        }
-      }
-      if (selection.isEmpty) {
-        _apercuCode = null;
-      } else if (_apercuCode == null || !selection.contains(_apercuCode)) {
-        _apercuCode = _premierCodeSelectionne();
       }
     });
   }
@@ -1207,12 +1236,19 @@ class _CatalogueReimpressionEtiquettesState
     ),
   );
 
-  Widget _champRecherche() => TextField(
+  Widget _champRecherche(bool scannerDisponible) => TextField(
     controller: _rechercheCtrl,
     onChanged: (valeur) => setState(() => recherche = valeur),
     decoration: InputDecoration(
       hintText: 'Rechercher par nom ou code-barres…',
       prefixIcon: const Icon(Icons.search),
+      suffixIcon: scannerDisponible
+          ? IconButton(
+              tooltip: 'Scanner un code-barres',
+              onPressed: widget.impressionEnCours ? null : _scanner,
+              icon: const Icon(Icons.qr_code_scanner),
+            )
+          : null,
       filled: true,
       fillColor: Colors.white,
       border: OutlineInputBorder(
@@ -1222,16 +1258,10 @@ class _CatalogueReimpressionEtiquettesState
     ),
   );
 
-  Widget _boutonsOutils(bool scannerDisponible) => Wrap(
+  Widget _boutonsOutils() => Wrap(
     spacing: 8,
     runSpacing: 8,
     children: [
-      if (scannerDisponible)
-        OutlinedButton.icon(
-          onPressed: widget.impressionEnCours ? null : _scanner,
-          icon: const Icon(Icons.qr_code_scanner),
-          label: const Text('SCANNER'),
-        ),
       OutlinedButton.icon(
         onPressed: widget.impressionEnCours ? null : _photo,
         icon: const Icon(Icons.add_a_photo_outlined),
@@ -1254,13 +1284,13 @@ class _CatalogueReimpressionEtiquettesState
           style: TextStyle(fontWeight: FontWeight.w900),
         ),
       ),
-      _champRecherche(),
+      _champRecherche(scannerDisponible),
       const SizedBox(height: 8),
       Wrap(
         spacing: 8,
         runSpacing: 8,
         children: [
-          _boutonsOutils(scannerDisponible),
+          _boutonsOutils(),
           if (widget.proprietaire)
             FilledButton.tonalIcon(
               key: const ValueKey('print-selected'),
@@ -1344,376 +1374,486 @@ class _CatalogueReimpressionEtiquettesState
     ],
   );
 
-  Widget _enteteColonne(String texte, {TextAlign align = TextAlign.left}) =>
-      Text(
-        texte,
-        textAlign: align,
-        style: TextStyle(
-          color: Colors.blueGrey.shade700,
-          fontSize: 10,
-          fontWeight: FontWeight.w800,
-        ),
-      );
-
-  Widget _ligneEntete(
+  Widget _catalogueSplitDesktop(
     List<Produit> visibles,
-    bool tousSelectionnes,
-    bool selectionPartielle,
-  ) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-    color: Colors.blueGrey.shade50,
-    child: Row(
-      children: [
-        SizedBox(
-          width: 40,
-          child: Checkbox(
-            key: const ValueKey('select-all-visible'),
-            tristate: true,
-            value: selectionPartielle ? null : tousSelectionnes,
-            onChanged: widget.impressionEnCours
-                ? null
-                : (value) => _selectionnerTout(visibles, value == true),
-          ),
-        ),
-        Expanded(flex: 4, child: _enteteColonne('ARTICLE')),
-        SizedBox(width: 76, child: _enteteColonne('STOCK')),
-        SizedBox(
-          width: 106,
-          child: _enteteColonne('PRIX DE VENTE', align: TextAlign.right),
-        ),
-        SizedBox(
-          width: 116,
-          child: _enteteColonne('COPIES', align: TextAlign.center),
-        ),
-        SizedBox(width: 42, child: _enteteColonne('')),
-      ],
-    ),
-  );
-
-  Widget _ligneArticle(Produit produit) => MouseRegion(
-    onEnter: (_) {
-      if (selection.isNotEmpty && _apercuCode != produit.code) {
-        setState(() => _apercuCode = produit.code);
-      }
-    },
-    child: Container(
-      key: ValueKey('row-${produit.code}'),
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-      color: selection.contains(produit.code)
-          ? const Color(0xFFEAF2FF)
-          : Colors.white,
+    bool scannerDisponible,
+    List<Produit> selectionnes,
+  ) {
+    const accent = Color(0xFF1B4332);
+    return SizedBox(
+      height: 620,
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            width: 40,
-            child: Checkbox(
-              key: ValueKey('select-${produit.code}'),
-              value: selection.contains(produit.code),
-              onChanged: widget.impressionEnCours
-                  ? null
-                  : (value) => _modifierSelection(produit, value == true),
-            ),
-          ),
           Expanded(
-            flex: 4,
-            child: Row(
-              children: [
-                SizedBox(
-                  width: 40,
-                  height: 40,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(7),
-                    child: ArticleImage(
-                      chemin: produit.imageUrl,
-                      code: produit.code,
-                      taille: 40,
+            flex: 6,
+            child: Card(
+              margin: EdgeInsets.zero,
+              clipBehavior: Clip.antiAlias,
+              color: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: const BorderSide(color: Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'ARTICLES EN STOCK',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: .2,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            '${widget.produits.length} article${widget.produits.length == 1 ? '' : 's'}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF475569),
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        produit.nom,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                    child: Row(
+                      children: [
+                        Expanded(child: _champRecherche(scannerDisponible)),
+                        const SizedBox(width: 4),
+                        OutlinedButton.icon(
+                          onPressed: widget.impressionEnCours ? null : _photo,
+                          icon: const Icon(
+                            Icons.photo_camera_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('PHOTO'),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF1F2937),
+                            side: const BorderSide(color: Color(0xFFCBD5E1)),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 14,
+                            ),
+                          ),
                         ),
-                      ),
-                      Text(
-                        produit.code,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 10,
-                          color: Colors.black54,
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(
-            width: 76,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
-                decoration: BoxDecoration(
-                  color: Colors.blueGrey.shade50,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  'Stock : ${produit.stock}',
-                  style: const TextStyle(fontSize: 10),
-                ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: visibles.isEmpty
+                        ? const Center(
+                            child: CadreListeVide('Aucun article disponible.'),
+                          )
+                        : Scrollbar(
+                            controller: _tableScrollController,
+                            thumbVisibility: true,
+                            child: ListView.separated(
+                              controller: _tableScrollController,
+                              itemCount: visibles.length,
+                              separatorBuilder: (_, _) => const Divider(
+                                height: 1,
+                                indent: 16,
+                                endIndent: 16,
+                                color: Color(0xFFF1F5F9),
+                              ),
+                              itemBuilder: (context, index) {
+                                final produit = visibles[index];
+                                final estSelectionne = selection.contains(
+                                  produit.code,
+                                );
+                                return InkWell(
+                                  onTap: widget.impressionEnCours
+                                      ? null
+                                      : () {
+                                          if (!widget.proprietaire) {
+                                            widget.onDemander(produit);
+                                          } else if (estSelectionne) {
+                                            setState(
+                                              () => _apercuCode = produit.code,
+                                            );
+                                          } else {
+                                            _modifierSelection(produit, true);
+                                          }
+                                        },
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 10,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          child: SizedBox(
+                                            width: 56,
+                                            height: 56,
+                                            child: ArticleImage(
+                                              chemin: produit.imageUrl,
+                                              code: produit.code,
+                                              taille: 56,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                produit.nom,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Color(0xFF111827),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                'Code-barres : ${produit.code}',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: Color(0xFF64748B),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                'Stock : ${produit.stock}  ·  Vente : ${produit.prixVente.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ' ')} FCFA',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  color: Color(0xFF475569),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        OutlinedButton.icon(
+                                          key: ValueKey(
+                                            'queue-${produit.code}',
+                                          ),
+                                          onPressed: widget.impressionEnCours
+                                              ? null
+                                              : () {
+                                                  if (widget.proprietaire) {
+                                                    _modifierSelection(
+                                                      produit,
+                                                      !estSelectionne,
+                                                    );
+                                                  } else {
+                                                    widget.onDemander(produit);
+                                                  }
+                                                },
+                                          icon: Icon(
+                                            widget.proprietaire &&
+                                                    estSelectionne
+                                                ? Icons.check
+                                                : Icons.add,
+                                            size: 17,
+                                          ),
+                                          label: Text(
+                                            !widget.proprietaire
+                                                ? 'Demander'
+                                                : estSelectionne
+                                                ? 'Ajouté'
+                                                : 'Ajouter',
+                                          ),
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: accent,
+                                            side: BorderSide(
+                                              color:
+                                                  widget.proprietaire &&
+                                                      estSelectionne
+                                                  ? accent
+                                                  : const Color(0xFF94A3B8),
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 10,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                  ),
+                ],
               ),
             ),
           ),
-          SizedBox(
-            width: 106,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                if (produit.prixVente <= 0)
-                  const Padding(
-                    padding: EdgeInsets.only(right: 3),
-                    child: Icon(
-                      Icons.warning_amber_rounded,
-                      color: Colors.amber,
-                      size: 16,
-                    ),
-                  ),
-                Flexible(
-                  child: Text(
-                    '${produit.prixVente.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ' ')} FCFA',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.right,
-                    style: TextStyle(
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      color: produit.prixVente <= 0
-                          ? Colors.deepOrange
-                          : Colors.black87,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(
-            width: 116,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    IconButton(
-                      key: ValueKey('copies-minus-${produit.code}'),
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 28,
-                        height: 28,
-                      ),
-                      onPressed:
-                          widget.impressionEnCours ||
-                              _nombreCopies(produit) <= 1
-                          ? null
-                          : () => _definirCopies(
-                              produit,
-                              _nombreCopies(produit) - 1,
-                            ),
-                      icon: const Icon(Icons.remove, size: 16),
-                    ),
-                    SizedBox(
-                      width: 24,
-                      child: Text(
-                        '${_nombreCopies(produit)}',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    IconButton(
-                      key: ValueKey('copies-plus-${produit.code}'),
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 28,
-                        height: 28,
-                      ),
-                      onPressed: widget.impressionEnCours
-                          ? null
-                          : () => _definirCopies(
-                              produit,
-                              _nombreCopies(produit) + 1,
-                            ),
-                      icon: const Icon(Icons.add, size: 16),
-                    ),
-                  ],
-                ),
-                TextButton(
-                  key: ValueKey('copies-stock-${produit.code}'),
-                  onPressed: widget.impressionEnCours || produit.stock <= 0
-                      ? null
-                      : () => _definirCopies(produit, produit.stock),
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 5),
-                    minimumSize: const Size(0, 24),
-                  ),
-                  child: const Text('= Stock', style: TextStyle(fontSize: 10)),
-                ),
-              ],
-            ),
-          ),
-          SizedBox(
-            width: 42,
-            child: IconButton(
-              key: ValueKey('print-one-${produit.code}'),
-              tooltip: 'Imprimer 1',
-              onPressed: widget.impressionEnCours
-                  ? null
-                  : () => widget.onImprimer(
-                      [produit],
-                      formatEtiquette: _formatEtiquette,
-                      afficherPrix: _afficherPrix,
-                      afficherNom: _afficherNom,
-                    ),
-              icon: const Icon(Icons.print_outlined, size: 18),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
-
-  Widget _tableauDesktop(List<Produit> visibles) {
-    final tousSelectionnes =
-        visibles.isNotEmpty &&
-        visibles.every((p) => selection.contains(p.code));
-    final selectionPartielle =
-        visibles.any((p) => selection.contains(p.code)) && !tousSelectionnes;
-    return Card(
-      margin: EdgeInsets.zero,
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-            child: Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'ARTICLES EN STOCK',
-                    style: TextStyle(fontWeight: FontWeight.w900),
-                  ),
-                ),
-                Text(
-                  '${visibles.length} article${visibles.length == 1 ? '' : 's'}',
-                  style: TextStyle(color: Colors.blueGrey.shade600),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-            child: Row(
-              children: [
-                Expanded(child: _champRecherche()),
-                const SizedBox(width: 8),
-                _boutonsOutils(
-                  defaultTargetPlatform == TargetPlatform.android ||
-                      defaultTargetPlatform == TargetPlatform.iOS,
-                ),
-              ],
-            ),
-          ),
-          const Divider(height: 1),
-          _ligneEntete(visibles, tousSelectionnes, selectionPartielle),
-          const Divider(height: 1),
-          Expanded(
-            child: visibles.isEmpty
-                ? const Center(
-                    child: CadreListeVide('Aucun article disponible.'),
-                  )
-                : Scrollbar(
-                    controller: _tableScrollController,
-                    thumbVisibility: true,
-                    child: ListView.separated(
-                      controller: _tableScrollController,
-                      itemCount: visibles.length,
-                      separatorBuilder: (_, _) =>
-                          Divider(height: 1, color: Colors.blueGrey.shade50),
-                      itemBuilder: (_, index) => _ligneArticle(visibles[index]),
-                    ),
-                  ),
-          ),
+          const SizedBox(width: 16),
+          Expanded(flex: 4, child: _panneauFileImpression(selectionnes)),
         ],
       ),
     );
   }
 
-  Widget _panneauApercu(Produit? produit, List<Produit> selectionnes) {
+  Widget _panneauFileImpression(List<Produit> selectionnes) {
+    if (!widget.proprietaire) return _panneauDemandesGestionnaire();
+    const accent = Color(0xFF1B4332);
     final nombreEtiquettes = _nombreEtiquettes(selectionnes);
+    final produitApercu = selectionnes.cast<Produit?>().firstWhere(
+      (produit) => produit?.code == _apercuCode,
+      orElse: () => selectionnes.isEmpty ? null : selectionnes.first,
+    );
     return Card(
       margin: EdgeInsets.zero,
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text(
-              'APERÇU DE L’ÉTIQUETTE',
-              style: TextStyle(fontWeight: FontWeight.w900),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'DEMANDES À IMPRIMER (${selectionnes.length})',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                if (selectionnes.isNotEmpty)
+                  TextButton(
+                    onPressed: widget.impressionEnCours
+                        ? null
+                        : () => setState(() {
+                            selection.clear();
+                            _copies.clear();
+                            _apercuCode = null;
+                          }),
+                    child: const Text('Tout effacer'),
+                  ),
+              ],
             ),
-            const SizedBox(height: 12),
-            Expanded(
-              child: Center(
-                child: produit == null
-                    ? CustomPaint(
-                        painter: _BordurePointillee(Colors.blueGrey.shade200),
-                        child: const SizedBox(
-                          width: double.infinity,
-                          child: Padding(
-                            padding: EdgeInsets.all(20),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.local_offer_outlined,
-                                  size: 42,
-                                  color: Colors.blueGrey,
+            const Divider(height: 12),
+            if (selectionnes.isEmpty)
+              CustomPaint(
+                painter: _BordurePointillee(const Color(0xFFCBD5E1)),
+                child: SizedBox(
+                  height: 122,
+                  width: double.infinity,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: const [
+                      Icon(
+                        Icons.local_print_shop_outlined,
+                        size: 31,
+                        color: Color(0xFF94A3B8),
+                      ),
+                      SizedBox(height: 5),
+                      Text(
+                        'Aucune demande à imprimer',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        'Sélectionnez un article à gauche ou scannez un code-barres pour prévisualiser et imprimer son étiquette.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              SizedBox(
+                height: (selectionnes.length * 58).clamp(58, 145).toDouble(),
+                child: Scrollbar(
+                  thumbVisibility: selectionnes.length > 2,
+                  child: ListView.separated(
+                    itemCount: selectionnes.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final produit = selectionnes[index];
+                      return InkWell(
+                        onTap: () => setState(() => _apercuCode = produit.code),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      produit.nom,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${produit.code} · ${produit.prixVente} FCFA',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        color: Color(0xFF64748B),
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                SizedBox(height: 10),
-                                Text(
-                                  'Sélectionnez un article à gauche pour prévisualiser son étiquette',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(color: Colors.blueGrey),
+                              ),
+                              IconButton(
+                                key: ValueKey('copies-minus-${produit.code}'),
+                                tooltip: 'Diminuer le nombre de copies',
+                                visualDensity: VisualDensity.compact,
+                                onPressed:
+                                    widget.impressionEnCours ||
+                                        _nombreCopies(produit) <= 1
+                                    ? null
+                                    : () => _definirCopies(
+                                        produit,
+                                        _nombreCopies(produit) - 1,
+                                      ),
+                                icon: const Icon(Icons.remove, size: 16),
+                              ),
+                              Text(
+                                '${_nombreCopies(produit)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
                                 ),
-                              ],
-                            ),
+                              ),
+                              IconButton(
+                                key: ValueKey('copies-plus-${produit.code}'),
+                                tooltip: 'Augmenter le nombre de copies',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: widget.impressionEnCours
+                                    ? null
+                                    : () => _definirCopies(
+                                        produit,
+                                        _nombreCopies(produit) + 1,
+                                      ),
+                                icon: const Icon(Icons.add, size: 16),
+                              ),
+                              IconButton(
+                                key: ValueKey('copies-remove-${produit.code}'),
+                                tooltip: 'Retirer de la file',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: widget.impressionEnCours
+                                    ? null
+                                    : () => _modifierSelection(produit, false),
+                                icon: const Icon(
+                                  Icons.close,
+                                  size: 18,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      )
-                    : ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: 340,
-                          maxHeight: 230,
+                      );
+                    },
+                  ),
+                ),
+              ),
+            const SizedBox(height: 8),
+            const Text(
+              'PREVIEW',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF475569),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Container(
+              height: 150,
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Center(
+                child: produitApercu == null
+                    ? Container(
+                        width: 220,
+                        height: 105,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                          borderRadius: BorderRadius.circular(6),
                         ),
+                        child: Column(
+                          children: [
+                            const Text(
+                              'BOUTIQUE DIVINA LLC',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Expanded(
+                              child: CustomPaint(
+                                painter: const _BarcodePainter('000000000000'),
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                            const Text(
+                              'Code : 000000000000',
+                              style: TextStyle(fontSize: 8),
+                            ),
+                            const Text(
+                              'PRIX : -- FCFA',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : SizedBox(
+                        width: 210,
                         child: AspectRatio(
                           aspectRatio: _formatSelectionne == '40x25'
                               ? 40 / 25
                               : 50 / 30,
                           child: _ApercuEtiquette(
-                            produit: produit,
+                            produit: produitApercu,
                             afficherNom: _afficherNom,
                             afficherPrix: _afficherPrix,
                             largeurMm: _formatSelectionne == '40x25' ? 40 : 50,
@@ -1722,71 +1862,354 @@ class _CatalogueReimpressionEtiquettesState
                       ),
               ),
             ),
-            const SizedBox(height: 12),
-            InputDecorator(
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              initialValue: _formatSelectionne,
               decoration: const InputDecoration(
                 labelText: 'Format',
+                isDense: true,
                 border: OutlineInputBorder(),
                 contentPadding: EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
+                  horizontal: 10,
+                  vertical: 8,
                 ),
               ),
-              child: DropdownButtonHideUnderline(
-                child: DropdownButton<String>(
-                  value: _formatSelectionne,
-                  isExpanded: true,
-                  items: const [
-                    DropdownMenuItem(value: '50x30', child: Text('50 × 30 mm')),
-                    DropdownMenuItem(value: '40x25', child: Text('40 × 25 mm')),
-                  ],
-                  onChanged: widget.impressionEnCours
-                      ? null
-                      : (value) {
-                          if (value != null) {
-                            setState(() => _formatSelectionne = value);
-                          }
-                        },
+              items: const [
+                DropdownMenuItem(value: '50x30', child: Text('50 × 30 mm')),
+                DropdownMenuItem(value: '40x25', child: Text('40 × 25 mm')),
+              ],
+              onChanged: widget.impressionEnCours
+                  ? null
+                  : (value) {
+                      if (value != null) {
+                        setState(() => _formatSelectionne = value);
+                      }
+                    },
+            ),
+            Row(
+              children: [
+                Expanded(
+                  child: CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Afficher le prix',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    value: _afficherPrix,
+                    onChanged: widget.impressionEnCours
+                        ? null
+                        : (value) =>
+                              setState(() => _afficherPrix = value == true),
+                  ),
                 ),
-              ),
+                Expanded(
+                  child: CheckboxListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Afficher le nom',
+                      style: TextStyle(fontSize: 11),
+                    ),
+                    value: _afficherNom,
+                    onChanged: widget.impressionEnCours
+                        ? null
+                        : (value) =>
+                              setState(() => _afficherNom = value == true),
+                  ),
+                ),
+              ],
             ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('Afficher le prix'),
-              value: _afficherPrix,
-              onChanged: widget.impressionEnCours
-                  ? null
-                  : (value) => setState(() => _afficherPrix = value == true),
-            ),
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              dense: true,
-              title: const Text('Afficher le nom'),
-              value: _afficherNom,
-              onChanged: widget.impressionEnCours
-                  ? null
-                  : (value) => setState(() => _afficherNom = value == true),
-            ),
-            const SizedBox(height: 4),
             Text(
-              '${selectionnes.length} ${selectionnes.length > 1 ? 'articles' : 'article'} sélectionné${selectionnes.length > 1 ? 's' : ''} · $nombreEtiquettes ${nombreEtiquettes > 1 ? 'étiquettes' : 'étiquette'} au total',
-              key: const ValueKey('label-summary'),
+              '$nombreEtiquettes ${nombreEtiquettes > 1 ? 'étiquettes' : 'étiquette'} au total',
               textAlign: TextAlign.center,
-              style: const TextStyle(fontWeight: FontWeight.w600),
+              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 7),
             FilledButton.icon(
               key: const ValueKey('print-selected'),
               onPressed: widget.impressionEnCours || nombreEtiquettes == 0
                   ? null
                   : () => _imprimer(selectionnes),
-              icon: const Icon(Icons.print),
-              label: Text('IMPRIMER LA SÉLECTION ($nombreEtiquettes)'),
+              icon: const Icon(Icons.print_outlined, size: 18),
+              label: Text('Imprimer les étiquettes ($nombreEtiquettes)'),
               style: FilledButton.styleFrom(
-                backgroundColor: rougeC,
+                backgroundColor: accent,
+                disabledBackgroundColor: const Color(0xFFE2E8F0),
+                disabledForegroundColor: const Color(0xFF94A3B8),
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(vertical: 14),
+                padding: const EdgeInsets.symmetric(vertical: 12),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _panneauDemandesGestionnaire() {
+    const accent = Color(0xFF1B4332);
+    final demandes = widget.demandesAImprimer;
+    final demandeApercu = demandes.cast<Map<String, dynamic>?>().firstWhere(
+      (demande) => demande?['id'].toString() == _apercuCode,
+      orElse: () => demandes.isEmpty ? null : demandes.first,
+    );
+    final code = demandeApercu?['code']?.toString() ?? '';
+    final produitApercu = produitCatalogueParCode(code);
+    final peutImprimer = demandeApercu?['statut'] == 'A_IMPRIMER';
+    return Card(
+      margin: EdgeInsets.zero,
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Color(0xFFE2E8F0)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'DEMANDES À IMPRIMER (${demandes.length})',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),
+            ),
+            const Divider(height: 12),
+            if (demandes.isEmpty)
+              CustomPaint(
+                painter: _BordurePointillee(const Color(0xFFCBD5E1)),
+                child: SizedBox(
+                  height: 122,
+                  width: double.infinity,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: const [
+                      Icon(
+                        Icons.local_print_shop_outlined,
+                        size: 31,
+                        color: Color(0xFF94A3B8),
+                      ),
+                      SizedBox(height: 5),
+                      Text(
+                        'Aucune demande à imprimer',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      SizedBox(height: 3),
+                      Text(
+                        'Sélectionnez un article à gauche ou scannez un code-barres pour prévisualiser et imprimer son étiquette.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            else
+              SizedBox(
+                height: (demandes.length * 76).clamp(76, 190).toDouble(),
+                child: Scrollbar(
+                  thumbVisibility: demandes.length > 2,
+                  child: ListView.separated(
+                    itemCount: demandes.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, index) {
+                      final demande = demandes[index];
+                      final demandeId = demande['id'].toString();
+                      final codeDemande = demande['code'].toString();
+                      final produit = produitCatalogueParCode(codeDemande);
+                      final estSelectionnee =
+                          demandeApercu?['id'].toString() == demandeId;
+                      return InkWell(
+                        onTap: () => setState(() => _apercuCode = demandeId),
+                        child: Container(
+                          color: estSelectionnee
+                              ? const Color(0xFFF0FDF4)
+                              : Colors.transparent,
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          child: Row(
+                            children: [
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(5),
+                                child: SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: ArticleImage(
+                                    chemin: demande['image_url']?.toString(),
+                                    code: codeDemande,
+                                    conserverPhotoHistorique: true,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      demande['produit'].toString(),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    Text(
+                                      'Code-barres : $codeDemande',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        color: Color(0xFF64748B),
+                                      ),
+                                    ),
+                                    if (demande['statut'] == 'A_VALIDER')
+                                      const Text(
+                                        'En attente de validation',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFFB45309),
+                                        ),
+                                      ),
+                                    if (produit != null)
+                                      Text(
+                                        'Stock : ${produit.stock} · Vente : ${produit.prixVente} FCFA',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 10,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              if (demande['statut'] == 'A_IMPRIMER')
+                                IconButton(
+                                  tooltip: 'Imprimer cette étiquette',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: widget.impressionEnCours
+                                      ? null
+                                      : () => widget.onImprimerDemande?.call(
+                                          demande,
+                                        ),
+                                  icon: const Icon(
+                                    Icons.print_outlined,
+                                    color: accent,
+                                    size: 19,
+                                  ),
+                                ),
+                              IconButton(
+                                tooltip: 'Supprimer la demande',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: widget.impressionEnCours
+                                    ? null
+                                    : () => widget.onSupprimerDemande?.call(
+                                        demande,
+                                      ),
+                                icon: const Icon(
+                                  Icons.close,
+                                  size: 18,
+                                  color: Color(0xFF64748B),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+            const SizedBox(height: 8),
+            const Text(
+              'PREVIEW',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF475569),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Container(
+              height: 150,
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Center(
+                child: produitApercu == null
+                    ? Container(
+                        width: 220,
+                        height: 105,
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          border: Border.all(color: const Color(0xFFCBD5E1)),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Column(
+                          children: [
+                            const Text(
+                              'BOUTIQUE DIVINA LLC',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Expanded(
+                              child: CustomPaint(
+                                painter: const _BarcodePainter('000000000000'),
+                                child: const SizedBox.expand(),
+                              ),
+                            ),
+                            const Text(
+                              'Code : 000000000000',
+                              style: TextStyle(fontSize: 8),
+                            ),
+                            const Text(
+                              'PRIX : -- FCFA',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    : SizedBox(
+                        width: 210,
+                        child: AspectRatio(
+                          aspectRatio: 50 / 30,
+                          child: _ApercuEtiquette(
+                            produit: produitApercu,
+                            afficherNom: true,
+                            afficherPrix: true,
+                            largeurMm: 50,
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+            const Spacer(),
+            FilledButton.icon(
+              key: const ValueKey('print-selected'),
+              onPressed: widget.impressionEnCours || !peutImprimer
+                  ? null
+                  : () => widget.onImprimerDemande?.call(demandeApercu!),
+              icon: const Icon(Icons.print_outlined, size: 18),
+              label: Text('Imprimer les étiquettes (${peutImprimer ? 1 : 0})'),
+              style: FilledButton.styleFrom(
+                backgroundColor: accent,
+                disabledBackgroundColor: const Color(0xFFE2E8F0),
+                disabledForegroundColor: const Color(0xFF94A3B8),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 12),
               ),
             ),
           ],
@@ -1801,36 +2224,14 @@ class _CatalogueReimpressionEtiquettesState
     final selectionnes = _produits
         .where((produit) => selection.contains(produit.code))
         .toList();
-    final produitApercu = selection.isEmpty
-        ? null
-        : _produits.cast<Produit?>().firstWhere(
-            (produit) => produit?.code == _apercuCode,
-            orElse: () => selectionnes.isEmpty ? null : selectionnes.first,
-          );
-    final scannerDisponible =
-        defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS;
+    final scannerDisponible = scannerCodeBarresDisponible;
     return LayoutBuilder(
       builder: (context, constraints) {
-        if (widget.proprietaire && constraints.maxWidth >= 960) {
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height: 620,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(flex: 7, child: _tableauDesktop(produits)),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      flex: 3,
-                      child: _panneauApercu(produitApercu, selectionnes),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+        if (constraints.maxWidth >= 960) {
+          return _catalogueSplitDesktop(
+            produits,
+            scannerDisponible,
+            selectionnes,
           );
         }
         return _catalogueCompact(produits, selectionnes, scannerDisponible);

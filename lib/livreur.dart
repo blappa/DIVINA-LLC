@@ -8,6 +8,7 @@ import 'app.dart';
 import 'avatar_profil.dart';
 import 'cadre_navigation.dart';
 import 'cadre_liste_vide.dart';
+import 'article_image.dart';
 import 'heure_cameroun.dart';
 import 'notification_service.dart';
 import 'push_service.dart';
@@ -390,11 +391,13 @@ class _LivreurPageState extends State<LivreurPage> {
                         labelText: 'Rechercher une référence ou un client',
                         border: const OutlineInputBorder(),
                         prefixIcon: const Icon(Icons.search),
-                        suffixIcon: IconButton(
-                          tooltip: 'Scanner un reçu',
-                          onPressed: _scannerCommande,
-                          icon: const Icon(Icons.qr_code_scanner),
-                        ),
+                        suffixIcon: scannerCodeBarresDisponible
+                            ? IconButton(
+                                tooltip: 'Scanner un reçu',
+                                onPressed: _scannerCommande,
+                                icon: const Icon(Icons.qr_code_scanner),
+                              )
+                            : null,
                       ),
                     ),
                     const SizedBox(height: 8),
@@ -406,7 +409,7 @@ class _LivreurPageState extends State<LivreurPage> {
                           style: TextStyle(fontWeight: FontWeight.w900),
                         ),
                         subtitle: Text(
-                          'Une offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 8 h à 14 h, heure du Cameroun. Après acceptation, faites confirmer le retrait dans les 2 heures, sinon la commande sera proposée à un autre livreur. Les 4 heures de livraison commencent après confirmation du retrait.',
+                          'Une offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 6 h à 15 h, heure du Cameroun. Après acceptation, faites confirmer le retrait dans les 2 heures, sinon la commande sera proposée à un autre livreur. Les 4 heures de livraison commencent après confirmation du retrait.',
                         ),
                       ),
                     ),
@@ -567,17 +570,30 @@ class _LivreurPageState extends State<LivreurPage> {
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        ListeArticlesFiltrable<Map<String, dynamic>>(
-                          articles: lignes,
-                          texteRecherche: (ligne) =>
-                              '${ligne['produit']} ${ligne['code']}',
-                          construire: (context, ligne) => Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 3),
-                            child: Text(
-                              '${ligne['produit']} · ${ligne['quantite']} × ${ligne['code']}',
+                        for (final ligne in lignes)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                ArticleImage(
+                                  chemin: ligne['image_url']?.toString(),
+                                  code: ligne['code']?.toString(),
+                                  taille: 72,
+                                  ouvrirGalerie: false,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    '${ligne['produit']} · ${ligne['quantite']} ×',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -605,7 +621,8 @@ class _LivreurPageState extends State<LivreurPage> {
                 ),
               ),
             if (statut == 'EN_COURS') ...[
-              if (livraison['livrer_avant'] == null)
+              if (livraison['livrer_avant'] == null &&
+                  scannerCodeBarresDisponible)
                 FilledButton.icon(
                   onPressed: () async {
                     await Navigator.push<void>(

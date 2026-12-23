@@ -38,22 +38,33 @@ class GestionnairePage extends StatefulWidget {
 class _GestionnairePageState extends State<GestionnairePage> {
   bool get _dansCadre => widget.integreAuCadre || widget.cleCadre != null;
   bool synchro = false;
+  bool enLigne = true;
+  String derniereSynchro = '—';
   String _rechercheAlertes = '';
   int livraisonsEnAttente = 0;
   int commandesFournisseursEnAttente = 0;
   StreamSubscription<List<ConnectivityResult>>? _connectivite;
   Timer? _notificationsTimer;
   final ScrollController _dashboardScrollController = ScrollController();
+  final TextEditingController _controleurRechercheAlertes =
+      TextEditingController();
 
   @override
   void initState() {
     super.initState();
     unawaited(_actualiserNotifications());
+    unawaited(_actualiserEtatConnexion());
     _notificationsTimer = Timer.periodic(
       const Duration(minutes: 1),
       (_) => unawaited(verifierNotificationsTelephone()),
     );
     _connectivite = Connectivity().onConnectivityChanged.listen((resultats) {
+      final disponible = resultats.any(
+        (resultat) => resultat != ConnectivityResult.none,
+      );
+      if (mounted && enLigne != disponible) {
+        setState(() => enLigne = disponible);
+      }
       if (resultats.any((resultat) => resultat != ConnectivityResult.none)) {
         unawaited(_actualiserNotifications());
       }
@@ -65,7 +76,20 @@ class _GestionnairePageState extends State<GestionnairePage> {
     unawaited(_connectivite?.cancel());
     _notificationsTimer?.cancel();
     _dashboardScrollController.dispose();
+    _controleurRechercheAlertes.dispose();
     super.dispose();
+  }
+
+  Future<void> _actualiserEtatConnexion() async {
+    try {
+      final resultats = await Connectivity().checkConnectivity();
+      if (!mounted) return;
+      setState(
+        () => enLigne = resultats.any(
+          (resultat) => resultat != ConnectivityResult.none,
+        ),
+      );
+    } catch (_) {}
   }
 
   Future<void> _actualiserNotifications() async {
@@ -202,6 +226,15 @@ class _GestionnairePageState extends State<GestionnairePage> {
     });
   }
 
+  Future<void> _scannerAlerteRupture() async {
+    final produit = await scannerArticleCatalogue(context, Donnees.produits);
+    if (produit == null || !mounted) return;
+    setState(() {
+      _rechercheAlertes = produit.code;
+      _controleurRechercheAlertes.text = produit.code;
+    });
+  }
+
   void synchroniser() {
     setState(() => synchro = true);
     () async {
@@ -211,8 +244,13 @@ class _GestionnairePageState extends State<GestionnairePage> {
         Donnees.depenses = await Supa.getDepenses();
         Donnees.approvisionnements = await Supa.getApprovisionnements();
         GestionEmployes.liste = await Supa.getEmployes();
+        await _actualiserNotifications();
         if (!mounted) return;
-        setState(() => synchro = false);
+        setState(() {
+          synchro = false;
+          enLigne = true;
+          derniereSynchro = 'Maintenant';
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Donnees synchronisees !'),
@@ -221,7 +259,10 @@ class _GestionnairePageState extends State<GestionnairePage> {
         );
       } catch (_) {
         if (!mounted) return;
-        setState(() => synchro = false);
+        setState(() {
+          synchro = false;
+          enLigne = false;
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Synchronisation impossible'),
@@ -232,8 +273,11 @@ class _GestionnairePageState extends State<GestionnairePage> {
     }();
   }
 
-  Future<void> ouvrirMenuGestionnaire(String entree) async {
-    Navigator.of(context, rootNavigator: _dansCadre).pop();
+  Future<void> ouvrirMenuGestionnaire(
+    String entree, {
+    bool depuisMenu = true,
+  }) async {
+    if (depuisMenu) Navigator.of(context, rootNavigator: _dansCadre).pop();
     switch (entree) {
       case 'Tableau de bord':
         if (_dansCadre && ModalRoute.of(context)?.isCurrent == false) {
@@ -347,6 +391,9 @@ class _GestionnairePageState extends State<GestionnairePage> {
   Widget build(BuildContext context) {
     final alertesFiltrees = filtrerArticles(ruptures, _rechercheAlertes);
     final ventesAujourdhui = ventesProduitsDuJour(Donnees.ventesJour);
+    final maintenant = DateTime.now();
+    final dateDashboard =
+        '${maintenant.day.toString().padLeft(2, '0')}/${maintenant.month.toString().padLeft(2, '0')}/${maintenant.year}';
     Map<String, int> parVendeur = {};
     for (var v in ventesAujourdhui) {
       String nom = v['vendeuse'];
@@ -548,8 +595,86 @@ class _GestionnairePageState extends State<GestionnairePage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: enLigne
+                          ? const Color(0xFFEAF8EF)
+                          : const Color(0xFFFEF2F2),
+                      border: Border.all(
+                        color: enLigne
+                            ? const Color(0xFFB7E4C7)
+                            : const Color(0xFFFECACA),
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: enLigne
+                                ? const Color(0xFF16A34A)
+                                : const Color(0xFFDC2626),
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                enLigne ? 'EN LIGNE' : 'HORS LIGNE',
+                                style: TextStyle(
+                                  color: enLigne
+                                      ? const Color(0xFF166534)
+                                      : const Color(0xFF991B1B),
+                                  fontWeight: FontWeight.w900,
+                                ),
+                              ),
+                              Text(
+                                'Dernière synchro : $derniereSynchro',
+                                style: const TextStyle(
+                                  color: Color(0xFF4B5563),
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.icon(
+                          onPressed: synchro ? null : synchroniser,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF334155),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            textStyle: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          icon: const Icon(Icons.refresh, size: 15),
+                          label: Text(synchro ? 'EN COURS...' : 'SYNCHRONISER'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (commandesFournisseursEnAttente > 0) ...[
+                    const SizedBox(height: 12),
+                    const CommandesFournisseursEnAttenteBanniere(
+                      role: 'GESTIONNAIRE',
+                      compact: true,
+                    ),
+                  ],
+                  const SizedBox(height: 24),
                   const Text(
-                    'AUJOURD’HUI',
+                    'Actions rapides',
                     style: TextStyle(
                       color: Color(0xFF111827),
                       fontSize: 18,
@@ -559,11 +684,145 @@ class _GestionnairePageState extends State<GestionnairePage> {
                   const SizedBox(height: 12),
                   LayoutBuilder(
                     builder: (context, constraints) {
-                      final columns = constraints.maxWidth >= 900
-                          ? 4
-                          : constraints.maxWidth >= 560
-                          ? 2
-                          : 1;
+                      final columns = constraints.maxWidth >= 600 ? 3 : 1;
+                      final cardWidth =
+                          (constraints.maxWidth - (columns - 1) * 12) / columns;
+                      return Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          SizedBox(
+                            width: constraints.maxWidth,
+                            child: FilledButton(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: vertC,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 18,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                              ),
+                              onPressed: () async {
+                                await Navigator.push<bool>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) =>
+                                        const NouvelleCommandeVentePage(
+                                          role: 'GESTIONNAIRE',
+                                        ),
+                                  ),
+                                );
+                                if (mounted) await _actualiserNotifications();
+                              },
+                              child: const Row(
+                                children: [
+                                  Icon(
+                                    Icons.add_shopping_cart_rounded,
+                                    size: 28,
+                                  ),
+                                  SizedBox(width: 14),
+                                  Expanded(
+                                    child: Text(
+                                      'Créer une commande',
+                                      style: TextStyle(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                  Icon(Icons.arrow_forward_rounded),
+                                ],
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: cardWidth,
+                            child: actionSimple(
+                              const Color(0xFFE11D48),
+                              Icons.point_of_sale_rounded,
+                              'Vendre',
+                              'Créer une vente client',
+                              () => Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => const VendeusePage(
+                                    role: 'GESTIONNAIRE',
+                                    afficherActionsCompte: false,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: cardWidth,
+                            child: actionSimple(
+                              const Color(0xFF2563EB),
+                              Icons.inventory_2_outlined,
+                              'Approvisionner',
+                              'Ajouter du stock',
+                              ouvrirApprovisionnement,
+                            ),
+                          ),
+                          SizedBox(
+                            width: cardWidth,
+                            child: actionSimple(
+                              const Color(0xFF7C3AED),
+                              Icons.local_offer_outlined,
+                              'Promotions',
+                              'Consulter les promotions',
+                              () => ouvrirMenuGestionnaire(
+                                'Promotions',
+                                depuisMenu: false,
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 24),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      const title = Text(
+                        'AUJOURD’HUI',
+                        style: TextStyle(
+                          color: Color(0xFF111827),
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      );
+                      final date = Text(
+                        dateDashboard,
+                        style: const TextStyle(
+                          color: Color(0xFF6B7280),
+                          fontSize: 13,
+                        ),
+                      );
+                      if (constraints.maxWidth < 420) {
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            title,
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: date,
+                            ),
+                          ],
+                        );
+                      }
+                      return Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [title, date],
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      const columns = 2;
                       final cardWidth =
                           (constraints.maxWidth - (columns - 1) * 12) / columns;
                       return Wrap(
@@ -623,93 +882,8 @@ class _GestionnairePageState extends State<GestionnairePage> {
                     },
                   ),
                   const SizedBox(height: 24),
-                  const Text(
-                    'Actions rapides',
-                    style: TextStyle(
-                      color: Color(0xFF111827),
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
-                      final columns = constraints.maxWidth >= 900
-                          ? 4
-                          : constraints.maxWidth >= 560
-                          ? 2
-                          : 1;
-                      final cardWidth =
-                          (constraints.maxWidth - (columns - 1) * 12) / columns;
-                      return Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
-                        children: [
-                          SizedBox(
-                            width: cardWidth,
-                            child: actionSimple(
-                              const Color(0xFFE11D48),
-                              Icons.point_of_sale_rounded,
-                              'Vendre',
-                              'Créer une vente client',
-                              () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => const VendeusePage(
-                                    role: 'GESTIONNAIRE',
-                                    afficherActionsCompte: false,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                          SizedBox(
-                            width: cardWidth,
-                            child: actionSimple(
-                              const Color(0xFF2563EB),
-                              Icons.inventory_2_outlined,
-                              'Approvisionner',
-                              'Ajouter du stock',
-                              ouvrirApprovisionnement,
-                            ),
-                          ),
-                          SizedBox(
-                            width: cardWidth,
-                            child: actionSimple(
-                              const Color(0xFF475569),
-                              Icons.sync_rounded,
-                              'Synchroniser',
-                              synchro
-                                  ? 'Synchronisation…'
-                                  : 'Actualiser les données',
-                              synchroniser,
-                            ),
-                          ),
-                          SizedBox(
-                            width: cardWidth,
-                            child: actionSimple(
-                              const Color(0xFFE11D48),
-                              Icons.add_shopping_cart_rounded,
-                              'Nouvelle commande',
-                              'Créer une commande de vente',
-                              () => Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) =>
-                                      const NouvelleCommandeVentePage(
-                                        role: 'GESTIONNAIRE',
-                                      ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 24),
-                  LayoutBuilder(
-                    builder: (context, constraints) {
+                  Builder(
+                    builder: (context) {
                       final ventesCard = _carteDashboard(
                         title: 'Ventes par vendeur',
                         icon: Icons.groups_outlined,
@@ -770,12 +944,20 @@ class _GestionnairePageState extends State<GestionnairePage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             TextField(
+                              controller: _controleurRechercheAlertes,
                               onChanged: (valeur) =>
                                   setState(() => _rechercheAlertes = valeur),
                               decoration: InputDecoration(
                                 hintText:
                                     'Rechercher un article ou un code-barres',
                                 prefixIcon: const Icon(Icons.search_rounded),
+                                suffixIcon: scannerCodeBarresDisponible
+                                    ? IconButton(
+                                        tooltip: 'Scanner un code-barres',
+                                        onPressed: _scannerAlerteRupture,
+                                        icon: const Icon(Icons.qr_code_scanner),
+                                      )
+                                    : null,
                                 filled: true,
                                 fillColor: const Color(0xFFF9FAFB),
                                 border: OutlineInputBorder(
@@ -845,6 +1027,13 @@ class _GestionnairePageState extends State<GestionnairePage> {
                                                   fontSize: 11,
                                                 ),
                                               ),
+                                              Text(
+                                                'Vente : ${produit.prixVente} FCFA',
+                                                style: const TextStyle(
+                                                  color: Color(0xFF6B7280),
+                                                  fontSize: 11,
+                                                ),
+                                              ),
                                               BadgeStockArticle(
                                                 stock: produit.stock,
                                               ),
@@ -867,21 +1056,12 @@ class _GestionnairePageState extends State<GestionnairePage> {
                           ],
                         ),
                       );
-                      if (constraints.maxWidth < 800) {
-                        return Column(
-                          children: [
-                            ventesCard,
-                            const SizedBox(height: 16),
-                            stockCard,
-                          ],
-                        );
-                      }
-                      return Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          Expanded(child: ventesCard),
-                          const SizedBox(width: 16),
-                          Expanded(child: stockCard),
+                          ventesCard,
+                          const SizedBox(height: 16),
+                          stockCard,
                         ],
                       );
                     },
@@ -972,15 +1152,15 @@ class _GestionnairePageState extends State<GestionnairePage> {
   }) {
     return Material(
       color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(16),
         onTap: onTap,
         child: Container(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             border: Border.all(color: const Color(0xFFE5E7EB)),
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             boxShadow: const [
               BoxShadow(
                 color: Color(0x0A111827),
@@ -989,61 +1169,56 @@ class _GestionnairePageState extends State<GestionnairePage> {
               ),
             ],
           ),
-          child: Row(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: c.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(i, color: c, size: 21),
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: c.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(i, color: c, size: 23),
+                  ),
+                  const Spacer(),
+                  if (onTap != null)
+                    const Icon(Icons.chevron_right, color: Color(0xFF9CA3AF)),
+                ],
               ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      t,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF6B7280),
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      v,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 19,
-                        fontWeight: FontWeight.w900,
-                        color: c,
-                        decoration: onTap == null
-                            ? null
-                            : TextDecoration.underline,
-                        decorationColor: c,
-                      ),
-                    ),
-                    Text(
-                      s,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF9CA3AF),
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
+              const SizedBox(height: 12),
+              Text(
+                t,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFF374151),
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-              if (onTap != null)
-                const Icon(Icons.chevron_right, color: Color(0xFF9CA3AF)),
+              const SizedBox(height: 4),
+              Text(
+                v,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 21,
+                  fontWeight: FontWeight.w900,
+                  color: c,
+                  decoration: onTap == null ? null : TextDecoration.underline,
+                  decorationColor: c,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                s,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(color: Color(0xFF6B7280), fontSize: 12),
+              ),
             ],
           ),
         ),
@@ -1051,64 +1226,31 @@ class _GestionnairePageState extends State<GestionnairePage> {
     );
   }
 
-  Widget actionSimple(Color c, IconData i, String t, String s, VoidCallback f) {
+  Widget actionSimple(
+    Color couleur,
+    IconData icone,
+    String titre,
+    String description,
+    VoidCallback ouvrir,
+  ) {
     return Material(
       color: Colors.white,
-      borderRadius: BorderRadius.circular(14),
-      child: InkWell(
-        onTap: f,
+      shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        child: Container(
-          constraints: const BoxConstraints(minHeight: 76),
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            border: Border.all(color: const Color(0xFFE5E7EB)),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: c.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Icon(i, color: c, size: 21),
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      t,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF111827),
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      s,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Color(0xFF6B7280),
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const Icon(Icons.chevron_right, color: Color(0xFF9CA3AF)),
-            ],
-          ),
+        side: const BorderSide(color: Color(0xFFE5E7EB)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        onTap: ouvrir,
+        leading: CircleAvatar(
+          backgroundColor: couleur.withValues(alpha: 0.1),
+          child: Icon(icone, color: couleur, size: 22),
         ),
+        title: Text(
+          titre,
+          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800),
+        ),
+        subtitle: Text(description, style: const TextStyle(fontSize: 12)),
       ),
     );
   }

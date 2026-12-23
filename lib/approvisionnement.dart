@@ -1,5 +1,3 @@
-import 'package:flutter/foundation.dart'
-    show defaultTargetPlatform, TargetPlatform;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
@@ -95,6 +93,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   Produit? produitChoisi;
   String recherche = '';
   final qteCtrl = TextEditingController();
+  final FocusNode _focusQuantite = FocusNode();
   final prixAchatCtrl = TextEditingController();
   final fournisseurCtrl = TextEditingController();
   DateTime date = heureCameroun(DateTime.now());
@@ -102,6 +101,9 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   bool impressionEnCours = false;
   bool chargementDemandes = false;
   bool afficherArchivesDemandes = false;
+  bool _saisiePopupMobile = false;
+  bool _saisieInitialeOuverte = false;
+  Future<void> Function(Produit)? _ouvrirSaisieGestionnaire;
   List<Map<String, dynamic>> demandes = [];
   List<Map<String, dynamic>> fournisseursListe = [];
   Map<String, String> fournisseursParArticle = {};
@@ -145,6 +147,21 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   void _selectionnerProduit(Produit produit) {
     produitChoisi = produit;
     _renseignerFournisseurEtPrix(produit);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && produitChoisi?.code == produit.code) {
+        _focusQuantite.requestFocus();
+      }
+    });
+  }
+
+  Future<void> _selectionnerPourApprovisionnement(Produit produit) async {
+    final ouvrirSaisie = _ouvrirSaisieGestionnaire;
+    if (widget.role == 'Gestionnaire' && ouvrirSaisie != null) {
+      await ouvrirSaisie(produit);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _selectionnerProduit(produit));
   }
 
   Future<void> _chargerFournisseurs() async {
@@ -185,12 +202,18 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     super.initState();
     if (_proprietaire) _chargerFournisseurs();
     produitChoisi = widget.produitInitial;
+    if (produitChoisi != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusQuantite.requestFocus();
+      });
+    }
     if (_proprietaire || widget.demandeInitialeId != null) _chargerDemandes();
   }
 
   @override
   void dispose() {
     qteCtrl.dispose();
+    _focusQuantite.dispose();
     prixAchatCtrl.dispose();
     fournisseurCtrl.dispose();
     super.dispose();
@@ -254,9 +277,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         .where((p) => p.code == code.trim())
         .toList();
     if (trouve.isNotEmpty) {
-      setState(() {
-        _selectionnerProduit(trouve.first);
-      });
+      await _selectionnerPourApprovisionnement(trouve.first);
     } else {
       ScaffoldMessenger.of(
         context,
@@ -363,6 +384,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
           prixAchatCtrl.clear();
           fournisseurCtrl.clear();
         });
+        if (_saisiePopupMobile) Navigator.of(context).pop();
         return;
       }
       final dateTexte = '${date.day}/${date.month}/${date.year}';
@@ -460,7 +482,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                 TextField(
                   controller: controller,
                   decoration: const InputDecoration(
-                    labelText: 'Motif du refus *',
+                    labelText: 'Motif du refus (facultatif)',
                   ),
                 ),
             ],
@@ -473,7 +495,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
             FilledButton(
               onPressed: () {
                 final v = approuver ? (choix ?? '') : controller.text.trim();
-                if (v.isEmpty) return;
+                if (approuver && v.isEmpty) return;
                 Navigator.pop(dialogContext, v);
               },
               child: Text(approuver ? 'CONFIRMER' : 'REFUSER'),
@@ -487,7 +509,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     if (approuver) {
       fournisseur = valeur;
     } else {
-      motif = valeur;
+      motif = valeur.trim().isEmpty ? null : valeur.trim();
     }
     setState(() => enCours = true);
     try {
@@ -599,70 +621,177 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       itemCount: demandes.length,
       itemBuilder: (context, index) {
         final demande = demandes[index];
-        return ListTile(
-          title: Text(
-            '${demande['reference']} · ${demande['produit']}',
-            style: const TextStyle(fontWeight: FontWeight.bold),
+        final code = demande['code']?.toString();
+        final articles = Donnees.produits.where(
+          (article) => article.code == code,
+        );
+        final stock = articles.isEmpty ? null : articles.first.stock;
+        return Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          elevation: 1,
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Color(0xFFE5E7EB)),
           ),
-          subtitle: Text(
-            '${demande['quantite']} unité(s) · demande de ${demande['demandeur']}'
-            '\nStatut : ${demande['statut']}',
-          ),
-          trailing:
-              _proprietaire &&
-                  !afficherArchivesDemandes &&
-                  demande['statut'] == 'A_VALIDER'
-              ? Wrap(
-                  spacing: 0,
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    IconButton(
-                      tooltip: 'Confirmer et mettre à jour le stock',
-                      onPressed: enCours
-                          ? null
-                          : () => _traiterDemande(demande, approuver: true),
-                      icon: const Icon(Icons.check_circle, color: Colors.green),
-                    ),
-                    IconButton(
-                      tooltip: 'Refuser la demande',
-                      onPressed: enCours
-                          ? null
-                          : () => _traiterDemande(demande, approuver: false),
-                      icon: const Icon(
-                        Icons.cancel_outlined,
-                        color: Colors.red,
+                    Expanded(
+                      child: Text(
+                        demande['reference'].toString(),
+                        maxLines: 1,
+                        softWrap: false,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Color(0xFF64748B),
+                          fontSize: 13,
+                          fontFamily: 'monospace',
+                        ),
                       ),
                     ),
-                  ],
-                )
-              : demande['statut'] == 'REFUSEE'
-              ? PopupMenuButton<String>(
-                  tooltip: 'Actions de la demande',
-                  enabled: !enCours,
-                  onSelected: (action) {
-                    if (action == 'archiver') {
-                      _archiverDemande(demande);
-                    } else if (action == 'supprimer') {
-                      _supprimerDemande(demande);
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    if (!afficherArchivesDemandes)
-                      const PopupMenuItem(
-                        value: 'archiver',
-                        child: Text('Archiver'),
+                    if (demande['statut'] == 'A_VALIDER')
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Text(
+                          'À valider',
+                          style: TextStyle(
+                            color: Color(0xFF92400E),
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      )
+                    else if (demande['statut'] == 'REFUSEE')
+                      PopupMenuButton<String>(
+                        tooltip: 'Actions de la demande',
+                        enabled: !enCours,
+                        onSelected: (action) {
+                          if (action == 'archiver') {
+                            _archiverDemande(demande);
+                          } else if (action == 'supprimer') {
+                            _supprimerDemande(demande);
+                          }
+                        },
+                        itemBuilder: (_) => [
+                          if (!afficherArchivesDemandes)
+                            const PopupMenuItem(
+                              value: 'archiver',
+                              child: Text('Archiver'),
+                            ),
+                          if (afficherArchivesDemandes)
+                            const PopupMenuItem(
+                              value: 'supprimer',
+                              child: Text('Supprimer définitivement'),
+                            ),
+                        ],
                       ),
-                    if (afficherArchivesDemandes)
-                      const PopupMenuItem(
-                        value: 'supprimer',
-                        child: Text('Supprimer définitivement'),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  '${demande['code']} · ${demande['produit']}',
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Color(0xFF111827),
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '${demande['quantite']} unité(s) · demande de ${demande['demandeur']}',
+                      style: const TextStyle(color: Color(0xFF6B7280)),
+                    ),
+                    if (stock != null)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: stock <= 3
+                              ? const Color(0xFFFFF7ED)
+                              : const Color(0xFFEFF6FF),
+                          border: Border.all(
+                            color: stock <= 3
+                                ? const Color(0xFFFED7AA)
+                                : const Color(0xFFBFDBFE),
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          'Stock actuel : $stock unités',
+                          style: TextStyle(
+                            color: stock <= 3
+                                ? const Color(0xFF9A3412)
+                                : const Color(0xFF1D4ED8),
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                   ],
-                )
-              : null,
+                ),
+                if (_proprietaire &&
+                    !afficherArchivesDemandes &&
+                    demande['statut'] == 'A_VALIDER') ...[
+                  const SizedBox(height: 12),
+                  const Divider(height: 1, color: Color(0xFFF3F4F6)),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: enCours
+                              ? null
+                              : () =>
+                                    _traiterDemande(demande, approuver: false),
+                          icon: const Icon(Icons.close, size: 18),
+                          label: const Text('Refuser'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: enCours
+                              ? null
+                              : () => _traiterDemande(demande, approuver: true),
+                          icon: const Icon(Icons.check, size: 18),
+                          label: const Text('Valider'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
         );
       },
     );
     return Card(
+      elevation: 1,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: const BorderSide(color: Color(0xFFE5E7EB)),
+      ),
       child: Padding(
         padding: const EdgeInsets.all(12),
         child: Column(
@@ -678,7 +807,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                     style: const TextStyle(fontWeight: FontWeight.w900),
                   ),
                 ),
-                TextButton.icon(
+                OutlinedButton.icon(
                   onPressed: enCours
                       ? null
                       : () {
@@ -723,6 +852,723 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     );
   }
 
+  Widget _interfaceGestionnaire({
+    required bool scannerDisponible,
+    required Future<void> Function() rechercherParPhoto,
+  }) {
+    late Widget Function() panneauSaisie;
+
+    Future<void> ouvrirSaisie(Produit produit) async {
+      if (!mounted) return;
+      setState(() => _selectionnerProduit(produit));
+      final largeur = MediaQuery.sizeOf(context).width;
+      if (largeur >= 1000) return;
+
+      _saisiePopupMobile = true;
+      try {
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) {
+            final media = MediaQuery.of(dialogContext);
+            final largeurDialog = (media.size.width - 32)
+                .clamp(280.0, 620.0)
+                .toDouble();
+            final hauteurDialog =
+                (media.size.height - media.viewInsets.bottom - 48)
+                    .clamp(280.0, 720.0)
+                    .toDouble();
+            return Dialog(
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 24,
+              ),
+              child: SizedBox(
+                width: largeurDialog,
+                height: hauteurDialog,
+                child: panneauSaisie(),
+              ),
+            );
+          },
+        );
+      } finally {
+        _saisiePopupMobile = false;
+      }
+    }
+
+    Widget carteProduit(Produit produit) {
+      final selectionne = produitChoisi?.code == produit.code;
+      final couleurStock = produit.stock >= 10
+          ? const Color(0xFFDCFCE7)
+          : const Color(0xFFFEF3C7);
+      final couleurTexteStock = produit.stock >= 10
+          ? const Color(0xFF166534)
+          : const Color(0xFF92400E);
+      return Card(
+        margin: EdgeInsets.zero,
+        color: selectionne ? const Color(0xFFF0FDF4) : Colors.white,
+        elevation: 1,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: selectionne
+                ? const Color(0xFF2E9E5B)
+                : const Color(0xFFE5E7EB),
+            width: selectionne ? 2 : 1,
+          ),
+        ),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => ouvrirSaisie(produit),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ArticleImage(
+                        chemin: produit.imageUrl,
+                        code: produit.code,
+                        taille: 58,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    produit.nom,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                      color: Color(0xFF1F2937),
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14,
+                                    ),
+                                  ),
+                                ),
+                                if (selectionne) ...[
+                                  const SizedBox(width: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFDCFCE7),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: const Text(
+                                      'SÉLECTIONNÉ',
+                                      style: TextStyle(
+                                        color: Color(0xFF166534),
+                                        fontSize: 9,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Code : ${produit.code}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Color(0xFF6B7280),
+                                fontSize: 11,
+                              ),
+                            ),
+                            const SizedBox(height: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: couleurStock,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                'Stock : ${produit.stock}',
+                                style: TextStyle(
+                                  color: couleurTexteStock,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF9FAFB),
+                    border: Border.all(color: const Color(0xFFF3F4F6)),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'PRIX DE VENTE',
+                              style: TextStyle(
+                                color: Color(0xFF6B7280),
+                                fontSize: 9,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              '${produit.prixVente} FCFA',
+                              style: const TextStyle(
+                                color: Color(0xFF111827),
+                                fontSize: 13,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!selectionne)
+                        OutlinedButton.icon(
+                          onPressed: () => ouvrirSaisie(produit),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: const Color(0xFF374151),
+                            side: const BorderSide(color: Color(0xFFD1D5DB)),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 7,
+                            ),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          icon: const Icon(Icons.add, size: 15),
+                          label: const Text(
+                            'APPROVISIONNER',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget catalogue({required bool scrollable}) => GridView.builder(
+      shrinkWrap: !scrollable,
+      physics: scrollable
+          ? const ClampingScrollPhysics()
+          : const NeverScrollableScrollPhysics(),
+      itemCount: resultats.length,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: scrollable ? 2 : 1,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+        mainAxisExtent: 190,
+      ),
+      itemBuilder: (context, index) => carteProduit(resultats[index]),
+    );
+
+    Widget barreRecherche(double largeur) {
+      final champ = TextField(
+        onChanged: (value) => setState(() => recherche = value),
+        decoration: InputDecoration(
+          hintText: 'Rechercher par nom, code-barres (ex: 001...)',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: scannerDisponible
+              ? IconButton(
+                  tooltip: 'Scanner un code-barres',
+                  onPressed: scanner,
+                  icon: const Icon(Icons.qr_code_scanner),
+                )
+              : null,
+          filled: true,
+          fillColor: Colors.white,
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+      );
+      final photo = OutlinedButton.icon(
+        onPressed: rechercherParPhoto,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: const Color(0xFF374151),
+          side: const BorderSide(color: Color(0xFFD1D5DB)),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        ),
+        icon: const Icon(Icons.photo_camera_outlined, size: 18),
+        label: const Text(
+          'RECHERCHER PAR PHOTO',
+          style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+        ),
+      );
+      final horizontal = largeur >= 620;
+      return Card(
+        margin: EdgeInsets.zero,
+        elevation: 1,
+        color: Colors.white,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: const BorderSide(color: Color(0xFFE5E7EB)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: horizontal
+              ? Row(
+                  children: [
+                    Expanded(child: champ),
+                    const SizedBox(width: 12),
+                    photo,
+                  ],
+                )
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [champ, const SizedBox(height: 10), photo],
+                ),
+        ),
+      );
+    }
+
+    panneauSaisie = () => Card(
+      margin: EdgeInsets.zero,
+      color: Colors.white,
+      elevation: 2,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Color(0xFFE5E7EB)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'SAISIE D’APPROVISIONNEMENT',
+                    style: TextStyle(
+                      color: Color(0xFF1F2937),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+                if (_saisiePopupMobile)
+                  IconButton(
+                    tooltip: 'Fermer la saisie',
+                    onPressed: enCours
+                        ? null
+                        : () => Navigator.of(context).pop(),
+                    icon: const Icon(Icons.close),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                if (produitChoisi != null)
+                  OutlinedButton(
+                    onPressed: enCours
+                        ? null
+                        : () {
+                            setState(() {
+                              produitChoisi = null;
+                              qteCtrl.clear();
+                            });
+                            if (_saisiePopupMobile) {
+                              Navigator.of(context).pop();
+                            }
+                          },
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF374151),
+                      side: const BorderSide(color: Color(0xFFD1D5DB)),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text(
+                      'CHANGER',
+                      style: TextStyle(fontSize: 10),
+                    ),
+                  ),
+              ],
+            ),
+            const Divider(height: 20, color: Color(0xFFF3F4F6)),
+            Expanded(
+              child: produitChoisi == null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFF3F4F6),
+                                shape: BoxShape.circle,
+                              ),
+                              child: const Icon(
+                                Icons.inventory_2_outlined,
+                                color: Color(0xFF9CA3AF),
+                                size: 28,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Aucun article sélectionné',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Color(0xFF1F2937),
+                                fontWeight: FontWeight.w700,
+                                fontSize: 16,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            const Text(
+                              'Cliquez sur un article dans le catalogue à gauche ou scannez un code-barres pour enregistrer une entrée en stock.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Color(0xFF6B7280),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : SingleChildScrollView(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF9FAFB),
+                              border: Border.all(
+                                color: const Color(0xFFE5E7EB),
+                              ),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                ArticleImage(
+                                  chemin: produitChoisi!.imageUrl,
+                                  code: produitChoisi!.code,
+                                  taille: 56,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        produitChoisi!.nom,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: Color(0xFF111827),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        'Stock actuel : ${produitChoisi!.stock} · Prix de vente : ${produitChoisi!.prixVente} FCFA',
+                                        style: const TextStyle(
+                                          color: Color(0xFF6B7280),
+                                          fontSize: 11,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      OutlinedButton.icon(
+                                        onPressed: impressionEnCours
+                                            ? null
+                                            : () => _imprimerEtiquette(
+                                                produitChoisi!,
+                                              ),
+                                        style: OutlinedButton.styleFrom(
+                                          foregroundColor: const Color(
+                                            0xFF374151,
+                                          ),
+                                          side: const BorderSide(
+                                            color: Color(0xFFD1D5DB),
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 9,
+                                            vertical: 6,
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        icon: const Icon(
+                                          Icons.print_outlined,
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          impressionEnCours
+                                              ? 'PRÉPARATION...'
+                                              : 'IMPRIMER L’ÉTIQUETTE',
+                                          style: const TextStyle(fontSize: 10),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            controller: qteCtrl,
+                            focusNode: _focusQuantite,
+                            keyboardType: TextInputType.number,
+                            onChanged: (_) => setState(() {}),
+                            decoration: const InputDecoration(
+                              labelText: 'Quantité reçue *',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF0FDF4),
+                              border: Border.all(
+                                color: const Color(0xFFBBF7D0),
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Stock actuel : ${produitChoisi!.stock}',
+                                    style: const TextStyle(
+                                      color: Color(0xFF166534),
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ),
+                                const Text('→'),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Nouveau stock estimé : ${produitChoisi!.stock + (int.tryParse(qteCtrl.text) ?? 0)}',
+                                    textAlign: TextAlign.end,
+                                    style: const TextStyle(
+                                      color: Color(0xFF166534),
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              border: Border.all(
+                                color: const Color(0xFFE5E7EB),
+                              ),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.calendar_today_outlined,
+                                  size: 16,
+                                  color: Color(0xFF6B7280),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'Date : ${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed: () async {
+                                    final d = await showDatePicker(
+                                      context: context,
+                                      initialDate: date,
+                                      firstDate: DateTime(2024),
+                                      lastDate: DateTime(2030),
+                                    );
+                                    if (d != null) {
+                                      setState(() => date = d);
+                                    }
+                                  },
+                                  child: const Text(
+                                    'CHANGER',
+                                    style: TextStyle(fontSize: 10),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              height: 44,
+              child: ElevatedButton(
+                onPressed: produitChoisi == null || enCours
+                    ? null
+                    : validerApprovisionnement,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF2E9E5B),
+                  disabledBackgroundColor: const Color(0xFFE5E7EB),
+                  foregroundColor: Colors.white,
+                  disabledForegroundColor: const Color(0xFF9CA3AF),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(7),
+                  ),
+                ),
+                child: Text(
+                  enCours ? 'ENVOI...' : 'VALIDER APPROVISIONNEMENT',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    _ouvrirSaisieGestionnaire = ouvrirSaisie;
+    if (widget.produitInitial != null &&
+        !_saisieInitialeOuverte &&
+        MediaQuery.sizeOf(context).width < 1000) {
+      _saisieInitialeOuverte = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && produitChoisi != null) {
+          ouvrirSaisie(produitChoisi!);
+        }
+      });
+    }
+    return LayoutBuilder(
+      builder: (context, contraintes) {
+        final bureau = contraintes.maxWidth >= 1000;
+        final nbColonnes = contraintes.maxWidth >= 1000
+            ? 2
+            : contraintes.maxWidth >= 620
+            ? 2
+            : 1;
+        final contenuCatalogue = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            barreRecherche(contraintes.maxWidth),
+            const SizedBox(height: 14),
+            Text(
+              'Produits disponibles pour l’approvisionnement (${resultats.length} articles)',
+              style: const TextStyle(
+                color: Color(0xFF6B7280),
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: 10),
+            if (resultats.isEmpty)
+              const CadreListeVide('Aucun article trouvé.')
+            else if (bureau)
+              Expanded(child: catalogue(scrollable: true))
+            else
+              GridView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                itemCount: resultats.length,
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: nbColonnes,
+                  crossAxisSpacing: 12,
+                  mainAxisSpacing: 12,
+                  mainAxisExtent: 210,
+                ),
+                itemBuilder: (context, index) => carteProduit(resultats[index]),
+              ),
+          ],
+        );
+
+        if (bureau) {
+          final hauteurPanneau = (contraintes.maxHeight - 40)
+              .clamp(360.0, 720.0)
+              .toDouble();
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 1440),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 20,
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 7, child: contenuCatalogue),
+                    const SizedBox(width: 20),
+                    Expanded(
+                      flex: 5,
+                      child: SizedBox(
+                        height: hauteurPanneau,
+                        child: panneauSaisie(),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [contenuCatalogue],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.role == 'Vendeuse') {
@@ -736,9 +1582,18 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         ),
       );
     }
-    final scannerDisponible =
-        defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS;
+    final scannerDisponible = scannerCodeBarresDisponible;
+    Future<void> rechercherParPhoto() async {
+      final produit = await rechercherArticleParPhoto(
+        context,
+        Donnees.produits,
+        role: widget.role,
+      );
+      if (produit != null && mounted) {
+        await _selectionnerPourApprovisionnement(produit);
+      }
+    }
+
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -750,323 +1605,325 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
           textAlign: TextAlign.center,
         ),
       ),
-      body: Center(
-        child: SizedBox(
-          width: double.infinity,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                if (widget.role == 'Propriétaire')
-                  const CommandesFournisseursEnAttenteBanniere(
-                    role: 'PROPRIETAIRE',
-                  ),
-                if (_proprietaire || widget.demandeInitialeId != null) ...[
-                  const SizedBox(height: 12),
-                  _demandesEnAttente(),
-                ],
-                Row(
-                  children: [
-                    if (scannerDisponible) ...[
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: scanner,
-                          icon: const Icon(Icons.qr_code_scanner),
-                          label: const Text('SCANNER'),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: bleuNuit,
-                            foregroundColor: Colors.white,
-                          ),
+      body: widget.role == 'Gestionnaire'
+          ? _interfaceGestionnaire(
+              scannerDisponible: scannerDisponible,
+              rechercherParPhoto: rechercherParPhoto,
+            )
+          : Center(
+              child: SizedBox(
+                width: double.infinity,
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      if (widget.role == 'Propriétaire')
+                        const CommandesFournisseursEnAttenteBanniere(
+                          role: 'PROPRIETAIRE',
                         ),
-                      ),
-                      const SizedBox(width: 10),
-                    ],
-                    Expanded(
-                      child: TextField(
+                      if (_proprietaire ||
+                          widget.demandeInitialeId != null) ...[
+                        const SizedBox(height: 12),
+                        _demandesEnAttente(),
+                      ],
+                      TextField(
                         onChanged: (v) => setState(() => recherche = v),
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           hintText: 'Rechercher 001...',
+                          prefixIcon: const Icon(Icons.search),
+                          suffixIcon: scannerDisponible
+                              ? IconButton(
+                                  tooltip: 'Scanner un code-barres',
+                                  onPressed: scanner,
+                                  icon: const Icon(Icons.qr_code_scanner),
+                                )
+                              : null,
                           filled: true,
                           fillColor: Colors.white,
-                          border: OutlineInputBorder(
+                          border: const OutlineInputBorder(
                             borderSide: BorderSide.none,
                           ),
                         ),
                       ),
-                    ),
-                  ],
-                ),
-                OutlinedButton.icon(
-                  onPressed: () async {
-                    final produit = await rechercherArticleParPhoto(
-                      context,
-                      Donnees.produits,
-                      role: widget.role,
-                    );
-                    if (produit != null && mounted) {
-                      setState(() => _selectionnerProduit(produit));
-                    }
-                  },
-                  icon: const Icon(Icons.photo_camera_outlined),
-                  label: const Text('RECHERCHER PAR PHOTO'),
-                ),
-                const SizedBox(height: 16),
-                if (produitChoisi == null && resultats.isEmpty)
-                  const CadreListeVide('Aucun article trouvé.'),
-                if (produitChoisi == null)
-                  for (var p in resultats)
-                    CarteArticle(
-                      color: Colors.white,
-                      onTap: () => setState(() {
-                        _selectionnerProduit(p);
-                      }),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              ArticleImage(
-                                chemin: p.imageUrl,
-                                code: p.code,
-                                taille: 64,
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final produit = await rechercherArticleParPhoto(
+                            context,
+                            Donnees.produits,
+                            role: widget.role,
+                          );
+                          if (produit != null && mounted) {
+                            setState(() => _selectionnerProduit(produit));
+                          }
+                        },
+                        icon: const Icon(Icons.photo_camera_outlined),
+                        label: const Text('RECHERCHER PAR PHOTO'),
+                      ),
+                      const SizedBox(height: 16),
+                      if (produitChoisi == null && resultats.isEmpty)
+                        const CadreListeVide('Aucun article trouvé.'),
+                      if (produitChoisi == null)
+                        for (var p in resultats)
+                          CarteArticle(
+                            color: Colors.white,
+                            onTap: () => setState(() {
+                              _selectionnerProduit(p);
+                            }),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      p.nom,
-                                      style: const TextStyle(
-                                        color: bleuNuit,
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 16,
-                                      ),
+                                    ArticleImage(
+                                      chemin: p.imageUrl,
+                                      code: p.code,
+                                      taille: 64,
                                     ),
-                                    const SizedBox(height: 5),
-                                    Text(
-                                      'Code ${p.code}',
-                                      style: const TextStyle(
-                                        color: Color(0xFF596579),
-                                        fontSize: 12,
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            p.nom,
+                                            style: const TextStyle(
+                                              color: bleuNuit,
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 16,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 5),
+                                          Text(
+                                            'Code ${p.code}',
+                                            style: const TextStyle(
+                                              color: Color(0xFF596579),
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ],
                                 ),
-                              ),
-                            ],
+                                const SizedBox(height: 12),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    BadgeStockArticle(stock: p.stock),
+                                    BadgePrixVenteArticle(prix: p.prixVente),
+                                    if (_proprietaire)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 6,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFF5EFE6),
+                                          borderRadius: BorderRadius.circular(
+                                            10,
+                                          ),
+                                          border: Border.all(color: dore),
+                                        ),
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            const Text(
+                                              'PRIX D’ACHAT',
+                                              style: TextStyle(
+                                                color: bleuNuit,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                            Text(
+                                              prixAchatAffiche(p),
+                                              style: const TextStyle(
+                                                color: bleuNuit,
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w900,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            crossAxisAlignment: WrapCrossAlignment.center,
+                      if (produitChoisi != null) ...[
+                        const SizedBox(height: 16),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.center,
                             children: [
-                              BadgeStockArticle(stock: p.stock),
-                              BadgePrixVenteArticle(prix: p.prixVente),
-                              if (_proprietaire)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 6,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFF5EFE6),
-                                    borderRadius: BorderRadius.circular(10),
-                                    border: Border.all(color: dore),
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      const Text(
-                                        'PRIX D’ACHAT',
-                                        style: TextStyle(
-                                          color: bleuNuit,
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                      ),
-                                      Text(
-                                        prixAchatAffiche(p),
-                                        style: const TextStyle(
-                                          color: bleuNuit,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w900,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                if (produitChoisi != null) ...[
-                  const SizedBox(height: 16),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        ArticleImage(
-                          chemin: produitChoisi!.imageUrl,
-                          code: produitChoisi!.code,
-                          taille: 96,
-                        ),
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          onPressed: impressionEnCours
-                              ? null
-                              : () => _imprimerEtiquette(produitChoisi!),
-                          icon: const Icon(Icons.print),
-                          label: Text(
-                            impressionEnCours
-                                ? 'PRÉPARATION...'
-                                : 'IMPRIMER L’ÉTIQUETTE',
-                          ),
-                        ),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Produit : ${produitChoisi!.nom}',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w900,
+                              ArticleImage(
+                                chemin: produitChoisi!.imageUrl,
+                                code: produitChoisi!.code,
+                                taille: 96,
+                              ),
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                onPressed: impressionEnCours
+                                    ? null
+                                    : () => _imprimerEtiquette(produitChoisi!),
+                                icon: const Icon(Icons.print),
+                                label: Text(
+                                  impressionEnCours
+                                      ? 'PRÉPARATION...'
+                                      : 'IMPRIMER L’ÉTIQUETTE',
                                 ),
                               ),
-                            ),
-                            TextButton(
-                              onPressed: enCours
-                                  ? null
-                                  : () => setState(() {
-                                      produitChoisi = null;
-                                      qteCtrl.clear();
-                                      fournisseurCtrl.clear();
-                                      prixAchatCtrl.clear();
-                                    }),
-                              child: const Text('CHANGER'),
-                            ),
-                          ],
-                        ),
-                        DetailsArticle(
-                          produit: produitChoisi!,
-                          role: widget.role,
-                        ),
-                        const SizedBox(height: 12),
-                        TextField(
-                          controller: qteCtrl,
-                          autofocus: widget.produitInitial != null,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Quantité reçue *',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        if (widget.role == 'Propriétaire') ...[
-                          const SizedBox(height: 10),
-                          TextField(
-                            controller: prixAchatCtrl,
-                            keyboardType: const TextInputType.numberWithOptions(
-                              decimal: true,
-                            ),
-                            decoration: InputDecoration(
-                              labelText: fournisseurSelectionne == null
-                                  ? 'Prix d’achat — sélectionnez un fournisseur'
-                                  : 'Prix d’achat (${fournisseurSelectionne!['localisation'] == 'ETRANGER' ? 'USD' : 'FCFA'})',
-                              helperText: fournisseurSelectionne == null
-                                  ? 'Prix actuel : ${prixAchatAffiche(produitChoisi!)}'
-                                  : fournisseurSelectionne!['localisation'] ==
-                                        null
-                                  ? 'Localisation inconnue : prix saisi en FCFA.'
-                                  : null,
-                              border: const OutlineInputBorder(),
-                            ),
-                            enabled: fournisseurSelectionne != null,
-                          ),
-                        ],
-                        const SizedBox(height: 10),
-                        if (_proprietaire)
-                          DropdownButtonFormField<String>(
-                            key: ValueKey(fournisseurCtrl.text),
-                            initialValue: fournisseurCtrl.text.isEmpty
-                                ? null
-                                : fournisseurCtrl.text,
-                            decoration: const InputDecoration(
-                              labelText: 'Fournisseur',
-                              border: OutlineInputBorder(),
-                            ),
-                            items: fournisseursListe
-                                .map(
-                                  (fournisseur) => DropdownMenuItem(
-                                    value: fournisseur['id'].toString(),
-                                    child: Text(fournisseur['nom'].toString()),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Produit : ${produitChoisi!.nom}',
+                                      textAlign: TextAlign.center,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
                                   ),
-                                )
-                                .toList(),
-                            onChanged: (valeur) => setState(() {
-                              fournisseurCtrl.text = valeur ?? '';
-                              prixAchatCtrl.clear();
-                            }),
-                          ),
-                        const SizedBox(height: 10),
-                        Wrap(
-                          alignment: WrapAlignment.center,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            const Text('Date : '),
-                            Text('${date.day}/${date.month}/${date.year}'),
-                            TextButton(
-                              onPressed: () async {
-                                final d = await showDatePicker(
-                                  context: context,
-                                  initialDate: date,
-                                  firstDate: DateTime(2024),
-                                  lastDate: DateTime(2030),
-                                );
-                                if (d != null) setState(() => date = d);
-                              },
-                              child: const Text('CHANGER'),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 52,
-                          child: ElevatedButton(
-                            onPressed: enCours
-                                ? null
-                                : validerApprovisionnement,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: vertC,
-                              foregroundColor: Colors.white,
-                            ),
-                            child: Text(
-                              enCours
-                                  ? 'ENVOI...'
-                                  : 'VALIDER APPROVISIONNEMENT',
-                            ),
+                                  TextButton(
+                                    onPressed: enCours
+                                        ? null
+                                        : () => setState(() {
+                                            produitChoisi = null;
+                                            qteCtrl.clear();
+                                            fournisseurCtrl.clear();
+                                            prixAchatCtrl.clear();
+                                          }),
+                                    child: const Text('CHANGER'),
+                                  ),
+                                ],
+                              ),
+                              DetailsArticle(
+                                produit: produitChoisi!,
+                                role: widget.role,
+                              ),
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: qteCtrl,
+                                autofocus: widget.produitInitial != null,
+                                keyboardType: TextInputType.number,
+                                decoration: const InputDecoration(
+                                  labelText: 'Quantité reçue *',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                              if (widget.role == 'Propriétaire') ...[
+                                const SizedBox(height: 10),
+                                TextField(
+                                  controller: prixAchatCtrl,
+                                  keyboardType:
+                                      const TextInputType.numberWithOptions(
+                                        decimal: true,
+                                      ),
+                                  decoration: InputDecoration(
+                                    labelText: fournisseurSelectionne == null
+                                        ? 'Prix d’achat — sélectionnez un fournisseur'
+                                        : 'Prix d’achat (${fournisseurSelectionne!['localisation'] == 'ETRANGER' ? 'USD' : 'FCFA'})',
+                                    helperText: fournisseurSelectionne == null
+                                        ? 'Prix actuel : ${prixAchatAffiche(produitChoisi!)}'
+                                        : fournisseurSelectionne!['localisation'] ==
+                                              null
+                                        ? 'Localisation inconnue : prix saisi en FCFA.'
+                                        : null,
+                                    border: const OutlineInputBorder(),
+                                  ),
+                                  enabled: fournisseurSelectionne != null,
+                                ),
+                              ],
+                              const SizedBox(height: 10),
+                              if (_proprietaire)
+                                DropdownButtonFormField<String>(
+                                  key: ValueKey(fournisseurCtrl.text),
+                                  initialValue: fournisseurCtrl.text.isEmpty
+                                      ? null
+                                      : fournisseurCtrl.text,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Fournisseur',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  items: fournisseursListe
+                                      .map(
+                                        (fournisseur) => DropdownMenuItem(
+                                          value: fournisseur['id'].toString(),
+                                          child: Text(
+                                            fournisseur['nom'].toString(),
+                                          ),
+                                        ),
+                                      )
+                                      .toList(),
+                                  onChanged: (valeur) => setState(() {
+                                    fournisseurCtrl.text = valeur ?? '';
+                                    prixAchatCtrl.clear();
+                                  }),
+                                ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  const Text('Date : '),
+                                  Text(
+                                    '${date.day}/${date.month}/${date.year}',
+                                  ),
+                                  TextButton(
+                                    onPressed: () async {
+                                      final d = await showDatePicker(
+                                        context: context,
+                                        initialDate: date,
+                                        firstDate: DateTime(2024),
+                                        lastDate: DateTime(2030),
+                                      );
+                                      if (d != null) setState(() => date = d);
+                                    },
+                                    child: const Text('CHANGER'),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+                              SizedBox(
+                                width: double.infinity,
+                                height: 52,
+                                child: ElevatedButton(
+                                  onPressed: enCours
+                                      ? null
+                                      : validerApprovisionnement,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: vertC,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  child: Text(
+                                    enCours
+                                        ? 'ENVOI...'
+                                        : 'VALIDER APPROVISIONNEMENT',
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
-                    ),
+                    ],
                   ),
-                ],
-              ],
+                ),
+              ),
             ),
-          ),
-        ),
-      ),
     );
   }
 }

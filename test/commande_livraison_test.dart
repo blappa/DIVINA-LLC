@@ -324,7 +324,9 @@ void main() {
     demandeContact = {'en_attente': false};
   });
 
-  testWidgets('bouton de fermeture du détail de commande', (tester) async {
+  testWidgets('la flèche de retour suffit pour fermer le détail', (
+    tester,
+  ) async {
     bool? resultat;
     await tester.pumpWidget(
       MaterialApp(
@@ -357,29 +359,10 @@ void main() {
     await tester.tap(find.text('Ouvrir'));
     await tester.pumpAndSettle();
 
-    final bouton = find.byWidgetPredicate(
-      (widget) =>
-          widget is IconButton && widget.tooltip == 'Fermer la commande',
-    );
-    final widget = tester.widget<IconButton>(bouton);
-    final icone = widget.icon as Icon;
-    final barre = find.byType(AppBar);
-    expect(tester.getSize(bouton), const Size(44, 44));
-    expect(tester.getCenter(bouton).dy, tester.getCenter(barre).dy);
-    expect(tester.getTopRight(barre).dx - tester.getTopRight(bouton).dx, 12);
-    expect(icone.icon, Icons.close_rounded);
-    expect(icone.size, 22);
-    expect(widget.style!.backgroundColor!.resolve({}), const Color(0x2EFFFFFF));
-    expect(widget.style!.foregroundColor!.resolve({}), Colors.white);
-    expect(widget.style!.shape!.resolve({}), isA<CircleBorder>());
-    expect(
-      widget.style!.overlayColor!.resolve({WidgetState.pressed}),
-      isNotNull,
-    );
-
-    await tester.tap(bouton);
+    expect(find.byTooltip('Fermer la commande'), findsNothing);
+    await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    expect(resultat, isTrue);
+    expect(resultat, isNull);
     expect(find.byType(DetailCommandeVentePage), findsNothing);
   });
 
@@ -415,14 +398,7 @@ void main() {
       expect(find.byType(BoutonWhatsApp), attendu);
       expect(find.text('Adresse : Adresse'), findsOneWidget);
       if (role == 'GESTIONNAIRE') {
-        expect(
-          tester
-              .widget<OutlinedButton>(
-                find.widgetWithText(OutlinedButton, 'ÉCRIRE SUR WHATSAPP'),
-              )
-              .onPressed,
-          isNull,
-        );
+        expect(find.text('ÉCRIRE SUR WHATSAPP'), findsNothing);
       }
       if (role == 'VENDEUR') {
         expect(find.text('MODIFIER LE NUMÉRO DU CLIENT'), findsNothing);
@@ -490,9 +466,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(CheckboxListTile), findsNothing);
-    await tester.tap(find.byType(PopupMenuButton));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Contact client'));
+    expect(find.byType(PopupMenuButton), findsNothing);
+    await tester.tap(find.text('Ajouter le numéro du client'));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextFormField, 'Téléphone'),
@@ -506,14 +481,46 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Téléphone : 612345678'), findsNothing);
-    expect(
-      tester
-          .widget<OutlinedButton>(
-            find.widgetWithText(OutlinedButton, 'ÉCRIRE SUR WHATSAPP'),
-          )
-          .onPressed,
-      isNull,
+    expect(find.text('ÉCRIRE SUR WHATSAPP'), findsNothing);
+  });
+
+  testWidgets('le propriétaire complète le numéro après la livraison', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'PROPRIETAIRE',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'statut': 'LIVREE',
+            'paiement': 'MOMO',
+            'total': 1250,
+          },
+        ),
+      ),
     );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Contacter le client'), findsNothing);
+    expect(find.text('Modifier'), findsNothing);
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ajouter le numéro du client'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Téléphone'),
+      '612345678',
+    );
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(modificationsContact.single['p_telephone'], '612345678');
+    await tester.tap(find.byType(PopupMenuButton));
+    await tester.pumpAndSettle();
+    expect(find.text('Contacter le client'), findsOneWidget);
   });
 
   testWidgets('le propriétaire valide une demande sans changer le statut', (
@@ -805,85 +812,92 @@ void main() {
     });
   }
 
-  testWidgets('le reçu client est disponible avant validation', (tester) async {
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: DetailCommandeVentePage(
-          role: 'VENDEUR',
-          commande: {
-            'id': 'commande',
-            'reference': 'CV-TEST',
-            'client': 'Alice',
-            'adresse_livraison': 'Adresse',
-            'statut': 'A_VALIDER',
-            'frais_livraison': 50,
-            'total': 1250,
-            'montant_marchandise': 1200,
-          },
+  testWidgets(
+    'avant validation, le vendeur consulte le détail en lecture seule',
+    (tester) async {
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: DetailCommandeVentePage(
+            role: 'VENDEUR',
+            commande: {
+              'id': 'commande',
+              'reference': 'CV-TEST',
+              'client': 'Alice',
+              'adresse_livraison': 'Adresse',
+              'statut': 'A_VALIDER',
+              'frais_livraison': 50,
+              'total': 1250,
+              'montant_marchandise': 1200,
+            },
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('IMPRIMER LE REÇU CLIENT'), findsOneWidget);
-    expect(find.byTooltip('Fermer la commande'), findsOneWidget);
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(NouvelleCommandeVentePage), findsNothing);
+      expect(find.text('IMPRIMER LE REÇU CLIENT'), findsNothing);
+      expect(find.byTooltip('Fermer la commande'), findsNothing);
+    },
+  );
 
-  testWidgets('le bouton Modifier ouvre la commande et la conserve', (
-    tester,
-  ) async {
-    final oldProducts = Donnees.produits;
-    Donnees.produits = [Produit('123', 'Article', 900, 10, 'Divers', 200)];
-    testEdition = true;
-    offreDisponible = true;
-    confirmationsDirectes.clear();
-    addTearDown(() {
-      Donnees.produits = oldProducts;
-      testEdition = false;
-      offreDisponible = false;
+  testWidgets(
+    'le vendeur ouvre sa commande en lecture puis utilise le menu Modifier',
+    (tester) async {
+      final oldProducts = Donnees.produits;
+      Donnees.produits = [Produit('123', 'Article', 900, 10, 'Divers', 200)];
+      testEdition = true;
+      offreDisponible = true;
       confirmationsDirectes.clear();
-    });
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: DetailCommandeVentePage(
-          role: 'VENDEUR',
-          commande: {
-            'id': 'commande',
-            'reference': 'CV-TEST',
-            'cree_par': employe,
-            'client': 'Alice',
-            'client_telephone': '123',
-            'adresse_livraison': 'Adresse',
-            'statut': 'EN_ATTENTE',
-            'frais_livraison': 50,
-            'total': 1250,
-            'montant_marchandise': 1200,
-          },
+      addTearDown(() {
+        Donnees.produits = oldProducts;
+        testEdition = false;
+        offreDisponible = false;
+        confirmationsDirectes.clear();
+      });
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: DetailCommandeVentePage(
+            role: 'VENDEUR',
+            commande: {
+              'updated_at': '2026-12-07T10:00:00Z',
+              'id': 'commande',
+              'reference': 'CV-TEST',
+              'cree_par': employe,
+              'client': 'Alice',
+              'client_telephone': '123',
+              'adresse_livraison': 'Adresse',
+              'statut': 'EN_ATTENTE',
+              'frais_livraison': 50,
+              'total': 1250,
+              'montant_marchandise': 1200,
+            },
+          ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byType(PopupMenuButton<dynamic>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Modifier'));
-    await tester.pumpAndSettle();
-    expect(find.text('MODIFIER LA COMMANDE'), findsOneWidget);
-    expect(find.textContaining('Quantité : 2 · Stock : 10'), findsOneWidget);
-    expect(find.text('Prix : 600 FCFA'), findsOneWidget);
-    await tester.scrollUntilVisible(
-      find.text('ENREGISTRER LES MODIFICATIONS'),
-      250,
-      scrollable: find.byType(Scrollable).first,
-    );
-    await tester.ensureVisible(find.text('ENREGISTRER LES MODIFICATIONS'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('ENREGISTRER LES MODIFICATIONS'));
-    await tester.pumpAndSettle();
-    expect(confirmationsDirectes.single['p_commande_id'], 'commande');
-    expect(
-      find.textContaining('Impossible de charger la commande'),
-      findsNothing,
-    );
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('MODIFIER LA COMMANDE'), findsNothing);
+      await tester.tap(find.byType(PopupMenuButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Modifier'));
+      await tester.pumpAndSettle();
+      expect(find.text('MODIFIER LA COMMANDE'), findsOneWidget);
+      expect(find.text('Quantité : 2'), findsOneWidget);
+      expect(find.text('Prix de vente : 600 FCFA'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('ENREGISTRER LES MODIFICATIONS'),
+        250,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.ensureVisible(find.text('ENREGISTRER LES MODIFICATIONS'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ENREGISTRER LES MODIFICATIONS'));
+      await tester.pumpAndSettle();
+      expect(confirmationsDirectes.single['p_commande_id'], 'commande');
+      expect(
+        find.textContaining('Impossible de charger la commande'),
+        findsNothing,
+      );
+    },
+  );
 
   testWidgets('le vendeur voit Non livrée seulement après le retrait', (
     tester,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:divina_shopping/avatar_profil.dart';
+import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/cadre_navigation.dart';
 import 'package:divina_shopping/livreur.dart';
 import 'package:divina_shopping/messages_erreur.dart';
@@ -59,7 +60,12 @@ void main() {
                 'acceptee_le': '2026-12-02T14:00:00Z',
                 'livrer_avant': retraitConfirme ? '2026-12-02T18:00:00Z' : null,
                 'lignes': [
-                  {'code': '123', 'produit': 'Article', 'quantite': 2},
+                  {
+                    'code': '123',
+                    'produit': 'Article choisi',
+                    'quantite': 2,
+                    'image_url': 'photo-choisie.jpg',
+                  },
                 ],
               },
             ];
@@ -143,23 +149,21 @@ void main() {
       find.textContaining('Frais de livraison : 100 FCFA'),
       findsOneWidget,
     );
-    expect(find.textContaining('Article · 2'), findsNothing);
+    expect(find.textContaining('accepter de 6 h à 15 h'), findsOneWidget);
+    expect(find.textContaining('Article choisi · 2'), findsNothing);
     final bouton = find.text('Voir les articles');
     await tester.ensureVisible(bouton);
     await tester.tap(bouton);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Article · 2'), findsOneWidget);
+    expect(find.textContaining('Article choisi · 2'), findsOneWidget);
     expect(find.textContaining('1100 FCFA'), findsNothing);
-    final recherche = find.widgetWithText(
-      TextField,
-      'Rechercher un article ou un code-barres',
-    );
-    await tester.enterText(recherche, 'inconnu');
-    await tester.pump();
-    expect(find.textContaining('Article · 2'), findsNothing);
-    await tester.enterText(recherche, '123');
-    await tester.pump();
-    expect(find.textContaining('Article · 2'), findsOneWidget);
+    final photo = tester.widget<ArticleImage>(find.byType(ArticleImage).last);
+    expect(photo.chemin, 'photo-choisie.jpg');
+    expect(find.text('123'), findsNothing);
+    await tester.tap(find.byType(ArticleImage).last);
+    await tester.pumpAndSettle();
+    expect(find.text('Articles de la commande'), findsOneWidget);
+    expect(find.textContaining('Article choisi · 2'), findsOneWidget);
   });
 
   testWidgets('le livreur recherche et scanne une commande visible', (

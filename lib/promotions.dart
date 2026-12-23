@@ -8,6 +8,7 @@ import 'details_article.dart';
 import 'heure_cameroun.dart';
 import 'article_image.dart';
 import 'prix_achat.dart';
+import 'promotion_prix.dart';
 import 'recherche_article.dart';
 import 'supabase_service.dart';
 
@@ -40,6 +41,10 @@ class _PromotionsPageState extends State<PromotionsPage> {
   List<Produit> _catalogue = [];
   Object? _erreur;
   bool _chargement = true;
+  bool _articlesDansPopupMobile = false;
+  Map<String, dynamic>? _promotionSelectionnee;
+  List<Map<String, dynamic>> _articlesPromotionSelectionnee = [];
+  final ScrollController _defilementPromotions = ScrollController();
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
 
@@ -47,6 +52,12 @@ class _PromotionsPageState extends State<PromotionsPage> {
   void initState() {
     super.initState();
     unawaited(_charger());
+  }
+
+  @override
+  void dispose() {
+    _defilementPromotions.dispose();
+    super.dispose();
   }
 
   Future<void> _charger({bool afficherChargement = false}) async {
@@ -65,6 +76,17 @@ class _PromotionsPageState extends State<PromotionsPage> {
         _promotions = promotions;
         _articles = articles;
         _catalogue = catalogue;
+        final idSelectionne = _promotionSelectionnee?['id']?.toString();
+        _promotionSelectionnee = idSelectionne == null
+            ? null
+            : promotions
+                  .where(
+                    (promotion) => promotion['id'].toString() == idSelectionne,
+                  )
+                  .firstOrNull;
+        _articlesPromotionSelectionnee = _promotionSelectionnee == null
+            ? []
+            : _articlesDePromotion(_promotionSelectionnee!);
         _erreur = null;
         _chargement = false;
       });
@@ -91,17 +113,9 @@ class _PromotionsPageState extends State<PromotionsPage> {
     return 'Article inactif ou indisponible';
   }
 
-  String _etatPromotion(Map<String, dynamic> promotion) {
-    if (promotion['actif'] != true) return 'Désactivée';
-    final maintenant = DateTime.now();
-    final debut = DateTime.tryParse(promotion['debut']?.toString() ?? '');
-    final fin = DateTime.tryParse(promotion['fin']?.toString() ?? '');
-    if (debut != null && maintenant.isBefore(debut)) return 'À venir';
-    if (fin != null && !maintenant.isBefore(fin)) return 'Terminée';
-    return 'En cours';
-  }
-
-  void _ouvrirArticlesPromotion(Map<String, dynamic> promotion) {
+  List<Map<String, dynamic>> _articlesDePromotion(
+    Map<String, dynamic> promotion,
+  ) {
     final associations = promotion['promotion_articles'] as List? ?? const [];
     final ids = {
       for (final association in associations)
@@ -133,23 +147,76 @@ class _PromotionsPageState extends State<PromotionsPage> {
       final article = promotion['article'];
       articles.add({'nom': article is Map ? article['nom'] : null});
     }
+    return articles;
+  }
+
+  Future<void> _ouvrirArticlesPromotion(Map<String, dynamic> promotion) async {
+    setState(() {
+      _promotionSelectionnee = promotion;
+      _articlesPromotionSelectionnee = _articlesDePromotion(promotion);
+    });
+    if (MediaQuery.sizeOf(context).width < 1000) {
+      _articlesDansPopupMobile = true;
+      try {
+        await showDialog<void>(
+          context: context,
+          builder: (dialogContext) {
+            final media = MediaQuery.of(dialogContext);
+            final largeur = (media.size.width - 32)
+                .clamp(280.0, 720.0)
+                .toDouble();
+            final hauteur = (media.size.height - media.viewInsets.bottom - 48)
+                .clamp(320.0, 760.0)
+                .toDouble();
+            return Dialog(
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 24,
+              ),
+              child: SizedBox(
+                width: largeur,
+                height: hauteur,
+                child: _panneauArticlesPromotion(promotion, hauteur),
+              ),
+            );
+          },
+        );
+      } finally {
+        _articlesDansPopupMobile = false;
+        if (mounted &&
+            _promotionSelectionnee?['id']?.toString() ==
+                promotion['id']?.toString()) {
+          _fermerArticlesPromotion();
+        }
+      }
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_defilementPromotions.hasClients) {
+          _defilementPromotions.animateTo(
+            0,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          );
+        }
+      });
+    }
+  }
+
+  void _fermerArticlesPromotion() {
+    setState(() {
+      _promotionSelectionnee = null;
+      _articlesPromotionSelectionnee = [];
+    });
+    if (_articlesDansPopupMobile && mounted) {
+      Navigator.of(context).pop();
+    }
+  }
+
+  List<Produit> _catalogueDePromotion(List<Map<String, dynamic>> articles) {
     final codes = articles
         .map((article) => article['code']?.toString())
         .toSet();
-    final catalogue = _catalogue
-        .where((produit) => codes.contains(produit.code))
-        .toList();
-    unawaited(
-      showDialog<void>(
-        context: context,
-        builder: (_) => _ArticlesPromotionDialog(
-          titre: promotion['titre']?.toString() ?? 'Promotion',
-          articles: articles,
-          catalogue: catalogue,
-          role: widget.role,
-        ),
-      ),
-    );
+    return _catalogue.where((produit) => codes.contains(produit.code)).toList();
   }
 
   Future<void> _ouvrirFormulaire([Map<String, dynamic>? promotion]) async {
@@ -248,102 +315,267 @@ class _PromotionsPageState extends State<PromotionsPage> {
   Widget _cartePromotion(Map<String, dynamic> promotion) {
     final debut = _datePromotion(promotion['debut']);
     final fin = _datePromotion(promotion['fin']);
-    final etat = _etatPromotion(promotion);
     final remise = promotion['remise_pourcentage'];
+    final id = promotion['id'].toString();
+    final selectionnee = _promotionSelectionnee?['id'].toString() == id;
+    final active = promotion['actif'] == true;
     return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    promotion['titre']?.toString() ?? 'Promotion',
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
+      margin: EdgeInsets.zero,
+      color: selectionnee ? const Color(0xFFF0F9F2) : Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(
+          color: selectionnee
+              ? const Color(0xFF2E4F3E)
+              : const Color(0xFFE5E7EB),
+          width: selectionnee ? 2 : 1,
+        ),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _ouvrirArticlesPromotion(promotion),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      promotion['titre']?.toString() ?? 'Promotion',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFF111827),
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
-                ),
-                if (_proprietaire)
-                  PopupMenuButton<String>(
-                    tooltip: 'Actions sur la promotion',
-                    onSelected: (action) {
-                      if (action == 'modifier') {
-                        unawaited(_ouvrirFormulaire(promotion));
-                      } else if (action == 'supprimer') {
-                        unawaited(_supprimer(promotion));
-                      }
-                    },
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'modifier', child: Text('Modifier')),
-                      PopupMenuItem(
-                        value: 'supprimer',
-                        child: Text('Supprimer'),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-            Text(
-              '${remise is num ? remise : remise ?? 0} % de remise',
-              style: const TextStyle(
-                color: Colors.deepOrange,
-                fontWeight: FontWeight.w700,
+                  if (_proprietaire)
+                    PopupMenuButton<String>(
+                      tooltip: 'Actions sur la promotion',
+                      onSelected: (action) {
+                        if (action == 'modifier') {
+                          unawaited(_ouvrirFormulaire(promotion));
+                        } else if (action == 'supprimer') {
+                          unawaited(_supprimer(promotion));
+                        }
+                      },
+                      itemBuilder: (_) => const [
+                        PopupMenuItem(
+                          value: 'modifier',
+                          child: Text('Modifier'),
+                        ),
+                        PopupMenuItem(
+                          value: 'supprimer',
+                          child: Text('Supprimer'),
+                        ),
+                      ],
+                    ),
+                  if (_proprietaire)
+                    Switch.adaptive(
+                      value: active,
+                      onChanged: _chargement
+                          ? null
+                          : (value) => _changerEtat(promotion, value),
+                    ),
+                ],
               ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                ActionChip(
-                  avatar: const Icon(Icons.inventory_2_outlined, size: 18),
-                  label: Text(_articlePromotion(promotion)),
-                  onPressed: () => _ouvrirArticlesPromotion(promotion),
+              Text(
+                '${remise is num ? remise : remise ?? 0} % de remise',
+                style: const TextStyle(
+                  color: Color(0xFF166534),
+                  fontWeight: FontWeight.w600,
                 ),
-                Chip(
-                  avatar: const Icon(Icons.local_offer_outlined, size: 18),
-                  label: Text(etat),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  Chip(
+                    avatar: const Icon(Icons.inventory_2_outlined, size: 16),
+                    label: Text(_articlePromotion(promotion)),
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: const Color(0xFFF3F4F6),
+                  ),
+                  Chip(
+                    avatar: Icon(
+                      active
+                          ? Icons.check_circle_outline
+                          : Icons.pause_circle_outline,
+                      size: 16,
+                      color: active
+                          ? const Color(0xFF166534)
+                          : const Color(0xFF6B7280),
+                    ),
+                    label: Text(active ? 'Activée' : 'Désactivée'),
+                    visualDensity: VisualDensity.compact,
+                    backgroundColor: active
+                        ? const Color(0xFFDCFCE7)
+                        : const Color(0xFFF3F4F6),
+                    labelStyle: TextStyle(
+                      color: active
+                          ? const Color(0xFF166534)
+                          : const Color(0xFF4B5563),
+                    ),
+                  ),
+                ],
+              ),
+              if ((promotion['description']?.toString() ?? '')
+                  .trim()
+                  .isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    promotion['description'].toString(),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-              ],
-            ),
-            if ((promotion['description']?.toString() ?? '').trim().isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text(promotion['description'].toString()),
+                child: Text(
+                  'Du ${_texteDatePromotion(debut)} au ${_texteDatePromotion(fin)}',
+                  style: const TextStyle(
+                    color: Color(0xFF6B7280),
+                    fontSize: 12,
+                  ),
+                ),
               ),
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Du ${_texteDatePromotion(debut)} au ${_texteDatePromotion(fin)}',
-                style: TextStyle(color: Colors.grey.shade700),
-              ),
-            ),
-            if (_proprietaire)
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Promotion active'),
-                value: promotion['actif'] == true,
-                onChanged: _chargement
-                    ? null
-                    : (value) => _changerEtat(promotion, value),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
 
+  Widget _panneauArticlesPromotion(
+    Map<String, dynamic> promotion,
+    double hauteurMax,
+  ) => _ArticlesPromotionPanel(
+    key: ValueKey(promotion['id'].toString()),
+    titre: promotion['titre']?.toString() ?? 'Promotion',
+    remisePourcentage:
+        (promotion['remise_pourcentage'] as num?)?.toDouble() ?? 0,
+    articles: _articlesPromotionSelectionnee,
+    catalogue: _catalogueDePromotion(_articlesPromotionSelectionnee),
+    role: widget.role,
+    hauteurMax: hauteurMax,
+    onClose: _fermerArticlesPromotion,
+  );
+
+  Widget _panneauVidePromotion(double hauteur) => Card(
+    margin: EdgeInsets.zero,
+    color: Colors.white,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(10),
+      side: const BorderSide(color: Color(0xFFE5E7EB)),
+    ),
+    child: SizedBox(
+      height: hauteur,
+      child: const Padding(
+        padding: EdgeInsets.all(20),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Articles en promotion',
+              style: TextStyle(
+                color: Color(0xFF111827),
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Divider(height: 24),
+            Expanded(
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircleAvatar(
+                      radius: 36,
+                      backgroundColor: Color(0xFFF3F4F6),
+                      child: Icon(
+                        Icons.local_offer_outlined,
+                        size: 36,
+                        color: Color(0xFF6B7280),
+                      ),
+                    ),
+                    SizedBox(height: 16),
+                    Text(
+                      'Aucune promotion sélectionnée.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    SizedBox(height: 8),
+                    Text(
+                      'Cliquez sur une promotion à gauche pour consulter ou rechercher les articles concernés.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Color(0xFF6B7280), height: 1.5),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
+    final contenusListe = <Widget>[];
+    if (_erreur != null) {
+      contenusListe.add(
+        Card(
+          color: Colors.red.shade50,
+          child: ListTile(
+            leading: const Icon(Icons.error_outline, color: Colors.red),
+            title: const Text('Impossible de charger les promotions.'),
+            subtitle: Text(_erreur.toString()),
+            trailing: IconButton(
+              tooltip: 'Réessayer',
+              onPressed: () => unawaited(_charger(afficherChargement: true)),
+              icon: const Icon(Icons.refresh),
+            ),
+          ),
+        ),
+      );
+    }
+    if (!_chargement && _erreur == null && _promotions.isEmpty) {
+      contenusListe.add(
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Center(child: Text('Aucune promotion enregistrée.')),
+          ),
+        ),
+      );
+    }
+    contenusListe.addAll(_promotions.map(_cartePromotion));
+    if (!_proprietaire) {
+      contenusListe.add(
+        const Padding(
+          padding: EdgeInsets.only(top: 4),
+          child: Text(
+            'Consultation seulement : la gestion des promotions est réservée au propriétaire.',
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('PROMOTIONS'),
-        backgroundColor: const Color(0xFF102A43),
+        backgroundColor: const Color(0xFF2D343C),
         foregroundColor: Colors.white,
         actions: [
           IconButton(
@@ -355,50 +587,54 @@ class _PromotionsPageState extends State<PromotionsPage> {
           ),
         ],
       ),
+      backgroundColor: const Color(0xFFF4F5F7),
       body: _chargement && _promotions.isEmpty
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                if (_erreur != null)
-                  Card(
-                    color: Colors.red.shade50,
-                    child: ListTile(
-                      leading: const Icon(
-                        Icons.error_outline,
-                        color: Colors.red,
-                      ),
-                      title: const Text(
-                        'Impossible de charger les promotions.',
-                      ),
-                      subtitle: Text(_erreur.toString()),
-                      trailing: IconButton(
-                        tooltip: 'Réessayer',
-                        onPressed: () =>
-                            unawaited(_charger(afficherChargement: true)),
-                        icon: const Icon(Icons.refresh),
+          : LayoutBuilder(
+              builder: (context, constraints) {
+                final bureau = constraints.maxWidth >= 1000;
+                final hauteurPanneau = constraints.maxHeight > 380
+                    ? constraints.maxHeight - 40
+                    : 340.0;
+                if (bureau) {
+                  return Center(
+                    child: Container(
+                      width: double.infinity,
+                      height: constraints.maxHeight,
+                      constraints: const BoxConstraints(maxWidth: 1440),
+                      padding: const EdgeInsets.all(20),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            flex: 5,
+                            child: ListView(
+                              controller: _defilementPromotions,
+                              padding: EdgeInsets.zero,
+                              children: contenusListe,
+                            ),
+                          ),
+                          const SizedBox(width: 20),
+                          Expanded(
+                            flex: 7,
+                            child: _promotionSelectionnee == null
+                                ? _panneauVidePromotion(hauteurPanneau)
+                                : _panneauArticlesPromotion(
+                                    _promotionSelectionnee!,
+                                    hauteurPanneau,
+                                  ),
+                          ),
+                        ],
                       ),
                     ),
-                  ),
-                if (!_chargement && _erreur == null && _promotions.isEmpty)
-                  const Card(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Center(
-                        child: Text('Aucune promotion enregistrée.'),
-                      ),
-                    ),
-                  ),
-                ..._promotions.map(_cartePromotion),
-                if (!_proprietaire)
-                  const Padding(
-                    padding: EdgeInsets.only(top: 4),
-                    child: Text(
-                      'Consultation seulement : la gestion des promotions est réservée au propriétaire.',
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-              ],
+                  );
+                }
+                return ListView(
+                  controller: _defilementPromotions,
+                  padding: const EdgeInsets.all(16),
+                  children: contenusListe,
+                );
+              },
             ),
       floatingActionButton: _proprietaire
           ? FloatingActionButton.extended(
@@ -411,25 +647,32 @@ class _PromotionsPageState extends State<PromotionsPage> {
   }
 }
 
-class _ArticlesPromotionDialog extends StatefulWidget {
-  const _ArticlesPromotionDialog({
+class _ArticlesPromotionPanel extends StatefulWidget {
+  const _ArticlesPromotionPanel({
+    super.key,
     required this.titre,
+    required this.remisePourcentage,
     required this.articles,
     required this.catalogue,
     required this.role,
+    required this.hauteurMax,
+    required this.onClose,
   });
 
   final String titre;
+  final double remisePourcentage;
   final List<Map<String, dynamic>> articles;
   final List<Produit> catalogue;
   final String role;
+  final double hauteurMax;
+  final VoidCallback onClose;
 
   @override
-  State<_ArticlesPromotionDialog> createState() =>
-      _ArticlesPromotionDialogState();
+  State<_ArticlesPromotionPanel> createState() =>
+      _ArticlesPromotionPanelState();
 }
 
-class _ArticlesPromotionDialogState extends State<_ArticlesPromotionDialog> {
+class _ArticlesPromotionPanelState extends State<_ArticlesPromotionPanel> {
   final _recherche = TextEditingController();
   String? _codeExact;
 
@@ -460,27 +703,53 @@ class _ArticlesPromotionDialogState extends State<_ArticlesPromotionDialog> {
         _recherche.text,
       );
     }).toList();
-    return Dialog(
-      child: SizedBox(
-        width: 520,
-        height: MediaQuery.sizeOf(context).height * 0.7,
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                'Articles en promotion · ${widget.titre}',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              TextField(
-                controller: _recherche,
-                onChanged: (_) => setState(() => _codeExact = null),
-                decoration: InputDecoration(
-                  labelText: 'Rechercher par nom ou code',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: Wrap(
-                    children: [
+    final hauteurListe = (widget.hauteurMax - 150).clamp(120.0, 420.0);
+    return Card(
+      margin: EdgeInsets.zero,
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: const BorderSide(color: Color(0xFFE5E7EB)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Articles en promotion · ${widget.titre}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF111827),
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'FERMER',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.onClose,
+                  icon: const Icon(Icons.close),
+                ),
+              ],
+            ),
+            const Divider(height: 12),
+            TextField(
+              controller: _recherche,
+              onChanged: (_) => setState(() => _codeExact = null),
+              decoration: InputDecoration(
+                labelText: 'Rechercher par nom ou code',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (scannerCodeBarresDisponible)
                       IconButton(
                         tooltip: 'Scanner un code-barres',
                         icon: const Icon(Icons.qr_code_scanner),
@@ -491,72 +760,135 @@ class _ArticlesPromotionDialogState extends State<_ArticlesPromotionDialog> {
                           ),
                         ),
                       ),
-                      IconButton(
-                        tooltip: 'Rechercher par photo',
-                        icon: const Icon(Icons.add_a_photo_outlined),
-                        onPressed: () async => _appliquerProduit(
-                          await rechercherArticleParPhoto(
-                            context,
-                            widget.catalogue,
-                            role: widget.role,
-                            catalogueRestreint: true,
-                          ),
+                    IconButton(
+                      tooltip: 'Rechercher par photo',
+                      icon: const Icon(Icons.add_a_photo_outlined),
+                      onPressed: () async => _appliquerProduit(
+                        await rechercherArticleParPhoto(
+                          context,
+                          widget.catalogue,
+                          role: widget.role,
+                          catalogueRestreint: true,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
+                isDense: true,
+                border: const OutlineInputBorder(),
               ),
-              const SizedBox(height: 8),
-              Expanded(
-                child: articles.isEmpty
-                    ? const Center(child: Text('Aucun article trouvé.'))
-                    : ListView.builder(
-                        itemCount: articles.length,
-                        itemBuilder: (context, index) {
-                          final article = articles[index];
-                          final code = article['code']?.toString() ?? '';
-                          final produit = produits[code];
-                          return ListTile(
-                            leading: produit == null
-                                ? const Icon(Icons.inventory_2_outlined)
-                                : ArticleImage(
-                                    chemin: produit.imageUrl,
-                                    code: produit.code,
-                                  ),
-                            title: Text(
-                              article['nom']?.toString() ??
-                                  'Article indisponible',
+            ),
+            const Divider(height: 16),
+            if (articles.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 24),
+                child: Center(child: Text('Aucun article trouvé.')),
+              )
+            else
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: hauteurListe),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: articles.length,
+                  itemBuilder: (context, index) {
+                    final article = articles[index];
+                    final code = article['code']?.toString() ?? '';
+                    final produit = produits[code];
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (produit == null)
+                            Container(
+                              width: 56,
+                              height: 56,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF3F4F6),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Icon(Icons.inventory_2_outlined),
+                            )
+                          else
+                            ArticleImage(
+                              chemin: produit.imageUrl,
+                              code: produit.code,
+                              taille: 56,
                             ),
-                            subtitle: produit == null
-                                ? Text(
-                                    '${code.isEmpty ? '' : 'Code : $code\n'}'
-                                    'Article inactif ou indisponible',
-                                  )
-                                : Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text('Code : $code'),
-                                      DetailsArticle(
-                                        produit: produit,
-                                        role: widget.role,
-                                      ),
-                                    ],
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  article['nom']?.toString() ??
+                                      'Article indisponible',
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFF111827),
+                                    fontWeight: FontWeight.w700,
                                   ),
-                          );
-                        },
+                                ),
+                                if (code.isNotEmpty)
+                                  Text(
+                                    'Code : $code',
+                                    style: const TextStyle(
+                                      color: Color(0xFF6B7280),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                if (produit == null)
+                                  const Text(
+                                    'Article inactif ou indisponible',
+                                    style: TextStyle(
+                                      color: Color(0xFF6B7280),
+                                      fontSize: 12,
+                                    ),
+                                  )
+                                else ...[
+                                  DetailsArticle(
+                                    produit: produit,
+                                    role: widget.role,
+                                    afficherPrixAchat: false,
+                                  ),
+                                  if (widget.remisePourcentage > 0)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 3),
+                                      child: Wrap(
+                                        spacing: 6,
+                                        runSpacing: 2,
+                                        children: [
+                                          Text(
+                                            '${prixApresPromotion(produit.prixVente, widget.remisePourcentage)} FCFA',
+                                            style: const TextStyle(
+                                              color: Color(0xFF166534),
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${produit.prixVente} FCFA',
+                                            style: const TextStyle(
+                                              color: Color(0xFF6B7280),
+                                              decoration:
+                                                  TextDecoration.lineThrough,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-              ),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('FERMER'),
+                    );
+                  },
                 ),
               ),
-            ],
-          ),
+          ],
         ),
       ),
     );
@@ -851,13 +1183,17 @@ class _FormulairePromotionDialogState
               prefixIcon: const Icon(Icons.search),
               suffixIcon: Wrap(
                 children: [
-                  IconButton(
-                    tooltip: 'Scanner un code-barres',
-                    icon: const Icon(Icons.qr_code_scanner),
-                    onPressed: () async => _ajouterProduit(
-                      await scannerArticleCatalogue(context, widget.catalogue),
+                  if (scannerCodeBarresDisponible)
+                    IconButton(
+                      tooltip: 'Scanner un code-barres',
+                      icon: const Icon(Icons.qr_code_scanner),
+                      onPressed: () async => _ajouterProduit(
+                        await scannerArticleCatalogue(
+                          context,
+                          widget.catalogue,
+                        ),
+                      ),
                     ),
-                  ),
                   IconButton(
                     tooltip: 'Rechercher par photo',
                     icon: const Icon(Icons.add_a_photo_outlined),

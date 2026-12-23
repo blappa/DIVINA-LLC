@@ -4,7 +4,6 @@ import 'vendeuse.dart';
 import 'gestionnaire.dart';
 import 'statistiques.dart';
 import 'approvisionnement.dart';
-import 'dart:math';
 
 class ProprietairePage extends StatefulWidget { const ProprietairePage({super.key}); @override State<ProprietairePage> createState() => _P(); }
 class _P extends State<ProprietairePage> {
@@ -49,9 +48,90 @@ class _P extends State<ProprietairePage> {
     showDialog(context: context, builder: (x) => AlertDialog(title: const Text('RAPPORT DU JOUR'), content: Text('Ventes : $ventesTotal FCFA\nCout : $coutTotal FCFA\nProfit : $profitJour FCFA\nDepenses : $depensesTotal FCFA\nBenefice Net : $beneficeNetJour FCFA\nNb ventes : ${Donnees.ventesJour.length}'), actions: [ElevatedButton(onPressed: () => Navigator.pop(x), child: const Text('FERMER'))]));
   }
   void employe(Employe? e) {
-    final pr = TextEditingController(text: e?.prenom ?? ''), id = TextEditingController(text: e?.identifiant ?? '');
-    String role = e?.role ?? 'VENDEUSE', code = e?.code ?? (1000 + Random().nextInt(9000)).toString();
-    showDialog(context: context, builder: (x) => StatefulBuilder(builder: (x, sd) => AlertDialog(title: Text(e == null ? 'Nouvel Employe' : 'Modifier ${e.prenom}'), content: Column(mainAxisSize: MainAxisSize.min, children: [TextField(controller: pr, decoration: const InputDecoration(labelText: 'Prenom')), TextField(controller: id, decoration: const InputDecoration(labelText: 'Identifiant')), DropdownButton<String>(value: role, isExpanded: true, items: const [DropdownMenuItem(value: 'VENDEUSE', child: Text('VENDEUSE')), DropdownMenuItem(value: 'GESTIONNAIRE', child: Text('GESTIONNAIRE')), DropdownMenuItem(value: 'PROPRIETAIRE', child: Text('PROPRIETAIRE'))], onChanged: (v) => sd(() => role = v ?? 'VENDEUSE')), Row(children: [Expanded(child: Text('Code : $code', style: const TextStyle(fontWeight: FontWeight.bold))), TextButton(onPressed: () => sd(() => code = (1000 + Random().nextInt(9000)).toString()), child: const Text('REGENERER'))])]), actions: [TextButton(onPressed: () => Navigator.pop(x), child: const Text('ANNULER')), ElevatedButton(onPressed: () { if (pr.text.trim().isEmpty) return; setState(() { if (e == null) { GestionEmployes.liste.add(Employe(prenom: pr.text.trim(), identifiant: id.text.trim(), code: code, role: role, actif: true, dateEntree: '29/11/2026')); } else { e.prenom = pr.text.trim(); e.identifiant = id.text.trim(); e.role = role; e.code = code; } }); Navigator.pop(x); }, child: const Text('ENREGISTRER'))])));
+    final prenom = TextEditingController(text: e?.prenom ?? '');
+    final nom = TextEditingController(text: e?.nom ?? '');
+    final email = TextEditingController(text: e?.email ?? '');
+    String role = e?.role ?? 'VENDEUR';
+    showDialog(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, refreshDialog) => AlertDialog(
+          title: Text(e == null ? 'Nouvel Employé' : 'Modifier ${e.prenom}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: prenom,
+                decoration: const InputDecoration(labelText: 'Prénom'),
+              ),
+              TextField(
+                controller: nom,
+                decoration: const InputDecoration(labelText: 'Nom'),
+              ),
+              TextField(
+                controller: email,
+                decoration: const InputDecoration(labelText: 'E-mail'),
+              ),
+              DropdownButton<String>(
+                value: role,
+                isExpanded: true,
+                items: const [
+                  DropdownMenuItem(value: 'VENDEUR', child: Text('VENDEUR')),
+                  DropdownMenuItem(
+                    value: 'GESTIONNAIRE',
+                    child: Text('GESTIONNAIRE'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'PROPRIETAIRE',
+                    child: Text('PROPRIETAIRE'),
+                  ),
+                ],
+                onChanged: (value) =>
+                    refreshDialog(() => role = value ?? 'VENDEUR'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('ANNULER'),
+            ),
+            ElevatedButton(
+              onPressed: () {
+                if (prenom.text.trim().isEmpty ||
+                    nom.text.trim().isEmpty ||
+                    email.text.trim().isEmpty) {
+                  return;
+                }
+                setState(() {
+                  if (e == null) {
+                    GestionEmployes.liste.add(
+                      Employe(
+                        id: 'local-${DateTime.now().microsecondsSinceEpoch}',
+                        prenom: prenom.text.trim(),
+                        nom: nom.text.trim(),
+                        email: email.text.trim(),
+                        role: role,
+                        actif: true,
+                        dateEntree: '29/11/2026',
+                      ),
+                    );
+                  } else {
+                    e
+                      ..prenom = prenom.text.trim()
+                      ..nom = nom.text.trim()
+                      ..email = email.text.trim()
+                      ..role = role;
+                  }
+                });
+                Navigator.pop(dialogContext);
+              },
+              child: const Text('ENREGISTRER'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
   // CENTRÉ : titre + stat centrés
   Widget stat(String t, String v, Color c) => Container(padding: const EdgeInsets.all(14), decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(14)), child: Column(crossAxisAlignment: CrossAxisAlignment.center, children: [Text(t, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 12)), const SizedBox(height: 4), Text(v, textAlign: TextAlign.center, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: c))]));
@@ -71,7 +151,7 @@ class _P extends State<ProprietairePage> {
     List<Produit> alertes = Donnees.produits.where((p) => p.stock < 5).toList();
     return Scaffold(
       backgroundColor: fond,
-      appBar: AppBar(backgroundColor: rougeC, foregroundColor: Colors.white, centerTitle: true, title: const Text('PROPRIETAIRE - Grace - Yaounde', textAlign: TextAlign.center), actions: [IconButton(icon: const Icon(Icons.logout), onPressed: () => Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const BienvenuePage())))]),
+      appBar: AppBar(backgroundColor: rougeC, foregroundColor: Colors.white, centerTitle: true, title: const Text('PROPRIETAIRE - Grace - Yaounde', textAlign: TextAlign.center), actions: [IconButton(icon: const Icon(Icons.logout), onPressed: () => Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const DivinaEntryPage())))]),
       drawer: Drawer(child: ListView(children: [const DrawerHeader(decoration: BoxDecoration(color: rougeC), child: Text('GRACE INDIA\nADMIN', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900))), ListTile(leading: const Icon(Icons.dashboard), title: const Text('Dashboard'), onTap: () => Navigator.pop(context)), ListTile(leading: const Icon(Icons.bar_chart), title: const Text('Statistiques'), onTap: () { Navigator.pop(context); Navigator.push(context, MaterialPageRoute(builder: (_) => const StatistiquesPage())); }), ListTile(leading: const Icon(Icons.point_of_sale), title: const Text('Caisse Vendeuse'), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VendeusePage()))), ListTile(leading: const Icon(Icons.store), title: const Text('Vue Gestionnaire'), onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const GestionnairePage()))), ListTile(leading: const Icon(Icons.inventory), title: const Text('Approvisionnement'), onTap: () { Navigator.pop(context); appro(); })])),
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: navIndex,
@@ -135,7 +215,7 @@ class _P extends State<ProprietairePage> {
         const SizedBox(height: 10),
         Center(child: Wrap(alignment: WrapAlignment.center, spacing: 6, children: [ChoiceChip(label: const Text('TOUS'), selected: filtre == 'TOUS', onSelected: (_) => setState(() => filtre = 'TOUS')), ChoiceChip(label: const Text('VENDEUSE'), selected: filtre == 'VENDEUSE', onSelected: (_) => setState(() => filtre = 'VENDEUSE')), ChoiceChip(label: const Text('GESTIONNAIRE'), selected: filtre == 'GESTIONNAIRE', onSelected: (_) => setState(() => filtre = 'GESTIONNAIRE'))])),
         const SizedBox(height: 12),
-        for (var e in lf) Card(child: ListTile(leading: CircleAvatar(backgroundColor: e.role == 'PROPRIETAIRE' ? rougeC : e.role == 'GESTIONNAIRE' ? vertC : bleuC, child: Text(e.prenom[0], style: const TextStyle(color: Colors.white))), title: Text('${e.prenom} - ${e.role}', style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: Text('ID: ${e.identifiant} | Code: ${e.code}'), trailing: Row(mainAxisSize: MainAxisSize.min, children: [Switch(value: e.actif, activeColor: Colors.green, onChanged: (v) => setState(() => e.actif = v)), IconButton(icon: const Icon(Icons.edit, color: Colors.blue), onPressed: () => employe(e)), IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () => setState(() => GestionEmployes.liste.remove(e)))]))),
+        for (var e in lf) Card(child: ListTile(leading: CircleAvatar(backgroundColor: e.role == 'PROPRIETAIRE' ? rougeC : e.role == 'GESTIONNAIRE' ? vertC : bleuC, child: Text(e.prenom.isEmpty ? '?' : e.prenom[0], style: const TextStyle(color: Colors.white))), title: Text('${e.prenom} ${e.nom} - ${e.role}', style: const TextStyle(fontWeight: FontWeight.bold)), subtitle: Text(e.email), trailing: Row(mainAxisSize: MainAxisSize.min, children: [Switch(value: e.actif, activeColor: Colors.green, onChanged: (v) => setState(() => e.actif = v)), IconButton(icon: const Icon(Icons.edit, color: Colors.blue), onPressed: () => employe(e)), IconButton(icon: const Icon(Icons.delete, color: Colors.red), onPressed: () => setState(() => GestionEmployes.liste.remove(e)))]))),
         const SizedBox(height: 20),
       ])),
         ),

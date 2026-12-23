@@ -30,6 +30,7 @@ void main() {
   final paiementsAvantValidation = <Map<String, dynamic>>[];
   var paiementRefuse = false;
   var avecEmployeEtLigne = false;
+  int? prixPropose;
   var avecAffectation = false;
   var remiseAjout = 20.0;
   var stockActuel = 3;
@@ -49,6 +50,8 @@ void main() {
       httpClient: MockClient((request) async {
         Object? result;
         switch (request.url.path) {
+          case '/rest/v1/rpc/get_demande_contact_commande_vente':
+            result = {'en_attente': false, 'telephone_present': false};
           case '/rest/v1/commandes_vente_lignes':
             result = avecEmployeEtLigne
                 ? [
@@ -59,6 +62,8 @@ void main() {
                       'code': '123',
                       'quantite': 1,
                       'prix_unitaire': 500,
+                      'prix_recu_client': 500,
+                      if (prixPropose != null) 'prix_propose': prixPropose,
                     },
                   ]
                 : [];
@@ -176,6 +181,7 @@ void main() {
     paiementsAvantValidation.clear();
     paiementRefuse = false;
     avecEmployeEtLigne = false;
+    prixPropose = null;
     avecAffectation = false;
     remiseAjout = 20;
     stockActuel = 3;
@@ -184,7 +190,12 @@ void main() {
     retraitConfirmeLe = null;
   });
 
-  Widget page(String role, String statut, {String? paiement}) => MaterialApp(
+  Widget page(
+    String role,
+    String statut, {
+    String? paiement,
+    bool sansPaiement = false,
+  }) => MaterialApp(
     home: DetailCommandeVentePage(
       role: role,
       commande: {
@@ -193,7 +204,9 @@ void main() {
         'client': 'Client',
         'adresse_livraison': 'Adresse',
         'statut': statut,
-        'paiement': paiement ?? (statut == 'A_VALIDER' ? 'MOMO' : null),
+        'paiement': sansPaiement
+            ? null
+            : paiement ?? (statut == 'A_VALIDER' ? 'MOMO' : null),
         'montant_marchandise': 500,
         'frais_livraison': 100,
         'total': 600,
@@ -283,6 +296,91 @@ void main() {
     expect(find.byType(DropdownButtonFormField<String>), findsNothing);
   });
 
+  testWidgets(
+    'la validation sans paiement demande uniquement le mode de paiement',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      avecEmployeEtLigne = true;
+      avecAffectation = true;
+      prixPropose = 450;
+      await tester.pumpWidget(
+        page('PROPRIETAIRE', 'A_VALIDER', sansPaiement: true),
+      );
+      await tester.pumpAndSettle();
+      final champ = find.byKey(const ValueKey('prix-validation-ligne'));
+      await tester.enterText(champ, '475');
+      await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sélectionnez un mode de paiement.'), findsOneWidget);
+      expect(
+        find.textContaining('Vérifiez le coût de livraison'),
+        findsNothing,
+      );
+      expect(find.text('CONFIRMER LA VALIDATION'), findsNothing);
+      expect(validations, isEmpty);
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Espèces').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
+      await tester.pumpAndSettle();
+      expect(find.text('Total après validation : 575 FCFA'), findsOneWidget);
+      await tester.tap(find.text('CONFIRMER LA VALIDATION'));
+      await tester.pumpAndSettle();
+      expect(validations.single['p_paiement'], 'ESPECES');
+      expect(validations.single['p_lignes'].single['prix_unitaire'], 475);
+    },
+  );
+
+  testWidgets('le propriétaire corrige le prix sans écraser la proposition', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1000, 1800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    avecEmployeEtLigne = true;
+    avecAffectation = true;
+    prixPropose = 450;
+    await tester.pumpWidget(page('PROPRIETAIRE', 'A_VALIDER'));
+    await tester.pumpAndSettle();
+    final champ = find.byKey(const ValueKey('prix-validation-ligne'));
+    expect(tester.widget<TextFormField>(champ).controller!.text, '450');
+    expect(find.text('600 FCFA'), findsOneWidget);
+    await tester.tap(find.text('Revenir à 500 FCFA'));
+    await tester.pump();
+    expect(find.text('600 FCFA'), findsOneWidget);
+    await tester.tap(find.text('Accepter le prix proposé'));
+    await tester.pump();
+    await tester.enterText(champ, '475');
+    await tester.pump();
+    expect(find.text('600 FCFA'), findsOneWidget);
+    expect(find.text('Prix initial : 450 FCFA'), findsOneWidget);
+    await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
+    await tester.pumpAndSettle();
+    expect(find.text('Total après validation : 575 FCFA'), findsOneWidget);
+    await tester.tap(find.text('CONFIRMER LA VALIDATION'));
+    await tester.pumpAndSettle();
+    final ligne = validations.single['p_lignes'].single as Map;
+    expect(ligne['prix_unitaire'], 475);
+    expect(ligne.containsKey('prix_recu_client'), isFalse);
+  });
+
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets('$role voit le prix initial après validation', (tester) async {
+      avecEmployeEtLigne = true;
+      prixPropose = 450;
+      await tester.pumpWidget(page(role, 'LIVREE'));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Prix initial : 450 FCFA'),
+        150,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Prix de vente : 500 FCFA'), findsOneWidget);
+      expect(find.byKey(const ValueKey('prix-validation-ligne')), findsNothing);
+    });
+  }
+
   testWidgets('préserve le gestionnaire choisi lors de la validation', (
     tester,
   ) async {
@@ -333,13 +431,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Promotion : -20.0 % · 800 FCFA'), findsOneWidget);
     expect(find.text('1400 FCFA'), findsOneWidget);
-    final prix = find
-        .widgetWithText(TextFormField, 'Prix de vente validé')
-        .last;
+    final prix = find.widgetWithText(TextFormField, 'Prix de vente').last;
     await tester.enterText(prix, '2000');
     await tester.pumpAndSettle();
     expect(find.text('Promotion : -20.0 % · 1600 FCFA'), findsOneWidget);
-    expect(find.text('2200 FCFA'), findsOneWidget);
+    expect(find.text('1400 FCFA'), findsOneWidget);
 
     remiseAjout = 25;
     await tester.ensureVisible(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
@@ -347,15 +443,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(validations, isEmpty);
     expect(find.text('Promotion : -25.0 % · 1500 FCFA'), findsOneWidget);
-    expect(find.text('2100 FCFA'), findsOneWidget);
+    expect(find.text('1350 FCFA'), findsOneWidget);
     await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
     await tester.pumpAndSettle();
+    expect(find.text('Total après validation : 2100 FCFA'), findsOneWidget);
     await tester.tap(find.text('CONFIRMER LA VALIDATION'));
     await tester.pumpAndSettle();
     expect(validations.single['p_lignes'][1]['prix_unitaire'], 2000);
   });
 
-  testWidgets('les frais se modifient depuis le menu de la commande', (
+  testWidgets('le menu conserve Modifier pour les commandes modifiables', (
     tester,
   ) async {
     avecEmployeEtLigne = true;
@@ -366,6 +463,7 @@ void main() {
       await tester.tap(find.byType(PopupMenuButton<dynamic>));
       await tester.pumpAndSettle();
       expect(find.text('Modifier'), findsOneWidget);
+      expect(find.text('Modifier le coût de livraison'), findsNothing);
       await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
       await tester.pumpWidget(const SizedBox.shrink());
@@ -433,7 +531,13 @@ void main() {
     expect(validations.single['p_frais_livraison'], 100);
     expect(validations.single['p_paiement'], 'MOMO');
     expect(validations.single['p_lignes'], [
-      {'id': 'ligne', 'code': '123', 'quantite': 1, 'prix_unitaire': 500},
+      {
+        'id': 'ligne',
+        'code': '123',
+        'quantite_initiale': 1,
+        'quantite': 1,
+        'prix_unitaire': 500,
+      },
     ]);
   });
 
@@ -571,6 +675,7 @@ void main() {
       });
       await tester.pumpWidget(page('GESTIONNAIRE', 'EN_ATTENTE'));
       await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Historique des modifications'));
       await tester.tap(find.text('Historique des modifications'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Ancien (A)'), findsOneWidget);
@@ -652,8 +757,7 @@ void main() {
     retraitConfirmeLe = '2026-12-06T12:00:00Z';
     await tester.pumpWidget(page('GESTIONNAIRE', 'EN_ATTENTE'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(PopupMenuButton<dynamic>));
-    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuButton<dynamic>), findsNothing);
     expect(find.text('Annuler'), findsNothing);
   });
 

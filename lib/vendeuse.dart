@@ -1158,10 +1158,19 @@ class _VendeusePageState extends State<VendeusePage> {
                                 onChanged: (valeur) => setPanierState(
                                   () => recherchePanier = valeur,
                                 ),
-                                decoration: const InputDecoration(
+                                decoration: InputDecoration(
                                   labelText:
                                       'Rechercher un article ou un code-barres',
-                                  prefixIcon: Icon(Icons.search),
+                                  prefixIcon: const Icon(Icons.search),
+                                  suffixIcon: scannerCodeBarresDisponible
+                                      ? IconButton(
+                                          tooltip: 'Scanner un code-barres',
+                                          onPressed: ouvrirScanner,
+                                          icon: const Icon(
+                                            Icons.qr_code_scanner,
+                                          ),
+                                        )
+                                      : null,
                                 ),
                               ),
                               Expanded(

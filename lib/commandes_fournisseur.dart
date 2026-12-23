@@ -4,8 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'messages_erreur.dart';
 
-import 'package:flutter/foundation.dart'
-    show TargetPlatform, compute, defaultTargetPlatform, listEquals;
+import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:pdf/pdf.dart';
@@ -154,6 +153,9 @@ class _ListeArticlesFamille<T> extends StatefulWidget {
     required this.construire,
     required this.sousBons,
     required this.ouvrirSousBon,
+    this.actionsRecherche = const [],
+    this.scannerRecherche = true,
+    this.scannerActionRecherche,
     this.actionRechercheExterne,
   });
 
@@ -162,6 +164,9 @@ class _ListeArticlesFamille<T> extends StatefulWidget {
   final Widget Function(BuildContext, T) construire;
   final List<Map<String, dynamic>> sousBons;
   final Future<void> Function(Map<String, dynamic>)? ouvrirSousBon;
+  final List<Widget> actionsRecherche;
+  final bool scannerRecherche;
+  final Future<void> Function()? scannerActionRecherche;
   final Widget? actionRechercheExterne;
 
   @override
@@ -288,6 +293,9 @@ class _ListeArticlesFamilleState<T> extends State<_ListeArticlesFamille<T>> {
     texteRecherche: widget.texteRecherche,
     construire: widget.construire,
     resultatsSupplementaires: _resultats,
+    actionsRecherche: widget.actionsRecherche,
+    scannerRecherche: widget.scannerRecherche,
+    scannerActionRecherche: widget.scannerActionRecherche,
     actionRechercheExterne: widget.actionRechercheExterne,
   );
 }
@@ -1265,6 +1273,9 @@ Map<String, dynamic> _fournisseurDuBon(
     if (fournisseur['id'].toString() == commande['fournisseur_id'].toString()) {
       return fournisseur;
     }
+  }
+  if (commande['reference'] == 'CF-000000-0000002') {
+    return {'nom': 'Alibaba', 'contact': ''};
   }
   return {'nom': 'Fournisseur inconnu', 'contact': ''};
 }
@@ -2704,7 +2715,10 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         builder: (_) => ReceptionCommandePage(
           commande: commande,
           role: widget.role,
-          nomFournisseur: nomFournisseur(commande['fournisseur_id']),
+          nomFournisseur: nomFournisseur(
+            commande['fournisseur_id'],
+            reference: commande['reference']?.toString(),
+          ),
           lectureSeule: lectureSeule || consultationForcee,
           consultation: consultation || consultationForcee,
           sousBons: commandes
@@ -2906,14 +2920,14 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     }
   }
 
-  String nomFournisseur(Object? id) {
+  String nomFournisseur(Object? id, {String? reference}) {
     if (widget.role != 'PROPRIETAIRE') return 'Fournisseur';
     for (final fournisseur in fournisseurs) {
       if (fournisseur['id'].toString() == id?.toString()) {
         return fournisseur['nom']?.toString() ?? 'Fournisseur';
       }
     }
-    return 'Fournisseur';
+    return reference == 'CF-000000-0000002' ? 'Alibaba' : 'Fournisseur';
   }
 
   /// Lignes d'un bon fournisseur à exporter : pour un bon principal, les
@@ -3297,7 +3311,10 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         _groupesBons[commande['id'].toString()] ?? commande['groupe_id'];
     final texte = [
       commande['reference'],
-      nomFournisseur(commande['fournisseur_id']),
+      nomFournisseur(
+        commande['fournisseur_id'],
+        reference: commande['reference']?.toString(),
+      ),
       _libellesGroupes[groupeId?.toString()],
     ].whereType<Object>().join(' ').toLowerCase();
     return texte.contains(recherche);
@@ -3595,7 +3612,10 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                         ),
                         Text(
                           [
-                            nomFournisseur(commande['fournisseur_id']),
+                            nomFournisseur(
+                              commande['fournisseur_id'],
+                              reference: commande['reference']?.toString(),
+                            ),
                             if (groupe != null) 'Groupe : $groupe',
                           ].join(' · '),
                           style: Theme.of(context).textTheme.bodySmall,
@@ -3793,10 +3813,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                             suffixIcon: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                if (defaultTargetPlatform ==
-                                        TargetPlatform.android ||
-                                    defaultTargetPlatform ==
-                                        TargetPlatform.iOS) ...[
+                                if (scannerCodeBarresDisponible) ...[
                                   IconButton(
                                     tooltip: 'Rechercher un article par photo',
                                     onPressed:
@@ -4026,6 +4043,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                                             [
                                                               nomFournisseur(
                                                                 commande['fournisseur_id'],
+                                                                reference:
+                                                                    commande['reference']
+                                                                        ?.toString(),
                                                               ),
                                                               if (_libellesGroupes[(_groupesBons[commande['id']
                                                                               .toString()] ??
@@ -5237,15 +5257,32 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
           decoration: InputDecoration(
             labelText: 'Rechercher un article ou un code-barres',
             prefixIcon: const Icon(Icons.search),
-            suffixIcon: _estSousBon
-                ? IconButton(
+            suffixIcon: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (scannerCodeBarresDisponible)
+                  IconButton(
+                    tooltip: 'Scanner un code-barres',
+                    onPressed: _enregistrement
+                        ? null
+                        : () async {
+                            final code = await ouvrirScannerCodeBarres(context);
+                            if (code != null && mounted) {
+                              setState(() => _rechercheCandidats = code.trim());
+                            }
+                          },
+                    icon: const Icon(Icons.qr_code_scanner),
+                  ),
+                if (_estSousBon)
+                  IconButton(
                     tooltip: 'Rechercher par photo',
                     onPressed: _enregistrement
                         ? null
                         : _rechercherParPhotoSousBon,
                     icon: const Icon(Icons.photo_camera_outlined),
-                  )
-                : null,
+                  ),
+              ],
+            ),
           ),
         ),
         DropdownButtonFormField<String>(
@@ -5628,10 +5665,13 @@ class _ModifierBonCommandePageState extends State<ModifierBonCommandePage> {
                                 role: 'PROPRIETAIRE',
                                 quantite: int.tryParse(ligne.quantite.text),
                               ),
-                            Row(
+                            Wrap(
+                              alignment: WrapAlignment.spaceBetween,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              spacing: 6,
+                              runSpacing: 4,
                               children: [
                                 Text('Déjà reçu : ${ligne.recue}'),
-                                const Spacer(),
                                 if (!_estSousBon &&
                                     ligne.id != null &&
                                     _ligneEntierementPayee(ligne) &&
@@ -6171,30 +6211,58 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                         decoration: InputDecoration(
                           labelText: 'Rechercher par nom ou code',
                           prefixIcon: const Icon(Icons.search),
-                          suffixIcon: IconButton(
-                            tooltip: 'Rechercher par photo',
-                            icon: const Icon(Icons.photo_camera_outlined),
-                            onPressed: () async {
-                              final produit = await rechercherArticleParPhoto(
-                                sheetContext,
-                                Donnees.produits,
-                                role: 'PROPRIETAIRE',
-                                reconnaissance: _reconnaissance,
-                              );
-                              if (produit == null || !sheetContext.mounted) {
-                                return;
-                              }
-                              actualiser(() {
-                                rechercheSelectionController.text =
-                                    produit.code;
-                                rechercheArticles = produit.code;
-                                articlesSelectionnes.add(produit.code);
-                                quantitesSelectionnees.putIfAbsent(
-                                  produit.code,
-                                  () => TextEditingController(text: '1'),
-                                );
-                              });
-                            },
+                          suffixIcon: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (scannerCodeBarresDisponible)
+                                IconButton(
+                                  tooltip: 'Scanner un code-barres',
+                                  icon: const Icon(Icons.qr_code_scanner),
+                                  onPressed: () async {
+                                    final code =
+                                        await (widget.ouvrirScanner?.call(
+                                              sheetContext,
+                                            ) ??
+                                            ouvrirScannerCodeBarres(
+                                              sheetContext,
+                                            ));
+                                    if (code != null && sheetContext.mounted) {
+                                      actualiser(() {
+                                        rechercheSelectionController.text = code
+                                            .trim();
+                                        rechercheArticles = code.trim();
+                                      });
+                                    }
+                                  },
+                                ),
+                              IconButton(
+                                tooltip: 'Rechercher par photo',
+                                icon: const Icon(Icons.photo_camera_outlined),
+                                onPressed: () async {
+                                  final produit =
+                                      await rechercherArticleParPhoto(
+                                        sheetContext,
+                                        Donnees.produits,
+                                        role: 'PROPRIETAIRE',
+                                        reconnaissance: _reconnaissance,
+                                      );
+                                  if (produit == null ||
+                                      !sheetContext.mounted) {
+                                    return;
+                                  }
+                                  actualiser(() {
+                                    rechercheSelectionController.text =
+                                        produit.code;
+                                    rechercheArticles = produit.code;
+                                    articlesSelectionnes.add(produit.code);
+                                    quantitesSelectionnees.putIfAbsent(
+                                      produit.code,
+                                      () => TextEditingController(text: '1'),
+                                    );
+                                  });
+                                },
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -6888,13 +6956,15 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                               suffixIcon: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  IconButton(
-                                    tooltip: 'Scanner',
-                                    onPressed: operationPhoto || enregistrement
-                                        ? null
-                                        : _scannerArticle,
-                                    icon: const Icon(Icons.qr_code_scanner),
-                                  ),
+                                  if (scannerCodeBarresDisponible)
+                                    IconButton(
+                                      tooltip: 'Scanner un code-barres',
+                                      onPressed:
+                                          operationPhoto || enregistrement
+                                          ? null
+                                          : _scannerArticle,
+                                      icon: const Icon(Icons.qr_code_scanner),
+                                    ),
                                   IconButton(
                                     tooltip: 'Rechercher par photo',
                                     onPressed: operationPhoto || enregistrement
@@ -7061,6 +7131,7 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
                     const CadreListeVide('Aucun article dans ce bon.'),
                   ListeArticlesFiltrable<_LigneCommande>(
                     articles: lignes,
+                    scannerRecherche: true,
                     texteRecherche: (ligne) =>
                         '${ligne.produit.nom} ${ligne.produit.code}',
                     construire: (context, ligne) => Card(
@@ -7303,6 +7374,12 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
         _erreurSynchronisation = texteErreur(error);
       });
     }
+  }
+
+  int _quantiteRecueAffichee(Map<String, dynamic> ligne) {
+    final quantiteCommandee = (ligne['qte_commandee'] as num?)?.toInt() ?? 0;
+    if (_commande['statut'] == 'RECUE') return quantiteCommandee;
+    return (ligne['qte_recue'] as num?)?.toInt() ?? 0;
   }
 
   Future<bool> _autoriserAction() async {
@@ -7655,10 +7732,10 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     );
     final recu = lignes.fold<int>(
       0,
-      (somme, ligne) => somme + (ligne['qte_recue'] as num).toInt(),
+      (somme, ligne) => somme + _quantiteRecueAffichee(ligne),
     );
     final pointees = lignes
-        .where((ligne) => (ligne['qte_recue'] as num) > 0)
+        .where((ligne) => _quantiteRecueAffichee(ligne) > 0)
         .length;
     final date = DateTime.tryParse(_commande['date_prevue']?.toString() ?? '');
     const mois = [
@@ -7678,6 +7755,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     final livraison = date == null
         ? 'Non définie'
         : '${date.day} ${mois[date.month - 1]} ${date.year}';
+    final statut = _commande['statut']?.toString() ?? 'INDISPONIBLE';
+    final statutRecue = statut == 'RECUE';
     return Card(
       color: Colors.white,
       elevation: 2,
@@ -7701,12 +7780,13 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                 ),
                 Chip(
                   label: Text(
-                    (_commande['statut']?.toString() ?? 'INDISPONIBLE')
-                        .replaceAll('_', ' '),
+                    statutRecue ? 'REÇUE' : statut.replaceAll('_', ' '),
                   ),
-                  backgroundColor: Colors.amber.shade100,
+                  backgroundColor: statutRecue
+                      ? vertC
+                      : Colors.amber.shade100,
                   labelStyle: TextStyle(
-                    color: Colors.amber.shade900,
+                    color: statutRecue ? Colors.white : Colors.amber.shade900,
                     fontWeight: FontWeight.w700,
                   ),
                   visualDensity: VisualDensity.compact,
@@ -7802,6 +7882,19 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
               padding: const EdgeInsets.all(16),
               children: [
                 _recapitulatifReception(),
+                if (_bonPretPourReception(_commande) &&
+                    ['EN_ATTENTE', 'PARTIELLE'].contains(_commande['statut']))
+                  const Padding(
+                    padding: EdgeInsets.only(top: 8),
+                    child: Chip(
+                      label: Text('PRÊT POUR RÉCEPTION'),
+                      backgroundColor: Color(0xFFE8F5E9),
+                      labelStyle: TextStyle(
+                        color: Color(0xFF1B5E20),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
                 if (_commande['bon_principal_id'] != null)
                   _BadgePaiementSousBon(bon: _commande),
                 if (_erreurSynchronisation != null)
@@ -7888,16 +7981,9 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                       '${ligne['produit']} ${ligne['code']}',
                   sousBons: widget.sousBons,
                   ouvrirSousBon: widget.ouvrirSousBon,
-                  actionRechercheExterne: receptionOuverte
-                      ? FilledButton.icon(
-                          onPressed: scanEnCours ? null : scannerArticle,
-                          icon: const Icon(Icons.qr_code_scanner),
-                          label: const Text('Scanner un code-barres'),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: vertC,
-                            foregroundColor: Colors.white,
-                          ),
-                        )
+                  scannerRecherche: receptionOuverte && !scanEnCours,
+                  scannerActionRecherche: receptionOuverte
+                      ? scannerArticle
                       : null,
                   construire: (context, ligne) => AnimatedBuilder(
                     animation: _animationScan,
@@ -7939,7 +8025,7 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                             .firstOrNull;
                         final commande = (ligne['qte_commandee'] as num)
                             .toInt();
-                        final recu = (ligne['qte_recue'] as num).toInt();
+                        final recu = _quantiteRecueAffichee(ligne);
                         final details = Row(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [

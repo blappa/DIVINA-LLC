@@ -963,7 +963,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Scanner un code-barres'));
+    await tester.tap(find.byTooltip('Scanner un code-barres'));
     await tester.pumpAndSettle();
     expect(
       tester.widget<MobileScanner>(find.byType(MobileScanner)).scanWindow,
@@ -1064,7 +1064,7 @@ void main() {
       find.textContaining('Synchronisation en temps réel indisponible'),
       findsOneWidget,
     );
-    expect(find.text('Scanner un code-barres'), findsNothing);
+    expect(find.byTooltip('Scanner un code-barres'), findsNothing);
     lignesBon[0]['qte_recue'] = 2;
     bons[0]['statut'] = 'RECUE';
     evenements.add(null);
@@ -1075,7 +1075,7 @@ void main() {
     );
     expect(find.text('Reçu : 2 / 2'), findsNWidgets(2));
     expect(find.text('RECUE'), findsOneWidget);
-    expect(find.text('Scanner un code-barres'), findsNothing);
+    expect(find.byTooltip('Scanner un code-barres'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -1104,15 +1104,15 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text('Scanner un code-barres'), findsOneWidget);
+    expect(find.byTooltip('Scanner un code-barres'), findsOneWidget);
     bons.single['archive'] = true;
     evenements.add(null);
     await tester.pumpAndSettle();
-    expect(find.text('Scanner un code-barres'), findsNothing);
+    expect(find.byTooltip('Scanner un code-barres'), findsNothing);
     bons.single['archive'] = false;
     evenements.add(null);
     await tester.pumpAndSettle();
-    expect(find.text('Scanner un code-barres'), findsOneWidget);
+    expect(find.byTooltip('Scanner un code-barres'), findsOneWidget);
   });
 
   testWidgets('anime seulement la ligne reçue et redémarre au scan suivant', (
@@ -1225,6 +1225,7 @@ void main() {
               'reference': 'CMD-TEST',
               'statut': 'EN_ATTENTE',
               'payee': true,
+              'ligne_livree': true,
             },
             role: role,
           ),
@@ -1248,6 +1249,16 @@ void main() {
   testWidgets('recharge le catalogue quand une réception réactive un article', (
     tester,
   ) async {
+    lignesBon = [
+      {
+        'id': 'ligne-1',
+        'code': '001',
+        'produit': 'Article',
+        'qte_commandee': 2,
+        'qte_recue': 0,
+        'receptionnable': true,
+      },
+    ];
     Donnees.produits = [];
     await tester.pumpWidget(
       const MaterialApp(
@@ -1258,6 +1269,7 @@ void main() {
             'reference': 'CMD-TEST',
             'statut': 'EN_ATTENTE',
             'payee': true,
+            'ligne_livree': true,
           },
           role: 'PROPRIETAIRE',
         ),
@@ -1453,7 +1465,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Voir le bon de commande'));
       await tester.pumpAndSettle();
-      expect(find.text('BON DE COMMANDE'), findsOneWidget);
+      expect(find.text('BON DE RÉCEPTION'), findsOneWidget);
       expect(find.byIcon(Icons.payments_outlined), findsNothing);
       await tester.ensureVisible(find.text('HISTORIQUE DES RÈGLEMENTS'));
       expect(find.text('HISTORIQUE DES RÈGLEMENTS'), findsOneWidget);
@@ -1780,7 +1792,7 @@ void main() {
       expect(find.text('Articles pointés : 1 / 2'), findsOneWidget);
       expect(find.text('Achat total : 25 USD'), findsOneWidget);
       expect(find.text('Fournisseur : Fournisseur test'), findsOneWidget);
-      expect(find.text('Scanner un code-barres'), findsOneWidget);
+      expect(find.byTooltip('Scanner un code-barres'), findsOneWidget);
       expect(find.text('Reçu : 1 / 4'), findsOneWidget);
       expect(find.text('Restant : 3'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -3102,7 +3114,7 @@ void main() {
     await tester.tap(find.byTooltip('Voir le bon de commande'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Fiche en lecture seule'), findsNothing);
-    expect(find.text('Scanner un code-barres'), findsNothing);
+    expect(find.byTooltip('Scanner un code-barres'), findsNothing);
     expect(find.text('IMPRIMER LA FICHE CODES-BARRES'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -3350,7 +3362,7 @@ void main() {
     await tester.tap(find.text('CMD-TEST'));
     await tester.pumpAndSettle();
     expect(find.text('PRÊT POUR RÉCEPTION'), findsOneWidget);
-    expect(find.text('Scanner un code-barres'), findsOneWidget);
+    expect(find.byTooltip('Scanner un code-barres'), findsOneWidget);
     expect(find.textContaining('Reçu : 0 / 2'), findsOneWidget);
   });
 
@@ -3393,7 +3405,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('CMD-TEST'));
       await tester.pumpAndSettle();
-      expect(find.text('Scanner un code-barres'), findsOneWidget);
+      expect(find.byTooltip('Scanner un code-barres'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
       bons[0]['statut'] = 'RECUE';
@@ -3417,7 +3429,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('CMD-TEST'));
       await tester.pumpAndSettle();
-      expect(find.text('Scanner un code-barres'), findsNothing);
+      expect(find.byTooltip('Scanner un code-barres'), findsNothing);
     },
   );
 
@@ -3618,16 +3630,16 @@ void main() {
 
       final attente = Completer<bool>();
       verificationDifferee = attente;
-      await tester.tap(find.text('Scanner un code-barres'));
+      await tester.tap(find.byTooltip('Scanner un code-barres'));
       await tester.pump();
       accesReception = false;
       await tester.pump(const Duration(seconds: 5));
       await tester.pump();
-      expect(find.text('Scanner un code-barres'), findsNothing);
+      expect(find.byTooltip('Scanner un code-barres'), findsNothing);
       attente.complete(true);
       await tester.pumpAndSettle();
       expect(find.text('Scanner le code-barres'), findsNothing);
-      expect(find.text('Scanner un code-barres'), findsNothing);
+      expect(find.byTooltip('Scanner un code-barres'), findsNothing);
     },
   );
 
@@ -3867,7 +3879,7 @@ void main() {
     );
     await tester.pumpWidget(page(false));
     await tester.pumpAndSettle();
-    expect(find.text('BON DE COMMANDE'), findsOneWidget);
+    expect(find.text('BON DE RÉCEPTION'), findsOneWidget);
     expect(find.text('PRÊT POUR RÉCEPTION'), findsNothing);
     expect(find.byTooltip('Article payé'), findsOneWidget);
     expect(find.byIcon(Icons.pending), findsOneWidget);

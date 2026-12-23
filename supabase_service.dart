@@ -40,14 +40,19 @@ class Supa {
   static Future<List<Employe>> getEmployes() async {
     final res = await client.from('employes').select().order('prenom');
     return (res as List).map((e) => Employe(
-      prenom: e['prenom'], identifiant: e['identifiant'], code: e['code'].toString(),
-      role: e['role'], actif: e['actif'] ?? true, dateEntree: e['date_entree'] ?? '',
+      id: e['id'].toString(),
+      prenom: e['prenom'],
+      nom: e['nom'] ?? '',
+      email: e['email'] ?? '',
+      role: e['role'],
+      actif: e['actif'] ?? true,
+      dateEntree: e['date_entree'] ?? '',
     )).toList();
   }
 
   static Future<void> ajouterEmploye(Employe e) async {
     await client.from('employes').insert({
-      'prenom': e.prenom, 'identifiant': e.identifiant, 'code': e.code,
+      'id': e.id, 'prenom': e.prenom, 'nom': e.nom, 'email': e.email,
       'role': e.role, 'actif': e.actif, 'date_entree': e.dateEntree,
     });
   }

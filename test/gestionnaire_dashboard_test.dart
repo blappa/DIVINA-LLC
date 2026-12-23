@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Directory;
 
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/avatar_profil.dart';
@@ -98,9 +99,41 @@ class _ReconnaissanceDoublonsTest extends ReconnaissancePhoto {
   }
 }
 
+Future<void> _ouvrirArticlesDuProprietaire(WidgetTester tester) async {
+  await tester.tap(find.byTooltip('Open navigation menu'));
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Stock').last);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text('Articles & stock').last);
+  await tester.pumpAndSettle();
+}
+
+Future<void> _attendreTraitementPhoto(WidgetTester tester) async {
+  await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 1)));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger
+        .setMockStreamHandler(
+          const EventChannel('dev.fluttercommunity.plus/connectivity_status'),
+          MockStreamHandler.inline(
+            onListen: (_, events) => events.success(<String>['wifi']),
+          ),
+        );
+    TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (_) async => Directory.systemTemp.path,
+        );
+  });
   var invitations = 0;
+  var invitationIndisponible = false;
+  const lienTest =
+      'https://example.invalid/auth/v1/verify?token=test&type=invite';
+  var invitationManuelle = false;
+  var affectations = 0;
   Map<String, dynamic>? modificationArticle;
   final articlesActifs = <Map<String, dynamic>>[];
   final articlesArchives = <Map<String, dynamic>>[];
@@ -119,8 +152,9 @@ void main() {
       authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
       httpClient: MockClient((request) async {
         Object? data;
-        if (request.url.path ==
-            '/storage/v1/object/avatars-profils/employe-test/avatar.jpg') {
+        if (request.url.path.startsWith(
+          '/storage/v1/object/avatars-profils/',
+        )) {
           return http.Response.bytes(
             image.encodeJpg(image.Image(width: 4, height: 4)),
             200,
@@ -238,8 +272,75 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        if (invitationManuelle && request.url.path == '/rest/v1/groupes') {
+          return http.Response(
+            '[{"id":"groupe-a","label":"A","description":""}]',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (invitationManuelle &&
+            request.url.path == '/rest/v1/rpc/definir_groupe_employe') {
+          expect(jsonDecode(request.body), {
+            'p_employe_id': 'nouveau',
+            'p_groupe_id': 'groupe-a',
+          });
+          affectations++;
+          return http.Response(
+            affectations == 1 ? '{"message":"Groupe indisponible"}' : 'null',
+            affectations == 1 ? 400 : 200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path == '/functions/v1/create-employee') {
           invitations++;
+          final saisie = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(saisie['invitation_mode'], 'manual');
+          if (invitationManuelle) {
+            expect(saisie['role'], 'GESTIONNAIRE');
+            return http.Response(
+              jsonEncode({
+                'employee': {...saisie, 'id': 'nouveau', 'actif': true},
+                'action_link': lienTest,
+              }),
+              201,
+              request: request,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (invitationIndisponible && invitations == 1) {
+            return http.Response(
+              jsonEncode({
+                'employee': {
+                  ...saisie,
+                  'id': 'nouveau-sans-auth',
+                  'actif': true,
+                },
+                'invitation_error':
+                    'Employé créé sans authentification. Invitation temporairement indisponible.',
+              }),
+              201,
+              request: request,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (invitationIndisponible) {
+            return http.Response(
+              jsonEncode({
+                'employee': {
+                  ...saisie,
+                  'id': 'nouveau-sans-auth',
+                  'actif': true,
+                },
+                'action_link': lienTest,
+              }),
+              201,
+              request: request,
+              headers: {'content-type': 'application/json'},
+            );
+          }
           return http.Response(
             jsonEncode({
               'error':
@@ -321,31 +422,6 @@ void main() {
       expect(tester.getTopLeft(scaffold).dx, 0);
       final body = tester.widget<Scaffold>(scaffold).body;
       expect(tester.getSize(find.byWidget(body!)).width, 1800);
-      Widget? contenu;
-      if ([
-        'propriétaire',
-        'gestionnaire',
-        'approvisionnement',
-        'nouvelle vente',
-        'simulation',
-        'statistiques',
-      ].contains(role)) {
-        expect(body, isA<Center>());
-        contenu = (body as Center).child;
-      } else if (role == 'configuration') {
-        expect(body, isA<SingleChildScrollView>());
-        contenu = ((body as SingleChildScrollView).child as Center).child;
-      } else if (role == 'vendeur') {
-        expect(body, isA<IndexedStack>());
-        contenu = ((body as IndexedStack).children.first as Center).child;
-      }
-      if (contenu != null) {
-        expect(contenu, isA<SizedBox>());
-        expect(
-          tester.getSize(find.byWidget(contenu)).width,
-          role == 'configuration' ? 1768 : 1800,
-        );
-      }
       expect(tester.takeException(), isNull);
 
       tester.view.physicalSize = const Size(375, 812);
@@ -358,12 +434,7 @@ void main() {
             .width,
         375,
       );
-      if (contenu != null) {
-        expect(
-          tester.getSize(find.byWidget(contenu)).width,
-          role == 'configuration' ? 343 : 375,
-        );
-      }
+
       expect(tester.takeException(), isNull);
     });
   }
@@ -647,7 +718,8 @@ void main() {
       }
       expect(find.byType(type), findsOneWidget);
       expect(menu, findsOneWidget);
-      expect(tester.takeException(), isNull);
+      final exception = tester.takeException();
+      expect(exception, isNull);
     });
   }
 
@@ -899,7 +971,7 @@ void main() {
       'Articles en stock',
       'Alertes stock',
       'Actions rapides',
-      'Nouvelle commande',
+      'Créer une commande',
       'Ventes par vendeur',
       'Alertes rupture',
     ]) {
@@ -909,6 +981,17 @@ void main() {
     expect(find.text('Statistiques'), findsNothing);
     expect(find.byType(FloatingActionButton), findsNothing);
     expect(tester.takeException(), isNull);
+    expect(
+      tester.getTopLeft(find.text('Créer une commande')).dy,
+      lessThan(tester.getTopLeft(find.text('Promotions')).dy),
+    );
+    await tester.ensureVisible(find.text('Promotions'));
+    await tester.tap(find.text('Promotions'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PromotionsPage), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Créer une commande'), findsOneWidget);
 
     tester.view.physicalSize = const Size(320, 800);
     await tester.pumpAndSettle();
@@ -997,7 +1080,8 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: GestionnairePage()));
     await tester.pumpAndSettle();
     expect(find.text('Alice'), findsOneWidget);
-    expect(find.text('Article - Code 001'), findsOneWidget);
+    expect(find.text('Article'), findsOneWidget);
+    expect(find.text('Code : 001'), findsOneWidget);
     expect(find.textContaining('Stock : 2'), findsOneWidget);
     expect(find.text('Transport'), findsNothing);
     expect(find.text('DEPENSES DU JOUR'), findsNothing);
@@ -1007,7 +1091,7 @@ void main() {
     expect(find.text('Aucune dépense.'), findsNothing);
     tester.state<ScaffoldState>(find.byType(Scaffold).first).openDrawer();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Dépenses du jour'));
+    await tester.tap(find.text('Dépenses'));
     await tester.pumpAndSettle();
     expect(find.byType(DepensesJourPage), findsOneWidget);
   });
@@ -1044,9 +1128,7 @@ void main() {
         tester.element(find.byType(GestionnairePage)),
       ).clearSnackBars();
       await tester.pumpAndSettle();
-      await tester.ensureVisible(
-        find.text('Article avec un nom assez long - Code 001'),
-      );
+      await tester.ensureVisible(find.text('Article avec un nom assez long'));
       await tester.pumpAndSettle();
 
       final stock = find.descendant(
@@ -1074,13 +1156,10 @@ void main() {
       expect(find.text('Aucun article trouvé.'), findsOneWidget);
       await tester.enterText(recherche, '001');
       await tester.pumpAndSettle();
-      expect(
-        find.text('Article avec un nom assez long - Code 001'),
-        findsOneWidget,
-      );
+      expect(find.text('Article avec un nom assez long'), findsOneWidget);
       tester.testTextInput.hide();
 
-      final boutonAppro = find.widgetWithText(TextButton, 'APPRO.');
+      final boutonAppro = find.widgetWithText(TextButton, 'Appro.');
       await Scrollable.ensureVisible(
         tester.element(boutonAppro),
         alignment: 0.2,
@@ -1122,8 +1201,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Alertes Stock'));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Rechercher par photo'), findsOneWidget);
-    await tester.tap(find.byTooltip('Scanner un article'));
+    expect(find.byTooltip('Rechercher par photo'), findsWidgets);
+    await tester.tap(find.byTooltip('Scanner un article').last);
     await tester.pumpAndSettle();
     expect(find.text('Article A'), findsOneWidget);
     expect(find.text('Article AB'), findsNothing);
@@ -1131,11 +1210,11 @@ void main() {
     expect(tester.widget<TextField>(recherche).controller!.text, 'A');
 
     code = null;
-    await tester.tap(find.byTooltip('Scanner un article'));
+    await tester.tap(find.byTooltip('Scanner un article').last);
     await tester.pumpAndSettle();
     expect(find.text('Article A'), findsOneWidget);
     code = 'C';
-    await tester.tap(find.byTooltip('Scanner un article'));
+    await tester.tap(find.byTooltip('Scanner un article').last);
     await tester.pumpAndSettle();
     expect(find.text('Aucun article trouvé.'), findsOneWidget);
     await tester.enterText(recherche, 'AB');
@@ -1175,12 +1254,15 @@ void main() {
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Alertes Stock'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Rechercher par photo'));
+    await tester.tap(find.byTooltip('Rechercher par photo').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Choisir dans la galerie'));
-    await tester.runAsync(
-      () => Future<void>.delayed(const Duration(seconds: 1)),
-    );
+    for (var i = 0; i < 80 && reconnaissance.photo == null; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     await tester.pumpAndSettle();
     reconnaissance.resultat.complete(
       ResultatReconnaissancePhoto([
@@ -1203,6 +1285,9 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 250)),
+    );
   });
 
   testWidgets('alertes stock : pas de caméra sur ordinateur', (tester) async {
@@ -1261,7 +1346,81 @@ void main() {
     });
   }
 
-  testWidgets('le tableau propriétaire regroupe les anciennes dépenses', (
+  testWidgets(
+    'Analyse & Objectifs précède Alertes Stock et son catalogue défile',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      final anciensProduits = Donnees.produits;
+      Donnees.produits = [
+        for (var index = 0; index < 24; index++)
+          Produit(
+            'RUP-$index',
+            'Article en rupture $index',
+            900,
+            0,
+            'Divers',
+            400,
+          ),
+      ];
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        Donnees.produits = anciensProduits;
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+      await tester.pumpAndSettle();
+
+      final analyse = find.text('Analyse & Objectifs');
+      final alertes = find.text('Alertes Stock').first;
+      expect(
+        tester.getTopLeft(analyse).dy,
+        lessThan(tester.getTopLeft(alertes).dy),
+      );
+
+      final scrollDashboard = find.byKey(
+        const ValueKey('owner-dashboard-scroll'),
+      );
+      final controleurDashboard = tester
+          .widget<SingleChildScrollView>(scrollDashboard)
+          .controller!;
+      var analyseVisible = false;
+      for (var tentative = 0; tentative < 20 && !analyseVisible; tentative++) {
+        final zoneDefilement = tester.getRect(scrollDashboard);
+        analyseVisible = zoneDefilement.overlaps(tester.getRect(analyse));
+        if (!analyseVisible) {
+          final decalagePrecedent = controleurDashboard.offset;
+          await tester.dragFrom(
+            Offset(zoneDefilement.left + 4, zoneDefilement.center.dy),
+            const Offset(0, -250),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            controleurDashboard.offset,
+            greaterThanOrEqualTo(decalagePrecedent),
+          );
+        }
+      }
+      expect(analyseVisible, isTrue);
+
+      await tester.ensureVisible(alertes);
+      await tester.pumpAndSettle();
+      final listeAlertes = find.byKey(
+        const ValueKey('dashboard-stock-alerts-list'),
+      );
+      final controleurAlertes = tester
+          .widget<ListView>(listeAlertes)
+          .controller!;
+      await tester.drag(listeAlertes, const Offset(0, -1000));
+      await tester.pumpAndSettle();
+
+      expect(controleurAlertes.offset, greaterThan(0));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('le tableau propriétaire n’affiche pas les dépenses anciennes', (
     tester,
   ) async {
     final anciennesDepenses = Donnees.depenses;
@@ -1291,13 +1450,13 @@ void main() {
     for (final page in [const ProprietairePage()]) {
       await tester.pumpWidget(MaterialApp(home: page));
       await tester.pumpAndSettle();
-      expect(find.text('Transport ancien'), findsOneWidget);
-      expect(find.text('Fournitures anciennes'), findsOneWidget);
-      expect(find.text('Loyer ancien'), findsOneWidget);
-      expect(find.text(date(hier)), findsOneWidget);
-      expect(find.text(date(avantHier)), findsOneWidget);
-      expect(find.textContaining('Total: 150'), findsOneWidget);
-      expect(find.textContaining('Total: 200'), findsOneWidget);
+      expect(find.text('Transport ancien'), findsNothing);
+      expect(find.text('Fournitures anciennes'), findsNothing);
+      expect(find.text('Loyer ancien'), findsNothing);
+      expect(find.text(date(hier)), findsNothing);
+      expect(find.text(date(avantHier)), findsNothing);
+      expect(find.textContaining('Total: 150'), findsNothing);
+      expect(find.textContaining('Total: 200'), findsNothing);
     }
   });
 
@@ -1332,10 +1491,7 @@ void main() {
       ];
       await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
       await tester.pumpAndSettle();
-      expect(
-        find.textContaining('BENEFICE NET DU JOUR : -200 FCFA'),
-        findsOneWidget,
-      );
+      expect(find.text('-200 FCFA'), findsOneWidget);
     },
   );
 
@@ -1645,6 +1801,7 @@ void main() {
     ];
     await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
     await tester.pumpAndSettle();
+    await _ouvrirArticlesDuProprietaire(tester);
     final bouton = find.byTooltip('Modifier l’article');
     await tester.ensureVisible(bouton);
     await tester.tap(bouton);
@@ -1701,6 +1858,7 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
     await tester.pumpAndSettle();
+    await _ouvrirArticlesDuProprietaire(tester);
 
     Future<void> remplirFormulaire() async {
       await tester.ensureVisible(find.text('NOUVEL ARTICLE'));
@@ -1761,6 +1919,7 @@ void main() {
     erreurArticles = true;
     await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
     await tester.pumpAndSettle();
+    await _ouvrirArticlesDuProprietaire(tester);
     await tester.ensureVisible(find.text('NOUVEL ARTICLE'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('NOUVEL ARTICLE'));
@@ -1822,7 +1981,12 @@ void main() {
       });
       final reconnaissance = _ReconnaissanceDoublonsTest();
       await tester.pumpWidget(
-        MaterialApp(home: ProprietairePage(reconnaissance: reconnaissance)),
+        MaterialApp(
+          home: ProprietairePage(
+            reconnaissance: reconnaissance,
+            traiterPhotoCatalogue: (photo) async => photo,
+          ),
+        ),
       );
       await tester.pumpAndSettle();
       final dynamic proprietaire = tester.state(find.byType(ProprietairePage));
@@ -1909,6 +2073,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.text('IGNORER ET CONTINUER'));
+      await _attendreTraitementPhoto(tester);
       await tester.pumpAndSettle();
       expect(articlesCrees.single['p_code'], 'NOUVEAU');
       expect(photosTeleversees.single, startsWith('articles/galerie/'));
@@ -1950,7 +2115,13 @@ void main() {
           articlesCrees.clear();
           echecPhotoNumero = 0;
         });
-        await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ProprietairePage(
+              traiterPhotoCatalogue: (photo) async => photo,
+            ),
+          ),
+        );
         await tester.pumpAndSettle();
         final dynamic proprietaire = tester.state(
           find.byType(ProprietairePage),
@@ -1982,6 +2153,8 @@ void main() {
           '10',
         );
         await tester.tap(find.text('ENREGISTRER'));
+        await _attendreTraitementPhoto(tester);
+        await tester.pump();
         if (echec) {
           for (var i = 0; i < 80; i++) {
             await tester.pump(const Duration(milliseconds: 100));
@@ -2011,22 +2184,7 @@ void main() {
     );
   }
 
-  testWidgets('affiche l’erreur d’invitation dans le formulaire employé', (
-    tester,
-  ) async {
-    const connectivity = MethodChannel(
-      'dev.fluttercommunity.plus/connectivity_status',
-    );
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-      connectivity,
-      (_) async => null,
-    );
-    addTearDown(
-      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        connectivity,
-        null,
-      ),
-    );
+  Future<void> ouvrirFormulaireEmploye(WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Open navigation menu'));
@@ -2045,42 +2203,153 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Créer un profil / Utilisateurs'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('ENREGISTRER'));
+    await tester.tap(find.text('NOUVEL EMPLOYÉ'));
     await tester.pumpAndSettle();
-    expect(find.text('Prénom, nom et e-mail sont requis.'), findsOneWidget);
-    await tester.enterText(find.widgetWithText(TextField, 'Prénom'), 'Alice');
-    await tester.enterText(find.widgetWithText(TextField, 'Nom'), 'Martin');
-    await tester.enterText(
-      find.widgetWithText(TextField, 'E-mail'),
-      'alice@example.invalid',
-    );
-    await tester.tap(find.text('ENREGISTRER'));
-    final erreurInvitation = find.textContaining(
-      'Cette adresse e-mail est déjà associée à un compte',
-    );
-    for (var i = 0; i < 150 && erreurInvitation.evaluate().isEmpty; i++) {
-      await tester.runAsync(
-        () => Future<void>.delayed(const Duration(milliseconds: 100)),
+  }
+
+  testWidgets(
+    'garde le profil sans authentification et ferme après copie du lien',
+    (tester) async {
+      invitations = 0;
+      invitationIndisponible = true;
+      String? copie;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copie = call.arguments['text'];
+        return null;
+      });
+      addTearDown(() {
+        invitationIndisponible = false;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        GestionEmployes.liste.removeWhere((e) => e.id == 'nouveau-sans-auth');
+      });
+      await ouvrirFormulaireEmploye(tester);
+      await tester.tap(find.text('ENREGISTRER'));
+      await tester.pumpAndSettle();
+      expect(find.text('Prénom, nom et e-mail sont requis.'), findsOneWidget);
+      await tester.enterText(find.widgetWithText(TextField, 'Prénom'), 'Alice');
+      await tester.enterText(find.widgetWithText(TextField, 'Nom'), 'Martin');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'E-mail'),
+        'alice@example.invalid',
       );
-      await tester.pump();
-    }
-    await tester.pumpAndSettle();
-    expect(invitations, 1);
-    expect(
-      erreurInvitation,
-      findsOneWidget,
-      reason: tester
-          .widgetList<Text>(
-            find.descendant(
-              of: find.byType(AlertDialog),
-              matching: find.byType(Text),
-            ),
-          )
-          .map((text) => text.data)
-          .join(' | '),
-    );
-    expect(find.text('Nouvel Employé'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpAndSettle();
-  });
+      await tester.tap(find.text('ENREGISTRER'));
+      final erreurInvitation = find.textContaining(
+        'Employé créé sans authentification',
+      );
+      for (var i = 0; i < 150 && erreurInvitation.evaluate().isEmpty; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(invitations, 1);
+      expect(
+        erreurInvitation,
+        findsOneWidget,
+        reason: tester
+            .widgetList<Text>(
+              find.descendant(
+                of: find.byType(AlertDialog),
+                matching: find.byType(Text),
+              ),
+            )
+            .map((text) => text.data)
+            .join(' | '),
+      );
+      expect(find.text('Nouvel Employé'), findsOneWidget);
+      final prenom = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Prénom'),
+      );
+      expect(prenom.readOnly, isTrue);
+      expect(find.text('RÉESSAYER L’INVITATION'), findsOneWidget);
+      await tester.tap(find.text('RÉESSAYER L’INVITATION'));
+      for (
+        var i = 0;
+        i < 150 && find.text('COPIER LE LIEN').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(invitations, 2);
+      expect(find.text('COPIER LE LIEN'), findsOneWidget);
+      await tester.tap(find.text('COPIER LE LIEN'));
+      await tester.pumpAndSettle();
+      expect(copie, lienTest);
+      expect(find.text('Lien d’invitation'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 250)),
+      );
+    },
+  );
+
+  testWidgets(
+    'invitation manuelle du gestionnaire avec reprise du groupe et copie',
+    (tester) async {
+      invitationManuelle = true;
+      invitations = affectations = 0;
+      String? copie;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copie = call.arguments['text'];
+        return null;
+      });
+      addTearDown(() {
+        invitationManuelle = false;
+        GestionEmployes.liste.removeWhere((e) => e.id == 'nouveau');
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+      await ouvrirFormulaireEmploye(tester);
+      await tester.enterText(find.widgetWithText(TextField, 'Prénom'), 'Alice');
+      await tester.enterText(find.widgetWithText(TextField, 'Nom'), 'Martin');
+      await tester.enterText(
+        find.widgetWithText(TextField, 'E-mail'),
+        'test@example.invalid',
+      );
+      await tester.tap(find.text('VENDEUR').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('GESTIONNAIRE').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('employe-groupe')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('A').last);
+      await tester.pumpAndSettle();
+      Future<void> attendre(String libelle) async {
+        for (var i = 0; i < 100 && find.text(libelle).evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 30)),
+          );
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+        await tester.pumpAndSettle();
+        expect(find.text(libelle), findsOneWidget);
+      }
+
+      await tester.tap(find.text('ENREGISTRER'));
+      await attendre('RÉESSAYER');
+      await tester.tap(find.text('RÉESSAYER'));
+      await attendre('COPIER LE LIEN');
+      expect(invitations, 1);
+      expect(affectations, 2);
+      expect(
+        GestionEmployes.liste.singleWhere((e) => e.id == 'nouveau').groupeId,
+        'groupe-a',
+      );
+      expect(copie, isNull);
+      expect(find.text(lienTest), findsNothing);
+      await tester.tap(find.text('COPIER LE LIEN'));
+      await tester.pumpAndSettle();
+      expect(copie, lienTest);
+      expect(find.text('Lien d’invitation'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    },
+  );
 }

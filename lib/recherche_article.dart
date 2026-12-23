@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, compute, defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -19,6 +20,17 @@ final _reconnaissancePartagee = ReconnaissancePhoto();
 enum _ChoixRecherchePhoto { creer }
 
 typedef ResultatCodeArticlePhoto = ({String? code, Produit? produit});
+
+bool get scannerCodeBarresDisponible =>
+    defaultTargetPlatform == TargetPlatform.android ||
+    defaultTargetPlatform == TargetPlatform.iOS;
+
+Future<String?> ouvrirScannerCodeBarres(BuildContext context) {
+  if (!scannerCodeBarresDisponible) return Future.value(null);
+  return Navigator.of(
+    context,
+  ).push<String>(MaterialPageRoute(builder: (_) => const ScannerPage()));
+}
 
 Future<ResultatCodeArticlePhoto> analyserCodeArticlePhoto(
   Uint8List photo,
@@ -69,10 +81,14 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
     this.actionsRecherche = const [],
     this.resultatsSupplementaires,
     this.actionRechercheExterne,
+    this.scannerRecherche,
+    this.scannerActionRecherche,
   });
 
   final List<Widget> actionsRecherche;
   final Widget? actionRechercheExterne;
+  final bool? scannerRecherche;
+  final Future<void> Function()? scannerActionRecherche;
   final Iterable<T> articles;
   final String Function(T article) texteRecherche;
   final Widget Function(BuildContext context, T article) construire;
@@ -86,6 +102,11 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
 
 class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
   String _recherche = '';
+
+  Future<void> _scannerEtFiltrer() async {
+    final code = await ouvrirScannerCodeBarres(context);
+    if (code != null && mounted) setState(() => _recherche = code.trim());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -103,17 +124,24 @@ class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
       children: [
         LayoutBuilder(
           builder: (context, contraintes) {
+            final scannerRecherche = widget.scannerRecherche ?? T == Produit;
+            final actions = [
+              ...widget.actionsRecherche,
+              if (scannerRecherche && scannerCodeBarresDisponible)
+                IconButton(
+                  tooltip: 'Scanner un code-barres',
+                  onPressed: widget.scannerActionRecherche ?? _scannerEtFiltrer,
+                  icon: const Icon(Icons.qr_code_scanner),
+                ),
+            ];
             final recherche = TextField(
               onChanged: (valeur) => setState(() => _recherche = valeur),
               decoration: InputDecoration(
                 labelText: 'Rechercher un article ou un code-barres',
                 prefixIcon: const Icon(Icons.search),
-                suffixIcon: widget.actionsRecherche.isEmpty
+                suffixIcon: actions.isEmpty
                     ? null
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: widget.actionsRecherche,
-                      ),
+                    : Row(mainAxisSize: MainAxisSize.min, children: actions),
               ),
             );
             final action = widget.actionRechercheExterne;

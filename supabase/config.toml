@@ -9,3 +9,15 @@ entrypoint = "./functions/notifications-push/index.ts"
 # Specifies static files to be bundled with the function. Supports glob patterns.
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/notifications-push/*.html" ]
+
+[functions.create-employee]
+enabled = true
+verify_jwt = true
+entrypoint = "./functions/create-employee/index.ts"
+
+[remotes.production]
+project_id = "vwptkubdxljzrvzmqfgf"
+
+# Destination of Supabase Auth links, including employee invitations.
+[remotes.production.auth]
+site_url = "https://beautiful-sundae-68aea7.netlify.app"
