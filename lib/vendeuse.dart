@@ -169,16 +169,23 @@ class _VendeusePageState extends State<VendeusePage> {
   Future<void> _actualiserProfil() async {
     try {
       final commandes = await Supa.getCommandesVente();
+      final suivis = await Supa.getSuiviCommandesVente();
+      final suivisParCommande = {
+        for (final suivi in suivis) suivi['commande_id'].toString(): suivi,
+      };
       await notifierNouveauxCodesBarres();
       final notifications = await Supa.getNotificationsEmploye();
       if (!mounted) return;
       setState(() {
         livraisonsEnAttente = commandes
             .where(
-              (commande) =>
-                  commande['statut'] == 'EN_ATTENTE' ||
-                  commande['statut'] == 'EN_LIVRAISON' ||
-                  commande['statut'] == 'A_VALIDER',
+              (commande) => commandeEnAttenteDeLivraison(
+                commande,
+                statutLivraison:
+                    suivisParCommande[commande['id']
+                            .toString()]?['livraison_statut']
+                        ?.toString(),
+              ),
             )
             .length;
         etiquettesEnAttente = notifications
@@ -2397,6 +2404,9 @@ class ScannerPage extends StatefulWidget {
     this.clavierPhysique = false,
     this.fileScansClavier = false,
     this.cadrageCentral = false,
+    this.integre = false,
+    this.fermer,
+    this.delaiEntreScans = Duration.zero,
   });
   final Future<ResultatScanCaisse> Function(String)? traiterCode;
   final VoidCallback? rechercherManuellement;
@@ -2404,6 +2414,9 @@ class ScannerPage extends StatefulWidget {
   final bool clavierPhysique;
   final bool fileScansClavier;
   final bool cadrageCentral;
+  final bool integre;
+  final VoidCallback? fermer;
+  final Duration delaiEntreScans;
   @override
   State<ScannerPage> createState() => _ScannerPageState();
 }
@@ -2421,6 +2434,8 @@ class _ScannerPageState extends State<ScannerPage> {
   String? _dernierCode;
   Timer? _rearmement;
   Timer? _expirationClavier;
+  Timer? _pauseScanner;
+  bool _scannerEnPause = false;
   final StringBuffer _codeClavier = StringBuffer();
   final Queue<String> _scansEnAttente = Queue<String>();
   final List<String> _erreursScans = [];
@@ -2433,6 +2448,7 @@ class _ScannerPageState extends State<ScannerPage> {
     codeCtrl.dispose();
     _rearmement?.cancel();
     _expirationClavier?.cancel();
+    _pauseScanner?.cancel();
     super.dispose();
   }
 
@@ -2540,6 +2556,7 @@ class _ScannerPageState extends State<ScannerPage> {
       );
       return;
     }
+    if (_scannerEnPause) return;
     if (_traitementEnCours) return;
     _dernierCode = code;
     _rearmement?.cancel();
@@ -2547,6 +2564,13 @@ class _ScannerPageState extends State<ScannerPage> {
       const Duration(milliseconds: 1500),
       () => _dernierCode = null,
     );
+    if (widget.delaiEntreScans > Duration.zero) {
+      setState(() => _scannerEnPause = true);
+      _pauseScanner?.cancel();
+      _pauseScanner = Timer(widget.delaiEntreScans, () {
+        if (mounted) setState(() => _scannerEnPause = false);
+      });
+    }
     unawaited(_traiter(code));
   }
 
@@ -2591,7 +2615,21 @@ class _ScannerPageState extends State<ScannerPage> {
             backgroundColor: Colors.black,
             foregroundColor: Colors.white,
             centerTitle: true,
-            title: const Text('Scanner le code-barres'),
+            toolbarHeight: widget.integre ? 44 : null,
+            automaticallyImplyLeading: !widget.integre,
+            leading: widget.integre
+                ? IconButton(
+                    tooltip: 'Fermer le scanner de réception',
+                    onPressed: _traitementEnCours || _scansEnAttente.isNotEmpty
+                        ? null
+                        : widget.fermer,
+                    icon: const Icon(Icons.close),
+                  )
+                : null,
+            title: Text(
+              'Scanner le code-barres',
+              style: widget.integre ? const TextStyle(fontSize: 14) : null,
+            ),
             actions: [
               IconButton(
                 onPressed: () => controller.toggleTorch(),
@@ -2617,16 +2655,16 @@ class _ScannerPageState extends State<ScannerPage> {
                       : null,
                   errorBuilder: (context, error) {
                     return Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.all(widget.integre ? 8 : 20),
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            const Icon(
+                            Icon(
                               Icons.videocam_off,
                               color: Colors.white,
-                              size: 60,
+                              size: widget.integre ? 30 : 60,
                             ),
                             const SizedBox(height: 12),
                             const Text(
@@ -2644,11 +2682,12 @@ class _ScannerPageState extends State<ScannerPage> {
                               style: const TextStyle(color: Colors.white70),
                             ),
                             const SizedBox(height: 8),
-                            const Text(
-                              'Chrome : cadenas 🔒 > Caméra > Autoriser, puis F5.\nSinon utilise TAPER LE CODE ci-dessous.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: Colors.white70),
-                            ),
+                            if (!widget.integre)
+                              const Text(
+                                'Chrome : cadenas 🔒 > Caméra > Autoriser, puis F5.\nSinon utilise TAPER LE CODE ci-dessous.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: Colors.white70),
+                              ),
                           ],
                         ),
                       ),
@@ -2665,8 +2704,11 @@ class _ScannerPageState extends State<ScannerPage> {
                 if (!showManuel)
                   Center(
                     child: Container(
-                      width: 280,
-                      height: 180,
+                      width: math.min(280, contraintes.maxWidth),
+                      height: math.min(
+                        widget.integre ? 100 : 180,
+                        contraintes.maxHeight,
+                      ),
                       decoration: BoxDecoration(
                         border: Border.all(color: dore, width: 3),
                         borderRadius: BorderRadius.circular(20),
@@ -2684,192 +2726,260 @@ class _ScannerPageState extends State<ScannerPage> {
                       ),
                     ),
                   ),
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  bottom: 20,
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 500),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Column(
-                          children: [
-                            if (widget.fileScansClavier && _traitementEnCours)
-                              Text(
-                                'Traitement en cours · ${_scansEnAttente.length} en attente',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  backgroundColor: Colors.black87,
+                if (widget.integre)
+                  Positioned(
+                    left: 8,
+                    right: 8,
+                    bottom: 4,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_traitementEnCours)
+                          Text(
+                            'Traitement en cours · ${_scansEnAttente.length} en attente',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              backgroundColor: Colors.black87,
+                            ),
+                          ),
+                        if (_scannerEnPause)
+                          const Text(
+                            'Pause entre les scans : repositionnez le code.',
+                            style: TextStyle(
+                              color: Colors.white,
+                              backgroundColor: Colors.black87,
+                            ),
+                          ),
+                        if (_resultat != null)
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(6),
+                            color: _resultat!.alerte
+                                ? Colors.red.shade100
+                                : Colors.green.shade100,
+                            child: Text(
+                              _resultat!.message,
+                              textAlign: TextAlign.center,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        if (_erreursScans.isNotEmpty)
+                          TextButton(
+                            onPressed: () => showDialog<void>(
+                              context: context,
+                              builder: (dialogContext) => AlertDialog(
+                                title: const Text('Scans non réceptionnés'),
+                                content: SingleChildScrollView(
+                                  child: Text(_erreursScans.join('\n\n')),
                                 ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dialogContext),
+                                    child: const Text('FERMER'),
+                                  ),
+                                ],
                               ),
-                            if (_erreursScans.isNotEmpty)
-                              TextButton(
-                                onPressed: () => showDialog<void>(
-                                  context: context,
-                                  builder: (dialogContext) => AlertDialog(
-                                    title: const Text('Scans non réceptionnés'),
-                                    content: SingleChildScrollView(
-                                      child: Text(_erreursScans.join('\n\n')),
+                            ),
+                            child: Text(
+                              '${_erreursScans.length} scan(s) non réceptionné(s)',
+                              style: const TextStyle(color: Colors.redAccent),
+                            ),
+                          ),
+                      ],
+                    ),
+                  )
+                else
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 20,
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 500),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Column(
+                            children: [
+                              if (widget.fileScansClavier && _traitementEnCours)
+                                Text(
+                                  'Traitement en cours · ${_scansEnAttente.length} en attente',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    backgroundColor: Colors.black87,
+                                  ),
+                                ),
+                              if (_erreursScans.isNotEmpty)
+                                TextButton(
+                                  onPressed: () => showDialog<void>(
+                                    context: context,
+                                    builder: (dialogContext) => AlertDialog(
+                                      title: const Text(
+                                        'Scans non réceptionnés',
+                                      ),
+                                      content: SingleChildScrollView(
+                                        child: Text(_erreursScans.join('\n\n')),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () =>
+                                              Navigator.pop(dialogContext),
+                                          child: const Text('FERMER'),
+                                        ),
+                                      ],
                                     ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () =>
-                                            Navigator.pop(dialogContext),
-                                        child: const Text('FERMER'),
+                                  ),
+                                  child: Text(
+                                    '${_erreursScans.length} scan(s) non réceptionné(s)',
+                                    style: const TextStyle(
+                                      color: Colors.redAccent,
+                                    ),
+                                  ),
+                                ),
+                              if (_resultat != null)
+                                TweenAnimationBuilder<double>(
+                                  key: ValueKey(_animation),
+                                  tween: Tween(begin: 0, end: 1),
+                                  duration: const Duration(milliseconds: 700),
+                                  builder: (context, progress, child) =>
+                                      Transform.translate(
+                                        offset: Offset(
+                                          math.sin(progress * math.pi * 6) *
+                                              (1 - progress) *
+                                              5,
+                                          0,
+                                        ),
+                                        child: Container(
+                                          padding: const EdgeInsets.all(12),
+                                          decoration: BoxDecoration(
+                                            color: _resultat!.alerte
+                                                ? Colors.red.shade100
+                                                : !_resultat!.emettreSignal
+                                                ? Colors.white
+                                                : Color.lerp(
+                                                    Colors.green.shade100,
+                                                    Colors.white,
+                                                    progress,
+                                                  ),
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                          ),
+                                          child: child,
+                                        ),
+                                      ),
+                                  child: Text(
+                                    _resultat!.message,
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ),
+                              if (_resultat?.introuvable == true &&
+                                  widget.rechercherManuellement != null)
+                                TextButton(
+                                  onPressed: widget.rechercherManuellement,
+                                  child: const Text(
+                                    'RECHERCHER MANUELLEMENT',
+                                    style: TextStyle(color: Colors.white),
+                                  ),
+                                ),
+                              if (showManuel)
+                                Container(
+                                  padding: const EdgeInsets.all(16),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      const Text(
+                                        'Taper le code à la main',
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w900,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      TextField(
+                                        controller: codeCtrl,
+                                        autofocus: widget.clavierPhysique,
+                                        keyboardType: TextInputType.number,
+                                        decoration: const InputDecoration(
+                                          hintText: 'Ex: 001',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                        onEditingComplete:
+                                            widget.clavierPhysique
+                                            ? () {}
+                                            : null,
+                                        onSubmitted: (_) => validerManuel(),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      SizedBox(
+                                        width: double.infinity,
+                                        child: ElevatedButton(
+                                          onPressed: validerManuel,
+                                          style: ElevatedButton.styleFrom(
+                                            backgroundColor: bleuNuit,
+                                            foregroundColor: Colors.white,
+                                          ),
+                                          child: const Text('VALIDER LE CODE'),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        alignment: WrapAlignment.center,
+                                        spacing: 6,
+                                        children:
+                                            [
+                                                  '001',
+                                                  '002',
+                                                  '003',
+                                                  '004',
+                                                  '005',
+                                                  '006',
+                                                ]
+                                                .map(
+                                                  (c) => ActionChip(
+                                                    label: Text(c),
+                                                    onPressed: () {
+                                                      codeCtrl.text = c;
+                                                      validerManuel();
+                                                    },
+                                                  ),
+                                                )
+                                                .toList(),
                                       ),
                                     ],
                                   ),
                                 ),
-                                child: Text(
-                                  '${_erreursScans.length} scan(s) non réceptionné(s)',
-                                  style: const TextStyle(
-                                    color: Colors.redAccent,
+                              const SizedBox(height: 10),
+                              SizedBox(
+                                width: double.infinity,
+                                child: ElevatedButton.icon(
+                                  onPressed: () =>
+                                      setState(() => showManuel = !showManuel),
+                                  icon: const Icon(Icons.keyboard),
+                                  label: Text(
+                                    showManuel
+                                        ? 'CACHER CLAVIER'
+                                        : 'TAPER LE CODE MANUELLEMENT',
+                                  ),
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: dore,
+                                    foregroundColor: Colors.black,
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 14,
+                                    ),
                                   ),
                                 ),
                               ),
-                            if (_resultat != null)
-                              TweenAnimationBuilder<double>(
-                                key: ValueKey(_animation),
-                                tween: Tween(begin: 0, end: 1),
-                                duration: const Duration(milliseconds: 700),
-                                builder: (context, progress, child) =>
-                                    Transform.translate(
-                                      offset: Offset(
-                                        math.sin(progress * math.pi * 6) *
-                                            (1 - progress) *
-                                            5,
-                                        0,
-                                      ),
-                                      child: Container(
-                                        padding: const EdgeInsets.all(12),
-                                        decoration: BoxDecoration(
-                                          color: _resultat!.alerte
-                                              ? Colors.red.shade100
-                                              : !_resultat!.emettreSignal
-                                              ? Colors.white
-                                              : Color.lerp(
-                                                  Colors.green.shade100,
-                                                  Colors.white,
-                                                  progress,
-                                                ),
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
-                                        child: child,
-                                      ),
-                                    ),
-                                child: Text(
-                                  _resultat!.message,
-                                  textAlign: TextAlign.center,
-                                ),
-                              ),
-                            if (_resultat?.introuvable == true &&
-                                widget.rechercherManuellement != null)
-                              TextButton(
-                                onPressed: widget.rechercherManuellement,
-                                child: const Text(
-                                  'RECHERCHER MANUELLEMENT',
-                                  style: TextStyle(color: Colors.white),
-                                ),
-                              ),
-                            if (showManuel)
-                              Container(
-                                padding: const EdgeInsets.all(16),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: Column(
-                                  children: [
-                                    const Text(
-                                      'Taper le code à la main',
-                                      textAlign: TextAlign.center,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.w900,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    TextField(
-                                      controller: codeCtrl,
-                                      autofocus: widget.clavierPhysique,
-                                      keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(
-                                        hintText: 'Ex: 001',
-                                        border: OutlineInputBorder(),
-                                      ),
-                                      onEditingComplete: widget.clavierPhysique
-                                          ? () {}
-                                          : null,
-                                      onSubmitted: (_) => validerManuel(),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    SizedBox(
-                                      width: double.infinity,
-                                      child: ElevatedButton(
-                                        onPressed: validerManuel,
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: bleuNuit,
-                                          foregroundColor: Colors.white,
-                                        ),
-                                        child: const Text('VALIDER LE CODE'),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Wrap(
-                                      alignment: WrapAlignment.center,
-                                      spacing: 6,
-                                      children:
-                                          [
-                                                '001',
-                                                '002',
-                                                '003',
-                                                '004',
-                                                '005',
-                                                '006',
-                                              ]
-                                              .map(
-                                                (c) => ActionChip(
-                                                  label: Text(c),
-                                                  onPressed: () {
-                                                    codeCtrl.text = c;
-                                                    validerManuel();
-                                                  },
-                                                ),
-                                              )
-                                              .toList(),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            const SizedBox(height: 10),
-                            SizedBox(
-                              width: double.infinity,
-                              child: ElevatedButton.icon(
-                                onPressed: () =>
-                                    setState(() => showManuel = !showManuel),
-                                icon: const Icon(Icons.keyboard),
-                                label: Text(
-                                  showManuel
-                                      ? 'CACHER CLAVIER'
-                                      : 'TAPER LE CODE MANUELLEMENT',
-                                ),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: dore,
-                                  foregroundColor: Colors.black,
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 14,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
               ],
             ),
           ),

@@ -184,6 +184,14 @@ String _textePdf(Uint8List bytes) {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  Future<void> activerModeReception(WidgetTester tester) async {
+    final bouton = find.byTooltip('Passer en mode réception');
+    await tester.ensureVisible(bouton);
+    await tester.pumpAndSettle();
+    await tester.tap(bouton);
+    await tester.pumpAndSettle();
+  }
+
   Future<void> choisirStatutBon(WidgetTester tester, String statut) async {
     await tester.tap(find.text('Filtres'));
     await tester.pumpAndSettle();
@@ -670,6 +678,7 @@ void main() {
                         },
                   ];
           case '/rest/v1/rpc/receptionner_ligne_commande':
+          case '/rest/v1/rpc/receptionner_commande_fournisseur_ligne':
             if (receptionEchoue) {
               return http.Response(
                 jsonEncode({'message': 'Code inconnu'}),
@@ -679,21 +688,41 @@ void main() {
               );
             }
             quantiteRecue++;
-            final code =
-                (jsonDecode(request.body) as Map<String, dynamic>)['p_code']
-                    as String;
+            final donneesReception =
+                jsonDecode(request.body) as Map<String, dynamic>;
+            final code = donneesReception['p_code'] as String;
             final index = lignesBon.indexWhere(
-              (ligne) => ligne['code'] == code,
+              (ligne) =>
+                  ligne['code'] == code &&
+                  (donneesReception['p_ligne_id'] == null ||
+                      ligne['id'] == donneesReception['p_ligne_id']),
             );
             if (index >= 0) {
               lignesBon[index]['qte_recue'] =
                   (lignesBon[index]['qte_recue'] as int) + 1;
             }
             result = {
+              if (index >= 0) 'ligne_id': lignesBon[index]['id'],
               'code': code,
               'produit': code == '002' ? 'Autre' : 'Article',
               'qte_recue': index < 0 ? 1 : lignesBon[index]['qte_recue'],
               'qte_commandee': 3,
+              'stock': 3 + quantiteRecue,
+            };
+          case '/rest/v1/rpc/annuler_reception_ligne_fournisseur':
+            final parametresAnnulation =
+                jsonDecode(request.body) as Map<String, dynamic>;
+            final ligneAnnulee = lignesBon.firstWhere(
+              (ligne) => ligne['id'] == parametresAnnulation['p_ligne_id'],
+            );
+            ligneAnnulee['qte_recue'] = (ligneAnnulee['qte_recue'] as int) - 1;
+            quantiteRecue--;
+            result = {
+              'ligne_id': ligneAnnulee['id'],
+              'code': ligneAnnulee['code'],
+              'produit': ligneAnnulee['produit'],
+              'qte_recue': ligneAnnulee['qte_recue'],
+              'qte_commandee': ligneAnnulee['qte_commandee'],
               'stock': 3 + quantiteRecue,
             };
           case '/rest/v1/rpc/creer_article_photo_bon_devise':
@@ -963,8 +992,11 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Scanner un code-barres'));
+    await activerModeReception(tester);
+    await tester.tap(find.byTooltip('Scanner pour réceptionner'));
     await tester.pumpAndSettle();
+    expect(find.text('Article'), findsOneWidget);
+    expect(find.text('Autre'), findsOneWidget);
     expect(
       tester.widget<MobileScanner>(find.byType(MobileScanner)).scanWindow,
       isNotNull,
@@ -995,9 +1027,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(quantiteRecue, 1);
     detecter('002');
+    await tester.pump();
+    expect(quantiteRecue, 1);
+    await tester.pump(const Duration(seconds: 5));
+    detecter('002');
     await attendreMessage('Autre (002)');
     expect(quantiteRecue, 2);
     expect(find.textContaining('Autre (002)'), findsOneWidget);
+    expect(find.byType(ScannerPage), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Autre')).dy,
+      lessThan(tester.getTopLeft(find.text('Article')).dy),
+    );
+    await tester.pump(const Duration(seconds: 5));
+    detecter('inconnu');
+    await attendreMessage('Article introuvable dans ce bon');
+    expect(quantiteRecue, 2);
     expect(find.byType(ScannerPage), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.digit0, character: '0');
     await tester.sendKeyEvent(LogicalKeyboardKey.digit0, character: '0');
@@ -1005,14 +1050,15 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await attendreMessage('Article (001)');
     expect(quantiteRecue, 3);
-    await tester.tap(find.text('TAPER LE CODE MANUELLEMENT'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).last, '002');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Réception · code-barres'),
+      '002',
+    );
+    await tester.tap(find.byTooltip('Réceptionner le code saisi'));
     await attendreMessage('Autre (002)');
     expect(quantiteRecue, 4);
     expect(find.byType(ScannerPage), findsOneWidget);
-    Navigator.of(tester.element(find.byType(ScannerPage))).pop();
+    await tester.tap(find.byTooltip('Fermer le scanner de réception'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Reçu : 2 / 2'), findsWidgets);
   });
@@ -1064,7 +1110,7 @@ void main() {
       find.textContaining('Synchronisation en temps réel indisponible'),
       findsOneWidget,
     );
-    expect(find.byTooltip('Scanner un code-barres'), findsNothing);
+    expect(find.byTooltip('Scanner pour réceptionner'), findsNothing);
     lignesBon[0]['qte_recue'] = 2;
     bons[0]['statut'] = 'RECUE';
     evenements.add(null);
@@ -1074,8 +1120,8 @@ void main() {
       findsNothing,
     );
     expect(find.text('Reçu : 2 / 2'), findsNWidgets(2));
-    expect(find.text('RECUE'), findsOneWidget);
-    expect(find.byTooltip('Scanner un code-barres'), findsNothing);
+    expect(find.text('REÇUE'), findsOneWidget);
+    expect(find.byTooltip('Scanner pour réceptionner'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -1104,15 +1150,16 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Scanner un code-barres'), findsOneWidget);
+    await activerModeReception(tester);
+    expect(find.byTooltip('Scanner pour réceptionner'), findsOneWidget);
     bons.single['archive'] = true;
     evenements.add(null);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Scanner un code-barres'), findsNothing);
+    expect(find.byTooltip('Scanner pour réceptionner'), findsNothing);
     bons.single['archive'] = false;
     evenements.add(null);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Scanner un code-barres'), findsOneWidget);
+    expect(find.byTooltip('Passer en mode réception'), findsOneWidget);
   });
 
   testWidgets('anime seulement la ligne reçue et redémarre au scan suivant', (
@@ -1152,6 +1199,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await activerModeReception(tester);
     final articleCard = find.ancestor(
       of: find.text('Article'),
       matching: find.byType(Card),
@@ -1162,13 +1210,13 @@ void main() {
     );
 
     Future<void> saisir() async {
-      await tester.tap(find.text('Saisie manuelle de secours'));
-      await tester.pumpAndSettle();
-      await tester.enterText(
-        find.widgetWithText(TextField, 'Code-barres'),
-        '001',
+      final recherche = find.widgetWithText(
+        TextField,
+        'Réception · code-barres',
       );
-      await tester.tap(find.text('VALIDER'));
+      await tester.enterText(recherche, '001');
+      await tester.tap(find.byTooltip('Réceptionner le code saisi'));
+      await tester.enterText(recherche, '');
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
       await tester.pump(const Duration(milliseconds: 100));
@@ -1181,7 +1229,7 @@ void main() {
     final dynamic etat = tester.state(find.byType(ReceptionCommandePage));
     await etat.receptionner('001');
     await tester.pump();
-    expect(tester.widget<Card>(articleCard).color, premiereCouleur);
+    expect(tester.widget<Card>(articleCard).color, isNot(Colors.white));
     await tester.pump(const Duration(milliseconds: 100));
     expect(tester.widget<Card>(articleCard).color, isNot(premiereCouleur));
     await tester.pump(const Duration(milliseconds: 700));
@@ -1198,6 +1246,46 @@ void main() {
   });
 
   for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE']) {
+    testWidgets('$role réceptionne et annule une unité avec les boutons', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(role == 'PROPRIETAIRE' ? 360 : 1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      lignesBon.single['receptionnable'] = true;
+      accesReception = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReceptionCommandePage(
+            suivreReception: _pasDeSuivi,
+            role: role,
+            commande: const {
+              'id': 'bon',
+              'reference': 'CMD-TEST',
+              'statut': 'EN_ATTENTE',
+              'payee': true,
+              'ligne_livree': true,
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('IMPRIMER LA FICHE CODES-BARRES'), findsOneWidget);
+      await tester.ensureVisible(find.byTooltip('Réceptionner cet article'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Réceptionner cet article'));
+      await tester.pumpAndSettle();
+      expect(quantiteRecue, 1);
+      expect(find.text('Reçu : 1 / 2'), findsWidgets);
+      await tester.tap(find.byTooltip('Annuler une unité réceptionnée'));
+      await tester.pumpAndSettle();
+      expect(quantiteRecue, 0);
+      expect(find.text('Reçu : 0 / 2'), findsWidgets);
+      expect(find.byTooltip('Annuler une unité réceptionnée'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('$role recherche les articles du bon fournisseur', (
       tester,
     ) async {
@@ -1243,6 +1331,246 @@ void main() {
       await tester.enterText(recherche, '');
       await tester.pumpAndSettle();
       expect(find.text('Article bleu'), findsOneWidget);
+    });
+  }
+
+  for (final largeur in [320.0, 1200.0]) {
+    testWidgets('barre de recherche et réception sur $largeur pixels', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(largeur, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ReceptionCommandePage(
+            suivreReception: _pasDeSuivi,
+            role: 'PROPRIETAIRE',
+            commande: {
+              'id': 'bon',
+              'reference': 'CMD-TEST',
+              'statut': 'EN_ATTENTE',
+              'ligne_livree': true,
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsOneWidget);
+      await activerModeReception(tester);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byTooltip('Réceptionner le code saisi'), findsOneWidget);
+      expect(find.byTooltip('Rechercher par photo'), findsOneWidget);
+      expect(find.byTooltip('Scanner pour réceptionner'), findsOneWidget);
+      expect(find.byTooltip('Revenir à la recherche'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('le scanner de recherche filtre sans réceptionner', (
+    tester,
+  ) async {
+    const canauxScanner = [
+      MethodChannel('dev.steenbakker.mobile_scanner/scanner/method'),
+      MethodChannel('dev.steenbakker.mobile_scanner/scanner/event'),
+      MethodChannel('dev.steenbakker.mobile_scanner/scanner/deviceOrientation'),
+    ];
+    for (final canal in canauxScanner) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        canal,
+        (appel) async => appel.method == 'state'
+            ? 0
+            : (appel.method == 'request' ? false : null),
+      );
+    }
+    addTearDown(() {
+      for (final canal in canauxScanner) {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          canal,
+          null,
+        );
+      }
+    });
+    lignesBon = [
+      {
+        'id': 'l1',
+        'code': '001',
+        'produit': 'Article bleu',
+        'qte_commandee': 2,
+        'qte_recue': 0,
+        'receptionnable': true,
+      },
+      {
+        'id': 'l2',
+        'code': '002',
+        'produit': 'Article rouge',
+        'qte_commandee': 2,
+        'qte_recue': 0,
+        'receptionnable': true,
+      },
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ReceptionCommandePage(
+          suivreReception: _pasDeSuivi,
+          role: 'PROPRIETAIRE',
+          commande: {
+            'id': 'bon',
+            'reference': 'CMD-TEST',
+            'statut': 'EN_ATTENTE',
+            'ligne_livree': true,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Scanner un code-barres'));
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(find.byType(ScannerPage))).pop('002');
+    await tester.pumpAndSettle();
+    expect(quantiteRecue, 0);
+    expect(find.text('Article bleu'), findsNothing);
+    expect(find.text('Article rouge'), findsOneWidget);
+    final recherche = tester.widget<TextField>(
+      find.widgetWithText(TextField, 'Rechercher un article ou un code-barres'),
+    );
+    expect(recherche.controller!.text, '002');
+    await activerModeReception(tester);
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.byTooltip('Réceptionner le code saisi'), findsOneWidget);
+    expect(find.byTooltip('Rechercher par photo'), findsOneWidget);
+    expect(find.byTooltip('Scanner pour réceptionner'), findsOneWidget);
+    expect(find.byTooltip('Scanner un code-barres'), findsNothing);
+    await tester.tap(find.byTooltip('Revenir à la recherche'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsOneWidget);
+    expect(find.text('Article rouge'), findsOneWidget);
+    expect(quantiteRecue, 0);
+  });
+
+  testWidgets('la photo recherche un article du bon avant réception', (
+    tester,
+  ) async {
+    lignesBon = [
+      {
+        'id': 'ligne-1',
+        'code': '001',
+        'produit': 'Article',
+        'qte_commandee': 2,
+        'qte_recue': 0,
+        'receptionnable': true,
+      },
+      {
+        'id': 'ligne-2',
+        'code': '002',
+        'produit': 'Non livré',
+        'qte_commandee': 2,
+        'qte_recue': 0,
+        'receptionnable': false,
+      },
+    ];
+    Donnees.produits.add(Produit('002', 'Non livré', 2000, 3, 'Divers', 500));
+    Donnees.produits.add(Produit('003', 'Autre bon', 2000, 3, 'Divers', 500));
+    var codesProposes = <String>[];
+    accesReception = true;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReceptionCommandePage(
+          suivreReception: _pasDeSuivi,
+          role: 'GESTIONNAIRE',
+          commande: const {
+            'id': 'bon',
+            'reference': 'CMD-TEST',
+            'statut': 'EN_ATTENTE',
+            'payee': true,
+            'ligne_livree': true,
+          },
+          rechercherParPhoto: (_, catalogue) async {
+            codesProposes = catalogue.map((produit) => produit.code).toList();
+            return catalogue.single;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Saisie manuelle de secours'), findsNothing);
+    await activerModeReception(tester);
+    await tester.tap(find.byTooltip('Rechercher par photo'));
+    await tester.pumpAndSettle();
+    expect(codesProposes, ['001']);
+    expect(quantiteRecue, 0);
+    expect(find.text('Non livré'), findsNothing);
+    await tester.tap(find.byTooltip('Réceptionner cet article'));
+    await tester.pumpAndSettle();
+    expect(quantiteRecue, 1);
+    expect(find.text('Reçu : 1 / 2'), findsWidgets);
+  });
+
+  testWidgets('la révocation pendant la photo empêche la réception', (
+    tester,
+  ) async {
+    lignesBon.single['receptionnable'] = true;
+    accesReception = true;
+    final choix = Completer<Produit?>();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReceptionCommandePage(
+          suivreReception: _pasDeSuivi,
+          role: 'GESTIONNAIRE',
+          commande: const {
+            'id': 'bon',
+            'reference': 'CMD-TEST',
+            'statut': 'EN_ATTENTE',
+            'payee': true,
+            'ligne_livree': true,
+          },
+          rechercherParPhoto: (_, __) => choix.future,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await activerModeReception(tester);
+    await tester.tap(find.byTooltip('Rechercher par photo'));
+    await tester.pump();
+    accesReception = false;
+    choix.complete(Donnees.produits.single);
+    await tester.pumpAndSettle();
+    expect(quantiteRecue, 0);
+    expect(find.byTooltip('Rechercher par photo'), findsNothing);
+    expect(
+      find.textContaining('réception n’est pas autorisée'),
+      findsOneWidget,
+    );
+  });
+
+  for (final (role, autorise, ligneLivree) in [
+    ('GESTIONNAIRE', false, true),
+    ('PROPRIETAIRE', false, false),
+    ('VENDEUR', true, true),
+  ]) {
+    testWidgets('masque la réception pour $role sans droit ou bon prêt '
+        '($autorise, $ligneLivree)', (tester) async {
+      accesReception = autorise;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReceptionCommandePage(
+            suivreReception: _pasDeSuivi,
+            role: role,
+            commande: {
+              'id': 'bon',
+              'reference': 'CMD-TEST',
+              'statut': 'EN_ATTENTE',
+              'payee': false,
+              'ligne_livree': ligneLivree,
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Réceptionner le code saisi'), findsNothing);
+      expect(find.byTooltip('Passer en mode réception'), findsNothing);
+      expect(find.byTooltip('Réceptionner cet article'), findsNothing);
     });
   }
 
@@ -3174,7 +3502,7 @@ void main() {
     await tester.tap(find.byTooltip('Voir le bon de commande'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Fiche en lecture seule'), findsNothing);
-    expect(find.byTooltip('Scanner un code-barres'), findsNothing);
+    expect(find.byTooltip('Scanner pour réceptionner'), findsNothing);
     expect(find.text('IMPRIMER LA FICHE CODES-BARRES'), findsNothing);
     await tester.pageBack();
     await tester.pumpAndSettle();
@@ -3392,7 +3720,6 @@ void main() {
     final actions = [
       'VOIR LE PDF',
       'EXPORTER EXCEL',
-      'REPOUSSER LA LIVRAISON',
       'FICHE CODES-BARRES',
       'Archiver',
     ];
@@ -3404,6 +3731,7 @@ void main() {
     for (final action in actions) {
       expect(find.text(action), findsOneWidget);
     }
+    expect(find.text('REPOUSSER LA LIVRAISON'), findsNothing);
     for (var index = 1; index < actions.length; index++) {
       expect(
         tester.getTopLeft(find.text(actions[index])).dy,
@@ -3423,7 +3751,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('PRÊT POUR RÉCEPTION'), findsOneWidget);
     expect(find.byTooltip('Scanner un code-barres'), findsOneWidget);
-    expect(find.textContaining('Reçu : 0 / 2'), findsOneWidget);
+    expect(find.textContaining('Reçu : 0 / 2'), findsNWidgets(2));
+    final imprimer = find.text('IMPRIMER LA FICHE CODES-BARRES');
+    expect(imprimer, findsOneWidget);
+    await tester.ensureVisible(imprimer);
+    await tester.tap(imprimer);
+    await tester.pumpAndSettle();
+    expect(impression.bytes, isNotNull);
   });
 
   testWidgets(
@@ -3489,7 +3823,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('CMD-TEST'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Scanner un code-barres'), findsNothing);
+      expect(find.byTooltip('Scanner pour réceptionner'), findsNothing);
     },
   );
 
@@ -3681,25 +4015,27 @@ void main() {
               'reference': 'CMD-TEST',
               'statut': 'EN_ATTENTE',
               'payee': true,
+              'ligne_livree': true,
             },
           ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Scanner un code-barres'), findsOneWidget);
+      await activerModeReception(tester);
+      expect(find.byTooltip('Scanner pour réceptionner'), findsOneWidget);
 
       final attente = Completer<bool>();
       verificationDifferee = attente;
-      await tester.tap(find.byTooltip('Scanner un code-barres'));
+      await tester.tap(find.byTooltip('Scanner pour réceptionner'));
       await tester.pump();
       accesReception = false;
       await tester.pump(const Duration(seconds: 5));
       await tester.pump();
-      expect(find.byTooltip('Scanner un code-barres'), findsNothing);
+      expect(find.byTooltip('Scanner pour réceptionner'), findsNothing);
       attente.complete(true);
       await tester.pumpAndSettle();
       expect(find.text('Scanner le code-barres'), findsNothing);
-      expect(find.byTooltip('Scanner un code-barres'), findsNothing);
+      expect(find.byTooltip('Scanner pour réceptionner'), findsNothing);
     },
   );
 
@@ -3976,13 +4312,12 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Saisie manuelle de secours'));
-    await tester.pumpAndSettle();
+    await activerModeReception(tester);
     await tester.enterText(
-      find.widgetWithText(TextField, 'Code-barres'),
+      find.widgetWithText(TextField, 'Réception · code-barres'),
       '001',
     );
-    await tester.tap(find.text('VALIDER'));
+    await tester.tap(find.byTooltip('Réceptionner le code saisi'));
     await tester.pumpAndSettle();
     expect(
       find.text('Aucune ligne payée et livrée disponible pour ce code.'),

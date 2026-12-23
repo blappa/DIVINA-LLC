@@ -102,6 +102,8 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   bool chargementDemandes = false;
   bool afficherArchivesDemandes = false;
   bool _saisiePopupMobile = false;
+  VoidCallback? _fermerPopupSaisie;
+  VoidCallback? _rafraichirPopupSaisie;
   bool _saisieInitialeOuverte = false;
   Future<void> Function(Produit)? _ouvrirSaisieGestionnaire;
   List<Map<String, dynamic>> demandes = [];
@@ -119,6 +121,11 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   }
 
   bool get _proprietaire => widget.role == 'Propriétaire';
+
+  void _actualiserSaisie(VoidCallback changement) {
+    setState(changement);
+    _rafraichirPopupSaisie?.call();
+  }
 
   void _renseignerFournisseurEtPrix(Produit produit) {
     fournisseurCtrl.clear();
@@ -286,7 +293,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   }
 
   Future<void> _imprimerEtiquette(Produit produit) async {
-    setState(() => impressionEnCours = true);
+    _actualiserSaisie(() => impressionEnCours = true);
     try {
       final chemin = produit.imageUrl;
       if (chemin == null || chemin.isEmpty) {
@@ -318,7 +325,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         ),
       );
     } finally {
-      if (mounted) setState(() => impressionEnCours = false);
+      if (mounted) _actualiserSaisie(() => impressionEnCours = false);
     }
   }
 
@@ -361,7 +368,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       return;
     }
 
-    setState(() => enCours = true);
+    _actualiserSaisie(() => enCours = true);
     try {
       final produit = produitChoisi!;
       if (!_proprietaire) {
@@ -378,13 +385,13 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
             ),
           ),
         );
-        setState(() {
+        _actualiserSaisie(() {
           produitChoisi = null;
           qteCtrl.clear();
           prixAchatCtrl.clear();
           fournisseurCtrl.clear();
         });
-        if (_saisiePopupMobile) Navigator.of(context).pop();
+        _fermerPopupSaisie?.call();
         return;
       }
       final dateTexte = '${date.day}/${date.month}/${date.year}';
@@ -436,7 +443,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         ),
       );
     } finally {
-      if (mounted) setState(() => enCours = false);
+      if (mounted) _actualiserSaisie(() => enCours = false);
     }
   }
 
@@ -857,12 +864,12 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     required Future<void> Function() rechercherParPhoto,
   }) {
     late Widget Function() panneauSaisie;
+    late bool bureau;
 
     Future<void> ouvrirSaisie(Produit produit) async {
       if (!mounted) return;
       setState(() => _selectionnerProduit(produit));
-      final largeur = MediaQuery.sizeOf(context).width;
-      if (largeur >= 1000) return;
+      if (bureau) return;
 
       _saisiePopupMobile = true;
       try {
@@ -877,21 +884,38 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                 (media.size.height - media.viewInsets.bottom - 48)
                     .clamp(280.0, 720.0)
                     .toDouble();
-            return Dialog(
-              insetPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 24,
-              ),
-              child: SizedBox(
-                width: largeurDialog,
-                height: hauteurDialog,
-                child: panneauSaisie(),
-              ),
+            return StatefulBuilder(
+              builder: (popupContext, actualiserPopup) {
+                _fermerPopupSaisie = () {
+                  if (popupContext.mounted) Navigator.of(popupContext).pop();
+                };
+                _rafraichirPopupSaisie = () {
+                  if (popupContext.mounted) actualiserPopup(() {});
+                };
+                return Dialog(
+                  insetPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 24,
+                  ),
+                  backgroundColor: const Color(0xFFF8F9FA),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: SizedBox(
+                    width: largeurDialog,
+                    height: hauteurDialog,
+                    child: panneauSaisie(),
+                  ),
+                );
+              },
             );
           },
         );
       } finally {
-        _saisiePopupMobile = false;
+        if (mounted) setState(() => _saisiePopupMobile = false);
+        _fermerPopupSaisie = null;
+        _rafraichirPopupSaisie = null;
       }
     }
 
@@ -1154,10 +1178,10 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
 
     panneauSaisie = () => Card(
       margin: EdgeInsets.zero,
-      color: Colors.white,
-      elevation: 2,
+      color: const Color(0xFFF8F9FA),
+      elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(20),
         side: const BorderSide(color: Color(0xFFE5E7EB)),
       ),
       child: Padding(
@@ -1171,19 +1195,21 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                   child: Text(
                     'SAISIE D’APPROVISIONNEMENT',
                     style: TextStyle(
-                      color: Color(0xFF1F2937),
+                      color: Color(0xFF111827),
                       fontWeight: FontWeight.w800,
-                      fontSize: 14,
+                      fontSize: 16,
                     ),
                   ),
                 ),
                 if (_saisiePopupMobile)
                   IconButton(
                     tooltip: 'Fermer la saisie',
-                    onPressed: enCours
-                        ? null
-                        : () => Navigator.of(context).pop(),
+                    onPressed: enCours ? null : _fermerPopupSaisie,
                     icon: const Icon(Icons.close),
+                    style: IconButton.styleFrom(
+                      backgroundColor: const Color(0xFFF3F4F6),
+                      foregroundColor: const Color(0xFF4B5563),
+                    ),
                     visualDensity: VisualDensity.compact,
                   ),
                 if (produitChoisi != null)
@@ -1195,13 +1221,12 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                               produitChoisi = null;
                               qteCtrl.clear();
                             });
-                            if (_saisiePopupMobile) {
-                              Navigator.of(context).pop();
-                            }
+                            _fermerPopupSaisie?.call();
                           },
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFF374151),
                       side: const BorderSide(color: Color(0xFFD1D5DB)),
+                      shape: const StadiumBorder(),
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 6,
@@ -1265,13 +1290,20 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Container(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF9FAFB),
+                              color: Colors.white,
                               border: Border.all(
-                                color: const Color(0xFFE5E7EB),
+                                color: const Color(0xFFF3F4F6),
                               ),
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x0D000000),
+                                  blurRadius: 8,
+                                  offset: Offset(0, 2),
+                                ),
+                              ],
                             ),
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1279,7 +1311,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                                 ArticleImage(
                                   chemin: produitChoisi!.imageUrl,
                                   code: produitChoisi!.code,
-                                  taille: 56,
+                                  taille: 72,
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
@@ -1318,6 +1350,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                                           side: const BorderSide(
                                             color: Color(0xFFD1D5DB),
                                           ),
+                                          shape: const StadiumBorder(),
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 9,
                                             vertical: 6,
@@ -1346,11 +1379,64 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                             controller: qteCtrl,
                             focusNode: _focusQuantite,
                             keyboardType: TextInputType.number,
-                            onChanged: (_) => setState(() {}),
-                            decoration: const InputDecoration(
+                            onChanged: (_) => _actualiserSaisie(() {}),
+                            style: const TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF111827),
+                            ),
+                            decoration: InputDecoration(
                               labelText: 'Quantité reçue *',
-                              border: OutlineInputBorder(),
-                              isDense: true,
+                              labelStyle: const TextStyle(
+                                color: Color(0xFF4F46E5),
+                                fontWeight: FontWeight.w600,
+                              ),
+                              filled: true,
+                              fillColor: Colors.white,
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFFA5B4FC),
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFFA5B4FC),
+                                  width: 2,
+                                ),
+                              ),
+                              suffixIcon: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Diminuer la quantité',
+                                    onPressed: enCours
+                                        ? null
+                                        : () => _actualiserSaisie(() {
+                                            final valeur =
+                                                int.tryParse(qteCtrl.text) ?? 0;
+                                            qteCtrl.text =
+                                                (valeur > 0 ? valeur - 1 : 0)
+                                                    .toString();
+                                          }),
+                                    icon: const Icon(Icons.remove),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Augmenter la quantité',
+                                    onPressed: enCours
+                                        ? null
+                                        : () => _actualiserSaisie(() {
+                                            final valeur =
+                                                int.tryParse(qteCtrl.text) ?? 0;
+                                            qteCtrl.text =
+                                                (valeur < 0 ? 1 : valeur + 1)
+                                                    .toString();
+                                          }),
+                                    icon: const Icon(Icons.add),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                           const SizedBox(height: 10),
@@ -1364,7 +1450,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                               border: Border.all(
                                 color: const Color(0xFFBBF7D0),
                               ),
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(12),
                             ),
                             child: Row(
                               children: [
@@ -1400,10 +1486,18 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                               vertical: 8,
                             ),
                             decoration: BoxDecoration(
+                              color: Colors.white,
                               border: Border.all(
-                                color: const Color(0xFFE5E7EB),
+                                color: const Color(0xFFF3F4F6),
                               ),
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x0D000000),
+                                  blurRadius: 8,
+                                  offset: Offset(0, 2),
+                                ),
+                              ],
                             ),
                             child: Row(
                               children: [
@@ -1427,10 +1521,15 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                                       firstDate: DateTime(2024),
                                       lastDate: DateTime(2030),
                                     );
-                                    if (d != null) {
-                                      setState(() => date = d);
+                                    if (d != null && mounted) {
+                                      _actualiserSaisie(() => date = d);
                                     }
                                   },
+                                  style: TextButton.styleFrom(
+                                    backgroundColor: const Color(0xFFEEF2FF),
+                                    foregroundColor: const Color(0xFF4F46E5),
+                                    shape: const StadiumBorder(),
+                                  ),
                                   child: const Text(
                                     'CHANGER',
                                     style: TextStyle(fontSize: 10),
@@ -1446,25 +1545,25 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
             const SizedBox(height: 12),
             SizedBox(
               width: double.infinity,
-              height: 44,
+              height: 48,
               child: ElevatedButton(
                 onPressed: produitChoisi == null || enCours
                     ? null
                     : validerApprovisionnement,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2E9E5B),
+                  backgroundColor: const Color(0xFF059669),
                   disabledBackgroundColor: const Color(0xFFE5E7EB),
                   foregroundColor: Colors.white,
                   disabledForegroundColor: const Color(0xFF9CA3AF),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(7),
+                    borderRadius: BorderRadius.circular(12),
                   ),
                 ),
                 child: Text(
                   enCours ? 'ENVOI...' : 'VALIDER APPROVISIONNEMENT',
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
-                    fontSize: 11,
+                    fontSize: 12,
                   ),
                 ),
               ),
@@ -1475,19 +1574,19 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     );
 
     _ouvrirSaisieGestionnaire = ouvrirSaisie;
-    if (widget.produitInitial != null &&
-        !_saisieInitialeOuverte &&
-        MediaQuery.sizeOf(context).width < 1000) {
-      _saisieInitialeOuverte = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && produitChoisi != null) {
-          ouvrirSaisie(produitChoisi!);
-        }
-      });
-    }
     return LayoutBuilder(
       builder: (context, contraintes) {
-        final bureau = contraintes.maxWidth >= 1000;
+        bureau = contraintes.maxWidth >= 1000;
+        if (widget.produitInitial != null &&
+            !_saisieInitialeOuverte &&
+            !bureau) {
+          _saisieInitialeOuverte = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && produitChoisi != null) {
+              _ouvrirSaisieGestionnaire?.call(produitChoisi!);
+            }
+          });
+        }
         final nbColonnes = contraintes.maxWidth >= 1000
             ? 2
             : contraintes.maxWidth >= 620
@@ -1548,7 +1647,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                       flex: 5,
                       child: SizedBox(
                         height: hauteurPanneau,
-                        child: panneauSaisie(),
+                        child: _saisiePopupMobile ? null : panneauSaisie(),
                       ),
                     ),
                   ],

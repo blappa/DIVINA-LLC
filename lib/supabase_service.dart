@@ -2263,6 +2263,17 @@ class Supa {
     return Map<String, dynamic>.from(result as Map);
   }
 
+  static Future<Map<String, dynamic>> annulerReceptionLigneFournisseur(
+    String commandeId,
+    String ligneId,
+  ) async {
+    final result = await client.rpc(
+      'annuler_reception_ligne_fournisseur',
+      params: {'p_commande_id': commandeId, 'p_ligne_id': ligneId},
+    );
+    return Map<String, dynamic>.from(result as Map);
+  }
+
   static Future<void> terminerReceptionCommande(
     String commandeId, {
     required bool accepterEcart,

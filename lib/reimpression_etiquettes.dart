@@ -1242,13 +1242,22 @@ class _CatalogueReimpressionEtiquettesState
     decoration: InputDecoration(
       hintText: 'Rechercher par nom ou code-barres…',
       prefixIcon: const Icon(Icons.search),
-      suffixIcon: scannerDisponible
-          ? IconButton(
+      suffixIcon: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (scannerDisponible)
+            IconButton(
               tooltip: 'Scanner un code-barres',
               onPressed: widget.impressionEnCours ? null : _scanner,
               icon: const Icon(Icons.qr_code_scanner),
-            )
-          : null,
+            ),
+          IconButton(
+            tooltip: 'Rechercher par photo',
+            onPressed: widget.impressionEnCours ? null : _photo,
+            icon: const Icon(Icons.add_a_photo_outlined),
+          ),
+        ],
+      ),
       filled: true,
       fillColor: Colors.white,
       border: OutlineInputBorder(
@@ -1256,18 +1265,6 @@ class _CatalogueReimpressionEtiquettesState
         borderSide: BorderSide.none,
       ),
     ),
-  );
-
-  Widget _boutonsOutils() => Wrap(
-    spacing: 8,
-    runSpacing: 8,
-    children: [
-      OutlinedButton.icon(
-        onPressed: widget.impressionEnCours ? null : _photo,
-        icon: const Icon(Icons.add_a_photo_outlined),
-        label: const Text('PHOTO'),
-      ),
-    ],
   );
 
   Widget _catalogueCompact(
@@ -1285,25 +1282,19 @@ class _CatalogueReimpressionEtiquettesState
         ),
       ),
       _champRecherche(scannerDisponible),
-      const SizedBox(height: 8),
-      Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          _boutonsOutils(),
-          if (widget.proprietaire)
-            FilledButton.tonalIcon(
-              key: const ValueKey('print-selected'),
-              onPressed: widget.impressionEnCours || selectionnes.isEmpty
-                  ? null
-                  : () => _imprimer(selectionnes),
-              icon: const Icon(Icons.print),
-              label: Text(
-                'IMPRIMER LA SÉLECTION (${_nombreEtiquettes(selectionnes)})',
-              ),
-            ),
-        ],
-      ),
+      if (widget.proprietaire) ...[
+        const SizedBox(height: 8),
+        FilledButton.tonalIcon(
+          key: const ValueKey('print-selected'),
+          onPressed: widget.impressionEnCours || selectionnes.isEmpty
+              ? null
+              : () => _imprimer(selectionnes),
+          icon: const Icon(Icons.print),
+          label: Text(
+            'IMPRIMER LA SÉLECTION (${_nombreEtiquettes(selectionnes)})',
+          ),
+        ),
+      ],
       if (produits.isEmpty) const CadreListeVide('Aucun article disponible.'),
       SizedBox(
         height: produits.length > 10 ? 620 : null,
@@ -1433,28 +1424,7 @@ class _CatalogueReimpressionEtiquettesState
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                    child: Row(
-                      children: [
-                        Expanded(child: _champRecherche(scannerDisponible)),
-                        const SizedBox(width: 4),
-                        OutlinedButton.icon(
-                          onPressed: widget.impressionEnCours ? null : _photo,
-                          icon: const Icon(
-                            Icons.photo_camera_outlined,
-                            size: 18,
-                          ),
-                          label: const Text('PHOTO'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFF1F2937),
-                            side: const BorderSide(color: Color(0xFFCBD5E1)),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 14,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    child: _champRecherche(scannerDisponible),
                   ),
                   const Divider(height: 1),
                   Expanded(
@@ -1666,7 +1636,7 @@ class _CatalogueReimpressionEtiquettesState
               CustomPaint(
                 painter: _BordurePointillee(const Color(0xFFCBD5E1)),
                 child: SizedBox(
-                  height: 122,
+                  height: 124,
                   width: double.infinity,
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,

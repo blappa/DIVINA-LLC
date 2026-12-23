@@ -58,6 +58,7 @@ void main() {
   var lecturesCommandes = 0;
   final archivages = <String>[];
   final preuves = <String>{};
+  final statutsLivraison = <String, String>{};
   final impression = _ImpressionTest();
   final maintenant = DateTime.now();
   final commandes = <Map<String, dynamic>>[
@@ -187,6 +188,7 @@ void main() {
             for (final commande in commandes)
               {
                 'commande_id': commande['id'],
+                'livraison_statut': statutsLivraison[commande['id']],
                 'cree_par_nom': commande['cree_par'] == 'a' ? 'Alice' : 'Bob',
                 'suivi': [
                   {
@@ -258,6 +260,67 @@ void main() {
       }),
     );
   });
+
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets('livraisons à effectuer exclut les commandes à valider $role', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      final initiales = List<Map<String, dynamic>>.from(commandes);
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        commandes
+          ..clear()
+          ..addAll(initiales);
+        statutsLivraison.clear();
+      });
+      commandes
+        ..clear()
+        ..addAll([
+          for (final (id, statut) in [
+            ('1', 'A_VALIDER'),
+            ('2', 'EN_ATTENTE'),
+            ('3', 'EN_LIVRAISON'),
+            ('4', 'EN_LIVRAISON'),
+            ('5', 'LIVREE'),
+            ('6', 'ANNULEE'),
+          ])
+            {
+              'id': id,
+              'cree_par': 'a',
+              'reference': 'TEST-$id',
+              'client': 'Client',
+              'adresse_livraison': 'Adresse',
+              'total': 100,
+              'statut': statut,
+              'cree_le': maintenant.toIso8601String(),
+            },
+        ]);
+      statutsLivraison['4'] = 'LIVREE';
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CommandesVentePage(role: role, livraisonsSeulement: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('TEST-2'), findsOneWidget);
+      expect(find.text('TEST-3'), findsOneWidget);
+      for (final id in ['1', '4', '5', '6']) {
+        expect(find.text('TEST-$id'), findsNothing);
+      }
+      await tester.tap(find.text('Filtres'));
+      await tester.pumpAndSettle();
+      final filtreStatut = find.byKey(const ValueKey('statut-TOUS'));
+      await tester.ensureVisible(filtreStatut);
+      await tester.tap(filtreStatut);
+      await tester.pumpAndSettle();
+      expect(find.text('À valider'), findsNothing);
+      expect(find.text('En livraison'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
     testWidgets('Placer une commande sur mobile et bureau pour $role', (

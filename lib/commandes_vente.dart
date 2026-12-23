@@ -733,7 +733,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   Widget _listeEmployesSuivi() {
     if (_employes.length <= 5) {
       return Column(
-        children: [for (final employe in _employes) _tuileEmployeSuivi(employe)],
+        children: [
+          for (final employe in _employes) _tuileEmployeSuivi(employe),
+        ],
       );
     }
     return SizedBox(
@@ -744,8 +746,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         child: ListView.builder(
           controller: _assigneesScrollController,
           itemCount: _employes.length,
-          itemBuilder: (context, index) =>
-              _tuileEmployeSuivi(_employes[index]),
+          itemBuilder: (context, index) => _tuileEmployeSuivi(_employes[index]),
         ),
       ),
     );
@@ -3544,11 +3545,12 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   }
 }
 
-const _statutsLivraisonsAEffectuer = {
-  'EN_ATTENTE',
-  'EN_LIVRAISON',
-  'A_VALIDER',
-};
+bool commandeEnAttenteDeLivraison(
+  Map<String, dynamic> commande, {
+  String? statutLivraison,
+}) =>
+    const {'EN_ATTENTE', 'EN_LIVRAISON'}.contains(commande['statut']) &&
+    statutLivraison != 'LIVREE';
 
 DateTime _ilYaUnMois(DateTime maintenant) =>
     DateTime(maintenant.year, maintenant.month - 1, maintenant.day);
@@ -4353,7 +4355,12 @@ class _CommandesVentePageState extends State<CommandesVentePage>
       if (widget.archives) {
         if (!commandeArchivee(commande, maintenant)) return false;
       } else if (widget.livraisonsSeulement) {
-        if (!_statutsLivraisonsAEffectuer.contains(commande['statut'])) {
+        if (!commandeEnAttenteDeLivraison(
+          commande,
+          statutLivraison:
+              _suivis[commande['id'].toString()]?['livraison_statut']
+                  ?.toString(),
+        )) {
           return false;
         }
       } else if (commandeArchivee(commande, maintenant)) {
@@ -4578,12 +4585,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
               items: [
                 for (final filtre
                     in widget.livraisonsSeulement
-                        ? const [
-                            'TOUS',
-                            'A_VALIDER',
-                            'EN_ATTENTE',
-                            'EN_LIVRAISON',
-                          ]
+                        ? const ['TOUS', 'EN_ATTENTE', 'EN_LIVRAISON']
                         : const [
                             'TOUS',
                             'A_VALIDER',

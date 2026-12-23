@@ -166,6 +166,11 @@ class _ListeArticlesFamille<T> extends StatefulWidget {
     this.scannerRecherche = true,
     this.scannerActionRecherche,
     this.actionRechercheExterne,
+    this.controleurRecherche,
+    this.actionsApresScanner = const [],
+    this.libelleRecherche = 'Rechercher un article ou un code-barres',
+    this.iconeRecherche = Icons.search,
+    this.aideRecherche,
   });
 
   final Iterable<T> articles;
@@ -177,6 +182,11 @@ class _ListeArticlesFamille<T> extends StatefulWidget {
   final bool scannerRecherche;
   final Future<void> Function()? scannerActionRecherche;
   final Widget? actionRechercheExterne;
+  final TextEditingController? controleurRecherche;
+  final List<Widget> actionsApresScanner;
+  final String libelleRecherche;
+  final IconData iconeRecherche;
+  final String? aideRecherche;
 
   @override
   State<_ListeArticlesFamille<T>> createState() =>
@@ -306,6 +316,11 @@ class _ListeArticlesFamilleState<T> extends State<_ListeArticlesFamille<T>> {
     scannerRecherche: widget.scannerRecherche,
     scannerActionRecherche: widget.scannerActionRecherche,
     actionRechercheExterne: widget.actionRechercheExterne,
+    controleurRecherche: widget.controleurRecherche,
+    actionsApresScanner: widget.actionsApresScanner,
+    libelleRecherche: widget.libelleRecherche,
+    iconeRecherche: widget.iconeRecherche,
+    aideRecherche: widget.aideRecherche,
   );
 }
 
@@ -7251,6 +7266,7 @@ class ReceptionCommandePage extends StatefulWidget {
     this.ouvrirCibleReglement,
     this.suivreReception,
     this.nomFournisseur,
+    this.rechercherParPhoto,
   });
 
   final Map<String, dynamic> commande;
@@ -7267,6 +7283,8 @@ class ReceptionCommandePage extends StatefulWidget {
   ouvrirCibleReglement;
   final Stream<void> Function(String)? suivreReception;
   final String? nomFournisseur;
+  final Future<Produit?> Function(BuildContext, List<Produit>)?
+  rechercherParPhoto;
 
   @override
   State<ReceptionCommandePage> createState() => _ReceptionCommandePageState();
@@ -7292,6 +7310,12 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
   bool _etatCommandeDisponible = true;
   bool _actionsLivraisonTerminees = false;
   bool _actionLivraisonEnCours = false;
+  bool _recherchePhotoEnCours = false;
+  bool _modeReception = false;
+  bool _scannerReceptionVisible = false;
+  final ScrollController _defilementReception = ScrollController();
+  final TextEditingController _controleurRechercheReception =
+      TextEditingController();
 
   String get commandeId => widget.commande['id'].toString();
   bool get receptionOuverte =>
@@ -7300,7 +7324,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
       _commande['archive'] != true &&
       _bonPretPourReception(_commande) &&
       ['EN_ATTENTE', 'PARTIELLE'].contains(_commande['statut']) &&
-      (widget.role == 'PROPRIETAIRE' || _autorisationReception);
+      (widget.role == 'PROPRIETAIRE' ||
+          (widget.role == 'GESTIONNAIRE' && _autorisationReception));
 
   @override
   void initState() {
@@ -7326,6 +7351,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                 _generationCommande++;
                 setState(() {
                   _etatCommandeDisponible = false;
+                  _modeReception = false;
+                  _scannerReceptionVisible = false;
                   _erreurSynchronisation = texteErreur(error);
                 });
               }
@@ -7346,6 +7373,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     _verificationPeriodique?.cancel();
     unawaited(_suiviReception?.cancel());
     _animationScan.dispose();
+    _controleurRechercheReception.dispose();
+    _defilementReception.dispose();
     super.dispose();
   }
 
@@ -7353,6 +7382,7 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     if (widget.role == 'PROPRIETAIRE') {
       return _etatCommandeDisponible && _bonPretPourReception(_commande);
     }
+    if (widget.role != 'GESTIONNAIRE') return false;
     final generation = ++_generationAutorisation;
     try {
       final autorisee = await Supa.verifierAccesReceptionFournisseur(
@@ -7361,6 +7391,10 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
       if (!mounted || generation != _generationAutorisation) return false;
       setState(() {
         _autorisationReception = autorisee;
+        if (!autorisee) {
+          _modeReception = false;
+          _scannerReceptionVisible = false;
+        }
         _erreurAutorisation = null;
       });
       return autorisee;
@@ -7368,6 +7402,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
       if (mounted && generation == _generationAutorisation) {
         setState(() {
           _autorisationReception = false;
+          _modeReception = false;
+          _scannerReceptionVisible = false;
           _erreurAutorisation = texteErreur(error);
         });
       }
@@ -7384,6 +7420,12 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
       if (!mounted || generation != _generationCommande) return;
       setState(() {
         _commande = commande;
+        if (commande['archive'] == true ||
+            !_bonPretPourReception(commande) ||
+            !['EN_ATTENTE', 'PARTIELLE'].contains(commande['statut'])) {
+          _modeReception = false;
+          _scannerReceptionVisible = false;
+        }
         _etatCommandeDisponible = true;
         _erreurSynchronisation = null;
       });
@@ -7391,6 +7433,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
       if (!mounted || generation != _generationCommande) return;
       setState(() {
         _etatCommandeDisponible = false;
+        _modeReception = false;
+        _scannerReceptionVisible = false;
         _erreurSynchronisation = texteErreur(error);
       });
     }
@@ -7466,61 +7510,157 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
   }
 
   Future<void> scannerArticle() async {
-    if (!await _autoriserAction()) return;
-    await Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => ScannerPage(
-          traiterCode: (code) => receptionner(code, afficherMessage: false),
-          clavierPhysique: true,
-          fileScansClavier: true,
-          cadrageCentral: true,
-        ),
-      ),
-    );
+    if (!await _autoriserAction() || !mounted || !receptionOuverte) return;
+    setState(() {
+      _controleurRechercheReception.clear();
+      _scannerReceptionVisible = true;
+    });
   }
 
-  Future<void> saisirCode() async {
-    if (!await _autoriserAction()) return;
-    final controleur = TextEditingController();
-    final route = DialogRoute<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Saisie manuelle du code'),
-        content: TextField(
-          controller: controleur,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Code-barres'),
-          onSubmitted: (value) => Navigator.pop(dialogContext, value.trim()),
+  Future<void> _rechercherArticleParPhoto() async {
+    if (_recherchePhotoEnCours || !receptionOuverte) return;
+    setState(() => _recherchePhotoEnCours = true);
+    try {
+      if (!await _autoriserAction() || !mounted || !receptionOuverte) return;
+      final codes = lignes
+          .where((ligne) => ligne['receptionnable'] == true)
+          .map((ligne) => ligne['code']?.toString())
+          .toSet();
+      final catalogue = Donnees.produits
+          .where((produit) => codes.contains(produit.code))
+          .toList();
+      if (catalogue.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Aucun article réceptionnable à rechercher par photo.',
+            ),
+          ),
+        );
+        return;
+      }
+      final produit = widget.rechercherParPhoto != null
+          ? await widget.rechercherParPhoto!(context, catalogue)
+          : await rechercherArticleParPhoto(
+              context,
+              catalogue,
+              role: widget.role,
+              catalogueRestreint: true,
+            );
+      if (!mounted || produit == null) return;
+      if (!await _autoriserAction() || !mounted || !receptionOuverte) return;
+      _controleurRechercheReception.text = produit.code;
+    } finally {
+      if (mounted) setState(() => _recherchePhotoEnCours = false);
+    }
+  }
+
+  Future<void> _recevoirCodeSaisi() async {
+    final code = _controleurRechercheReception.text.trim();
+    if (scanEnCours || _recherchePhotoEnCours) return;
+    if (code.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Saisissez un code-barres à réceptionner.'),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('ANNULER'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, controleur.text.trim()),
-            child: const Text('VALIDER'),
-          ),
-        ],
-      ),
-    );
-    final code = await Navigator.of(context, rootNavigator: true).push(route);
-    await route.completed;
-    controleur.dispose();
-    if (code == null || code.isEmpty || !mounted) return;
+      );
+      return;
+    }
     await receptionner(code);
+  }
+
+  bool _appliquerReception(
+    Map<String, dynamic> resultat, {
+    bool animer = true,
+  }) {
+    _generationLignes++;
+    final index = lignes.indexWhere(
+      (ligne) => resultat['ligne_id'] != null
+          ? ligne['id'].toString() == resultat['ligne_id'].toString()
+          : ligne['code'].toString() == resultat['code'].toString(),
+    );
+    if (index >= 0) {
+      lignes[index] = {...lignes[index], 'qte_recue': resultat['qte_recue']};
+    }
+    var articleEnCatalogue = false;
+    for (final produit in Donnees.produits) {
+      if (produit.code == resultat['code'].toString()) {
+        produit.stock = (resultat['stock'] as num).toInt();
+        articleEnCatalogue = true;
+        break;
+      }
+    }
+    setState(() {
+      _ligneAnimee = index >= 0 ? lignes[index]['id'].toString() : null;
+    });
+    if (_scannerReceptionVisible) {
+      _controleurRechercheReception.clear();
+      if (_defilementReception.hasClients) _defilementReception.jumpTo(0);
+    }
+    unawaited(chargerLignes());
+    if (animer && index >= 0) _animationScan.forward(from: 0);
+    return articleEnCatalogue;
+  }
+
+  Future<void> _annulerReception(Map<String, dynamic> ligne) async {
+    if (scanEnCours || !receptionOuverte) return;
+    setState(() => scanEnCours = true);
+    try {
+      if (!await _autoriserAction() || !mounted || !receptionOuverte) return;
+      final resultat = await Supa.annulerReceptionLigneFournisseur(
+        commandeId,
+        ligne['id'].toString(),
+      );
+      if (!mounted) return;
+      final articleEnCatalogue = _appliquerReception(resultat, animer: false);
+      var message = 'Une unité de ${resultat['produit']} a été annulée.';
+      if (!articleEnCatalogue) {
+        try {
+          final produits = await Supa.getArticles();
+          if (mounted) setState(() => Donnees.produits = produits);
+        } catch (error) {
+          message +=
+              '\nAnnulation enregistrée, mais le catalogue n’a pas pu '
+              'être rechargé : ${texteErreur(error)}';
+        }
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
+      }
+    } catch (error) {
+      if (mounted) {
+        await chargerLignes();
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Annulation de la réception impossible : ${texteErreur(error)}',
+                ),
+              ),
+            );
+        }
+      }
+    } finally {
+      if (mounted) setState(() => scanEnCours = false);
+    }
   }
 
   Future<ResultatScanCaisse> receptionner(
     String code, {
     bool afficherMessage = true,
+    String? ligneIdCible,
   }) async {
-    if (!receptionOuverte ||
-        !await _autoriserAction() ||
-        !mounted ||
-        !receptionOuverte) {
+    if (scanEnCours) {
+      return const ResultatScanCaisse(
+        'Une réception est déjà en cours.',
+        alerte: true,
+      );
+    }
+    if (!receptionOuverte) {
       return const ResultatScanCaisse(
         'Réception non autorisée ou paiement non confirmé.',
         alerte: true,
@@ -7528,21 +7668,37 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     }
     setState(() => scanEnCours = true);
     try {
+      if (!await _autoriserAction() || !mounted || !receptionOuverte) {
+        return const ResultatScanCaisse(
+          'Réception non autorisée ou paiement non confirmé.',
+          alerte: true,
+        );
+      }
       final candidates = lignes.where((ligne) {
         return ligne['code']?.toString() == code.trim() &&
+            (ligneIdCible == null || ligne['id'].toString() == ligneIdCible) &&
             ligne['receptionnable'] == true &&
             (ligne['qte_recue'] as num) < (ligne['qte_commandee'] as num);
       }).toList();
       if (candidates.isEmpty) {
-        const message = 'Aucune ligne payée et livrée disponible pour ce code.';
+        final introuvable = !lignes.any(
+          (ligne) => ligne['code']?.toString() == code.trim(),
+        );
+        final message = introuvable
+            ? 'Article introuvable dans ce bon : $code.'
+            : 'Aucune ligne payée et livrée disponible pour ce code.';
         if (afficherMessage) {
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
-            ..showSnackBar(const SnackBar(content: Text(message)));
+            ..showSnackBar(SnackBar(content: Text(message)));
         }
-        return const ResultatScanCaisse(message, alerte: true);
+        return ResultatScanCaisse(
+          message,
+          alerte: true,
+          introuvable: introuvable,
+        );
       }
-      String? ligneId;
+      String? ligneId = ligneIdCible;
       if (candidates.length > 1) {
         ligneId = await choisirLigneScannee(
           context,
@@ -7561,6 +7717,15 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
             emettreSignal: false,
           );
         }
+        if (!receptionOuverte ||
+            !await _autoriserAction() ||
+            !mounted ||
+            !receptionOuverte) {
+          return const ResultatScanCaisse(
+            'Réception non autorisée ou paiement non confirmé.',
+            alerte: true,
+          );
+        }
       }
       final resultat = await Supa.receptionnerLigneCommande(
         commandeId,
@@ -7568,28 +7733,7 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
         ligneId: ligneId,
       );
       if (!mounted) return const ResultatScanCaisse('');
-      _generationLignes++;
-      final index = lignes.indexWhere(
-        (ligne) => resultat['ligne_id'] != null
-            ? ligne['id'].toString() == resultat['ligne_id'].toString()
-            : ligne['code'].toString() == resultat['code'].toString(),
-      );
-      if (index >= 0) {
-        lignes[index] = {...lignes[index], 'qte_recue': resultat['qte_recue']};
-      }
-      var articleEnCatalogue = false;
-      for (final produit in Donnees.produits) {
-        if (produit.code == resultat['code'].toString()) {
-          produit.stock = (resultat['stock'] as num).toInt();
-          articleEnCatalogue = true;
-          break;
-        }
-      }
-      setState(
-        () => _ligneAnimee = index >= 0 ? lignes[index]['id'].toString() : null,
-      );
-      unawaited(chargerLignes());
-      if (index >= 0) _animationScan.forward(from: 0);
+      final articleEnCatalogue = _appliquerReception(resultat);
       var message =
           '${resultat['produit']} (${resultat['code']}) : '
           '${resultat['qte_recue']}/${resultat['qte_commandee']} reçu(s)';
@@ -7890,6 +8034,23 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
   @override
   Widget build(BuildContext context) {
     final compactToolbar = MediaQuery.sizeOf(context).width < 600;
+    final modeReception = receptionOuverte && _modeReception;
+    final scannerOuvert = modeReception && _scannerReceptionVisible;
+    final lignesAffichees = scannerOuvert && _ligneAnimee != null
+        ? [
+            ...lignes.where((ligne) => ligne['id'].toString() == _ligneAnimee),
+            ...lignes.where((ligne) => ligne['id'].toString() != _ligneAnimee),
+          ]
+        : lignes;
+    final occupe = scanEnCours || _recherchePhotoEnCours;
+    Widget actionBarre(String tooltip, IconData icone, VoidCallback? action) =>
+        IconButton(
+          tooltip: tooltip,
+          onPressed: action,
+          icon: Icon(icone, size: 20),
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 36, minHeight: 48),
+        );
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -7961,318 +8122,440 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                 'Impossible de charger les lignes : ${texteErreur(erreur)}',
               ),
             )
-          : ListView(
-              padding: const EdgeInsets.all(16),
+          : Column(
               children: [
-                _recapitulatifReception(),
-                if (_bonPretPourReception(_commande) &&
-                    ['EN_ATTENTE', 'PARTIELLE'].contains(_commande['statut']))
-                  const Padding(
-                    padding: EdgeInsets.only(top: 8),
-                    child: Chip(
-                      label: Text('PRÊT POUR RÉCEPTION'),
-                      backgroundColor: Color(0xFFE8F5E9),
-                      labelStyle: TextStyle(
-                        color: Color(0xFF1B5E20),
-                        fontWeight: FontWeight.w700,
-                      ),
+                if (scannerOuvert)
+                  SizedBox(
+                    height: 220,
+                    child: ScannerPage(
+                      traiterCode: (code) =>
+                          receptionner(code, afficherMessage: false),
+                      clavierPhysique: true,
+                      fileScansClavier: true,
+                      cadrageCentral: true,
+                      integre: true,
+                      delaiEntreScans: const Duration(seconds: 5),
+                      fermer: () =>
+                          setState(() => _scannerReceptionVisible = false),
                     ),
                   ),
-                if (_commande['bon_principal_id'] != null)
-                  _BadgePaiementSousBon(bon: _commande),
-                if (_erreurSynchronisation != null)
-                  Text(
-                    'Synchronisation en temps réel indisponible : '
-                    '$_erreurSynchronisation',
-                    style: const TextStyle(color: Colors.red),
-                  ),
-                if (!widget.lectureSeule &&
-                    widget.role == 'GESTIONNAIRE' &&
-                    !_autorisationReception)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Text(
-                      _erreurAutorisation == null
-                          ? 'Réception non autorisée.'
-                          : 'Autorisation indisponible : $_erreurAutorisation',
-                    ),
-                  ),
-                if (!widget.lectureSeule &&
-                    widget.role == 'GESTIONNAIRE' &&
-                    _autorisationReception)
-                  OutlinedButton.icon(
-                    onPressed: scanEnCours ? null : _imprimerFiche,
-                    icon: const Icon(Icons.print),
-                    label: const Text('IMPRIMER LA FICHE CODES-BARRES'),
-                  ),
-                if (_commande['bon_principal_id'] == null &&
-                    widget.sousBons.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    'SOUS-BONS ASSOCIÉS (${widget.sousBons.length})',
-                    style: const TextStyle(fontWeight: FontWeight.w900),
-                  ),
-                  for (final sousBon in widget.sousBons)
-                    Card(
-                      child: ListTile(
-                        onTap: widget.ouvrirSousBon == null
-                            ? null
-                            : () => _ouvrirSousBon(sousBon),
-                        title: Text(
-                          sousBon['reference']?.toString() ?? 'Sous-bon',
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Articles : ${sousBon['nombre_articles'] ?? '—'}'
-                              '${widget.role == 'PROPRIETAIRE' && sousBon['total_devise'] != null ? ' · Total : ${sousBon['total_devise']} ${_deviseBon(sousBon)}' : ''}',
-                            ),
-                            if (!_bonPayePourReception(sousBon) &&
-                                sousBon['statut_paiement'] != 'PAYE')
-                              _BadgePaiementSousBon(bon: sousBon),
-                          ],
-                        ),
-                        trailing:
-                            _bonPayePourReception(sousBon) ||
-                                sousBon['statut_paiement'] == 'PAYE'
-                            ? _BadgePaiementSousBon(bon: sousBon)
-                            : Icon(
-                                Icons.more_horiz,
-                                color: Colors.amber.shade700,
-                              ),
-                      ),
-                    ),
-                ],
-                if (receptionOuverte) ...[
-                  TextButton.icon(
-                    onPressed: scanEnCours ? null : saisirCode,
-                    icon: const Icon(Icons.keyboard),
-                    label: const Text('Saisie manuelle de secours'),
-                  ),
-                  if (scanEnCours) const LinearProgressIndicator(),
-                  const SizedBox(height: 8),
-                ],
-                const Text(
-                  'POINTAGE DE LA RÉCEPTION',
-                  style: TextStyle(fontWeight: FontWeight.w900),
-                ),
-                _ListeArticlesFamille<Map<String, dynamic>>(
-                  articles: lignes,
-                  texteRecherche: (ligne) =>
-                      '${ligne['produit']} ${ligne['code']}',
-                  sousBons: widget.sousBons,
-                  ouvrirSousBon: widget.ouvrirSousBon,
-                  scannerRecherche: receptionOuverte && !scanEnCours,
-                  scannerActionRecherche: receptionOuverte
-                      ? scannerArticle
-                      : null,
-                  construire: (context, ligne) => AnimatedBuilder(
-                    animation: _animationScan,
-                    builder: (context, child) {
-                      final actif =
-                          ligne['id'].toString() == _ligneAnimee &&
-                          _animationScan.value < 1;
-                      final progression = _animationScan.value;
-                      final deplacement = actif
-                          ? 6 *
-                                math.sin(progression * 8 * math.pi) *
-                                (1 - progression)
-                          : 0.0;
-                      final intensite = actif
-                          ? (1 - math.cos(progression * 4 * math.pi)) / 2
-                          : 0.0;
-                      return Transform.translate(
-                        offset: Offset(deplacement, 0),
-                        child: Card(
-                          color: actif
-                              ? Color.lerp(
-                                  const Color(0xFFFAFCF9),
-                                  const Color(0xFFC8E6C9),
-                                  intensite,
-                                )
-                              : Colors.white,
-                          elevation: 1,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: child,
-                        ),
-                      );
-                    },
-                    child: Builder(
-                      builder: (context) {
-                        final produit = Donnees.produits
-                            .where((produit) => produit.code == ligne['code'])
-                            .firstOrNull;
-                        final commande = (ligne['qte_commandee'] as num)
-                            .toInt();
-                        final recu = _quantiteRecueAffichee(ligne);
-                        final details = Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ArticleImage(
-                              chemin:
-                                  ligne['photo_commande_url']?.toString() ??
-                                  produit?.imageUrl,
-                              code: ligne['code']?.toString(),
-                              conserverPhotoHistorique:
-                                  ligne['photo_commande_url'] != null,
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    ligne['produit'].toString(),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  Text('Code : ${ligne['code']}'),
-                                  Text('Quantité : $commande'),
-                                  if (produit != null) ...[
-                                    Text('Stock actuel : ${produit.stock}'),
-                                    if (widget.role.toUpperCase().startsWith(
-                                      'PROPRI',
-                                    ))
-                                      Text(
-                                        'Achat : ${prixAchatAffiche(produit)}',
-                                      ),
-                                    Text('Vente : ${produit.prixVente} FCFA'),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          ],
-                        );
-                        final progression = Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Reçu : $recu / $commande',
-                              style: const TextStyle(
+                Expanded(
+                  child: ListView(
+                    controller: _defilementReception,
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      if (!scannerOuvert) ...[
+                        _recapitulatifReception(),
+                        if (_bonPretPourReception(_commande) &&
+                            [
+                              'EN_ATTENTE',
+                              'PARTIELLE',
+                            ].contains(_commande['statut']))
+                          const Padding(
+                            padding: EdgeInsets.only(top: 8),
+                            child: Chip(
+                              label: Text('PRÊT POUR RÉCEPTION'),
+                              backgroundColor: Color(0xFFE8F5E9),
+                              labelStyle: TextStyle(
+                                color: Color(0xFF1B5E20),
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
-                            Text('Restant : ${commande - recu}'),
-                            const SizedBox(height: 8),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(6),
-                              child: LinearProgressIndicator(
-                                value: commande == 0
-                                    ? 0
-                                    : (recu / commande).clamp(0.0, 1.0),
-                                minHeight: 6,
-                                color: vertC,
-                                backgroundColor: Colors.grey.shade200,
-                              ),
+                          ),
+                        if (_commande['bon_principal_id'] != null)
+                          _BadgePaiementSousBon(bon: _commande),
+                        if (_erreurSynchronisation != null)
+                          Text(
+                            'Synchronisation en temps réel indisponible : '
+                            '$_erreurSynchronisation',
+                            style: const TextStyle(color: Colors.red),
+                          ),
+                        if (!widget.lectureSeule &&
+                            widget.role == 'GESTIONNAIRE' &&
+                            !_autorisationReception)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Text(
+                              _erreurAutorisation == null
+                                  ? 'Réception non autorisée.'
+                                  : 'Autorisation indisponible : $_erreurAutorisation',
                             ),
-                          ],
-                        );
-                        final indicateurs = Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (ligne['est_payee'] == true ||
-                                _bonPayePourReception(_commande))
-                              Tooltip(
-                                message: 'Article payé',
-                                child: Icon(Icons.check_circle, color: vertC),
-                              ),
-                            const SizedBox(width: 8),
-                            Tooltip(
-                              message: recu == commande
-                                  ? 'Réception complète'
-                                  : 'Réception en attente',
-                              child: Icon(
-                                recu == commande
-                                    ? Icons.check_circle
-                                    : Icons.more_horiz,
-                                color: recu == commande ? vertC : Colors.orange,
-                              ),
-                            ),
-                          ],
-                        );
-                        return Padding(
-                          padding: const EdgeInsets.all(14),
-                          child: LayoutBuilder(
-                            builder: (context, contraintes) {
-                              if (contraintes.maxWidth < 620) {
-                                return Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
+                          ),
+                        if (!widget.lectureSeule &&
+                            (widget.role == 'PROPRIETAIRE' ||
+                                (widget.role == 'GESTIONNAIRE' &&
+                                    _autorisationReception)))
+                          OutlinedButton.icon(
+                            onPressed: scanEnCours ? null : _imprimerFiche,
+                            icon: const Icon(Icons.print),
+                            label: const Text('IMPRIMER LA FICHE CODES-BARRES'),
+                          ),
+                        if (_commande['bon_principal_id'] == null &&
+                            widget.sousBons.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Text(
+                            'SOUS-BONS ASSOCIÉS (${widget.sousBons.length})',
+                            style: const TextStyle(fontWeight: FontWeight.w900),
+                          ),
+                          for (final sousBon in widget.sousBons)
+                            Card(
+                              child: ListTile(
+                                onTap: widget.ouvrirSousBon == null
+                                    ? null
+                                    : () => _ouvrirSousBon(sousBon),
+                                title: Text(
+                                  sousBon['reference']?.toString() ??
+                                      'Sous-bon',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Row(
+                                    Text(
+                                      'Articles : ${sousBon['nombre_articles'] ?? '—'}'
+                                      '${widget.role == 'PROPRIETAIRE' && sousBon['total_devise'] != null ? ' · Total : ${sousBon['total_devise']} ${_deviseBon(sousBon)}' : ''}',
+                                    ),
+                                    if (!_bonPayePourReception(sousBon) &&
+                                        sousBon['statut_paiement'] != 'PAYE')
+                                      _BadgePaiementSousBon(bon: sousBon),
+                                  ],
+                                ),
+                                trailing:
+                                    _bonPayePourReception(sousBon) ||
+                                        sousBon['statut_paiement'] == 'PAYE'
+                                    ? _BadgePaiementSousBon(bon: sousBon)
+                                    : Icon(
+                                        Icons.more_horiz,
+                                        color: Colors.amber.shade700,
+                                      ),
+                              ),
+                            ),
+                        ],
+                      ],
+                      const Text(
+                        'POINTAGE DE LA RÉCEPTION',
+                        style: TextStyle(fontWeight: FontWeight.w900),
+                      ),
+                      _ListeArticlesFamille<Map<String, dynamic>>(
+                        articles: lignesAffichees,
+                        texteRecherche: (ligne) =>
+                            '${ligne['produit']} ${ligne['code']}',
+                        sousBons: widget.sousBons,
+                        ouvrirSousBon: widget.ouvrirSousBon,
+                        controleurRecherche: _controleurRechercheReception,
+                        libelleRecherche: modeReception
+                            ? 'Réception · code-barres'
+                            : 'Rechercher un article ou un code-barres',
+                        iconeRecherche: modeReception
+                            ? Icons.inventory_2_outlined
+                            : Icons.search,
+                        aideRecherche: modeReception
+                            ? 'Mode réception : un scan enregistre une unité.'
+                            : null,
+                        scannerRecherche: !modeReception && !occupe,
+                        actionsRecherche: [
+                          if (modeReception) ...[
+                            actionBarre(
+                              'Réceptionner le code saisi',
+                              Icons.check_circle_outline,
+                              occupe ? null : _recevoirCodeSaisi,
+                            ),
+                            actionBarre(
+                              'Rechercher par photo',
+                              Icons.photo_camera_outlined,
+                              occupe ? null : _rechercherArticleParPhoto,
+                            ),
+                            if (scannerCodeBarresDisponible && !scannerOuvert)
+                              actionBarre(
+                                'Scanner pour réceptionner',
+                                Icons.qr_code_scanner,
+                                occupe ? null : scannerArticle,
+                              ),
+                            actionBarre(
+                              'Revenir à la recherche',
+                              Icons.search,
+                              occupe
+                                  ? null
+                                  : () => setState(() {
+                                      _modeReception = false;
+                                      _scannerReceptionVisible = false;
+                                    }),
+                            ),
+                          ],
+                        ],
+                        actionsApresScanner: [
+                          if (receptionOuverte && !modeReception)
+                            actionBarre(
+                              'Passer en mode réception',
+                              Icons.inventory_2_outlined,
+                              occupe
+                                  ? null
+                                  : () => setState(() => _modeReception = true),
+                            ),
+                        ],
+                        construire: (context, ligne) => AnimatedBuilder(
+                          animation: _animationScan,
+                          builder: (context, child) {
+                            final actif =
+                                ligne['id'].toString() == _ligneAnimee &&
+                                _animationScan.value < 1;
+                            final progression = _animationScan.value;
+                            final deplacement = actif
+                                ? 6 *
+                                      math.sin(progression * 8 * math.pi) *
+                                      (1 - progression)
+                                : 0.0;
+                            final intensite = actif
+                                ? (1 - math.cos(progression * 4 * math.pi)) / 2
+                                : 0.0;
+                            return Transform.translate(
+                              offset: Offset(deplacement, 0),
+                              child: Card(
+                                color: actif
+                                    ? Color.lerp(
+                                        const Color(0xFFFAFCF9),
+                                        const Color(0xFFC8E6C9),
+                                        intensite,
+                                      )
+                                    : Colors.white,
+                                elevation: 1,
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: Builder(
+                            builder: (context) {
+                              final produit = Donnees.produits
+                                  .where(
+                                    (produit) => produit.code == ligne['code'],
+                                  )
+                                  .firstOrNull;
+                              final commande = (ligne['qte_commandee'] as num)
+                                  .toInt();
+                              final recu = _quantiteRecueAffichee(ligne);
+                              final details = Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  ArticleImage(
+                                    chemin:
+                                        ligne['photo_commande_url']
+                                            ?.toString() ??
+                                        produit?.imageUrl,
+                                    code: ligne['code']?.toString(),
+                                    conserverPhotoHistorique:
+                                        ligne['photo_commande_url'] != null,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        Expanded(child: details),
-                                        indicateurs,
+                                        Text(
+                                          ligne['produit'].toString(),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                        Text('Code : ${ligne['code']}'),
+                                        Text('Quantité : $commande'),
+                                        if (produit != null) ...[
+                                          Text(
+                                            'Stock actuel : ${produit.stock}',
+                                          ),
+                                          if (widget.role
+                                              .toUpperCase()
+                                              .startsWith('PROPRI'))
+                                            Text(
+                                              'Achat : ${prixAchatAffiche(produit)}',
+                                            ),
+                                          Text(
+                                            'Vente : ${produit.prixVente} FCFA',
+                                          ),
+                                        ],
                                       ],
                                     ),
-                                    const SizedBox(height: 12),
-                                    progression,
-                                  ],
-                                );
-                              }
-                              return Row(
-                                children: [
-                                  Expanded(flex: 5, child: details),
-                                  const SizedBox(width: 20),
-                                  Expanded(flex: 3, child: progression),
-                                  const SizedBox(width: 20),
-                                  indicateurs,
+                                  ),
                                 ],
+                              );
+                              final progression = Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Reçu : $recu / $commande',
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text('Restant : ${commande - recu}'),
+                                  const SizedBox(height: 8),
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: LinearProgressIndicator(
+                                      value: commande == 0
+                                          ? 0
+                                          : (recu / commande).clamp(0.0, 1.0),
+                                      minHeight: 6,
+                                      color: vertC,
+                                      backgroundColor: Colors.grey.shade200,
+                                    ),
+                                  ),
+                                ],
+                              );
+                              final indicateurs = Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (ligne['est_payee'] == true ||
+                                      _bonPayePourReception(_commande))
+                                    Tooltip(
+                                      message: 'Article payé',
+                                      child: Icon(
+                                        Icons.check_circle,
+                                        color: vertC,
+                                      ),
+                                    ),
+                                  const SizedBox(width: 8),
+                                  if (receptionOuverte &&
+                                      ligne['receptionnable'] == true &&
+                                      recu > 0)
+                                    IconButton(
+                                      tooltip: 'Annuler une unité réceptionnée',
+                                      onPressed:
+                                          scanEnCours || _recherchePhotoEnCours
+                                          ? null
+                                          : () => _annulerReception(ligne),
+                                      constraints: const BoxConstraints(
+                                        minWidth: 36,
+                                        minHeight: 48,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(
+                                        Icons.remove_circle_outline,
+                                      ),
+                                    ),
+                                  if (receptionOuverte &&
+                                      ligne['receptionnable'] == true &&
+                                      recu < commande)
+                                    IconButton(
+                                      tooltip: 'Réceptionner cet article',
+                                      onPressed:
+                                          scanEnCours || _recherchePhotoEnCours
+                                          ? null
+                                          : () => receptionner(
+                                              ligne['code'].toString(),
+                                              ligneIdCible: ligne['id']
+                                                  .toString(),
+                                            ),
+                                      constraints: const BoxConstraints(
+                                        minWidth: 36,
+                                        minHeight: 48,
+                                      ),
+                                      padding: EdgeInsets.zero,
+                                      icon: const Icon(
+                                        Icons.add_circle_outline,
+                                      ),
+                                    ),
+                                  Tooltip(
+                                    message: recu == commande
+                                        ? 'Réception complète'
+                                        : 'Réception en attente',
+                                    child: Icon(
+                                      recu == commande
+                                          ? Icons.check_circle
+                                          : Icons.more_horiz,
+                                      color: recu == commande
+                                          ? vertC
+                                          : Colors.orange,
+                                    ),
+                                  ),
+                                ],
+                              );
+                              return Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: LayoutBuilder(
+                                  builder: (context, contraintes) {
+                                    if (contraintes.maxWidth < 620) {
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Expanded(child: details),
+                                              indicateurs,
+                                            ],
+                                          ),
+                                          const SizedBox(height: 12),
+                                          progression,
+                                        ],
+                                      );
+                                    }
+                                    return Row(
+                                      children: [
+                                        Expanded(flex: 5, child: details),
+                                        const SizedBox(width: 20),
+                                        Expanded(flex: 3, child: progression),
+                                        const SizedBox(width: 20),
+                                        indicateurs,
+                                      ],
+                                    );
+                                  },
+                                ),
                               );
                             },
                           ),
-                        );
-                      },
-                    ),
+                        ),
+                      ),
+                      if (widget.consultation && widget.role == 'PROPRIETAIRE')
+                        _JustificatifsBon(commandeId: commandeId),
+                      if (widget.consultation &&
+                          widget.role == 'PROPRIETAIRE' &&
+                          _commande['bon_principal_id'] == null &&
+                          (widget.sousBons.isNotEmpty ||
+                              _bonPayePourReception(_commande) ||
+                              _commande['statut_paiement'] == 'PARTIEL'))
+                        _HistoriqueReglements(
+                          bonId: commandeId,
+                          paiementDirectSansSousBon:
+                              widget.sousBons.isEmpty &&
+                              _bonPayePourReception(_commande),
+                          lectureSeule: true,
+                          ouvrirCible: widget.ouvrirCibleReglement!,
+                        ),
+                      if (receptionOuverte)
+                        FilledButton(
+                          onPressed:
+                              scanEnCours ||
+                                  lignes.isEmpty ||
+                                  lignes.any(
+                                    (ligne) => ligne['receptionnable'] != true,
+                                  )
+                              ? null
+                              : terminerReception,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: vertC,
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          child: const Text('TERMINER LA RÉCEPTION'),
+                        ),
+                      if (widget.consultation &&
+                          widget.role == 'PROPRIETAIRE' &&
+                          widget.exporterPdf != null &&
+                          widget.exporterExcel != null)
+                        OutlinedButton.icon(
+                          onPressed: _choisirExport,
+                          icon: const Icon(Icons.download_outlined),
+                          label: const Text('EXPORTER PDF OU EXCEL'),
+                        ),
+                    ],
                   ),
                 ),
-                if (widget.consultation && widget.role == 'PROPRIETAIRE')
-                  _JustificatifsBon(commandeId: commandeId),
-                if (widget.consultation &&
-                    widget.role == 'PROPRIETAIRE' &&
-                    _commande['bon_principal_id'] == null &&
-                    (widget.sousBons.isNotEmpty ||
-                        _bonPayePourReception(_commande) ||
-                        _commande['statut_paiement'] == 'PARTIEL'))
-                  _HistoriqueReglements(
-                    bonId: commandeId,
-                    paiementDirectSansSousBon:
-                        widget.sousBons.isEmpty &&
-                        _bonPayePourReception(_commande),
-                    lectureSeule: true,
-                    ouvrirCible: widget.ouvrirCibleReglement!,
-                  ),
-                if (receptionOuverte)
-                  FilledButton(
-                    onPressed:
-                        scanEnCours ||
-                            lignes.isEmpty ||
-                            lignes.any(
-                              (ligne) => ligne['receptionnable'] != true,
-                            )
-                        ? null
-                        : terminerReception,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: vertC,
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                    ),
-                    child: const Text('TERMINER LA RÉCEPTION'),
-                  ),
-                if (widget.consultation &&
-                    widget.role == 'PROPRIETAIRE' &&
-                    widget.exporterPdf != null &&
-                    widget.exporterExcel != null)
-                  OutlinedButton.icon(
-                    onPressed: _choisirExport,
-                    icon: const Icon(Icons.download_outlined),
-                    label: const Text('EXPORTER PDF OU EXCEL'),
-                  ),
               ],
             ),
     );

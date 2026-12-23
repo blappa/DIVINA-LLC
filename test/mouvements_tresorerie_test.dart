@@ -129,6 +129,7 @@ void main() {
   String? referenceDemandee;
   String statutCommande = 'LIVREE';
   bool commandeAccessible = true;
+  bool comptesManquants = false;
   var panne = true;
   final impression = _ImpressionTest();
 
@@ -172,10 +173,12 @@ void main() {
               },
             };
           case '/rest/v1/rpc/obtenir_soldes_comptes':
-            response = [
-              {'type': 'ESPECE', 'solde': 10},
-              {'type': 'MOMO', 'solde': 20},
-            ];
+            response = comptesManquants
+                ? []
+                : [
+                    {'type': 'ESPECE', 'solde': 10},
+                    {'type': 'MOMO', 'solde': 20},
+                  ];
           case '/rest/v1/rpc/obtenir_historique_mouvements_comptable':
             response = historique;
           case '/rest/v1/rpc/obtenir_ventes_comptables':
@@ -259,6 +262,7 @@ void main() {
     referenceDemandee = null;
     statutCommande = 'LIVREE';
     commandeAccessible = true;
+    comptesManquants = false;
     panne = true;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(stockage, (call) async {
@@ -282,6 +286,18 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(stockage, null);
+  });
+
+  testWidgets('les comptes manquants restent signalés au propriétaire global', (
+    tester,
+  ) async {
+    comptesManquants = true;
+    await tester.pumpWidget(const MaterialApp(home: StatistiquesPage()));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Un compte de trésorerie est introuvable'),
+      findsWidgets,
+    );
   });
 
   testWidgets('le calendrier affiche le chiffre d’affaires en FCFA', (

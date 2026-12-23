@@ -45,11 +45,13 @@ void main() {
   final receptions = <Map<String, dynamic>>[];
   final associations = <Map<String, dynamic>>[];
   final demandes = <Map<String, dynamic>>[];
+  final demandesEnvoyees = <Map<String, dynamic>>[];
   final archives = <Map<String, dynamic>>[];
   final actionsDemandes = <String>[];
   setUp(() {
     associations.clear();
     demandes.clear();
+    demandesEnvoyees.clear();
     archives.clear();
     actionsDemandes.clear();
   });
@@ -84,6 +86,11 @@ void main() {
             ];
           case '/rest/v1/rpc/get_demandes_approvisionnement':
             response = demandes;
+          case '/rest/v1/rpc/demander_approvisionnement':
+            demandesEnvoyees.add(
+              jsonDecode(request.body) as Map<String, dynamic>,
+            );
+            response = {'reference': 'DEM-1'};
           case '/rest/v1/rpc/get_demandes_approvisionnement_archivees':
             response = archives;
           case '/rest/v1/rpc/archiver_demande_approvisionnement':
@@ -505,6 +512,7 @@ void main() {
       ),
     );
 
+    await tester.pumpAndSettle();
     expect(find.text('Article en rupture'), findsOneWidget);
     expect(find.text('IMPRIMER L’ÉTIQUETTE'), findsOneWidget);
     expect(find.text('Code 00123'), findsNothing);
@@ -516,6 +524,175 @@ void main() {
       ),
     );
     expect(quantityField.focusNode?.hasFocus, isTrue);
+  });
+
+  for (final action in ['Fermer la saisie', 'CHANGER']) {
+    testWidgets('approvisionnement $action ferme le dialogue imbriqué', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(360, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final anciensProduits = Donnees.produits;
+      addTearDown(() => Donnees.produits = anciensProduits);
+      final article = Produit('001', 'Article', 900, 2, 'Test', 400);
+      Donnees.produits = [article];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute<void>(
+              builder: (_) => ApprovisionnementPage(
+                role: 'Gestionnaire',
+                produitInitial: article,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      await tester.tap(
+        action == 'CHANGER' ? find.text(action).first : find.byTooltip(action),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsNothing);
+      expect(find.byType(ApprovisionnementPage), findsOneWidget);
+      expect(find.text('Article'), findsOneWidget);
+      await tester.tap(find.text('Article'));
+      await tester.pumpAndSettle();
+      expect(find.byType(Dialog), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  for (final largeur in [320.0, 1200.0]) {
+    testWidgets('approvisionnement quantité et aperçu à $largeur px', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(Size(largeur, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ApprovisionnementPage(
+            role: 'Gestionnaire',
+            produitInitial: Produit('001', 'Article', 900, 2, 'Test', 400),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final champ = find.widgetWithText(TextField, 'Quantité reçue *');
+      expect(
+        find.byType(Dialog),
+        largeur < 1000 ? findsOneWidget : findsNothing,
+      );
+      expect(champ, findsOneWidget);
+      final diminuer = find.descendant(
+        of: champ,
+        matching: find.byTooltip('Diminuer la quantité'),
+      );
+      final augmenter = find.descendant(
+        of: champ,
+        matching: find.byTooltip('Augmenter la quantité'),
+      );
+      await tester.tap(diminuer);
+      await tester.pump();
+      expect(tester.widget<TextField>(champ).controller!.text, '0');
+      await tester.enterText(champ, '4');
+      await tester.pump();
+      expect(find.text('Nouveau stock estimé : 6'), findsOneWidget);
+      await tester.tap(augmenter);
+      await tester.pump();
+      expect(tester.widget<TextField>(champ).controller!.text, '5');
+      expect(find.text('Nouveau stock estimé : 7'), findsOneWidget);
+      await tester.tap(diminuer);
+      await tester.pump();
+      expect(find.text('Nouveau stock estimé : 6'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('la saisie reste unique après agrandissement de la fenêtre', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ApprovisionnementPage(
+          role: 'Gestionnaire',
+          produitInitial: Produit('001', 'Article', 900, 2, 'Test', 400),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(TextField, 'Quantité reçue *'), findsOneWidget);
+    await tester.tap(find.byTooltip('Fermer la saisie'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.widgetWithText(TextField, 'Quantité reçue *'), findsOneWidget);
+  });
+
+  testWidgets('approvisionnement changer la date actualise le dialogue', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ApprovisionnementPage(
+          role: 'Gestionnaire',
+          produitInitial: Produit('001', 'Article', 900, 2, 'Test', 400),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final ancienneDate = tester
+        .widget<Text>(find.textContaining('Date :'))
+        .data;
+    await tester.ensureVisible(find.text('CHANGER').last);
+    await tester.tap(find.text('CHANGER').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('15').last);
+    await tester.tap(find.text('OK'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Date : 15/'), findsOneWidget);
+    if (!ancienneDate!.contains('Date : 15/')) {
+      expect(find.text(ancienneDate), findsNothing);
+    }
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('approvisionnement mobile soumet et ferme le bon dialogue', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Navigator(
+          onGenerateRoute: (_) => MaterialPageRoute<void>(
+            builder: (_) => ApprovisionnementPage(
+              role: 'Gestionnaire',
+              produitInitial: Produit('001', 'Article', 900, 2, 'Test', 400),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Quantité reçue *'),
+      '3',
+    );
+    await tester.tap(find.text('VALIDER APPROVISIONNEMENT'));
+    await tester.pumpAndSettle();
+    expect(demandesEnvoyees.single['p_quantite'], 3);
+    expect(demandesEnvoyees.single['p_code'], '001');
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(ApprovisionnementPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('shows purchase prices in supplier currency only to the owner', (
@@ -629,6 +806,7 @@ void main() {
         ),
       ),
     );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('IMPRIMER L’ÉTIQUETTE'));
     await tester.pump();
     expect(find.textContaining('ne possède pas de photo'), findsOneWidget);

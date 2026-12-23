@@ -187,6 +187,69 @@ void main() {
     });
   }
 
+  for (final (largeur, proprietaire) in [(320.0, false), (1200.0, true)]) {
+    testWidgets('photo dans la recherche réimpression à $largeur px', (
+      tester,
+    ) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      await tester.binding.setSurfaceSize(Size(largeur, 800));
+      addTearDown(() {
+        debugDefaultTargetPlatformOverride = null;
+        tester.binding.setSurfaceSize(null);
+      });
+      final produit = article(1);
+      Produit? demande;
+      var photoUtilisee = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CatalogueReimpressionEtiquettes(
+              produits: [produit],
+              proprietaire: proprietaire,
+              impressionEnCours: false,
+              rechercherParPhoto: (context, catalogue) async {
+                photoUtilisee = true;
+                return produit;
+              },
+              onDemander: (p) => demande = p,
+              onImprimer:
+                  (
+                    _, {
+                    required formatEtiquette,
+                    required afficherPrix,
+                    required afficherNom,
+                  }) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final recherche = find.widgetWithText(
+        TextField,
+        'Rechercher par nom ou code-barres…',
+      );
+      final photo = find.byTooltip('Rechercher par photo');
+      expect(find.descendant(of: recherche, matching: photo), findsOneWidget);
+      expect(
+        find.descendant(
+          of: recherche,
+          matching: find.byTooltip('Scanner un code-barres'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('PHOTO'), findsNothing);
+      await tester.tap(photo);
+      await tester.pumpAndSettle();
+      expect(photoUtilisee, isTrue);
+      if (proprietaire) {
+        expect(find.text('DEMANDES À IMPRIMER (1)'), findsOneWidget);
+      } else {
+        expect(demande, produit);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
     'le gestionnaire voit sa demande en attente et peut l’ouvrir en aperçu',
     (tester) async {
@@ -621,7 +684,7 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('PHOTO'));
+    await tester.tap(find.byTooltip('Rechercher par photo'));
     await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('IMPRIMER LA SÉLECTION (1)'));
     await tester.tap(find.text('IMPRIMER LA SÉLECTION (1)'));

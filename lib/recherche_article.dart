@@ -81,12 +81,22 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
     this.actionsRecherche = const [],
     this.resultatsSupplementaires,
     this.actionRechercheExterne,
+    this.controleurRecherche,
+    this.actionsApresScanner = const [],
+    this.libelleRecherche = 'Rechercher un article ou un code-barres',
+    this.iconeRecherche = Icons.search,
+    this.aideRecherche,
     this.scannerRecherche,
     this.scannerActionRecherche,
   });
 
   final List<Widget> actionsRecherche;
   final Widget? actionRechercheExterne;
+  final TextEditingController? controleurRecherche;
+  final List<Widget> actionsApresScanner;
+  final String libelleRecherche;
+  final IconData iconeRecherche;
+  final String? aideRecherche;
   final bool? scannerRecherche;
   final Future<void> Function()? scannerActionRecherche;
   final Iterable<T> articles;
@@ -101,24 +111,59 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
 }
 
 class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
-  String _recherche = '';
+  final TextEditingController _controleurInterne = TextEditingController();
+
+  TextEditingController get _controleurRecherche =>
+      widget.controleurRecherche ?? _controleurInterne;
+
+  @override
+  void initState() {
+    super.initState();
+    _controleurRecherche.addListener(_actualiserRecherche);
+  }
+
+  @override
+  void didUpdateWidget(covariant ListeArticlesFiltrable<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controleurRecherche != widget.controleurRecherche) {
+      (oldWidget.controleurRecherche ?? _controleurInterne).removeListener(
+        _actualiserRecherche,
+      );
+      _controleurRecherche.addListener(_actualiserRecherche);
+    }
+  }
+
+  void _actualiserRecherche() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _controleurRecherche.removeListener(_actualiserRecherche);
+    _controleurInterne.dispose();
+    super.dispose();
+  }
 
   Future<void> _scannerEtFiltrer() async {
     final code = await ouvrirScannerCodeBarres(context);
-    if (code != null && mounted) setState(() => _recherche = code.trim());
+    if (code != null && mounted) {
+      _controleurRecherche.text = code.trim();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
+    final rechercheActuelle = _controleurRecherche.text;
     final articles = widget.articles.toList();
     final correspondances = articles.where(
       (article) => correspondRechercheArticle(
         widget.texteRecherche(article),
-        _recherche,
+        rechercheActuelle,
       ),
     );
     final supplementaires =
-        widget.resultatsSupplementaires?.call(context, _recherche) ?? const [];
+        widget.resultatsSupplementaires?.call(context, rechercheActuelle) ??
+        const [];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -133,12 +178,14 @@ class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
                   onPressed: widget.scannerActionRecherche ?? _scannerEtFiltrer,
                   icon: const Icon(Icons.qr_code_scanner),
                 ),
+              ...widget.actionsApresScanner,
             ];
             final recherche = TextField(
-              onChanged: (valeur) => setState(() => _recherche = valeur),
+              controller: _controleurRecherche,
               decoration: InputDecoration(
-                labelText: 'Rechercher un article ou un code-barres',
-                prefixIcon: const Icon(Icons.search),
+                labelText: widget.libelleRecherche,
+                helperText: widget.aideRecherche,
+                prefixIcon: Icon(widget.iconeRecherche),
                 suffixIcon: actions.isEmpty
                     ? null
                     : Row(mainAxisSize: MainAxisSize.min, children: actions),
@@ -163,7 +210,7 @@ class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
         ),
         if (correspondances.isEmpty &&
             supplementaires.isEmpty &&
-            _recherche.trim().isNotEmpty)
+            rechercheActuelle.trim().isNotEmpty)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text('Aucun article trouvé.'),
@@ -173,7 +220,7 @@ class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
             key: ObjectKey(article),
             visible: correspondRechercheArticle(
               widget.texteRecherche(article),
-              _recherche,
+              rechercheActuelle,
             ),
             maintainState: true,
             child: widget.construire(context, article),

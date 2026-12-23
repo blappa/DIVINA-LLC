@@ -41,7 +41,6 @@ class _PromotionsPageState extends State<PromotionsPage> {
   List<Produit> _catalogue = [];
   Object? _erreur;
   bool _chargement = true;
-  bool _articlesDansPopupMobile = false;
   Map<String, dynamic>? _promotionSelectionnee;
   List<Map<String, dynamic>> _articlesPromotionSelectionnee = [];
   final ScrollController _defilementPromotions = ScrollController();
@@ -156,7 +155,6 @@ class _PromotionsPageState extends State<PromotionsPage> {
       _articlesPromotionSelectionnee = _articlesDePromotion(promotion);
     });
     if (MediaQuery.sizeOf(context).width < 1000) {
-      _articlesDansPopupMobile = true;
       try {
         await showDialog<void>(
           context: context,
@@ -173,16 +171,24 @@ class _PromotionsPageState extends State<PromotionsPage> {
                 horizontal: 16,
                 vertical: 24,
               ),
+              backgroundColor: const Color(0xFFF8F9FA),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(20),
+              ),
+              clipBehavior: Clip.antiAlias,
               child: SizedBox(
                 width: largeur,
                 height: hauteur,
-                child: _panneauArticlesPromotion(promotion, hauteur),
+                child: _panneauArticlesPromotion(
+                  promotion,
+                  hauteur,
+                  onClose: () => Navigator.of(dialogContext).pop(),
+                ),
               ),
             );
           },
         );
       } finally {
-        _articlesDansPopupMobile = false;
         if (mounted &&
             _promotionSelectionnee?['id']?.toString() ==
                 promotion['id']?.toString()) {
@@ -207,9 +213,6 @@ class _PromotionsPageState extends State<PromotionsPage> {
       _promotionSelectionnee = null;
       _articlesPromotionSelectionnee = [];
     });
-    if (_articlesDansPopupMobile && mounted) {
-      Navigator.of(context).pop();
-    }
   }
 
   List<Produit> _catalogueDePromotion(List<Map<String, dynamic>> articles) {
@@ -454,8 +457,9 @@ class _PromotionsPageState extends State<PromotionsPage> {
 
   Widget _panneauArticlesPromotion(
     Map<String, dynamic> promotion,
-    double hauteurMax,
-  ) => _ArticlesPromotionPanel(
+    double hauteurMax, {
+    VoidCallback? onClose,
+  }) => _ArticlesPromotionPanel(
     key: ValueKey(promotion['id'].toString()),
     titre: promotion['titre']?.toString() ?? 'Promotion',
     remisePourcentage:
@@ -464,7 +468,7 @@ class _PromotionsPageState extends State<PromotionsPage> {
     catalogue: _catalogueDePromotion(_articlesPromotionSelectionnee),
     role: widget.role,
     hauteurMax: hauteurMax,
-    onClose: _fermerArticlesPromotion,
+    onClose: onClose ?? _fermerArticlesPromotion,
   );
 
   Widget _panneauVidePromotion(double hauteur) => Card(
@@ -703,192 +707,307 @@ class _ArticlesPromotionPanelState extends State<_ArticlesPromotionPanel> {
         _recherche.text,
       );
     }).toList();
-    final hauteurListe = (widget.hauteurMax - 150).clamp(120.0, 420.0);
-    return Card(
-      margin: EdgeInsets.zero,
-      color: Colors.white,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
-        side: const BorderSide(color: Color(0xFFE5E7EB)),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'Articles en promotion · ${widget.titre}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFF111827),
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'FERMER',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: widget.onClose,
-                  icon: const Icon(Icons.close),
-                ),
-              ],
-            ),
-            const Divider(height: 12),
-            TextField(
-              controller: _recherche,
-              onChanged: (_) => setState(() => _codeExact = null),
-              decoration: InputDecoration(
-                labelText: 'Rechercher par nom ou code',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (scannerCodeBarresDisponible)
-                      IconButton(
-                        tooltip: 'Scanner un code-barres',
-                        icon: const Icon(Icons.qr_code_scanner),
-                        onPressed: () async => _appliquerProduit(
-                          await scannerArticleCatalogue(
-                            context,
-                            widget.catalogue,
+    return SizedBox(
+      height: widget.hauteurMax,
+      child: Card(
+        margin: EdgeInsets.zero,
+        color: const Color(0xFFF8F9FA),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(20),
+          side: const BorderSide(color: Color(0xFFE5E7EB)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        const Text(
+                          'Articles en promotion',
+                          style: TextStyle(
+                            color: Color(0xFF111827),
+                            fontSize: 19,
+                            fontWeight: FontWeight.w800,
                           ),
                         ),
-                      ),
-                    IconButton(
-                      tooltip: 'Rechercher par photo',
-                      icon: const Icon(Icons.add_a_photo_outlined),
-                      onPressed: () async => _appliquerProduit(
-                        await rechercherArticleParPhoto(
-                          context,
-                          widget.catalogue,
-                          role: widget.role,
-                          catalogueRestreint: true,
+                        Container(
+                          constraints: const BoxConstraints(maxWidth: 240),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEDEFF2),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            widget.titre,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Color(0xFF374151),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'FERMER',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: widget.onClose,
+                    icon: const Icon(Icons.close, color: Color(0xFF4B5563)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              Container(
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(28),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x0D111827),
+                      blurRadius: 4,
+                      offset: Offset(0, 2),
                     ),
                   ],
                 ),
-                isDense: true,
-                border: const OutlineInputBorder(),
-              ),
-            ),
-            const Divider(height: 16),
-            if (articles.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Center(child: Text('Aucun article trouvé.')),
-              )
-            else
-              ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: hauteurListe),
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: articles.length,
-                  itemBuilder: (context, index) {
-                    final article = articles[index];
-                    final code = article['code']?.toString() ?? '';
-                    final produit = produits[code];
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          if (produit == null)
-                            Container(
-                              width: 56,
-                              height: 56,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF3F4F6),
-                                borderRadius: BorderRadius.circular(8),
+                child: TextField(
+                  controller: _recherche,
+                  onChanged: (_) => setState(() => _codeExact = null),
+                  decoration: InputDecoration(
+                    labelText: 'Rechercher par nom ou code',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (scannerCodeBarresDisponible)
+                          IconButton(
+                            tooltip: 'Scanner un code-barres',
+                            icon: const Icon(Icons.qr_code_scanner),
+                            onPressed: () async => _appliquerProduit(
+                              await scannerArticleCatalogue(
+                                context,
+                                widget.catalogue,
                               ),
-                              child: const Icon(Icons.inventory_2_outlined),
-                            )
-                          else
-                            ArticleImage(
-                              chemin: produit.imageUrl,
-                              code: produit.code,
-                              taille: 56,
-                            ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  article['nom']?.toString() ??
-                                      'Article indisponible',
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Color(0xFF111827),
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                if (code.isNotEmpty)
-                                  Text(
-                                    'Code : $code',
-                                    style: const TextStyle(
-                                      color: Color(0xFF6B7280),
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                if (produit == null)
-                                  const Text(
-                                    'Article inactif ou indisponible',
-                                    style: TextStyle(
-                                      color: Color(0xFF6B7280),
-                                      fontSize: 12,
-                                    ),
-                                  )
-                                else ...[
-                                  DetailsArticle(
-                                    produit: produit,
-                                    role: widget.role,
-                                    afficherPrixAchat: false,
-                                  ),
-                                  if (widget.remisePourcentage > 0)
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 3),
-                                      child: Wrap(
-                                        spacing: 6,
-                                        runSpacing: 2,
-                                        children: [
-                                          Text(
-                                            '${prixApresPromotion(produit.prixVente, widget.remisePourcentage)} FCFA',
-                                            style: const TextStyle(
-                                              color: Color(0xFF166534),
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          Text(
-                                            '${produit.prixVente} FCFA',
-                                            style: const TextStyle(
-                                              color: Color(0xFF6B7280),
-                                              decoration:
-                                                  TextDecoration.lineThrough,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                              ],
                             ),
                           ),
-                        ],
-                      ),
-                    );
-                  },
+                        IconButton(
+                          tooltip: 'Rechercher par photo',
+                          icon: const Icon(Icons.add_a_photo_outlined),
+                          onPressed: () async => _appliquerProduit(
+                            await rechercherArticleParPhoto(
+                              context,
+                              widget.catalogue,
+                              role: widget.role,
+                              catalogueRestreint: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    isDense: true,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(28),
+                      borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+                    ),
+                  ),
                 ),
               ),
-          ],
+              const SizedBox(height: 16),
+              Expanded(
+                child: articles.isEmpty
+                    ? const Center(child: Text('Aucun article trouvé.'))
+                    : ListView.builder(
+                        padding: EdgeInsets.zero,
+                        itemCount: articles.length,
+                        itemBuilder: (context, index) {
+                          final article = articles[index];
+                          final code = article['code']?.toString() ?? '';
+                          final produit = produits[code];
+                          final nom = article['nom']?.toString().trim() ?? '';
+                          final prix = produit?.prixVente;
+                          final prixPromo = prix == null
+                              ? null
+                              : prixApresPromotion(
+                                  prix,
+                                  widget.remisePourcentage,
+                                );
+                          final pourcentage =
+                              prix != null &&
+                                  prix > 0 &&
+                                  prixPromo != null &&
+                                  prixPromo < prix
+                              ? ((prix - prixPromo) * 100 / prix)
+                                    .toStringAsFixed(2)
+                                    .replaceFirst(RegExp(r'\.?0+$'), '')
+                                    .replaceAll('.', ',')
+                              : null;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(
+                                color: const Color(0xFFF0F1F3),
+                              ),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x0D111827),
+                                  blurRadius: 4,
+                                  offset: Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                if (produit == null)
+                                  Container(
+                                    width: 72,
+                                    height: 72,
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFF3F4F6),
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    child: const Icon(
+                                      Icons.inventory_2_outlined,
+                                    ),
+                                  )
+                                else
+                                  ArticleImage(
+                                    chemin: produit.imageUrl,
+                                    code: produit.code,
+                                    taille: 72,
+                                  ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        nom.isEmpty
+                                            ? 'Article indisponible'
+                                            : nom,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          color: Color(0xFF111827),
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 16,
+                                        ),
+                                      ),
+                                      if (code.isNotEmpty)
+                                        Text(
+                                          'Code : $code',
+                                          style: const TextStyle(
+                                            color: Color(0xFF6B7280),
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      if (produit == null)
+                                        const Text(
+                                          'Article inactif ou indisponible',
+                                          style: TextStyle(
+                                            color: Color(0xFF6B7280),
+                                            fontSize: 12,
+                                          ),
+                                        )
+                                      else ...[
+                                        DetailsArticle(
+                                          produit: produit,
+                                          role: widget.role,
+                                          afficherPrixAchat: false,
+                                        ),
+                                        if (widget.remisePourcentage > 0)
+                                          Padding(
+                                            padding: const EdgeInsets.only(
+                                              top: 3,
+                                            ),
+                                            child: Wrap(
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              crossAxisAlignment:
+                                                  WrapCrossAlignment.center,
+                                              children: [
+                                                Text(
+                                                  '$prixPromo FCFA',
+                                                  style: const TextStyle(
+                                                    color: Color(0xFF059669),
+                                                    fontWeight: FontWeight.w700,
+                                                    fontSize: 16,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  '$prix FCFA',
+                                                  style: const TextStyle(
+                                                    color: Color(0xFF9CA3AF),
+                                                    decoration: TextDecoration
+                                                        .lineThrough,
+                                                    fontSize: 12,
+                                                  ),
+                                                ),
+                                                if (pourcentage != null)
+                                                  Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 8,
+                                                          vertical: 2,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(
+                                                        0xFFD1FAE5,
+                                                      ),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            20,
+                                                          ),
+                                                    ),
+                                                    child: Text(
+                                                      '-$pourcentage%',
+                                                      style: const TextStyle(
+                                                        color: Color(
+                                                          0xFF047857,
+                                                        ),
+                                                        fontSize: 12,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
         ),
       ),
     );

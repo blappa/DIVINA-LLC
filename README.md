@@ -76,6 +76,16 @@ received order makes it eligible for automatic archiving again. For orders
 received before this feature, the last modification date is used as an
 approximation of the reception date.
 Supplier-order filters, including archives and group, are grouped under **Filtres**.
+For paid and delivered supplier orders, authorized owners and managers can
+receive one unit per camera scan while keeping the article list visible. Camera
+scans are separated by five seconds; the most recently received line moves to
+the top and is highlighted. Barcode and photo search can locate a line without
+receiving it; use + to receive or − to undo one unit before closing reception.
+Undo adjusts stock and records a stock movement, and is refused if stock is
+insufficient. Supplier reception barcode sheets are available to both roles.
+
+All owners can access the shared treasury balances regardless of their group;
+treasury history remains subject to existing group visibility rules.
 
 ## Supplier order families and payments
 

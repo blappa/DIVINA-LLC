@@ -38,6 +38,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final enregistrements = <Map<String, dynamic>>[];
   var avecPromotions = false;
+  var prixVenteCatalogue = 1000;
   setUpAll(() async {
     await Supabase.initialize(
       url: 'https://example.invalid',
@@ -127,7 +128,7 @@ void main() {
                   {
                     'code': code,
                     'nom': nom,
-                    'prix_vente': 1000,
+                    'prix_vente': prixVenteCatalogue,
                     'prix_achat': 400,
                     'quantite': 5,
                     'categorie': 'Divers',
@@ -178,6 +179,88 @@ void main() {
     expect(find.textContaining('Impossible de charger'), findsNothing);
   });
 
+  testWidgets('ferme la fenêtre depuis un navigateur imbriqué', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    avecPromotions = true;
+    addTearDown(() => avecPromotions = false);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Navigator(
+          onGenerateRoute: (_) => MaterialPageRoute<void>(
+            builder: (_) => const PromotionsPage(role: 'GESTIONNAIRE'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2 articles'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    await tester.tap(find.byTooltip('FERMER'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(PromotionsPage), findsOneWidget);
+    await tester.tap(find.text('2 articles'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('affiche la remise calculée et garde le prix zéro sûr', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    avecPromotions = true;
+    addTearDown(() {
+      avecPromotions = false;
+      prixVenteCatalogue = 1000;
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: PromotionsPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2 articles'));
+    await tester.pumpAndSettle();
+    expect(find.text('800 FCFA'), findsNWidgets(2));
+    expect(find.text('-20%'), findsNWidgets(2));
+    await tester.tap(find.byTooltip('FERMER'));
+    await tester.pumpAndSettle();
+    prixVenteCatalogue = 0;
+    await tester.tap(find.byTooltip('Actualiser'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2 articles'));
+    await tester.pumpAndSettle();
+    expect(find.text('0 FCFA'), findsWidgets);
+    expect(find.text('-20%'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ferme le panneau des promotions sur ordinateur', (tester) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    avecPromotions = true;
+    addTearDown(() => avecPromotions = false);
+    await tester.pumpWidget(
+      const MaterialApp(home: PromotionsPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2 articles'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('FERMER'));
+    await tester.pumpAndSettle();
+    expect(find.text('Aucune promotion sélectionnée.'), findsOneWidget);
+    expect(find.byType(PromotionsPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE']) {
     testWidgets(
       'consulte les articles de la promotion en lecture seule ($role)',
@@ -194,7 +277,7 @@ void main() {
         await tester.tap(find.text('2 articles'));
         await tester.pumpAndSettle();
         final dialogue = find.byKey(const ValueKey('groupe'));
-        expect(find.byType(Dialog), findsNothing);
+        expect(find.byType(Dialog), findsOneWidget);
         expect(
           find.descendant(of: dialogue, matching: find.text('Article A')),
           findsOneWidget,
@@ -255,7 +338,7 @@ void main() {
     await tester.tap(find.text('Article A'));
     await tester.pumpAndSettle();
     var dialogue = find.byKey(const ValueKey('simple'));
-    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(Dialog), findsOneWidget);
     expect(
       find.descendant(of: dialogue, matching: find.text('Article A')),
       findsOneWidget,
@@ -333,7 +416,7 @@ void main() {
     Navigator.of(tester.element(find.byType(ScannerPage))).pop('B');
     await tester.pumpAndSettle();
     final dialogue = find.byKey(const ValueKey('groupe'));
-    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(Dialog), findsOneWidget);
     expect(
       find.descendant(of: dialogue, matching: find.text('Article A')),
       findsNothing,
