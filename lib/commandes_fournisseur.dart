@@ -6,6 +6,7 @@ import 'messages_erreur.dart';
 
 import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -32,6 +33,7 @@ import 'photo_commande.dart';
 import 'police_pdf.dart';
 import 'position_liste.dart';
 import 'recherche_article.dart';
+import 'reception_collaborative.dart';
 import 'reconnaissance_photo.dart';
 import 'selection_fournisseur.dart';
 import 'simulation_objectif.dart';
@@ -2734,47 +2736,57 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     bool lectureSeule = false,
     bool consultation = false,
   }) async {
-    final id = commande['id'].toString();
-    final consultationForcee =
-        !lectureSeule && !_famillePretePourReception(commande);
+    Widget construireReception(
+      Map<String, dynamic> bon, {
+      bool demarrerReception = false,
+    }) {
+      final id = bon['id'].toString();
+      final estInitial = !demarrerReception;
+      final consultationForcee =
+          estInitial && !lectureSeule && !_famillePretePourReception(bon);
+      return ReceptionCommandePage(
+        commande: bon,
+        role: widget.role,
+        marquerLivre:
+            widget.role == 'PROPRIETAIRE' &&
+                bon['archive'] != true &&
+                _peutMarquerLivre(bon)
+            ? marquerLivre
+            : null,
+        repousserLivraison:
+            widget.role == 'PROPRIETAIRE' &&
+                bon['archive'] != true &&
+                bon['statut'] == 'EN_ATTENTE'
+            ? repousserLivraison
+            : null,
+        nomFournisseur: nomFournisseur(
+          bon['fournisseur_id'],
+          reference: bon['reference']?.toString(),
+        ),
+        lectureSeule: (estInitial && lectureSeule) || consultationForcee,
+        consultation: (estInitial && consultation) || consultationForcee,
+        sousBons: commandes
+            .where((element) => element['bon_principal_id']?.toString() == id)
+            .toList(),
+        ouvrirSousBon: ouvrirSousBonPourReception,
+        ouvrirCibleReglement: _ouvrirCibleReglement,
+        exporterPdf: widget.role == 'PROPRIETAIRE' && estInitial && consultation
+            ? () => ouvrirPdf(bon)
+            : null,
+        exporterExcel:
+            widget.role == 'PROPRIETAIRE' && estInitial && consultation
+            ? () => exporterExcel(bon)
+            : null,
+        suivreReception: widget.suivreReception,
+        demarrerReception: demarrerReception,
+        construireReceptionJumelee: (cible) =>
+            construireReception(cible, demarrerReception: true),
+      );
+    }
+
     final actualisee = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(
-        builder: (_) => ReceptionCommandePage(
-          commande: commande,
-          role: widget.role,
-          marquerLivre:
-              widget.role == 'PROPRIETAIRE' &&
-                  commande['archive'] != true &&
-                  _peutMarquerLivre(commande)
-              ? marquerLivre
-              : null,
-          repousserLivraison:
-              widget.role == 'PROPRIETAIRE' &&
-                  commande['archive'] != true &&
-                  commande['statut'] == 'EN_ATTENTE'
-              ? repousserLivraison
-              : null,
-          nomFournisseur: nomFournisseur(
-            commande['fournisseur_id'],
-            reference: commande['reference']?.toString(),
-          ),
-          lectureSeule: lectureSeule || consultationForcee,
-          consultation: consultation || consultationForcee,
-          sousBons: commandes
-              .where((bon) => bon['bon_principal_id']?.toString() == id)
-              .toList(),
-          ouvrirSousBon: ouvrirSousBonPourReception,
-          ouvrirCibleReglement: _ouvrirCibleReglement,
-          exporterPdf: widget.role == 'PROPRIETAIRE' && consultation
-              ? () => ouvrirPdf(commande)
-              : null,
-          exporterExcel: widget.role == 'PROPRIETAIRE' && consultation
-              ? () => exporterExcel(commande)
-              : null,
-          suivreReception: widget.suivreReception,
-        ),
-      ),
+      MaterialPageRoute(builder: (_) => construireReception(commande)),
     );
     if (actualisee == true && mounted) await charger();
   }
@@ -7250,6 +7262,107 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
   }
 }
 
+class _DialogueJumelageReception extends StatefulWidget {
+  const _DialogueJumelageReception({
+    this.code,
+    this.erreurCode,
+    this.chargement = false,
+  });
+
+  final String? code;
+  final String? erreurCode;
+  final bool chargement;
+
+  @override
+  State<_DialogueJumelageReception> createState() =>
+      _DialogueJumelageReceptionState();
+}
+
+class _DialogueJumelageReceptionState
+    extends State<_DialogueJumelageReception> {
+  final _controleur = TextEditingController();
+  String? _erreur;
+  bool _enCours = false;
+
+  @override
+  void dispose() {
+    _controleur.dispose();
+    super.dispose();
+  }
+
+  Future<void> _rejoindre() async {
+    final code = _controleur.text;
+    if (code.length != 4) {
+      setState(() => _erreur = 'Saisissez 4 chiffres.');
+      return;
+    }
+    setState(() {
+      _enCours = true;
+      _erreur = null;
+    });
+    try {
+      final id = await Supa.rejoindreReceptionFournisseur(code);
+      if (mounted) Navigator.pop(context, id);
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _erreur = texteErreur(error);
+          _enCours = false;
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Rejoindre une réception'),
+    content: SizedBox(
+      width: 340,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Code de cette réception'),
+          const SizedBox(height: 8),
+          SelectableText(
+            widget.code?.split('').join('  ') ??
+                (widget.chargement
+                    ? 'Chargement du code…'
+                    : widget.erreurCode ?? 'Indisponible'),
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: widget.code == null ? 13 : 26,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 20),
+          TextField(
+            controller: _controleur,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            maxLength: 4,
+            decoration: InputDecoration(
+              labelText: 'Code à 4 chiffres',
+              errorText: _erreur,
+              border: const OutlineInputBorder(),
+            ),
+          ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: _enCours ? null : () => Navigator.pop(context),
+        child: const Text('FERMER'),
+      ),
+      FilledButton(
+        onPressed: _enCours ? null : _rejoindre,
+        child: const Text('REJOINDRE'),
+      ),
+    ],
+  );
+}
+
 class ReceptionCommandePage extends StatefulWidget {
   const ReceptionCommandePage({
     super.key,
@@ -7267,6 +7380,8 @@ class ReceptionCommandePage extends StatefulWidget {
     this.suivreReception,
     this.nomFournisseur,
     this.rechercherParPhoto,
+    this.demarrerReception = false,
+    this.construireReceptionJumelee,
   });
 
   final Map<String, dynamic> commande;
@@ -7285,18 +7400,21 @@ class ReceptionCommandePage extends StatefulWidget {
   final String? nomFournisseur;
   final Future<Produit?> Function(BuildContext, List<Produit>)?
   rechercherParPhoto;
+  final bool demarrerReception;
+  final Widget Function(Map<String, dynamic>)? construireReceptionJumelee;
 
   @override
   State<ReceptionCommandePage> createState() => _ReceptionCommandePageState();
 }
 
 class _ReceptionCommandePageState extends State<ReceptionCommandePage>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, RouteAware {
   List<Map<String, dynamic>> lignes = [];
   bool chargement = true;
   bool scanEnCours = false;
   String? erreur;
   String? _ligneAnimee;
+  Set<String> _lignesAnimees = {};
   late final AnimationController _animationScan;
   Timer? _verificationPeriodique;
   bool _autorisationReception = false;
@@ -7311,8 +7429,18 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
   bool _actionsLivraisonTerminees = false;
   bool _actionLivraisonEnCours = false;
   bool _recherchePhotoEnCours = false;
+  PageRoute<dynamic>? _routeReception;
   bool _modeReception = false;
   bool _scannerReceptionVisible = false;
+  bool _reordonnerLigneLocale = false;
+  bool _demarrageReceptionEffectue = false;
+  String _filtreReception = 'TOUS';
+  PresenceReception? _presenceReception;
+  String? _codeReception;
+  String? _erreurCodeReception;
+  bool _chargementCodeReception = false;
+  Future<void>? _requeteCodeReception;
+  Timer? _actualisationTempsScan;
   final ScrollController _defilementReception = ScrollController();
   final TextEditingController _controleurRechercheReception =
       TextEditingController();
@@ -7331,12 +7459,30 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
   void initState() {
     super.initState();
     _commande = Map.of(widget.commande);
+    if (Supa.client.auth.currentUser != null &&
+        ['PROPRIETAIRE', 'GESTIONNAIRE'].contains(widget.role)) {
+      _presenceReception = PresenceReception(commandeId)..demarrer();
+    }
     _animationScan = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 650),
     );
+    _actualisationTempsScan = Timer.periodic(const Duration(seconds: 10), (_) {
+      if (mounted && lignes.any((ligne) => ligne['dernier_scan_le'] != null)) {
+        setState(() {});
+      }
+    });
     unawaited(chargerLignes());
-    if (!widget.lectureSeule) {
+    if (widget.role == 'PROPRIETAIRE' && receptionOuverte) {
+      unawaited(_chargerCodeReception());
+      if (widget.demarrerReception) {
+        _demarrageReceptionEffectue = true;
+        _modeReception = true;
+        _scannerReceptionVisible = scannerCodeBarresDisponible;
+        _presenceReception?.definirScan(_scannerReceptionVisible);
+      }
+    }
+    if (['PROPRIETAIRE', 'GESTIONNAIRE'].contains(widget.role)) {
       _suiviReception =
           (widget.suivreReception ?? Supa.suivreReceptionFournisseur)(
             commandeId,
@@ -7353,6 +7499,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                   _etatCommandeDisponible = false;
                   _modeReception = false;
                   _scannerReceptionVisible = false;
+                  _presenceReception?.definirScan(false);
+                  _codeReception = null;
                   _erreurSynchronisation = texteErreur(error);
                 });
               }
@@ -7369,9 +7517,29 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<dynamic> && route != _routeReception) {
+      if (_routeReception != null) routeObserverReception.unsubscribe(this);
+      _routeReception = route;
+      routeObserverReception.subscribe(this, route);
+    }
+  }
+
+  @override
+  void didPushNext() => _presenceReception?.definirVisible(false);
+
+  @override
+  void didPopNext() => _presenceReception?.definirVisible(true);
+
+  @override
   void dispose() {
+    routeObserverReception.unsubscribe(this);
     _verificationPeriodique?.cancel();
+    _actualisationTempsScan?.cancel();
     unawaited(_suiviReception?.cancel());
+    _presenceReception?.dispose();
     _animationScan.dispose();
     _controleurRechercheReception.dispose();
     _defilementReception.dispose();
@@ -7394,9 +7562,17 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
         if (!autorisee) {
           _modeReception = false;
           _scannerReceptionVisible = false;
+          _presenceReception?.definirScan(false);
+          _codeReception = null;
+        } else if (widget.demarrerReception && !_demarrageReceptionEffectue) {
+          _demarrageReceptionEffectue = true;
+          _modeReception = true;
+          _scannerReceptionVisible = scannerCodeBarresDisponible;
+          _presenceReception?.definirScan(_scannerReceptionVisible);
         }
         _erreurAutorisation = null;
       });
+      if (autorisee && receptionOuverte) unawaited(_chargerCodeReception());
       return autorisee;
     } catch (error) {
       if (mounted && generation == _generationAutorisation) {
@@ -7404,6 +7580,7 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
           _autorisationReception = false;
           _modeReception = false;
           _scannerReceptionVisible = false;
+          _presenceReception?.definirScan(false);
           _erreurAutorisation = texteErreur(error);
         });
       }
@@ -7425,24 +7602,26 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
             !['EN_ATTENTE', 'PARTIELLE'].contains(commande['statut'])) {
           _modeReception = false;
           _scannerReceptionVisible = false;
+          _presenceReception?.definirScan(false);
+          _codeReception = null;
         }
         _etatCommandeDisponible = true;
         _erreurSynchronisation = null;
       });
+      if (receptionOuverte) unawaited(_chargerCodeReception());
     } catch (error) {
       if (!mounted || generation != _generationCommande) return;
       setState(() {
         _etatCommandeDisponible = false;
         _modeReception = false;
         _scannerReceptionVisible = false;
+        _presenceReception?.definirScan(false);
         _erreurSynchronisation = texteErreur(error);
       });
     }
   }
 
   int _quantiteRecueAffichee(Map<String, dynamic> ligne) {
-    final quantiteCommandee = (ligne['qte_commandee'] as num?)?.toInt() ?? 0;
-    if (_commande['statut'] == 'RECUE') return quantiteCommandee;
     return (ligne['qte_recue'] as num?)?.toInt() ?? 0;
   }
 
@@ -7491,11 +7670,30 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     try {
       final resultat = await Supa.getLignesCommandeFournisseur(commandeId);
       if (!mounted || generation != _generationLignes) return;
+      final lignesModifiees = <String>{};
+      if (!chargement) {
+        final anciennes = {for (final ligne in lignes) ligne['id']: ligne};
+        for (final ligne in resultat) {
+          final ancienne = anciennes[ligne['id']];
+          if (ligne['id'] != null &&
+              ancienne != null &&
+              (ligne['qte_recue'] as num? ?? 0) >
+                  (ancienne['qte_recue'] as num? ?? 0)) {
+            lignesModifiees.add(ligne['id'].toString());
+          }
+        }
+      }
       setState(() {
         lignes = resultat;
         chargement = false;
         erreur = null;
+        if (lignesModifiees.isNotEmpty) {
+          _lignesAnimees = lignesModifiees;
+          _ligneAnimee = lignesModifiees.last;
+          _reordonnerLigneLocale = false;
+        }
       });
+      if (lignesModifiees.isNotEmpty) _animationScan.forward(from: 0);
     } catch (error) {
       if (!mounted || generation != _generationLignes) return;
       setState(() {
@@ -7509,11 +7707,105 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     await widget.ouvrirSousBon?.call(sousBon);
   }
 
+  Future<void> _chargerCodeReception({bool reessayer = false}) async {
+    final requeteEnCours = _requeteCodeReception;
+    if (requeteEnCours != null) return requeteEnCours;
+    if (_presenceReception == null ||
+        !receptionOuverte ||
+        _chargementCodeReception ||
+        _codeReception != null ||
+        (_erreurCodeReception != null && !reessayer)) {
+      return;
+    }
+    _chargementCodeReception = true;
+    final requete = () async {
+      try {
+        final code = await Supa.codeReceptionFournisseur(commandeId);
+        if (!mounted || !receptionOuverte) return;
+        setState(() {
+          _codeReception = code;
+          _erreurCodeReception = null;
+        });
+      } catch (error) {
+        if (mounted) setState(() => _erreurCodeReception = texteErreur(error));
+      }
+    }();
+    _requeteCodeReception = requete;
+    try {
+      await requete;
+    } finally {
+      _chargementCodeReception = false;
+      _requeteCodeReception = null;
+    }
+  }
+
+  Future<void> _afficherJumelage() async {
+    final chargement = _chargerCodeReception(reessayer: true);
+    final cible = await showDialog<String>(
+      context: context,
+      builder: (_) => FutureBuilder<void>(
+        future: chargement,
+        builder: (_, etat) => _DialogueJumelageReception(
+          code: _codeReception,
+          erreurCode: _erreurCodeReception,
+          chargement: etat.connectionState != ConnectionState.done,
+        ),
+      ),
+    );
+    if (!mounted || cible == null) return;
+    if (cible == commandeId) {
+      if (await _autoriserAction() && mounted && receptionOuverte) {
+        setState(() => _modeReception = true);
+        if (scannerCodeBarresDisponible) await scannerArticle();
+      }
+      return;
+    }
+    try {
+      final commande = await Supa.getCommandeFournisseurPourReception(cible);
+      if (!mounted) return;
+      final modifie = await Navigator.push<bool>(
+        context,
+        MaterialPageRoute(
+          builder: (_) =>
+              widget.construireReceptionJumelee?.call(commande) ??
+              ReceptionCommandePage(
+                commande: commande,
+                role: widget.role,
+                suivreReception: widget.suivreReception,
+                rechercherParPhoto: widget.rechercherParPhoto,
+                demarrerReception: true,
+              ),
+        ),
+      );
+      if (modifie == true && mounted) Navigator.pop(context, true);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Impossible de rejoindre : ${texteErreur(error)}'),
+          ),
+        );
+      }
+    }
+  }
+
+  String _dateDernierScan(dynamic valeur) {
+    final date = DateTime.tryParse(valeur?.toString() ?? '');
+    if (date == null) return '';
+    final secondes = DateTime.now().difference(date.toLocal()).inSeconds;
+    if (secondes <= 0) return 'à l’instant';
+    if (secondes < 60) return 'il y a $secondes s';
+    if (secondes < 3600) return 'il y a ${secondes ~/ 60} min';
+    if (secondes < 86400) return 'il y a ${secondes ~/ 3600} h';
+    return 'il y a ${secondes ~/ 86400} j';
+  }
+
   Future<void> scannerArticle() async {
     if (!await _autoriserAction() || !mounted || !receptionOuverte) return;
     setState(() {
       _controleurRechercheReception.clear();
       _scannerReceptionVisible = true;
+      _presenceReception?.definirScan(true);
     });
   }
 
@@ -7592,6 +7884,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     }
     setState(() {
       _ligneAnimee = index >= 0 ? lignes[index]['id'].toString() : null;
+      _lignesAnimees = !animer || _ligneAnimee == null ? {} : {_ligneAnimee!};
+      _reordonnerLigneLocale = true;
     });
     if (_scannerReceptionVisible) {
       _controleurRechercheReception.clear();
@@ -8036,12 +8330,26 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
     final compactToolbar = MediaQuery.sizeOf(context).width < 600;
     final modeReception = receptionOuverte && _modeReception;
     final scannerOuvert = modeReception && _scannerReceptionVisible;
-    final lignesAffichees = scannerOuvert && _ligneAnimee != null
+    final lignesFiltrees = lignes.where((ligne) {
+      final recu = _quantiteRecueAffichee(ligne);
+      final commande = (ligne['qte_commandee'] as num?)?.toInt() ?? 0;
+      return switch (_filtreReception) {
+        'COMPLETS' => recu >= commande,
+        'EN_ATTENTE' => recu < commande,
+        _ => true,
+      };
+    }).toList();
+    final lignesAffichees =
+        scannerOuvert && _ligneAnimee != null && _reordonnerLigneLocale
         ? [
-            ...lignes.where((ligne) => ligne['id'].toString() == _ligneAnimee),
-            ...lignes.where((ligne) => ligne['id'].toString() != _ligneAnimee),
+            ...lignesFiltrees.where(
+              (ligne) => ligne['id'].toString() == _ligneAnimee,
+            ),
+            ...lignesFiltrees.where(
+              (ligne) => ligne['id'].toString() != _ligneAnimee,
+            ),
           ]
-        : lignes;
+        : lignesFiltrees;
     final occupe = scanEnCours || _recherchePhotoEnCours;
     Widget actionBarre(String tooltip, IconData icone, VoidCallback? action) =>
         IconButton(
@@ -8077,40 +8385,72 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
         backgroundColor: Colors.white,
         foregroundColor: bleuNuit,
         actions: [
-          if (widget.marquerLivre != null && !_actionsLivraisonTerminees)
-            Tooltip(
-              message: 'Marquer comme livrée',
-              child: TextButton.icon(
-                onPressed: _actionLivraisonEnCours
-                    ? null
-                    : _marquerCommandeLivree,
-                icon: const Icon(Icons.local_shipping_outlined, size: 18),
-                label: const Text('Livrer'),
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  visualDensity: VisualDensity.compact,
-                ),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: math.max(0, MediaQuery.sizeOf(context).width - 72),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if ([
+                    'PROPRIETAIRE',
+                    'GESTIONNAIRE',
+                  ].contains(widget.role)) ...[
+                    if (_presenceReception != null)
+                      AvatarsReception(presence: _presenceReception!),
+                    IconButton(
+                      tooltip: 'Rejoindre / partager le code',
+                      icon: const Icon(Icons.phonelink_ring_outlined),
+                      onPressed: _afficherJumelage,
+                    ),
+                  ],
+                  if (widget.marquerLivre != null &&
+                      !_actionsLivraisonTerminees)
+                    Tooltip(
+                      message: 'Marquer comme livrée',
+                      child: TextButton.icon(
+                        onPressed: _actionLivraisonEnCours
+                            ? null
+                            : _marquerCommandeLivree,
+                        icon: const Icon(
+                          Icons.local_shipping_outlined,
+                          size: 18,
+                        ),
+                        label: const Text('Livrer'),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ),
+                  if (widget.repousserLivraison != null &&
+                      !_actionsLivraisonTerminees)
+                    Tooltip(
+                      message: 'Repousser la livraison',
+                      child: TextButton.icon(
+                        onPressed: _actionLivraisonEnCours
+                            ? null
+                            : _repousserCommande,
+                        icon: const Icon(Icons.event_repeat, size: 18),
+                        label: const Text('Reporter'),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(0, 48),
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
+                    ),
+                  IconButton(
+                    tooltip: 'Partager le bon de commande',
+                    icon: const Icon(Icons.share),
+                    onPressed: _partagerLien,
+                  ),
+                ],
               ),
             ),
-          if (widget.repousserLivraison != null && !_actionsLivraisonTerminees)
-            Tooltip(
-              message: 'Repousser la livraison',
-              child: TextButton.icon(
-                onPressed: _actionLivraisonEnCours ? null : _repousserCommande,
-                icon: const Icon(Icons.event_repeat, size: 18),
-                label: const Text('Reporter'),
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  visualDensity: VisualDensity.compact,
-                ),
-              ),
-            ),
-          IconButton(
-            tooltip: 'Partager le bon de commande',
-            icon: const Icon(Icons.share),
-            onPressed: _partagerLien,
           ),
         ],
       ),
@@ -8125,6 +8465,35 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
           : Column(
               children: [
                 if (scannerOuvert)
+                  Material(
+                    color: Colors.white,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 4,
+                      ),
+                      child: Row(
+                        children: [
+                          Text(
+                            'Code : ${_codeReception ?? '—'}',
+                            style: const TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(width: 8),
+                          if (_presenceReception != null)
+                            AvatarsReception(presence: _presenceReception!),
+                          Expanded(
+                            child: Text(
+                              '${lignes.where((l) => _quantiteRecueAffichee(l) >= ((l['qte_commandee'] as num?)?.toInt() ?? 0)).length}/${lignes.length} complets',
+                              textAlign: TextAlign.end,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (scannerOuvert)
                   SizedBox(
                     height: 220,
                     child: ScannerPage(
@@ -8135,8 +8504,10 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                       cadrageCentral: true,
                       integre: true,
                       delaiEntreScans: const Duration(seconds: 5),
-                      fermer: () =>
-                          setState(() => _scannerReceptionVisible = false),
+                      fermer: () => setState(() {
+                        _scannerReceptionVisible = false;
+                        _presenceReception?.definirScan(false);
+                      }),
                     ),
                   ),
                 Expanded(
@@ -8238,6 +8609,22 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                         'POINTAGE DE LA RÉCEPTION',
                         style: TextStyle(fontWeight: FontWeight.w900),
                       ),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          for (final filtre in const [
+                            ('TOUS', 'Tous'),
+                            ('EN_ATTENTE', 'À recevoir'),
+                            ('COMPLETS', 'Complets'),
+                          ])
+                            ChoiceChip(
+                              label: Text(filtre.$2),
+                              selected: _filtreReception == filtre.$1,
+                              onSelected: (_) =>
+                                  setState(() => _filtreReception = filtre.$1),
+                            ),
+                        ],
+                      ),
                       _ListeArticlesFamille<Map<String, dynamic>>(
                         articles: lignesAffichees,
                         texteRecherche: (ligne) =>
@@ -8281,6 +8668,7 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                                   : () => setState(() {
                                       _modeReception = false;
                                       _scannerReceptionVisible = false;
+                                      _presenceReception?.definirScan(false);
                                     }),
                             ),
                           ],
@@ -8299,7 +8687,9 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                           animation: _animationScan,
                           builder: (context, child) {
                             final actif =
-                                ligne['id'].toString() == _ligneAnimee &&
+                                _lignesAnimees.contains(
+                                  ligne['id'].toString(),
+                                ) &&
                                 _animationScan.value < 1;
                             final progression = _animationScan.value;
                             final deplacement = actif
@@ -8393,6 +8783,34 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                                     ),
                                   ),
                                   Text('Restant : ${commande - recu}'),
+                                  Text(
+                                    recu >= commande
+                                        ? '✓ Vérifié / Complet'
+                                        : recu > 0
+                                        ? 'Réception partielle'
+                                        : 'À recevoir',
+                                    style: TextStyle(
+                                      color: recu >= commande
+                                          ? Colors.green.shade700
+                                          : recu > 0
+                                          ? Colors.blue.shade700
+                                          : Colors.orange.shade800,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  SizedBox(
+                                    height: 16,
+                                    child: ligne['dernier_scan_le'] == null
+                                        ? null
+                                        : Text(
+                                            'Dernier scan : ${ligne['dernier_scan_initiales'] ?? '—'} · '
+                                            '${_dateDernierScan(ligne['dernier_scan_le'])}',
+                                            style: const TextStyle(
+                                              fontSize: 11,
+                                              color: Colors.black54,
+                                            ),
+                                          ),
+                                  ),
                                   const SizedBox(height: 8),
                                   ClipRRect(
                                     borderRadius: BorderRadius.circular(6),

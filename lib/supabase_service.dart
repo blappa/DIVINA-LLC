@@ -31,6 +31,7 @@ class ArticleScanVente {
 
 class Supa {
   static final client = Supabase.instance.client;
+  static int _numeroSuiviReception = 0;
   static final Map<String, ({String url, DateTime expireLe})>
   _urlsImagesSignees = {};
   static final Map<String, Future<String>> _urlImageEnCours = {};
@@ -2201,7 +2202,8 @@ class Supa {
     RealtimeChannel? canal;
     controleur = StreamController<void>(
       onListen: () {
-        canal = client.channel('reception-fournisseur-$commandeId')
+        final numero = _numeroSuiviReception++;
+        canal = client.channel('reception-fournisseur-$commandeId-$numero')
           ..onPostgresChanges(
             event: PostgresChangeEvent.insert,
             schema: 'public',
@@ -2243,6 +2245,31 @@ class Supa {
       },
     );
     return controleur.stream;
+  }
+
+  static Future<String> codeReceptionFournisseur(String commandeId) async {
+    final code = await client.rpc(
+      'code_reception_fournisseur',
+      params: {'p_commande_id': commandeId},
+    );
+    if (code is! String || !RegExp(r'^\d{4}$').hasMatch(code)) {
+      throw StateError('Code de réception invalide.');
+    }
+    return code;
+  }
+
+  static Future<String> rejoindreReceptionFournisseur(String code) async {
+    final commande = await client.rpc(
+      'rejoindre_reception_fournisseur',
+      params: {'p_code': code},
+    );
+    if (commande is! String || commande.isEmpty) {
+      throw StateError(
+        'Code invalide, expiré ou inaccessible, ou trop de tentatives. '
+        'Vérifiez le code et réessayez plus tard.',
+      );
+    }
+    return commande;
   }
 
   static Future<Map<String, dynamic>> receptionnerLigneCommande(

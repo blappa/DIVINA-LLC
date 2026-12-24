@@ -20,6 +20,7 @@ import 'messages_erreur.dart';
 import 'notification_service.dart';
 import 'navigation_notifications.dart';
 import 'liens_partage.dart';
+import 'reception_collaborative.dart';
 
 const _supabaseUrl = 'https://vwptkubdxljzrvzmqfgf.supabase.co';
 const _supabasePublishableKey =
@@ -277,6 +278,7 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorObservers: [routeObserverReception],
       debugShowCheckedModeBanner: false,
       title: 'DIVINA LLC',
       theme: ThemeData(

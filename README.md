@@ -83,6 +83,13 @@ the top and is highlighted. Barcode and photo search can locate a line without
 receiving it; use + to receive or − to undo one unit before closing reception.
 Undo adjusts stock and records a stock movement, and is refused if stock is
 insufficient. Supplier reception barcode sheets are available to both roles.
+The reception header shares a four-digit code for joining an open order.
+Participants must be authenticated owners or authorized managers who can see
+the order's group; the code does not grant additional access. This deployment
+uses one Supabase project per company. The code expires on validation, and
+repeated failed attempts are temporarily limited. Connected viewers and active
+scanners appear beside the code; received quantities and the latest scanner are
+synchronized across screens. Filters distinguish completed and pending lines.
 
 All owners can access the shared treasury balances regardless of their group;
 treasury history remains subject to existing group visibility rules.
