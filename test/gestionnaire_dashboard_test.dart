@@ -174,6 +174,8 @@ void main() {
       'https://example.invalid/auth/v1/verify?token=test&type=invite';
   var invitationManuelle = false;
   var affectations = 0;
+  final modificationsGroupe = <Map<String, dynamic>>[];
+  var echecModificationGroupe = false;
   Map<String, dynamic>? modificationArticle;
   Map<String, dynamic>? importParCode;
   var photoImportDejaPresente = false;
@@ -187,6 +189,11 @@ void main() {
   var echecPhotoNumero = 0;
   Map<String, dynamic>? photoModifiee;
   var erreurArticles = false;
+  final approvisionnementsAlertes = <Map<String, dynamic>>[];
+  var indicateursGroupe = <String, Object>{
+    'ventes': <Object>[],
+    'depenses': <Object>[],
+  };
 
   setUpAll(() async {
     await Supabase.initialize(
@@ -241,6 +248,8 @@ void main() {
           );
         }
         switch (request.url.path) {
+          case '/rest/v1/rpc/dashboard_gestionnaire_groupe':
+            data = indicateursGroupe;
           case '/rest/v1/rpc/get_taux_change_usd':
             data = 600;
           case '/rest/v1/rpc/importer_articles_par_code':
@@ -326,6 +335,21 @@ void main() {
             data = [
               {'code': '001', 'fournisseur_id': 'f1'},
             ];
+          case '/rest/v1/rpc/demander_approvisionnement':
+            approvisionnementsAlertes.add(
+              jsonDecode(request.body) as Map<String, dynamic>,
+            );
+            data = {'reference': 'DEM-1'};
+          case '/rest/v1/rpc/enregistrer_approvisionnement_devise':
+            approvisionnementsAlertes.add(
+              jsonDecode(request.body) as Map<String, dynamic>,
+            );
+            data = {
+              'quantite': 5,
+              'prix_achat': 400,
+              'prix_vente': 900,
+              'fournisseur_localisation': 'CAMEROUN',
+            };
           case '/rest/v1/rpc/modifier_article_fournisseur':
             modificationArticle =
                 jsonDecode(request.body) as Map<String, dynamic>;
@@ -386,12 +410,26 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        if (request.url.path == '/rest/v1/rpc/modifier_employe_et_groupe') {
+          modificationsGroupe.add(
+            jsonDecode(request.body) as Map<String, dynamic>,
+          );
+          return http.Response(
+            echecModificationGroupe
+                ? '{"message":"Modification indisponible"}'
+                : 'null',
+            echecModificationGroupe ? 400 : 200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path == '/functions/v1/create-employee') {
           invitations++;
           final saisie = jsonDecode(request.body) as Map<String, dynamic>;
           expect(saisie['invitation_mode'], 'manual');
           if (invitationManuelle) {
             expect(saisie['role'], 'GESTIONNAIRE');
+            expect(saisie['groupe_id'], 'groupe-a');
             return http.Response(
               jsonEncode({
                 'employee': {...saisie, 'id': 'nouveau', 'actif': true},
@@ -1144,6 +1182,49 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('le dashboard affiche seulement les montants reçus du groupe', (
+    tester,
+  ) async {
+    final anciennesVentes = Donnees.ventesJour;
+    final anciennesDepenses = Donnees.depenses;
+    indicateursGroupe = {
+      'ventes': [
+        {'vendeuse': 'Alice', 'total': 6000},
+        {'vendeuse': 'Bob', 'total': 4000},
+      ],
+      'depenses': [
+        {'montant': 3000},
+      ],
+    };
+    Donnees.ventesJour = [
+      {'vendeuse': 'Autre groupe', 'total': 90000},
+    ];
+    Donnees.depenses = [
+      {'montant': 90000, 'montant_recompense': 5000, 'recompensee': true},
+    ];
+    addTearDown(() {
+      Donnees.ventesJour = anciennesVentes;
+      Donnees.depenses = anciennesDepenses;
+      indicateursGroupe = {'ventes': <Object>[], 'depenses': <Object>[]};
+    });
+    await tester.pumpWidget(const MaterialApp(home: GestionnairePage()));
+    await tester.pumpAndSettle();
+    expect(find.text('10000 FCFA'), findsOneWidget);
+    expect(find.text('3000 FCFA'), findsOneWidget);
+    expect(find.text('90000 FCFA'), findsNothing);
+    expect(find.text('Autre groupe'), findsNothing);
+    expect(find.text('Alice'), findsOneWidget);
+    expect(find.text('Bob'), findsOneWidget);
+    final dynamic etat = tester.state(find.byType(GestionnairePage));
+    etat.voirRapport();
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Ventes : 10000 FCFA\nDepenses : 3000 FCFA\nSolde : 7000 FCFA'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Récompenses'), findsNothing);
+  });
+
   testWidgets('conserve les listes quand elles contiennent des données', (
     tester,
   ) async {
@@ -1168,6 +1249,17 @@ void main() {
     Donnees.depenses = [
       {'libelle': 'Transport', 'montant': 100, 'created_at': date},
     ];
+    indicateursGroupe = {
+      'ventes': [
+        {'vendeuse': 'Alice', 'total': 900},
+      ],
+      'depenses': [
+        {'montant': 100},
+      ],
+    };
+    addTearDown(() {
+      indicateursGroupe = {'ventes': <Object>[], 'depenses': <Object>[]};
+    });
 
     await tester.pumpWidget(const MaterialApp(home: GestionnairePage()));
     await tester.pumpAndSettle();
@@ -1262,6 +1354,86 @@ void main() {
       expect(find.byType(ApprovisionnementPage), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+  }
+
+  for (final proprietaire in [false, true]) {
+    for (final enregistrer in [false, true]) {
+      testWidgets(
+        'alerte mobile ${proprietaire ? "propriétaire" : "gestionnaire"} : '
+        '${enregistrer ? "enregistrer" : "fermer"} revient au dashboard',
+        (tester) async {
+          tester.view.physicalSize = const Size(390, 844);
+          tester.view.devicePixelRatio = 1;
+          final anciensProduits = Donnees.produits;
+          final anciensApprovisionnements = Donnees.approvisionnements;
+          Donnees.produits = [
+            Produit(
+              '001',
+              'Article alerte',
+              900,
+              2,
+              'Divers',
+              400,
+              localisationFournisseur: 'CAMEROUN',
+            ),
+          ];
+          Donnees.approvisionnements = [];
+          approvisionnementsAlertes.clear();
+          addTearDown(() {
+            tester.view.resetPhysicalSize();
+            tester.view.resetDevicePixelRatio();
+            Donnees.produits = anciensProduits;
+            Donnees.approvisionnements = anciensApprovisionnements;
+            approvisionnementsAlertes.clear();
+          });
+          await tester.pumpWidget(
+            MaterialApp(
+              home: proprietaire
+                  ? const ProprietairePage()
+                  : const GestionnairePage(),
+            ),
+          );
+          await tester.pumpAndSettle();
+          ScaffoldMessenger.of(
+            tester.element(
+              find.byType(proprietaire ? ProprietairePage : GestionnairePage),
+            ),
+          ).clearSnackBars();
+          await tester.pumpAndSettle();
+          final bouton = proprietaire
+              ? find.widgetWithText(OutlinedButton, 'Approvisionner')
+              : find.widgetWithText(TextButton, 'Appro.');
+          await tester.ensureVisible(bouton);
+          await tester.pumpAndSettle();
+          await tester.tap(bouton);
+          await tester.pumpAndSettle();
+          expect(find.byType(Dialog), findsOneWidget);
+          if (enregistrer) {
+            await tester.enterText(
+              find.widgetWithText(TextField, 'Quantité reçue *'),
+              '3',
+            );
+            await tester.ensureVisible(find.text('VALIDER APPROVISIONNEMENT'));
+            await tester.tap(find.text('VALIDER APPROVISIONNEMENT'));
+          } else {
+            await tester.tap(find.byTooltip('Fermer la saisie'));
+          }
+          await tester.pumpAndSettle();
+          expect(find.byType(Dialog), findsNothing);
+          expect(find.byType(ApprovisionnementPage), findsNothing);
+          expect(
+            find.byType(proprietaire ? ProprietairePage : GestionnairePage),
+            findsOneWidget,
+          );
+          expect(approvisionnementsAlertes, hasLength(enregistrer ? 1 : 0));
+          if (enregistrer) {
+            expect(approvisionnementsAlertes.single['p_code'], '001');
+            expect(approvisionnementsAlertes.single['p_quantite'], 3);
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
   }
 
   testWidgets('alertes stock : scanner mobile et recherche exacte', (
@@ -2519,7 +2691,7 @@ void main() {
   );
 
   testWidgets(
-    'invitation manuelle du gestionnaire avec reprise du groupe et copie',
+    'invitation manuelle du gestionnaire exige un groupe et permet la copie',
     (tester) async {
       invitationManuelle = true;
       invitations = affectations = 0;
@@ -2545,6 +2717,13 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('GESTIONNAIRE').last);
       await tester.pumpAndSettle();
+      await tester.tap(find.text('ENREGISTRER'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Un groupe est obligatoire pour un gestionnaire.'),
+        findsOneWidget,
+      );
+      expect(invitations, 0);
       await tester.tap(find.byKey(const Key('employe-groupe')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('A').last);
@@ -2561,11 +2740,9 @@ void main() {
       }
 
       await tester.tap(find.text('ENREGISTRER'));
-      await attendre('RÉESSAYER');
-      await tester.tap(find.text('RÉESSAYER'));
       await attendre('COPIER LE LIEN');
       expect(invitations, 1);
-      expect(affectations, 2);
+      expect(affectations, 0);
       expect(
         GestionEmployes.liste.singleWhere((e) => e.id == 'nouveau').groupeId,
         'groupe-a',
@@ -2580,4 +2757,55 @@ void main() {
       await tester.pumpAndSettle();
     },
   );
+
+  testWidgets('modifie le rôle et le groupe ensemble et permet de réessayer', (
+    tester,
+  ) async {
+    invitationManuelle = true;
+    echecModificationGroupe = true;
+    modificationsGroupe.clear();
+    final employe = Employe(
+      id: 'existant',
+      prenom: 'Alice',
+      nom: 'Martin',
+      email: 'test@example.invalid',
+      role: 'VENDEUR',
+      actif: true,
+      dateEntree: '2026-01-01',
+    );
+    addTearDown(() {
+      invitationManuelle = false;
+      echecModificationGroupe = false;
+      modificationsGroupe.clear();
+    });
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    final dynamic proprietaire = tester.state(find.byType(ProprietairePage));
+    unawaited(proprietaire.employe(employe) as Future<void>);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VENDEUR').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('GESTIONNAIRE').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('employe-groupe')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Impossible d’enregistrer'), findsOneWidget);
+    expect(employe.role, 'VENDEUR');
+    expect(employe.groupeId, isNull);
+    expect(modificationsGroupe, hasLength(1));
+    expect(modificationsGroupe.single['p_role'], 'GESTIONNAIRE');
+    expect(modificationsGroupe.single['p_groupe_id'], 'groupe-a');
+
+    echecModificationGroupe = false;
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(modificationsGroupe, hasLength(2));
+    expect(employe.role, 'GESTIONNAIRE');
+    expect(employe.groupeId, 'groupe-a');
+    expect(find.text('Modifier Alice'), findsNothing);
+  });
 }

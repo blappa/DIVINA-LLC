@@ -35,6 +35,7 @@ Uint8List creerClasseurExcel({
   List<XlsxEmbeddedImage> images = const [],
   List<XlsxHyperlink> hyperlinks = const [],
   String nomFeuille = 'Bon de commande',
+  bool ancrerImagesSurUneCellule = false,
 }) {
   if (headers.isEmpty || rows.any((row) => row.length != headers.length)) {
     throw ArgumentError(
@@ -195,17 +196,19 @@ ${worksheetRelationships.join()}
       drawingRelations.add(
         '<Relationship Id="$relationshipId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/$imageName"/>',
       );
-      drawingPictures.add('''
-<xdr:twoCellAnchor editAs="oneCell">
-<xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>$excelRow</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
-<xdr:to><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${excelRow + 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
+      drawingPictures.add(
+        '''
+${ancrerImagesSurUneCellule ? '<xdr:oneCellAnchor>' : '<xdr:twoCellAnchor editAs="oneCell">'}
+<xdr:from><xdr:col>0</xdr:col><xdr:colOff>${ancrerImagesSurUneCellule ? 63500 : 0}</xdr:colOff><xdr:row>$excelRow</xdr:row><xdr:rowOff>${ancrerImagesSurUneCellule ? 63500 : 0}</xdr:rowOff></xdr:from>
+${ancrerImagesSurUneCellule ? '<xdr:ext cx="1016000" cy="635000"/>' : '<xdr:to><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${excelRow + 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'}
 <xdr:pic>
-<xdr:nvPicPr><xdr:cNvPr id="${index + 1}" name="Article ${index + 1}"$description/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>
-<xdr:blipFill><a:blip r:embed="$relationshipId"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
-<xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="548640"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
+<xdr:nvPicPr><xdr:cNvPr id="${index + 1}" name="Article ${index + 1}"$description/>${ancrerImagesSurUneCellule ? '<xdr:cNvPicPr preferRelativeResize="0"/>' : '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr>'}</xdr:nvPicPr>
+<xdr:blipFill><a:blip ${ancrerImagesSurUneCellule ? 'cstate="print" ' : ''}r:embed="$relationshipId"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
+<xdr:spPr>${ancrerImagesSurUneCellule ? '' : '<a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="548640"/></a:xfrm>'}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${ancrerImagesSurUneCellule ? '<a:noFill/>' : ''}</xdr:spPr>
 </xdr:pic>
-<xdr:clientData/>
-</xdr:twoCellAnchor>''');
+${ancrerImagesSurUneCellule ? '<xdr:clientData fLocksWithSheet="0"/>' : '<xdr:clientData/>'}
+${ancrerImagesSurUneCellule ? '</xdr:oneCellAnchor>' : '</xdr:twoCellAnchor>'}''',
+      );
     }
     addText(
       'xl/drawings/drawing1.xml',

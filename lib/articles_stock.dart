@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:share_plus/share_plus.dart';
@@ -17,6 +19,8 @@ import 'heure_cameroun.dart';
 import 'export_articles_stock.dart';
 import 'recherche_article.dart';
 import 'supabase_service.dart';
+
+enum _DestinationExportArticles { enregistrer, partager }
 
 class ArticlesStockPage extends StatefulWidget {
   const ArticlesStockPage({
@@ -277,6 +281,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     final selection = <ChampExportArticle>{
       ChampExportArticle.photo,
       ChampExportArticle.code,
+      ChampExportArticle.nom,
       ChampExportArticle.quantite,
     };
     final champs = ChampExportArticle.values
@@ -334,24 +339,62 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
       ),
     );
     if (confirmer != true || !mounted) return;
+    final destination = await showModalBottomSheet<_DestinationExportArticles>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.save_alt),
+              title: const Text('Enregistrer'),
+              onTap: () => Navigator.pop(
+                context,
+                _DestinationExportArticles.enregistrer,
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.share),
+              title: const Text('Partager'),
+              onTap: () =>
+                  Navigator.pop(context, _DestinationExportArticles.partager),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (destination == null || !mounted) return;
     setState(() => _exportEnCours = true);
     try {
       final bytes = await creerExcelArticlesStock(produits, selection);
       const nom = 'articles-stock.xlsx';
-      await SharePlus.instance.share(
-        ShareParams(
-          title: 'Articles & stock',
-          files: [
-            XFile.fromData(
-              bytes,
-              mimeType:
-                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-              name: nom,
+      const mime =
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+      if (destination == _DestinationExportArticles.enregistrer) {
+        final uri = await FilePicker.saveFile(
+          fileName: nom,
+          bytes: bytes,
+          mimeType: mime,
+          dialogTitle: 'Enregistrer $nom',
+        );
+        if (!mounted) return;
+        if (kIsWeb || uri != null) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                kIsWeb ? 'Téléchargement lancé' : 'Fichier enregistré',
+              ),
             ),
-          ],
-          fileNameOverrides: const [nom],
-        ),
-      );
+          );
+        }
+      } else {
+        await SharePlus.instance.share(
+          ShareParams(
+            title: 'Articles & stock',
+            files: [XFile.fromData(bytes, mimeType: mime, name: nom)],
+            fileNameOverrides: const [nom],
+          ),
+        );
+      }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

@@ -367,6 +367,70 @@ void main() {
   });
 
   for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR']) {
+    for (final largeur in [320.0, 1280.0]) {
+      testWidgets('fiche responsive $role à ${largeur.toInt()} px', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(largeur, 1600);
+        tester.view.devicePixelRatio = 1;
+        testEdition = true;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          testEdition = false;
+        });
+        await tester.pumpWidget(
+          MaterialApp(
+            home: DetailCommandeVentePage(
+              role: role,
+              commande: const {
+                'id': 'commande',
+                'reference': 'CV-TEST',
+                'client': 'Alice',
+                'adresse_livraison': 'Adresse',
+                'statut': 'LIVREE',
+                'montant_marchandise': 1200,
+                'frais_livraison': 50,
+                'total': 1250,
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final produits = find.text('Produit');
+        final documents = find.text('Documents associés');
+        final recapitulatif = find.text('Récapitulatif & Paiement');
+        expect(produits, findsOneWidget);
+        expect(documents, findsOneWidget);
+        expect(recapitulatif, findsOneWidget);
+        expect(find.text('Article'), findsOneWidget);
+        expect(find.text('Quantité : 2'), findsOneWidget);
+        expect(find.text('1250 FCFA'), findsOneWidget);
+        if (largeur >= 1024) {
+          expect(
+            tester.getTopLeft(recapitulatif).dx,
+            greaterThan(tester.getTopLeft(produits).dx),
+          );
+        } else {
+          expect(
+            tester.getTopLeft(recapitulatif).dy,
+            greaterThan(tester.getTopLeft(documents).dy),
+          );
+        }
+        await tester.enterText(
+          find.widgetWithText(
+            TextField,
+            'Rechercher un article ou un code-barres',
+          ),
+          'inexistant',
+        );
+        await tester.pump();
+        expect(find.text('Article'), findsNothing);
+        expect(find.text('Aucun article trouvé.'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('coordonnées du client visibles selon le rôle $role', (
       tester,
     ) async {
@@ -396,13 +460,13 @@ void main() {
       final attendu = role == 'PROPRIETAIRE' ? findsOneWidget : findsNothing;
       expect(find.text('Téléphone : 123456789'), attendu);
       expect(find.byType(BoutonWhatsApp), attendu);
-      expect(find.text('Adresse : Adresse'), findsOneWidget);
+      expect(find.text('Adresse'), findsWidgets);
       if (role == 'GESTIONNAIRE') {
         expect(find.text('ÉCRIRE SUR WHATSAPP'), findsNothing);
       }
       if (role == 'VENDEUR') {
         expect(find.text('MODIFIER LE NUMÉRO DU CLIENT'), findsNothing);
-        expect(find.byType(CheckboxListTile), findsNothing);
+        expect(find.byType(SwitchListTile), findsNothing);
       }
     });
   }
@@ -433,14 +497,14 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(SwitchListTile));
       await tester.pumpAndSettle();
       expect(autorisationsContact.single['p_autorise'], true);
       expect(
-        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
         true,
       );
-      await tester.tap(find.byType(CheckboxListTile));
+      await tester.tap(find.byType(SwitchListTile));
       await tester.pumpAndSettle();
       expect(autorisationsContact.last['p_autorise'], false);
     },
@@ -465,7 +529,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(CheckboxListTile), findsNothing);
+    expect(find.byType(SwitchListTile), findsNothing);
     expect(find.byType(PopupMenuButton), findsNothing);
     await tester.tap(find.text('Ajouter le numéro du client'));
     await tester.pumpAndSettle();
@@ -556,7 +620,7 @@ void main() {
       'LIVREE',
     );
     expect(
-      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
       false,
     );
   });
@@ -590,7 +654,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Téléphone : 123456789'), findsOneWidget);
     expect(find.byType(BoutonWhatsApp), findsOneWidget);
-    expect(find.byType(CheckboxListTile), findsNothing);
+    expect(find.byType(SwitchListTile), findsNothing);
   });
 
   testWidgets('un seul document : choix du type et suppression propriétaire', (
@@ -620,8 +684,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
-    expect(find.text('Aucun document.'), findsOneWidget);
-    await tester.tap(find.text('IMPORTER UN DOCUMENT'));
+    expect(find.text('Aucun document associé'), findsOneWidget);
+    await tester.tap(find.text('Ajouter un document').last);
     await tester.pumpAndSettle();
     expect(find.text('Preuve de paiement'), findsOneWidget);
     await tester.tap(find.text('Facture'));
@@ -629,18 +693,18 @@ void main() {
     expect(corpsImport, contains('"type_document":"facture"'));
     expect(find.text('Facture'), findsOneWidget);
     final importer = tester.widget<OutlinedButton>(
-      find.widgetWithText(OutlinedButton, 'IMPORTER UN DOCUMENT'),
+      find.widgetWithText(OutlinedButton, 'Ajouter un document').last,
     );
     expect(importer.onPressed, isNull);
     await tester.tap(find.text('SUPPRIMER LE DOCUMENT'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('SUPPRIMER').last);
     await tester.pumpAndSettle();
-    expect(find.text('Aucun document.'), findsOneWidget);
+    expect(find.text('Aucun document associé'), findsOneWidget);
     expect(
       tester
           .widget<OutlinedButton>(
-            find.widgetWithText(OutlinedButton, 'IMPORTER UN DOCUMENT'),
+            find.widgetWithText(OutlinedButton, 'Ajouter un document').last,
           )
           .onPressed,
       isNotNull,
@@ -676,7 +740,7 @@ void main() {
     expect(
       tester
           .widget<OutlinedButton>(
-            find.widgetWithText(OutlinedButton, 'IMPORTER UN DOCUMENT'),
+            find.widgetWithText(OutlinedButton, 'Ajouter un document').last,
           )
           .onPressed,
       isNull,
@@ -721,13 +785,15 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('Historique des modifications'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Historique des modifications'));
     await tester.pumpAndSettle();
     final recherche = find.widgetWithText(
       TextField,
       'Rechercher un article ou un code-barres',
     );
-    await tester.enterText(recherche.first, '456');
+    await tester.enterText(recherche.at(1), '456');
     await tester.pump();
     expect(find.text('Robe (123) · 1 × 500 FCFA'), findsOneWidget);
     expect(find.text('Jupe (456) · 2 × 600 FCFA'), findsNWidgets(2));

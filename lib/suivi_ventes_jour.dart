@@ -7,6 +7,7 @@ import 'cadre_liste_vide.dart';
 import 'commandes_vente.dart';
 import 'details_article.dart';
 import 'heure_cameroun.dart';
+import 'ligne_copiable.dart';
 import 'recherche_article.dart';
 
 List<Map<String, dynamic>> ventesDirectes(List<Map<String, dynamic>> ventes) =>
@@ -308,11 +309,15 @@ class _SuiviVentesJourState extends State<SuiviVentesJour> {
       key: widget.positionCommandes?.cle(id),
       child: ListTile(
         onTap: details == null ? null : () => details(commande),
-        title: Text(
-          commande['reference']?.toString() ?? 'Commande',
-          style: const TextStyle(
-            fontWeight: FontWeight.bold,
-            fontFamily: 'monospace',
+        title: LigneCopiable(
+          valeur: commande['reference']?.toString(),
+          libelle: 'la référence',
+          enfant: Text(
+            commande['reference']?.toString() ?? 'Commande',
+            style: const TextStyle(
+              fontWeight: FontWeight.bold,
+              fontFamily: 'monospace',
+            ),
           ),
         ),
         subtitle: Column(
@@ -378,13 +383,17 @@ class _SuiviVentesJourState extends State<SuiviVentesJour> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        commande['reference']?.toString() ?? 'Commande',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontFamily: 'monospace',
+                      LigneCopiable(
+                        valeur: commande['reference']?.toString(),
+                        libelle: 'la référence',
+                        enfant: Text(
+                          commande['reference']?.toString() ?? 'Commande',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontFamily: 'monospace',
+                          ),
                         ),
                       ),
                       Text(

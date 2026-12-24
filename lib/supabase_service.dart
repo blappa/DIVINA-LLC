@@ -1074,7 +1074,7 @@ class Supa {
     if (userId == null) return null;
     final row = await client
         .from('employes')
-        .select('id, prenom, nom, email, role, actif, date_entree')
+        .select('id, prenom, nom, email, role, actif, date_entree, groupe_id')
         .eq('auth_user_id', userId)
         .maybeSingle();
     if (row == null) return null;
@@ -1086,6 +1086,7 @@ class Supa {
       role: row['role'],
       actif: row['actif'] ?? true,
       dateEntree: row['date_entree'] ?? '',
+      groupeId: row['groupe_id']?.toString(),
     );
   }
 
@@ -1103,6 +1104,7 @@ class Supa {
           'email': e.email,
           'role': e.role,
           'date_entree': e.dateEntree,
+          if (e.role == 'GESTIONNAIRE') 'groupe_id': e.groupeId,
         },
       );
     } on FunctionException catch (error) {
@@ -1131,6 +1133,7 @@ class Supa {
       actif: employee['actif'] ?? true,
       dateEntree: employee['date_entree'] ?? '',
       authentifie: lien is String && lien.isNotEmpty,
+      groupeId: employee['groupe_id']?.toString(),
     );
     if (lien == null) {
       return (
@@ -1171,6 +1174,27 @@ class Supa {
     if (result.isEmpty) {
       throw StateError('Profil introuvable ou modification non autorisée.');
     }
+  }
+
+  static Future<void> modifierEmployeEtGroupe(
+    Employe e,
+    String? groupeId,
+  ) async {
+    if (e.id.isEmpty) {
+      throw StateError('Identifiant du profil manquant.');
+    }
+    await client.rpc(
+      'modifier_employe_et_groupe',
+      params: {
+        'p_employe_id': e.id,
+        'p_prenom': e.prenom,
+        'p_nom': e.nom,
+        'p_role': e.role,
+        'p_actif': e.actif,
+        'p_date_entree': e.dateEntree,
+        'p_groupe_id': groupeId,
+      },
+    );
   }
 
   static Future<List<Map<String, dynamic>>> getPromotions() async {
@@ -1256,6 +1280,27 @@ class Supa {
   }
 
   // ===== VENTES =====
+  static Future<
+    ({List<Map<String, dynamic>> ventes, List<Map<String, dynamic>> depenses})
+  >
+  getDashboardGestionnaireGroupe() async {
+    final result = await client.rpc('dashboard_gestionnaire_groupe');
+    if (result is! Map ||
+        result['ventes'] is! List ||
+        result['depenses'] is! List) {
+      throw const FormatException('Indicateurs du groupe invalides.');
+    }
+    final ventes = List<Map<String, dynamic>>.from(result['ventes'] as List);
+    final depenses = List<Map<String, dynamic>>.from(
+      result['depenses'] as List,
+    );
+    if (ventes.any((v) => v['vendeuse'] is! String || v['total'] is! num) ||
+        depenses.any((d) => d['montant'] is! num)) {
+      throw const FormatException('Montants du groupe invalides.');
+    }
+    return (ventes: ventes, depenses: depenses);
+  }
+
   static Future<List<Map<String, dynamic>>> getMouvementsCa() async {
     return _lirePages((debut, fin) async {
       final result = await client

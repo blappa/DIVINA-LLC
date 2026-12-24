@@ -14,6 +14,7 @@ import 'package:divina_shopping/supabase_service.dart';
 import 'package:divina_shopping/vendeuse.dart' show ScannerPage;
 import 'package:divina_shopping/xlsx_export.dart';
 import 'package:divina_shopping/xlsx_import.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -30,6 +31,33 @@ class _PartageTest extends SharePlatform {
   Future<ShareResult> share(ShareParams params) async {
     this.params = params;
     return ShareResult.unavailable;
+  }
+}
+
+class _EnregistreurExcelTest extends FilePickerPlatform {
+  String? nom;
+  String? mime;
+  Uint8List? octets;
+  Uri? resultat = Uri.parse('content://downloads/articles-stock.xlsx');
+  bool erreur = false;
+
+  @override
+  Future<Uri?> saveFile({
+    required String fileName,
+    required Uint8List bytes,
+    required String mimeType,
+    String? dialogTitle,
+    String? initialDirectory,
+    Function(FilePickerStatus)? onFileSaving,
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    nom = fileName;
+    mime = mimeType;
+    octets = bytes;
+    if (erreur) throw StateError('sauvegarde impossible');
+    return resultat;
   }
 }
 
@@ -205,10 +233,10 @@ void main() {
     final fichier = await creerExcelArticlesStock(
       [produit],
       {
-        ChampExportArticle.photo,
-        ChampExportArticle.code,
         ChampExportArticle.quantite,
         ChampExportArticle.nom,
+        ChampExportArticle.code,
+        ChampExportArticle.photo,
       },
       chargerPhoto: (_) async =>
           Uint8List.fromList(img.encodePng(img.Image(width: 2, height: 2))),
@@ -224,11 +252,19 @@ void main() {
       fichiers['xl/workbook.xml']!.content as List<int>,
     );
     expect(feuille, contains('Photo principale'));
+    final colonnes = [
+      'Photo principale',
+      'Code-barres',
+      'Nom',
+      'Quantité',
+    ].map(feuille.indexOf).toList();
+    expect(colonnes.every((position) => position >= 0), isTrue);
+    expect(colonnes, orderedEquals([...colonnes]..sort()));
     expect(feuille, contains('00123'));
     expect(feuille, contains('<v>4</v>'));
     expect(feuille, contains('Article'));
     expect(feuille, isNot(contains('Prix de vente')));
-    expect(fichiers, contains('xl/media/image1.jpeg'));
+    expect(fichiers, contains('xl/media/image1.png'));
     expect(classeur, contains('Articles &amp; stock'));
     final articleReimporte = lireProduitsExcel(
       fichier,
@@ -275,6 +311,51 @@ void main() {
         miseAJour: true,
       ).single;
       expect(produit.identifiantImage, chemin);
+    },
+  );
+
+  test(
+    'ancre les photos exportées sur leur ligne pour les aperçus mobiles',
+    () async {
+      final fichier = await creerExcelArticlesStock(
+        [
+          Produit('001', 'Premier', 900, 2, 'Divers', 400, imageUrl: 'photo1'),
+          Produit('002', 'Sans photo', 900, 2, 'Divers', 400),
+          Produit('003', 'Dernier', 900, 2, 'Divers', 400, imageUrl: 'photo3'),
+        ],
+        {ChampExportArticle.photo, ChampExportArticle.code},
+        chargerPhoto: (_) async =>
+            Uint8List.fromList(img.encodePng(img.Image(width: 2, height: 2))),
+      );
+      final fichiers = {
+        for (final entry in ZipDecoder().decodeBytes(fichier).files)
+          entry.name: entry,
+      };
+      final dessin = utf8.decode(
+        fichiers['xl/drawings/drawing1.xml']!.content as List<int>,
+      );
+      final ancres = RegExp(
+        r'<xdr:oneCellAnchor>.*?</xdr:oneCellAnchor>',
+        dotAll: true,
+      ).allMatches(dessin).map((match) => match.group(0)!).toList();
+      expect(ancres, hasLength(2));
+      expect(ancres[0], contains('<xdr:row>1</xdr:row>'));
+      expect(ancres[1], contains('<xdr:row>3</xdr:row>'));
+      expect(ancres[0], contains('<xdr:colOff>63500</xdr:colOff>'));
+      expect(ancres[0], contains('<xdr:rowOff>63500</xdr:rowOff>'));
+      expect(ancres[0], contains('<xdr:ext cx="1016000" cy="635000"/>'));
+      expect(ancres[0], isNot(contains('<a:xfrm>')));
+      expect(dessin, isNot(contains('<xdr:twoCellAnchor')));
+
+      final articles = lireProduitsExcel(
+        fichier,
+        devise: null,
+        miseAJour: true,
+      );
+      expect(articles.map((article) => article.code), ['001', '002', '003']);
+      expect(articles[0].image, isNotNull);
+      expect(articles[1].image, isNull);
+      expect(articles[2].image, isNotNull);
     },
   );
 
@@ -371,7 +452,12 @@ void main() {
     await tester.tap(find.byTooltip('Exporter les articles en Excel'));
     await tester.pumpAndSettle();
     expect(find.text('1 article(s) affiché(s).'), findsOneWidget);
-    for (final libelle in ['Photo principale', 'Code-barres', 'Quantité']) {
+    for (final libelle in [
+      'Photo principale',
+      'Code-barres',
+      'Quantité',
+      'Nom',
+    ]) {
       expect(
         tester
             .widget<CheckboxListTile>(
@@ -383,8 +469,10 @@ void main() {
     }
     expect(find.text('Prix d’achat'), findsOneWidget);
     await tester.tap(find.text('Photo principale'));
-    await tester.tap(find.text('Nom'));
     await tester.tap(find.text('EXPORTER'));
+    await tester.pumpAndSettle();
+    expect(partage.params, isNull);
+    await tester.tap(find.text('Partager'));
     await tester.pumpAndSettle();
     final bytes = await partage.params!.files!.single.readAsBytes();
     final fichiers = {
@@ -398,7 +486,92 @@ void main() {
     expect(feuille, contains('Article choisi'));
     expect(feuille, isNot(contains('00456')));
     expect(feuille, isNot(contains('Photo principale')));
-    expect(fichiers, isNot(contains('xl/media/image1.jpeg')));
+    expect(fichiers, isNot(contains('xl/media/image1.png')));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('enregistre le classeur depuis le choix après export', (
+    tester,
+  ) async {
+    final anciennePlateforme = FilePickerPlatform.instance;
+    final enregistreur = _EnregistreurExcelTest();
+    FilePickerPlatform.instance = enregistreur;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      FilePickerPlatform.instance = anciennePlateforme;
+      Donnees.produits = anciensProduits;
+    });
+    Donnees.produits = [Produit('001', 'Article', 900, 2, 'Divers', 400)];
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Exporter les articles en Excel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('EXPORTER'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enregistrer'), findsOneWidget);
+    expect(find.text('Partager'), findsOneWidget);
+    await tester.tap(find.text('Enregistrer'));
+    await tester.pumpAndSettle();
+    expect(enregistreur.nom, 'articles-stock.xlsx');
+    expect(
+      enregistreur.mime,
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    );
+    final fichiers = ZipDecoder().decodeBytes(enregistreur.octets!).files;
+    expect(
+      fichiers.any((fichier) => fichier.name == 'xl/worksheets/sheet1.xml'),
+      isTrue,
+    );
+    expect(find.text('Fichier enregistré'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('annule le choix ou la sauvegarde et signale les erreurs', (
+    tester,
+  ) async {
+    final anciennePlateforme = FilePickerPlatform.instance;
+    final enregistreur = _EnregistreurExcelTest()..resultat = null;
+    FilePickerPlatform.instance = enregistreur;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      FilePickerPlatform.instance = anciennePlateforme;
+      Donnees.produits = anciensProduits;
+    });
+    Donnees.produits = [Produit('001', 'Article', 900, 2, 'Divers', 400)];
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+    Future<void> ouvrirChoix() async {
+      await tester.tap(find.byTooltip('Exporter les articles en Excel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('EXPORTER'));
+      await tester.pumpAndSettle();
+    }
+
+    await ouvrirChoix();
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    expect(enregistreur.octets, isNull);
+    await ouvrirChoix();
+    await tester.tap(find.text('Enregistrer'));
+    await tester.pumpAndSettle();
+    expect(enregistreur.octets, isNotNull);
+    expect(find.text('Fichier enregistré'), findsNothing);
+    enregistreur.erreur = true;
+    await ouvrirChoix();
+    await tester.tap(find.text('Enregistrer'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Impossible d’exporter les articles'),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 

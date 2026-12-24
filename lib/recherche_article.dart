@@ -80,6 +80,7 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
     required this.construire,
     this.actionsRecherche = const [],
     this.resultatsSupplementaires,
+    this.enteteResultats,
     this.actionRechercheExterne,
     this.controleurRecherche,
     this.actionsApresScanner = const [],
@@ -104,6 +105,7 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
   final Widget Function(BuildContext context, T article) construire;
   final List<Widget> Function(BuildContext context, String recherche)?
   resultatsSupplementaires;
+  final Widget? enteteResultats;
 
   @override
   State<ListeArticlesFiltrable<T>> createState() =>
@@ -208,6 +210,7 @@ class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
             );
           },
         ),
+        if (widget.enteteResultats != null) widget.enteteResultats!,
         if (correspondances.isEmpty &&
             supplementaires.isEmpty &&
             rechercheActuelle.trim().isNotEmpty)

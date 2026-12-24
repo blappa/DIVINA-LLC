@@ -15,6 +15,7 @@ import 'cadre_navigation.dart';
 import 'article_image.dart';
 import 'details_article.dart';
 import 'indicateurs_article.dart';
+import 'ligne_copiable.dart';
 import 'heure_cameroun.dart';
 import 'cadre_liste_vide.dart';
 import 'commandes_vente.dart';
@@ -347,6 +348,12 @@ class _VendeusePageState extends State<VendeusePage> {
       erreurMesVentes = null;
     });
     try {
+      if (widget.role == 'GESTIONNAIRE') {
+        final employe = await Supa.getEmployeConnecte();
+        if (employe == null || !employe.actif || employe.groupeId == null) {
+          throw StateError('Aucun groupe attribué à ce gestionnaire.');
+        }
+      }
       final ventes = await Supa.getMesVentesDuJour();
       final debut = debutJourCameroun(DateTime.now());
       final commandes = await Supa.getCommandesVentesJour(
@@ -1234,14 +1241,24 @@ class _VendeusePageState extends State<VendeusePage> {
                                                           Text(
                                                             '${produit.nom} x$qte',
                                                           ),
-                                                          Text(
-                                                            'Code-barres : ${produit.code}',
-                                                            style:
-                                                                const TextStyle(
-                                                                  fontSize: 12,
-                                                                  color: Colors
-                                                                      .grey,
-                                                                ),
+                                                          LigneCopiable(
+                                                            valeur:
+                                                                produit.code,
+                                                            libelle:
+                                                                'le code-barres',
+                                                            enfant: Text(
+                                                              'Code-barres : ${produit.code}',
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style:
+                                                                  const TextStyle(
+                                                                    fontSize:
+                                                                        12,
+                                                                    color: Colors
+                                                                        .grey,
+                                                                  ),
+                                                            ),
                                                           ),
                                                           DetailsArticle(
                                                             produit: produit,

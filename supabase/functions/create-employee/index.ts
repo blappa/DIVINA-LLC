@@ -74,7 +74,7 @@ deno.serve(async (request) => {
 
   const { data: owner, error: ownerError } = await adminClient
     .from("employes")
-    .select("role, actif")
+    .select("id, role, actif, groupe_id")
     .eq("auth_user_id", caller.id)
     .maybeSingle();
   if (ownerError) {
@@ -106,6 +106,8 @@ deno.serve(async (request) => {
   const role = typeof input.role === "string" ? input.role.trim() : "";
   const dateEntree =
     typeof input.date_entree === "string" ? input.date_entree : "";
+  const groupeId =
+    typeof input.groupe_id === "string" ? input.groupe_id.trim() : "";
 
   if (!prenom || !nom || !email) {
     return jsonResponse(400, {
@@ -117,6 +119,11 @@ deno.serve(async (request) => {
   }
   if (!["VENDEUR", "GESTIONNAIRE", "PROPRIETAIRE", "LIVREUR"].includes(role)) {
     return jsonResponse(400, { error: "Rôle invalide" });
+  }
+  if (role === "GESTIONNAIRE" && !groupeId) {
+    return jsonResponse(400, {
+      error: "Un groupe est obligatoire pour un gestionnaire",
+    });
   }
 
   const { data: duplicateEmail, error: emailCheckError } = await adminClient
@@ -134,7 +141,7 @@ deno.serve(async (request) => {
 
   const employeeLookup = adminClient
     .from("employes")
-    .select("id, auth_user_id");
+    .select("id, auth_user_id, groupe_id");
   const { data: existingEmployee, error: identifierCheckError } = employeeId
     ? await employeeLookup.eq("id", employeeId).maybeSingle()
     : await employeeLookup.eq("nom", nom).maybeSingle();
@@ -174,14 +181,37 @@ deno.serve(async (request) => {
   if (existingEmployee?.auth_user_id) {
     return jsonResponse(409, { error: "Ce nom est déjà associé à un compte" });
   }
+  if (role === "GESTIONNAIRE") {
+    const { data: groupe, error: groupeError } = await adminClient
+      .from("groupes")
+      .select("id")
+      .eq("id", groupeId)
+      .maybeSingle();
+    if (groupeError) {
+      console.error("Could not verify group:", groupeError.code);
+      return groupeError.code === "22P02"
+        ? jsonResponse(400, { error: "Groupe invalide" })
+        : jsonResponse(500, { error: "Vérification du groupe impossible" });
+    }
+    if (!groupe) {
+      return jsonResponse(400, { error: "Groupe introuvable" });
+    }
+    if (owner.groupe_id &&
+        (existingEmployee?.groupe_id !== groupeId || owner.groupe_id !== groupeId)) {
+      return jsonResponse(403, { error: "Affectation du groupe non autorisée" });
+    }
+  }
 
   const createProfileWithoutAuthentication = async () => {
     const result = existingEmployee
       ? await adminClient
           .from("employes")
-          .update({ email, prenom, nom, role, actif: true })
+          .update({
+            email, prenom, nom, role, actif: true,
+            ...(role === "GESTIONNAIRE" ? { groupe_id: groupeId } : {}),
+          })
           .eq("id", existingEmployee.id)
-          .select("id, prenom, nom, role, actif, date_entree, email")
+          .select("id, prenom, nom, role, actif, date_entree, email, groupe_id")
           .single()
       : await adminClient
           .from("employes")
@@ -191,11 +221,12 @@ deno.serve(async (request) => {
             prenom,
             nom,
             role,
+            ...(role === "GESTIONNAIRE" ? { groupe_id: groupeId } : {}),
             actif: true,
             date_entree: dateEntree || new Date().toISOString().slice(0, 10),
             code: null,
           })
-          .select("id, prenom, nom, role, actif, date_entree, email")
+          .select("id, prenom, nom, role, actif, date_entree, email, groupe_id")
           .single();
     if (result.error || !result.data) {
       console.error(
@@ -246,10 +277,11 @@ deno.serve(async (request) => {
           prenom,
           nom,
           role,
+          ...(role === "GESTIONNAIRE" ? { groupe_id: groupeId } : {}),
           actif: true,
         })
         .eq("id", existingEmployee.id)
-        .select("id, prenom, nom, role, actif, date_entree, email")
+        .select("id, prenom, nom, role, actif, date_entree, email, groupe_id")
         .single()
     : await adminClient.from("employes").insert({
         auth_user_id: invite.user.id,
@@ -257,11 +289,12 @@ deno.serve(async (request) => {
         prenom,
         nom,
         role,
+        ...(role === "GESTIONNAIRE" ? { groupe_id: groupeId } : {}),
         actif: true,
         date_entree: dateEntree || new Date().toISOString().slice(0, 10),
         code: null,
       })
-        .select("id, prenom, nom, role, actif, date_entree, email")
+        .select("id, prenom, nom, role, actif, date_entree, email, groupe_id")
         .single();
   const { data: employee, error: insertError } = profileResult;
 

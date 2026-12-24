@@ -512,6 +512,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         builder: (_) => ApprovisionnementPage(
           role: 'Propriétaire',
           produitInitial: produitInitial,
+          fermerPageApresSaisieInitiale: produitInitial != null,
         ),
       ),
     );
@@ -1899,6 +1900,13 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                           );
                           return;
                         }
+                        if (role == 'GESTIONNAIRE' && groupeId == null) {
+                          sd(
+                            () => erreurFormulaire =
+                                'Un groupe est obligatoire pour un gestionnaire.',
+                          );
+                          return;
+                        }
                         sd(() {
                           erreurFormulaire = null;
                           enregistrement = true;
@@ -1915,6 +1923,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                                   email: email.text.trim().toLowerCase(),
                                   role: role,
                                   actif: e?.actif ?? true,
+                                  groupeId: role == 'GESTIONNAIRE'
+                                      ? groupeId
+                                      : null,
                                   dateEntree: e == null || e.dateEntree.isEmpty
                                       ? heureCameroun(
                                           DateTime.now(),
@@ -1924,7 +1935,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                               );
                             }
                             final employeInvite = invitation!.employe;
-                            if (groupeId != e?.groupeId) {
+                            if (role != 'GESTIONNAIRE' &&
+                                groupeId != e?.groupeId) {
                               await Supa.definirGroupeEmploye(
                                 employeInvite.id,
                                 groupeId,
@@ -1952,12 +1964,13 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                               dateEntree: e.dateEntree,
                             );
                             final groupeChange = groupeId != e.groupeId;
-                            if (groupeChange && groupeId == null) {
-                              await Supa.definirGroupeEmploye(e.id, null);
-                            }
-                            await Supa.modifierEmploye(modification);
-                            if (groupeChange && groupeId != null) {
-                              await Supa.definirGroupeEmploye(e.id, groupeId);
+                            if (groupeChange) {
+                              await Supa.modifierEmployeEtGroupe(
+                                modification,
+                                groupeId,
+                              );
+                            } else {
+                              await Supa.modifierEmploye(modification);
                             }
                             if (!mounted) return;
                             setState(() {

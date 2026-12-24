@@ -43,6 +43,11 @@ class _GestionnairePageState extends State<GestionnairePage> {
   String _rechercheAlertes = '';
   int livraisonsEnAttente = 0;
   int commandesFournisseursEnAttente = 0;
+  List<Map<String, dynamic>> _ventesGroupe = [];
+  List<Map<String, dynamic>> _depensesGroupe = [];
+  bool _chargementIndicateurs = true;
+  bool _indicateursEnCours = false;
+  String? _erreurIndicateurs;
   StreamSubscription<List<ConnectivityResult>>? _connectivite;
   Timer? _notificationsTimer;
   final ScrollController _dashboardScrollController = ScrollController();
@@ -54,10 +59,11 @@ class _GestionnairePageState extends State<GestionnairePage> {
     super.initState();
     unawaited(_actualiserNotifications());
     unawaited(_actualiserEtatConnexion());
-    _notificationsTimer = Timer.periodic(
-      const Duration(minutes: 1),
-      (_) => unawaited(verifierNotificationsTelephone()),
-    );
+    unawaited(_chargerIndicateurs());
+    _notificationsTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(verifierNotificationsTelephone());
+      unawaited(_chargerIndicateurs());
+    });
     _connectivite = Connectivity().onConnectivityChanged.listen((resultats) {
       final disponible = resultats.any(
         (resultat) => resultat != ConnectivityResult.none,
@@ -67,6 +73,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
       }
       if (resultats.any((resultat) => resultat != ConnectivityResult.none)) {
         unawaited(_actualiserNotifications());
+        unawaited(_chargerIndicateurs());
       }
     });
   }
@@ -127,18 +134,43 @@ class _GestionnairePageState extends State<GestionnairePage> {
     }
   }
 
+  Future<void> _chargerIndicateurs() async {
+    if (_indicateursEnCours) return;
+    _indicateursEnCours = true;
+    try {
+      final donnees = await Supa.getDashboardGestionnaireGroupe();
+      if (!mounted) return;
+      setState(() {
+        _ventesGroupe = donnees.ventes;
+        _depensesGroupe = donnees.depenses;
+        _erreurIndicateurs = null;
+        _chargementIndicateurs = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _ventesGroupe = [];
+        _depensesGroupe = [];
+        _erreurIndicateurs = texteErreur(error);
+        _chargementIndicateurs = false;
+      });
+    } finally {
+      _indicateursEnCours = false;
+    }
+  }
+
   int get totalVentes {
     int s = 0;
-    for (var e in ventesProduitsDuJour(Donnees.ventesJour)) {
-      s += (e['total'] as num?)?.toInt() ?? 0;
+    for (var e in _ventesGroupe) {
+      s += (e['total'] as num).toInt();
     }
     return s;
   }
 
   int get totalDepenses {
     int s = 0;
-    for (var e in depensesValideesDuJour(Donnees.depenses)) {
-      s += (e['montant'] as num?)?.toInt() ?? 0;
+    for (var e in _depensesGroupe) {
+      s += (e['montant'] as num).toInt();
     }
     return s;
   }
@@ -162,13 +194,25 @@ class _GestionnairePageState extends State<GestionnairePage> {
   }
 
   void voirRapport() {
+    if (_chargementIndicateurs || _erreurIndicateurs != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _erreurIndicateurs == null
+                ? 'Chargement des indicateurs du groupe.'
+                : 'Indicateurs du groupe indisponibles : $_erreurIndicateurs',
+          ),
+        ),
+      );
+      return;
+    }
     showDialog(
       context: context,
       builder: (context) {
         return AlertDialog(
           title: const Text('Rapport du jour', textAlign: TextAlign.center),
           content: Text(
-            'Ventes : $totalVentes FCFA\nDepenses : $totalDepenses FCFA\nRécompenses : ${recompensesValideesDuJour(Donnees.depenses)} FCFA\nSolde : ${totalVentes - totalDepenses + recompensesValideesDuJour(Donnees.depenses)} FCFA',
+            'Ventes : $totalVentes FCFA\nDepenses : $totalDepenses FCFA\nSolde : ${totalVentes - totalDepenses} FCFA',
             textAlign: TextAlign.center,
           ),
           actions: [
@@ -197,6 +241,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
             VentesJourPage(role: 'GESTIONNAIRE', onRapport: voirRapport),
       ),
     );
+    if (mounted) await _chargerIndicateurs();
   }
 
   Future<void> ouvrirDepensesJour() async {
@@ -206,6 +251,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
         builder: (_) => const DepensesJourPage(role: 'GESTIONNAIRE'),
       ),
     );
+    if (mounted) await _chargerIndicateurs();
   }
 
   void ouvrirApprovisionnement() {
@@ -219,6 +265,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
         builder: (_) => ApprovisionnementPage(
           role: 'Gestionnaire',
           produitInitial: produitInitial,
+          fermerPageApresSaisieInitiale: produitInitial != null,
         ),
       ),
     ).then((_) {
@@ -245,6 +292,10 @@ class _GestionnairePageState extends State<GestionnairePage> {
         Donnees.approvisionnements = await Supa.getApprovisionnements();
         GestionEmployes.liste = await Supa.getEmployes();
         await _actualiserNotifications();
+        await _chargerIndicateurs();
+        if (_erreurIndicateurs != null) {
+          throw StateError(_erreurIndicateurs!);
+        }
         if (!mounted) return;
         setState(() {
           synchro = false;
@@ -305,6 +356,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
             ),
           ),
         );
+        if (mounted) await _chargerIndicateurs();
         return;
       case 'Mes catalogues':
         await Navigator.push(
@@ -390,7 +442,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
   @override
   Widget build(BuildContext context) {
     final alertesFiltrees = filtrerArticles(ruptures, _rechercheAlertes);
-    final ventesAujourdhui = ventesProduitsDuJour(Donnees.ventesJour);
+    final ventesAujourdhui = _ventesGroupe;
     final maintenant = DateTime.now();
     final dateDashboard =
         '${maintenant.day.toString().padLeft(2, '0')}/${maintenant.month.toString().padLeft(2, '0')}/${maintenant.year}';
@@ -833,8 +885,15 @@ class _GestionnairePageState extends State<GestionnairePage> {
                             width: cardWidth,
                             child: kpiSimple(
                               'Ventes Jour',
-                              '$totalVentes FCFA',
-                              '${ventesAujourdhui.length} ventes',
+                              _chargementIndicateurs ||
+                                      _erreurIndicateurs != null
+                                  ? '—'
+                                  : '$totalVentes FCFA',
+                              _erreurIndicateurs != null
+                                  ? 'Indisponible'
+                                  : _chargementIndicateurs
+                                  ? 'Chargement'
+                                  : '${ventesAujourdhui.length} ventes',
                               const Color(0xFF15803D),
                               Icons.account_balance_wallet_outlined,
                             ),
@@ -843,8 +902,13 @@ class _GestionnairePageState extends State<GestionnairePage> {
                             width: cardWidth,
                             child: kpiSimple(
                               'Dépenses Jour',
-                              '$totalDepenses FCFA',
-                              'Sorties validées',
+                              _chargementIndicateurs ||
+                                      _erreurIndicateurs != null
+                                  ? '—'
+                                  : '$totalDepenses FCFA',
+                              _erreurIndicateurs != null
+                                  ? 'Indisponible'
+                                  : 'Sorties validées',
                               const Color(0xFFB45309),
                               Icons.receipt_long_outlined,
                             ),
@@ -887,7 +951,13 @@ class _GestionnairePageState extends State<GestionnairePage> {
                       final ventesCard = _carteDashboard(
                         title: 'Ventes par vendeur',
                         icon: Icons.groups_outlined,
-                        child: parVendeur.isEmpty
+                        child: _erreurIndicateurs != null
+                            ? Text(
+                                'Indicateurs indisponibles : $_erreurIndicateurs',
+                              )
+                            : _chargementIndicateurs
+                            ? const Center(child: CircularProgressIndicator())
+                            : parVendeur.isEmpty
                             ? const CadreListeVide('Aucune vente')
                             : ListeCinqElements(
                                 elements: [

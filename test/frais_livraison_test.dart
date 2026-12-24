@@ -257,6 +257,7 @@ void main() {
     await tester.pumpAndSettle();
     final liste = find.byType(DropdownButtonFormField<String>);
     await tester.ensureVisible(liste);
+    await tester.pumpAndSettle();
     await tester.tap(liste);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Espèces').last);
@@ -276,6 +277,7 @@ void main() {
     await tester.pumpAndSettle();
     final liste = find.byType(DropdownButtonFormField<String>);
     await tester.ensureVisible(liste);
+    await tester.pumpAndSettle();
     await tester.tap(liste);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Espèces').last);
@@ -376,7 +378,8 @@ void main() {
         150,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Prix de vente : 500 FCFA'), findsOneWidget);
+      expect(find.text('Prix unitaire'), findsOneWidget);
+      expect(find.text('500 FCFA'), findsWidgets);
       expect(find.byKey(const ValueKey('prix-validation-ligne')), findsNothing);
     });
   }
@@ -508,6 +511,10 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(
+      find.widgetWithText(CheckboxListTile, 'Test Vendeur'),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(CheckboxListTile, 'Test Vendeur'));
     await tester.pump();
     await tester.scrollUntilVisible(
@@ -515,6 +522,8 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
     await tester.pumpAndSettle();
     final retrait = find.widgetWithText(
@@ -576,12 +585,18 @@ void main() {
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(
+      find.widgetWithText(CheckboxListTile, 'Test Vendeur'),
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(CheckboxListTile, 'Test Vendeur'));
     await tester.scrollUntilVisible(
       find.text('VALIDER ET ENVOYER POUR LIVRAISON'),
       200,
       scrollable: find.byType(Scrollable).first,
     );
+    await tester.ensureVisible(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
     await tester.pumpAndSettle();
     final retrait = find.widgetWithText(
@@ -593,6 +608,8 @@ void main() {
     await tester.tap(find.text('ANNULER'));
     await tester.pumpAndSettle();
     expect(validations, isEmpty);
+    await tester.ensureVisible(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
     await tester.pumpAndSettle();
     expect(tester.widget<CheckboxListTile>(retrait).value, isFalse);
@@ -676,6 +693,7 @@ void main() {
       await tester.pumpWidget(page('GESTIONNAIRE', 'EN_ATTENTE'));
       await tester.pumpAndSettle();
       await tester.ensureVisible(find.text('Historique des modifications'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Historique des modifications'));
       await tester.pumpAndSettle();
       expect(find.textContaining('Ancien (A)'), findsOneWidget);

@@ -80,6 +80,7 @@ class ApprovisionnementPage extends StatefulWidget {
   final Produit? produitInitial;
   final String? demandeInitialeId;
   final bool saisieSeule;
+  final bool fermerPageApresSaisieInitiale;
   final VoidCallback? apresApprovisionnement;
   const ApprovisionnementPage({
     super.key,
@@ -87,6 +88,7 @@ class ApprovisionnementPage extends StatefulWidget {
     this.produitInitial,
     this.demandeInitialeId,
     this.saisieSeule = false,
+    this.fermerPageApresSaisieInitiale = false,
     this.apresApprovisionnement,
   });
   @override
@@ -1684,9 +1686,14 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
             !_saisieInitialeOuverte &&
             !bureau) {
           _saisieInitialeOuverte = true;
-          WidgetsBinding.instance.addPostFrameCallback((_) {
+          WidgetsBinding.instance.addPostFrameCallback((_) async {
             if (mounted && produitChoisi != null) {
-              _ouvrirSaisieGestionnaire?.call(produitChoisi!);
+              await _ouvrirSaisieGestionnaire?.call(produitChoisi!);
+              if (mounted &&
+                  widget.fermerPageApresSaisieInitiale &&
+                  ModalRoute.of(context)?.isCurrent == true) {
+                Navigator.of(context).pop();
+              }
             }
           });
         }

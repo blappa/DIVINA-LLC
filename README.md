@@ -18,11 +18,14 @@ publish a universal APK only when explicitly requested.
 ## Articles and stock export
 
 The owner-only Excel export in **Articles & stock** includes only the articles matching
-the current search and filters. Main photos, barcodes and quantities are
+the current search and filters. Main photos, barcodes, names and quantities are
 selected by default; the barcode is included in the export, and other fields
-can be chosen before export. Purchase prices
+can be chosen before export. Columns follow that order, then the other selected
+fields. After selecting **Export**, choose whether to save
+the file or share it. Purchase prices
 are available only to owners. A photo that cannot be loaded stops the export
-and identifies the affected article.
+and identifies the affected article. Exported photos use single-cell anchors
+for compatibility with mobile previews, including WhatsApp.
 
 ## Shared sales cart
 
@@ -465,6 +468,10 @@ again to close it before opening another. Unsaved line edits require confirmatio
 before the report closes.
 
 The manager dashboard's recent-sales list scrolls and shows article photos.
+Daily sales and expenses use the group recorded when the operation was made,
+even if the employee later changes groups. Existing sales keep their recorded
+group; older direct sales without a recorded group and existing expenses are
+assigned to group A. New operations without a group are excluded.
 New sales retain the article code and photo; historical order sales recover
 them only when the corresponding line is unambiguous. Older sales without an
 identifiable article use the default image instead of guessing.

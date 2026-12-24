@@ -474,12 +474,24 @@ void main() {
         isFalse,
       );
       expect(
-        tester.getTopLeft(find.text('CV-000000-0000032')).dx,
         tester
             .getTopLeft(
-              find.descendant(of: seconde, matching: find.text('Client yagoa')),
+              find.descendant(
+                of: seconde,
+                matching: find.byTooltip('Copier la référence'),
+              ),
             )
             .dx,
+        greaterThanOrEqualTo(
+          tester
+              .getTopLeft(
+                find.descendant(
+                  of: seconde,
+                  matching: find.text('Client yagoa'),
+                ),
+              )
+              .dx,
+        ),
       );
       await tester.tap(
         find.descendant(

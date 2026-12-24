@@ -953,6 +953,94 @@ void main() {
     );
   });
 
+  testWidgets('le bouton Réception reste dans la recherche sur téléphone', (
+    tester,
+  ) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    bons = [
+      {
+        'id': 'bon',
+        'reference': 'CMD-TEST',
+        'statut': 'PARTIELLE',
+        'payee': true,
+        'ligne_livree': true,
+      },
+    ];
+    lignesBon = [
+      {
+        'id': 'l1',
+        'code': '001',
+        'produit': 'Article',
+        'qte_commandee': 2,
+        'qte_recue': 0,
+        'receptionnable': true,
+      },
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ReceptionCommandePage(
+          suivreReception: _pasDeSuivi,
+          commande: {
+            'id': 'bon',
+            'reference': 'CMD-TEST',
+            'statut': 'PARTIELLE',
+            'payee': true,
+            'ligne_livree': true,
+          },
+          role: 'PROPRIETAIRE',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final recherche = find.widgetWithText(
+      TextField,
+      'Rechercher un article ou un code-barres',
+    );
+    final bouton = find.byTooltip('Passer en mode réception');
+    await tester.scrollUntilVisible(
+      bouton,
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: recherche, matching: bouton), findsOneWidget);
+    expect(
+      find.descendant(
+        of: recherche,
+        matching: find.byTooltip('Scanner un code-barres'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: bouton, matching: find.text('Réception')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: bouton,
+        matching: find.byKey(const ValueKey('icone-mode-reception')),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(bouton);
+    await tester.pumpAndSettle();
+    expect(find.text('Réception · code-barres'), findsOneWidget);
+    await tester.tap(find.byTooltip('Revenir à la recherche'));
+    await tester.pumpAndSettle();
+    expect(find.text('Réception'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('réception continue sans doublons de lecture', (tester) async {
     const canauxScanner = [
       MethodChannel('dev.steenbakker.mobile_scanner/scanner/method'),
@@ -1575,14 +1663,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     await activerModeReception(tester);
-    final articleCard = find.ancestor(
-      of: find.text('Article'),
-      matching: find.byType(Card),
-    );
-    final autreCard = find.ancestor(
-      of: find.text('Autre'),
-      matching: find.byType(Card),
-    );
+    final articleCard = find
+        .ancestor(of: find.text('Article'), matching: find.byType(Card))
+        .first;
+    final autreCard = find
+        .ancestor(of: find.text('Autre'), matching: find.byType(Card))
+        .first;
 
     Future<void> saisir() async {
       final recherche = find.widgetWithText(
@@ -1621,6 +1707,101 @@ void main() {
   });
 
   for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE']) {
+    testWidgets('$role conserve la réception avec sa palette', (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      lignesBon = [
+        {
+          'id': 'l1',
+          'code': '001',
+          'produit': 'Article partiel',
+          'qte_commandee': 4,
+          'qte_recue': 1,
+          'receptionnable': true,
+        },
+        {
+          'id': 'l2',
+          'code': '002',
+          'produit': 'Article complet',
+          'qte_commandee': 2,
+          'qte_recue': 2,
+          'receptionnable': true,
+        },
+      ];
+      accesReception = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReceptionCommandePage(
+            suivreReception: _pasDeSuivi,
+            role: role,
+            commande: const {
+              'id': 'bon',
+              'reference': 'CF-1',
+              'statut': 'PARTIELLE',
+              'payee': true,
+              'ligne_livree': true,
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Progression globale : 50%'), findsOneWidget);
+      expect(find.text(' (2)'), findsOneWidget);
+      expect(find.text(' (1)'), findsNWidgets(2));
+      expect(find.byTooltip('Passer en mode réception'), findsOneWidget);
+      expect(
+        tester
+            .widget<Icon>(
+              find.descendant(
+                of: find.byTooltip('Réception en attente'),
+                matching: find.byType(Icon),
+              ),
+            )
+            .icon,
+        Icons.info_outline,
+      );
+      expect(
+        tester
+            .widget<Icon>(
+              find.descendant(
+                of: find.byTooltip('Réception complète'),
+                matching: find.byType(Icon),
+              ),
+            )
+            .icon,
+        Icons.info_outline,
+      );
+      expect(
+        find.textContaining('Achat total :'),
+        role == 'PROPRIETAIRE' ? findsOneWidget : findsNothing,
+      );
+      expect(
+        find.textContaining('Fournisseur :'),
+        role == 'PROPRIETAIRE' ? findsOneWidget : findsNothing,
+      );
+      final progression = tester.widget<LinearProgressIndicator>(
+        find.byType(LinearProgressIndicator).first,
+      );
+      expect(
+        progression.color,
+        role == 'PROPRIETAIRE'
+            ? const Color(0xFF0F172A)
+            : const Color(0xFF15803D),
+      );
+      final terminer = tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'TERMINER LA RÉCEPTION'),
+      );
+      expect(
+        terminer.style!.backgroundColor!.resolve({}),
+        role == 'PROPRIETAIRE'
+            ? const Color(0xFFB91C1C)
+            : const Color(0xFF15803D),
+      );
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('$role réceptionne et annule une unité avec les boutons', (
       tester,
     ) async {
@@ -4212,6 +4393,7 @@ void main() {
           'reference': 'CMD-TEST',
           'statut': 'EN_ATTENTE',
           'payee': true,
+          'livre': true,
           'reception_gestionnaire_autorisee': true,
         },
       ];
@@ -4306,18 +4488,18 @@ void main() {
       const MaterialApp(home: CommandesFournisseurPage(role: 'PROPRIETAIRE')),
     );
     await tester.pumpAndSettle();
-    final checkbox = find.widgetWithText(
-      CheckboxListTile,
-      'Autoriser la réception par les gestionnaires',
+    final checkbox = find.descendant(
+      of: find.byTooltip('Autoriser la réception par les gestionnaires'),
+      matching: find.byType(Checkbox),
     );
     await tester.tap(checkbox);
     await tester.pumpAndSettle();
     expect(accesReception, isTrue);
-    expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
+    expect(tester.widget<Checkbox>(checkbox).value, isTrue);
     await tester.tap(checkbox);
     await tester.pumpAndSettle();
     expect(accesReception, isFalse);
-    expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+    expect(tester.widget<Checkbox>(checkbox).value, isFalse);
   });
 
   testWidgets('le gestionnaire autorisé voit uniquement les actions permises', (
@@ -4427,6 +4609,7 @@ void main() {
         'fournisseur_id': 'cm',
         'statut': 'EN_ATTENTE',
         'payee': true,
+        'livre': true,
         'total_devise': 100,
         'devise': 'FCFA',
       },
@@ -4653,7 +4836,7 @@ void main() {
     expect(find.text('BON DE RÉCEPTION'), findsOneWidget);
     expect(find.text('PRÊT POUR RÉCEPTION'), findsNothing);
     expect(find.byTooltip('Article payé'), findsOneWidget);
-    expect(find.byIcon(Icons.pending), findsOneWidget);
+    expect(find.byIcon(Icons.info_outline), findsOneWidget);
     await tester.pumpWidget(page(true));
     await tester.pumpAndSettle();
     expect(find.text('PRÊT POUR RÉCEPTION'), findsOneWidget);

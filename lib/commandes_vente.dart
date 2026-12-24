@@ -30,6 +30,7 @@ import 'whatsapp.dart';
 import 'heure_cameroun.dart';
 import 'justificatif_paiement.dart';
 import 'liens_partage.dart';
+import 'ligne_copiable.dart';
 import 'photo_commande.dart';
 import 'police_pdf.dart';
 import 'position_liste.dart';
@@ -4129,12 +4130,16 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Text(
-                                      '${commande['reference']}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
+                                    LigneCopiable(
+                                      valeur: commande['reference']?.toString(),
+                                      libelle: 'la référence',
+                                      enfant: Text(
+                                        '${commande['reference']}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
                                       ),
                                     ),
                                     Text(
@@ -4226,16 +4231,20 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                           const SizedBox(width: 6),
                         ],
                         Expanded(
-                          child: FittedBox(
-                            alignment: Alignment.centerLeft,
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              '${commande['reference']}',
-                              maxLines: 1,
-                              style: const TextStyle(
-                                color: Color(0xFF17131A),
-                                fontSize: 15,
-                                fontWeight: FontWeight.w800,
+                          child: LigneCopiable(
+                            valeur: commande['reference']?.toString(),
+                            libelle: 'la référence',
+                            enfant: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                '${commande['reference']}',
+                                maxLines: 1,
+                                style: const TextStyle(
+                                  color: Color(0xFF17131A),
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ),
@@ -5295,7 +5304,11 @@ class _CodeBarresCommande extends StatelessWidget {
               height: 45,
               child: CustomPaint(painter: _DessinerCodeCommande(reference)),
             ),
-            Text(reference),
+            LigneCopiable(
+              valeur: reference,
+              libelle: 'le code-barres',
+              enfant: Text(reference),
+            ),
           ],
         ),
       ),
@@ -5378,6 +5391,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   late bool _contactGestionnaireAutorise;
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
+  bool get _refonteDetail =>
+      const {'PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR'}.contains(widget.role);
   bool get _attenteValidation => widget.commande['statut'] == 'A_VALIDER';
   bool get _retourDemande => widget.commande['statut'] == 'RETOUR_DEMANDE';
   bool get _impressionRetour =>
@@ -5626,7 +5641,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     }
   }
 
-  Widget _sectionDocuments() {
+  Widget _sectionDocumentsClassique() {
     final peutImporter = const {
       'PROPRIETAIRE',
       'GESTIONNAIRE',
@@ -5726,6 +5741,137 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _sectionDocuments() {
+    if (!_refonteDetail) return _sectionDocumentsClassique();
+    final peutImporter = const {
+      'PROPRIETAIRE',
+      'GESTIONNAIRE',
+      'VENDEUR',
+    }.contains(widget.role);
+    return _carteDetail(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.folder_outlined, size: 20),
+                  SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      'Documents associés',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w900,
+                        fontSize: 17,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_documents != null && peutImporter)
+                OutlinedButton.icon(
+                  onPressed: _documentEnCours || _documents!.isNotEmpty
+                      ? null
+                      : _importerDocument,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('Ajouter un document'),
+                ),
+            ],
+          ),
+          if (_erreurDocuments != null) ...[
+            Text('Impossible de charger les documents : $_erreurDocuments'),
+            TextButton(
+              onPressed: _chargerDocuments,
+              child: const Text('RÉESSAYER'),
+            ),
+          ] else if (_documents == null)
+            const CircularProgressIndicator()
+          else if (_documents!.isEmpty)
+            const Text('Aucun document associé')
+          else
+            for (final document in _documents!)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(document.type.libelle),
+                  FutureBuilder<Uint8List>(
+                    future: _contenusDocuments.putIfAbsent(
+                      document.chemin,
+                      () => Supa.telechargerDocumentCommande(document.chemin),
+                    ),
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return Text(
+                          'Impossible de charger le document : ${texteErreur(snapshot.error!)}',
+                        );
+                      }
+                      final contenu = snapshot.data;
+                      if (contenu == null)
+                        return const CircularProgressIndicator();
+                      final pdf =
+                          contenu.length >= 5 &&
+                          contenu[0] == 0x25 &&
+                          contenu[1] == 0x50 &&
+                          contenu[2] == 0x44 &&
+                          contenu[3] == 0x46 &&
+                          contenu[4] == 0x2d;
+                      if (pdf) {
+                        return TextButton.icon(
+                          onPressed: () => _ouvrirDocument(document),
+                          icon: const Icon(Icons.picture_as_pdf_outlined),
+                          label: const Text('OUVRIR LE DOCUMENT PDF'),
+                        );
+                      }
+                      return InkWell(
+                        onTap: () => showDialog<void>(
+                          context: context,
+                          builder: (context) => Dialog(
+                            child: InteractiveViewer(
+                              child: Image.memory(contenu),
+                            ),
+                          ),
+                        ),
+                        child: Image.memory(
+                          contenu,
+                          height: 200,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, _, _) =>
+                              const Text('Impossible d’afficher cette image.'),
+                        ),
+                      );
+                    },
+                  ),
+                  if (_proprietaire)
+                    TextButton.icon(
+                      onPressed: _documentEnCours
+                          ? null
+                          : () => _supprimerDocument(document),
+                      icon: const Icon(Icons.delete_outline, color: rougeC),
+                      label: const Text('SUPPRIMER LE DOCUMENT'),
+                    ),
+                ],
+              ),
+          if (_documents != null && peutImporter)
+            Center(
+              child: OutlinedButton.icon(
+                onPressed: _documentEnCours || _documents!.isNotEmpty
+                    ? null
+                    : _importerDocument,
+                icon: const Icon(Icons.upload_file),
+                label: const Text('Ajouter un document'),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -7322,6 +7468,637 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     }
   }
 
+  Widget _carteDetail(Widget enfant) => Card(
+    margin: EdgeInsets.zero,
+    color: Colors.white,
+    elevation: 1,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(12),
+      side: const BorderSide(color: Color(0xFFE2E8F0)),
+    ),
+    child: Padding(padding: const EdgeInsets.all(16), child: enfant),
+  );
+
+  Widget _carteContact(Map<String, dynamic> commande) {
+    final contactVisible =
+        _telephonePresent &&
+        (_proprietaire ||
+            (widget.role == 'GESTIONNAIRE' &&
+                _contactGestionnaireAutorise &&
+                _contactCharge &&
+                !_contactEnAttente));
+    return _carteDetail(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: _CodeBarresCommande(
+                    reference: commande['reference'].toString(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF3B82F6),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    commande['client'].toString(),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: Colors.white, fontSize: 12),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (contactVisible ||
+              ((_proprietaire || widget.role == 'GESTIONNAIRE') &&
+                  _contactCharge))
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (contactVisible) ...[
+                  const Icon(Icons.phone_outlined, size: 18),
+                  const SizedBox(width: 6),
+                  Text('Téléphone : $_telephoneClient'),
+                ],
+                if ((_proprietaire || widget.role == 'GESTIONNAIRE') &&
+                    _contactCharge)
+                  TextButton.icon(
+                    onPressed: _contactEnCours
+                        ? null
+                        : _modifierTelephoneClient,
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    label: Text(
+                      _telephonePresent
+                          ? 'Modifier le numéro'
+                          : 'Ajouter le numéro du client',
+                    ),
+                  ),
+              ],
+            ),
+          if (contactVisible)
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                OutlinedButtonTheme(
+                  data: OutlinedButtonThemeData(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: const Color(0xFF334155),
+                      side: const BorderSide(color: Color(0xFFE2E8F0)),
+                    ),
+                  ),
+                  child: BoutonWhatsApp(
+                    numero: _telephoneClient,
+                    message:
+                        'Bonjour ${commande['client']}, '
+                        'à propos de votre commande ${commande['reference']} :',
+                  ),
+                ),
+                Tooltip(
+                  message: 'Envoi de message indisponible',
+                  child: OutlinedButton.icon(
+                    onPressed: null,
+                    icon: const Icon(Icons.chat_bubble_outline, size: 18),
+                    label: const Text('Envoyer un message'),
+                  ),
+                ),
+              ],
+            ),
+          if (_proprietaire && _telephonePresent) ...[
+            const Divider(height: 24, color: Color(0xFFF1F5F9)),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                'Autoriser le gestionnaire à contacter le client',
+              ),
+              activeThumbColor: Colors.white,
+              activeTrackColor: const Color(0xFF0F172A),
+              value: _contactGestionnaireAutorise,
+              onChanged: _contactEnCours || !_contactCharge
+                  ? null
+                  : _autoriserContactGestionnaire,
+            ),
+          ],
+          if (_erreurContact != null) ...[
+            Text('Demande de contact indisponible : $_erreurContact'),
+            TextButton(
+              onPressed: _chargerDemandeContact,
+              child: const Text('RÉESSAYER'),
+            ),
+          ],
+          if (_contactEnAttente)
+            Text(
+              _proprietaire
+                  ? 'Numéro proposé : ${_telephonePropose ?? 'indisponible'}'
+                  : 'Contact en attente de validation du propriétaire.',
+            ),
+          if (_proprietaire && _contactEnAttente && _telephonePropose != null)
+            Wrap(
+              spacing: 8,
+              children: [
+                FilledButton(
+                  onPressed: _contactEnCours
+                      ? null
+                      : () => _traiterDemandeContact(true),
+                  child: const Text('VALIDER LE CONTACT'),
+                ),
+                TextButton(
+                  onPressed: _contactEnCours
+                      ? null
+                      : () => _traiterDemandeContact(false),
+                  child: const Text('REFUSER'),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _carteRecapitulatif(Map<String, dynamic> commande) => _carteDetail(
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Récapitulatif & Paiement',
+          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
+        ),
+        const SizedBox(height: 12),
+        _total(
+          'Sous-total',
+          _attenteValidation && _proprietaire
+              ? _montantValidation ?? '—'
+              : commande['montant_marchandise'],
+        ),
+        _total('Livraison', _fraisModifies ?? commande['frais_livraison']),
+        const Divider(height: 24, color: Color(0xFFE2E8F0)),
+        _total(
+          'TOTAL',
+          _attenteValidation && _proprietaire
+              ? (_montantValidation == null
+                    ? '—'
+                    : _montantValidation! +
+                          (_fraisModifies ??
+                              int.parse(
+                                (commande['frais_livraison'] ?? 0).toString(),
+                              )))
+              : _totalModifie ?? commande['total'],
+          bold: true,
+          couleurMontant: const Color(0xFFDC2626),
+        ),
+        const Divider(height: 24, color: Color(0xFFE2E8F0)),
+        if (const {'PROPRIETAIRE', 'VENDEUR'}.contains(widget.role) &&
+            !_attenteValidation &&
+            commande['statut'] != 'REJETEE' &&
+            _paiement != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                'Mode de paiement : ${switch (_paiement) {
+                  'ESPECES' => 'Espèces',
+                  'MOMO' => 'Mobile Money',
+                  'ORANGE_MONEY' => 'Orange Money',
+                  _ => _paiement!,
+                }}',
+                style: const TextStyle(color: Color(0xFF1D4ED8)),
+              ),
+            ),
+          ),
+        if (widget.role == 'GESTIONNAIRE' &&
+            (_attenteValidation ||
+                (commande['statut'] != 'REJETEE' && _paiement != null)))
+          DropdownButtonFormField<String>(
+            key: _paiementGestionnaireKey,
+            initialValue: _paiement,
+            decoration: const InputDecoration(
+              labelText: 'Mode de paiement',
+              border: OutlineInputBorder(),
+            ),
+            hint: const Text('Choisir le mode de paiement'),
+            items: const [
+              DropdownMenuItem(value: 'ESPECES', child: Text('Espèces')),
+              DropdownMenuItem(value: 'MOMO', child: Text('Mobile Money')),
+              DropdownMenuItem(
+                value: 'ORANGE_MONEY',
+                child: Text('Orange Money'),
+              ),
+            ],
+            onChanged: _attenteValidation && !_actionEnCours
+                ? (value) => unawaited(_modifierPaiementAvantValidation(value))
+                : null,
+          ),
+        if (_attenteValidation && _proprietaire)
+          DropdownButtonFormField<String>(
+            initialValue: _paiement,
+            decoration: const InputDecoration(labelText: 'Mode de paiement *'),
+            items: const [
+              DropdownMenuItem(value: 'ESPECES', child: Text('Espèces')),
+              DropdownMenuItem(value: 'MOMO', child: Text('Mobile Money')),
+              DropdownMenuItem(
+                value: 'ORANGE_MONEY',
+                child: Text('Orange Money'),
+              ),
+            ],
+            onChanged: _actionEnCours
+                ? null
+                : (value) => setState(() => _paiement = value),
+          ),
+        const SizedBox(height: 12),
+        if (const {
+              'PROPRIETAIRE',
+              'GESTIONNAIRE',
+              'VENDEUR',
+            }.contains(widget.role) &&
+            const {
+              'EN_ATTENTE',
+              'EN_LIVRAISON',
+              'LIVREE',
+            }.contains(commande['statut']))
+          FilledButton.icon(
+            onPressed: _recuEnCours || _actionEnCours ? null : _imprimerRecu,
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFF4F46E5),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            icon: const Icon(Icons.print_outlined),
+            label: const Text('IMPRIMER LE REÇU CLIENT'),
+          ),
+        if (const {
+          'PROPRIETAIRE',
+          'GESTIONNAIRE',
+          'VENDEUR',
+        }.contains(widget.role))
+          FilledButton.icon(
+            onPressed: () => unawaited(
+              partagerParWhatsApp(
+                context,
+                TypeLienPartage.commande,
+                commande['id'].toString(),
+              ),
+            ),
+            style: FilledButton.styleFrom(
+              backgroundColor: vertC,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+            ),
+            icon: const Icon(Icons.share_outlined),
+            label: const Text('PARTAGER PAR WHATSAPP'),
+          ),
+      ],
+    ),
+  );
+
+  Widget _carteClientLivraison(Map<String, dynamic> commande) => _carteDetail(
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Client & Livraison',
+          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17),
+        ),
+        const SizedBox(height: 12),
+        _ligneDetail('Client', commande['client']?.toString() ?? '—'),
+        _ligneDetail(
+          'Adresse',
+          commande['adresse_livraison']?.toString() ?? '—',
+        ),
+        _ligneDetail(
+          'Ville / Destination',
+          (commande['ville'] ?? commande['destination'])?.toString() ?? '—',
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 12,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            const Text('Statut de livraison'),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Text(
+                _libelleStatut(
+                  statutAfficheCommandeVente(
+                    commande['statut'].toString(),
+                    (_livraison?['statut'] ?? _suivi?['livraison_statut'])
+                        ?.toString(),
+                  ),
+                ),
+                style: const TextStyle(
+                  color: Color(0xFF1D4ED8),
+                  fontSize: 11,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if ((commande['commentaire'] ?? '').toString().isNotEmpty)
+          Text('Commentaire : ${commande['commentaire']}'),
+        if (commande['groupe'] is Map &&
+            (commande['groupe']['label'] ?? '').toString().isNotEmpty)
+          Text('Groupe : ${commande['groupe']['label']}'),
+        for (final ligneSuivi in _lignesSuiviCommande(_suivi))
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(ligneSuivi),
+          ),
+        if (_retourDemande &&
+            (commande['motif_retour'] ?? '').toString().isNotEmpty)
+          Text('Motif du retour : ${commande['motif_retour']}'),
+        if ((commande['annulee_le'] ?? '').toString().isNotEmpty)
+          Text(
+            'Annulée le : ${dateHeureCommandeVente(commande['annulee_le'])}',
+          ),
+      ],
+    ),
+  );
+
+  Widget _ligneDetail(String libelle, String valeur) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 4),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: Text(
+            libelle,
+            style: const TextStyle(color: Color(0xFF64748B)),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Flexible(
+          child: Text(
+            valeur,
+            textAlign: TextAlign.right,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _carteProduits() => _carteDetail(
+    ListeArticlesFiltrable<Map<String, dynamic>>(
+      scannerRecherche: !(_attenteValidation && _proprietaire),
+      actionsRecherche: _attenteValidation && _proprietaire
+          ? [
+              IconButton(
+                tooltip: 'Ajouter par recherche',
+                onPressed: _actionEnCours ? null : _rechercherArticleACommande,
+                icon: const Icon(Icons.add_circle_outline),
+              ),
+              if (scannerCodeBarresDisponible)
+                IconButton(
+                  tooltip: 'Scanner un article',
+                  onPressed: _actionEnCours ? null : _scannerArticleACommande,
+                  icon: const Icon(Icons.qr_code_scanner),
+                ),
+              IconButton(
+                tooltip: 'Importer une photo',
+                onPressed: _actionEnCours ? null : _importerArticleACommande,
+                icon: const Icon(Icons.add_a_photo_outlined),
+              ),
+            ]
+          : const [],
+      enteteResultats: Padding(
+        padding: const EdgeInsets.only(top: 12),
+        child: LayoutBuilder(
+          builder: (context, contraintes) => Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+            color: const Color(0xFFF8FAFC),
+            child: Row(
+              children: [
+                const Expanded(child: Text('Produit')),
+                if (contraintes.maxWidth >= 500) ...[
+                  const SizedBox(
+                    width: 110,
+                    child: Text('Prix unitaire', textAlign: TextAlign.right),
+                  ),
+                  const SizedBox(
+                    width: 110,
+                    child: Text('Sous-total', textAlign: TextAlign.right),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+      articles: _lignes,
+      texteRecherche: (ligne) => '${ligne['produit']} ${ligne['code']}',
+      construire: (context, ligne) => _ligneProduit(ligne),
+    ),
+  );
+
+  Widget _ligneProduit(Map<String, dynamic> ligne) {
+    final editionPrix = _attenteValidation && _proprietaire;
+    final prixSaisi = editionPrix
+        ? int.tryParse(_prixControllers[ligne['id'].toString()]?.text ?? '')
+        : null;
+    final prix = editionPrix
+        ? _prixPromotionNouvelArticle(ligne) ?? prixSaisi
+        : ligne['prix_unitaire'];
+    final quantite = ligne['quantite'];
+    final total = editionPrix
+        ? (prix is num && quantite is num ? prix * quantite : null)
+        : ligne['total'];
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+      decoration: const BoxDecoration(
+        border: Border(bottom: BorderSide(color: Color(0xFFE2E8F0))),
+      ),
+      child: LayoutBuilder(
+        builder: (context, contraintes) {
+          final large = contraintes.maxWidth >= 484;
+          final montants = [
+            SizedBox(
+              width: large ? 110 : null,
+              child: Text(
+                large
+                    ? '${prix ?? '—'} FCFA'
+                    : 'Prix de vente : ${prix ?? '—'} FCFA',
+                textAlign: large ? TextAlign.right : TextAlign.left,
+              ),
+            ),
+            SizedBox(
+              width: large ? 110 : null,
+              child: Text(
+                large
+                    ? '${total ?? '—'} FCFA'
+                    : 'Sous-total : ${total ?? '—'} FCFA',
+                textAlign: large ? TextAlign.right : TextAlign.left,
+              ),
+            ),
+          ];
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ArticleImage(
+                    chemin: ligne['image_produit_url']?.toString(),
+                    code: ligne['code']?.toString(),
+                    taille: 48,
+                    conserverPhotoHistorique: true,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          ligne['produit'].toString(),
+                          style: const TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                        LigneCopiable(
+                          valeur: ligne['code']?.toString(),
+                          libelle: 'le code-barres',
+                          enfant: Text(
+                            '${ligne['code']}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Color(0xFF64748B)),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text('Quantité : ${ligne['quantite']}'),
+                        ),
+                        if (produitCatalogueParCode(ligne['code']?.toString())
+                            case final produit?)
+                          DetailsArticle(
+                            produit: produit,
+                            role: _proprietaire ? 'PROPRIETAIRE' : widget.role,
+                          ),
+                        if (_prixInitialVente(ligne) != null)
+                          Text(
+                            'Prix initial : ${_prixInitialVente(ligne)} FCFA',
+                          ),
+                        if (_attenteValidation && _proprietaire)
+                          _champPrixVenteAvecValidation(ligne),
+                        if (_statutsArticles[ligne['code']]?['actif'] == false)
+                          const Text(
+                            'Article archivé',
+                            style: TextStyle(
+                              color: rougeC,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        if (_statutsArticles[ligne['code']]?['quantite']
+                                is int &&
+                            (ligne['quantite'] as num) >
+                                (_statutsArticles[ligne['code']]!['quantite']
+                                    as int))
+                          const Text(
+                            'Stock insuffisant',
+                            style: TextStyle(
+                              color: rougeC,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        if (_attenteValidation &&
+                            _proprietaire &&
+                            _prixPromotionNouvelArticle(ligne) != null)
+                          Text(
+                            'Promotion : -${_remisesNouveauxArticles[ligne['code']]} % · '
+                            '${_prixPromotionNouvelArticle(ligne)} FCFA',
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (large) ...montants,
+                  if (_attenteValidation && _proprietaire)
+                    IconButton(
+                      icon: const Icon(Icons.delete_outlined),
+                      color: rougeC,
+                      onPressed: _actionEnCours
+                          ? null
+                          : () {
+                              setState(() {
+                                _lignes.removeWhere(
+                                  (l) => l['id'] == ligne['id'],
+                                );
+                                final id = ligne['id'].toString();
+                                _prixControllers.remove(id)?.dispose();
+                              });
+                            },
+                    ),
+                ],
+              ),
+              if (!large)
+                Padding(
+                  padding: const EdgeInsets.only(left: 58, top: 6),
+                  child: Wrap(spacing: 12, runSpacing: 4, children: montants),
+                ),
+              if (_brouillonsActifs) ...[
+                if (ligne['photo_proposition_url'] case final String chemin
+                    when chemin.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () =>
+                        _afficherPhotoCommande(chemin, 'Photo proposée'),
+                    icon: const Icon(Icons.photo_outlined),
+                    label: const Text('Voir la photo proposée'),
+                  ),
+                if (ligne['photo_selection_client_url'] case final String chemin
+                    when chemin.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: () => _afficherPhotoCommande(
+                      chemin,
+                      'Photo confirmée par le client',
+                    ),
+                    icon: const Icon(Icons.photo_outlined),
+                    label: const Text('Voir la photo du client'),
+                  ),
+              ],
+              if ((ligne['photo_retour_url'] ?? '').toString().isNotEmpty) ...[
+                const Divider(),
+                const Text('Photo du produit retourné'),
+                const SizedBox(height: 6),
+                ArticleImage(
+                  chemin: ligne['photo_retour_url'].toString(),
+                  taille: 120,
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final commande = widget.commande;
@@ -7436,16 +8213,25 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       ],
     );
     return Scaffold(
-      backgroundColor: fond,
+      backgroundColor: _refonteDetail ? const Color(0xFFF8FAFC) : fond,
       appBar: AppBar(
-        title: Text(commande['reference'].toString()),
+        title: LigneCopiable(
+          valeur: commande['reference']?.toString(),
+          libelle: 'la référence',
+          enfant: Text(
+            commande['reference'].toString(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
         actions: [if (aMenu) menu],
       ),
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
-          : ListView(
+          : !_refonteDetail
+          ? ListView(
               padding: const EdgeInsets.all(16),
               children: [
                 Card(
@@ -7755,7 +8541,13 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                         fontWeight: FontWeight.w800,
                                       ),
                                     ),
-                                    Text('Code-barres : ${ligne['code']}'),
+                                    LigneCopiable(
+                                      valeur: ligne['code']?.toString(),
+                                      libelle: 'le code-barres',
+                                      enfant: Text(
+                                        'Code-barres : ${ligne['code']}',
+                                      ),
+                                    ),
                                     Text('Quantité : ${ligne['quantite']}'),
                                     if (produitCatalogueParCode(
                                           ligne['code']?.toString(),
@@ -8172,7 +8964,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                         ? _terminerDirectement
                         : _terminer,
                     style: FilledButton.styleFrom(
-                      backgroundColor: vertC,
+                      backgroundColor: const Color(0xFF1E293B),
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 16),
                     ),
@@ -8186,11 +8978,430 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   ),
                 ],
               ],
+            )
+          : LayoutBuilder(
+              builder: (context, contraintes) => ListView(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 24,
+                ),
+                children: [
+                  Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 1152),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          LayoutBuilder(
+                            builder: (context, largeur) {
+                              final gauche = Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _carteContact(commande),
+                                  const SizedBox(height: 24),
+                                  _carteProduits(),
+                                  const SizedBox(height: 24),
+                                  _sectionDocuments(),
+                                ],
+                              );
+                              final droite = Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  _carteRecapitulatif(commande),
+                                  const SizedBox(height: 24),
+                                  _carteClientLivraison(commande),
+                                ],
+                              );
+                              if (contraintes.maxWidth < 1024) {
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    gauche,
+                                    const SizedBox(height: 24),
+                                    droite,
+                                  ],
+                                );
+                              }
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(flex: 8, child: gauche),
+                                  const SizedBox(width: 24),
+                                  Expanded(flex: 4, child: droite),
+                                ],
+                              );
+                            },
+                          ),
+                          const SizedBox(height: 12),
+                          if (_modifications.isNotEmpty)
+                            Card(
+                              child: ExpansionTile(
+                                title: const Text(
+                                  'Historique des modifications',
+                                ),
+                                children: [
+                                  for (final modification in _modifications)
+                                    Padding(
+                                      padding: const EdgeInsets.all(12),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            '${modification['acteur_nom']} · ${dateHeureCommandeVente(modification['created_at'])}',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                          if (modification['action'] ==
+                                                  'REJET' ||
+                                              modification['action'] ==
+                                                  'ANNULATION')
+                                            Text(
+                                              '${modification['action'] == 'REJET' ? 'Rejet' : 'Annulation'} : ${modification['motif']}',
+                                            )
+                                          else
+                                            for (final entree in [
+                                              (
+                                                'Avant',
+                                                modification['avant'] as Map,
+                                              ),
+                                              (
+                                                'Après',
+                                                modification['apres'] as Map,
+                                              ),
+                                            ]) ...[
+                                              const SizedBox(height: 6),
+                                              Text(
+                                                entree.$1,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              ListeArticlesFiltrable<
+                                                Map<String, dynamic>
+                                              >(
+                                                articles:
+                                                    List<
+                                                      Map<String, dynamic>
+                                                    >.from(
+                                                      entree.$2['lignes']
+                                                          as List,
+                                                    ),
+                                                scannerRecherche: true,
+                                                texteRecherche: (ligne) =>
+                                                    '${ligne['produit']} ${ligne['code']}',
+                                                construire: (context, ligne) =>
+                                                    Text(
+                                                      '${ligne['produit']} (${ligne['code']}) · ${ligne['quantite']} × ${ligne['prix_unitaire']} FCFA',
+                                                    ),
+                                              ),
+                                              Text(
+                                                'Livraison : ${entree.$2['frais_livraison']} FCFA',
+                                              ),
+                                            ],
+                                        ],
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          if (_attenteValidation && _proprietaire) ...[
+                            const SizedBox(height: 12),
+                            const Text(
+                              'Attribuer le suivi de la commande à',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w900,
+                                fontSize: 17,
+                              ),
+                            ),
+                            if (_employes.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: CadreListeVide(
+                                  'Aucun gestionnaire ou vendeur actif à affecter.',
+                                ),
+                              ),
+                            for (final employe in _employes)
+                              CheckboxListTile(
+                                value: _assignees.contains(employe.id),
+                                title: Text('${employe.prenom} ${employe.nom}'),
+                                subtitle: Text(employe.role),
+                                onChanged: (value) => setState(() {
+                                  if (value == true) {
+                                    _assignees.add(employe.id);
+                                  } else {
+                                    _assignees.remove(employe.id);
+                                  }
+                                }),
+                              ),
+                            const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: Text(
+                                'Après validation, l’offre reste disponible pendant 1 heure. Les livreurs peuvent accepter de 6 h à 15 h, heure du Cameroun. Après acceptation, le retrait doit être confirmé dans les 2 heures, puis la livraison effectuée en 4 heures.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                            FilledButton(
+                              onPressed: _actionEnCours
+                                  ? null
+                                  : _validerCommande,
+                              child: Text(
+                                _actionEnCours
+                                    ? 'VALIDATION...'
+                                    : 'VALIDER ET ENVOYER POUR LIVRAISON',
+                              ),
+                            ),
+                          ],
+                          if (_retourDemande && _proprietaire) ...[
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: _actionEnCours
+                                  ? null
+                                  : () => _deciderRetour(true),
+                              icon: const Icon(Icons.qr_code_2),
+                              label: const Text(
+                                'AUTORISER L’IMPRESSION DES ÉTIQUETTES',
+                              ),
+                            ),
+                            OutlinedButton(
+                              onPressed: _actionEnCours
+                                  ? null
+                                  : () => _deciderRetour(false),
+                              child: const Text('REFUSER LE RETOUR'),
+                            ),
+                          ],
+                          if (_impressionRetour &&
+                              (_proprietaire ||
+                                  widget.role == 'GESTIONNAIRE' ||
+                                  widget.role == 'VENDEUR')) ...[
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: _actionEnCours
+                                  ? null
+                                  : _imprimerRetour,
+                              icon: const Icon(Icons.print),
+                              label: const Text(
+                                'IMPRIMER LES ÉTIQUETTES ET TERMINER LE RETOUR',
+                              ),
+                            ),
+                            const Text(
+                              'Après confirmation de l’impression, le stock sera réintégré et la vente annulée.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                          if (_ouverte &&
+                              (widget.role == 'PROPRIETAIRE' ||
+                                  widget.role == 'GESTIONNAIRE') &&
+                              (_livraison?['statut'] == 'EXPIREE' ||
+                                  _livraison?['statut'] == 'NON_LIVREE')) ...[
+                            if (_livraison?['statut'] == 'NON_LIVREE' ||
+                                (_livraison?['reactivation_count'] as num? ??
+                                        0) ==
+                                    0)
+                              OutlinedButton.icon(
+                                onPressed: _actionEnCours
+                                    ? null
+                                    : _reactiverLivraison,
+                                icon: const Icon(Icons.restart_alt),
+                                label: const Text('RÉACTIVER LA LIVRAISON'),
+                              ),
+                            if (_proprietaire &&
+                                commandeSupprimable(commande, DateTime.now()) &&
+                                commande['livree_le'] == null &&
+                                !livraisonConfirmee)
+                              OutlinedButton.icon(
+                                onPressed: _actionEnCours
+                                    ? null
+                                    : _supprimerCommande,
+                                icon: const Icon(Icons.delete_outline),
+                                label: const Text('SUPPRIMER LE BON'),
+                              ),
+                          ],
+                          if (_peutGererEnvoiLivreur) ...[
+                            const SizedBox(height: 12),
+                            if (_livraison == null)
+                              const Text(
+                                'En attente d’attribution à un livreur.',
+                              ),
+                            OutlinedButton.icon(
+                              onPressed: _actionEnCours
+                                  ? null
+                                  : _envoyerAuLivreur,
+                              icon: const Icon(Icons.send),
+                              label: Text(
+                                _livreurAssigneNonAccepte
+                                    ? 'CHANGER L’ENVOI'
+                                    : 'ENVOYER AU LIVREUR',
+                              ),
+                            ),
+                            if (_livreurAssigneNonAccepte)
+                              OutlinedButton.icon(
+                                onPressed: _actionEnCours
+                                    ? null
+                                    : _retirerAuLivreur,
+                                icon: const Icon(Icons.undo),
+                                label: const Text('RETIRER AU LIVREUR'),
+                              ),
+                          ],
+                          if (_peutAccepterLivraison) ...[
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: _actionEnCours
+                                  ? null
+                                  : _accepterLivraison,
+                              icon: const Icon(Icons.delivery_dining),
+                              label: const Text('ACCEPTER DE LIVRER'),
+                            ),
+                          ],
+                          if (_jeLivre) ...[
+                            const SizedBox(height: 12),
+                            if (_livraison?['livrer_avant'] == null &&
+                                scannerCodeBarresDisponible)
+                              FilledButton.icon(
+                                onPressed: _actionEnCours
+                                    ? null
+                                    : _ouvrirRetrait,
+                                icon: const Icon(Icons.qr_code_scanner),
+                                label: const Text('SCANNER LE RETRAIT'),
+                              ),
+                            FilledButton.icon(
+                              onPressed:
+                                  _actionEnCours ||
+                                      _livraison?['livrer_avant'] == null
+                                  ? null
+                                  : () => _terminerMaLivraison(true),
+                              icon: const Icon(Icons.check),
+                              label: const Text('LIVRÉE'),
+                            ),
+                            if (_livraison?['livrer_avant'] != null)
+                              OutlinedButton(
+                                onPressed: _actionEnCours
+                                    ? null
+                                    : () => _terminerMaLivraison(false),
+                                child: const Text('NON LIVRÉE'),
+                              ),
+                            OutlinedButton(
+                              onPressed: _actionEnCours
+                                  ? null
+                                  : _rejeterMaLivraison,
+                              child: const Text('REJETER LA LIVRAISON'),
+                            ),
+                          ],
+                          if (!_jeLivre &&
+                              _ouverte &&
+                              _livraison?['statut'] == 'EN_COURS' &&
+                              _livraison?['livrer_avant'] == null)
+                            OutlinedButton.icon(
+                              onPressed: _actionEnCours ? null : _ouvrirRetrait,
+                              icon: const Icon(Icons.inventory_2_outlined),
+                              label: const Text('VÉRIFIER LE RETRAIT'),
+                            ),
+                          if (_ouverte &&
+                              _livraison != null &&
+                              _livraison?['statut'] != 'LIVREE' &&
+                              !_livraisonDirectePermise) ...[
+                            Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Text(
+                                _proprietaire
+                                    ? 'Après confirmation de la livraison, sélectionnez le mode de paiement encaissé pour enregistrer la vente.'
+                                    : 'Le propriétaire renseigne le mode de paiement pour enregistrer la vente.',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ],
+                          if (commande['statut'] == 'LIVREE' &&
+                              widget.role == 'GESTIONNAIRE') ...[
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: _actionEnCours || !peutDemanderRetour
+                                  ? null
+                                  : _demanderRetour,
+                              icon: const Icon(Icons.assignment_return),
+                              label: const Text(
+                                'DEMANDER LE RETOUR DE LA VENTE',
+                              ),
+                            ),
+                          ],
+                          if (_ouverte &&
+                              (_livraison == null ||
+                                  _livraison?['statut'] == 'LIVREE' ||
+                                  _livraisonDirectePermise)) ...[
+                            const SizedBox(height: 12),
+                            if (_proprietaire) ...[
+                              const Text(
+                                'Mode de paiement *',
+                                style: TextStyle(fontWeight: FontWeight.w600),
+                              ),
+                              const SizedBox(height: 8),
+                              DropdownButtonFormField<String>(
+                                initialValue: _paiement,
+                                decoration: const InputDecoration(
+                                  labelText: 'Choisir le mode',
+                                  border: OutlineInputBorder(),
+                                ),
+                                hint: const Text('Choisir le mode de paiement'),
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'ESPECES',
+                                    child: Text('Espèces'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'MOMO',
+                                    child: Text('Mobile Money'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'ORANGE_MONEY',
+                                    child: Text('Orange Money'),
+                                  ),
+                                ],
+                                onChanged: _proprietaire && !_actionEnCours
+                                    ? (value) =>
+                                          setState(() => _paiement = value)
+                                    : null,
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            FilledButton(
+                              onPressed: _actionEnCours || _paiement == null
+                                  ? null
+                                  : _livraisonDirectePermise
+                                  ? _terminerDirectement
+                                  : _terminer,
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF1E293B),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 16,
+                                ),
+                              ),
+                              child: _actionEnCours
+                                  ? const CircularProgressIndicator()
+                                  : Text(
+                                      _livraisonDirectePermise
+                                          ? 'ENREGISTRER LE PAIEMENT ET LA LIVRAISON DIRECTE'
+                                          : 'ENREGISTRER LE PAIEMENT ET LA LIVRAISON',
+                                    ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
     );
   }
 
-  Widget _total(String label, Object? amount, {bool bold = false}) {
+  Widget _total(
+    String label,
+    Object? amount, {
+    bool bold = false,
+    Color? couleurMontant,
+  }) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -8203,7 +9414,10 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
           ),
           Text(
             '${amount ?? 0} FCFA',
-            style: TextStyle(fontWeight: bold ? FontWeight.w900 : null),
+            style: TextStyle(
+              fontWeight: bold ? FontWeight.w900 : null,
+              color: couleurMontant,
+            ),
           ),
         ],
       ),

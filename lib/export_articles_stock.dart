@@ -11,8 +11,8 @@ import 'xlsx_export.dart';
 enum ChampExportArticle {
   photo('Photo principale'),
   code('Code-barres'),
-  quantite('Quantité'),
   nom('Nom'),
+  quantite('Quantité'),
   prixVente('Prix de vente (FCFA)'),
   prixAchat('Prix d’achat'),
   fournisseur('Fournisseur'),
@@ -50,8 +50,8 @@ Future<Uint8List> creerExcelArticlesStock(
         images.add(
           XlsxEmbeddedImage(
             rowIndex: rows.length,
-            bytes: Uint8List.fromList(image.encodeJpg(reduite)),
-            extension: 'jpeg',
+            bytes: Uint8List.fromList(image.encodePng(reduite)),
+            extension: 'png',
             identifiant:
                 RegExp(
                   r'^articles/(galerie|import)/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$',
@@ -69,8 +69,8 @@ Future<Uint8List> creerExcelArticlesStock(
         switch (champ) {
           ChampExportArticle.photo => '',
           ChampExportArticle.code => produit.code,
-          ChampExportArticle.quantite => produit.stock,
           ChampExportArticle.nom => produit.nom,
+          ChampExportArticle.quantite => produit.stock,
           ChampExportArticle.prixVente => produit.prixVente,
           ChampExportArticle.prixAchat =>
             produit.localisationFournisseur == 'CAMEROUN' ||
@@ -88,5 +88,6 @@ Future<Uint8List> creerExcelArticlesStock(
     rows: rows,
     images: images,
     nomFeuille: 'Articles & stock',
+    ancrerImagesSurUneCellule: true,
   );
 }

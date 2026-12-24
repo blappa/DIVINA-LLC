@@ -10,6 +10,7 @@ import 'cadre_navigation.dart';
 import 'cadre_liste_vide.dart';
 import 'article_image.dart';
 import 'heure_cameroun.dart';
+import 'ligne_copiable.dart';
 import 'notification_service.dart';
 import 'push_service.dart';
 import 'recherche_article.dart';
@@ -372,8 +373,12 @@ class _LivreurPageState extends State<LivreurPage> {
                     ))
                       Card(
                         child: ListTile(
-                          title: Text(
-                            '${livraison['reference']} · ${livraison['client']}',
+                          title: LigneCopiable(
+                            valeur: livraison['reference']?.toString(),
+                            libelle: 'la référence',
+                            enfant: Text(
+                              '${livraison['reference']} · ${livraison['client']}',
+                            ),
                           ),
                           subtitle: Text(
                             'Livrée le : ${_date(livraison['livree_le'])}',
@@ -442,10 +447,14 @@ class _LivreurPageState extends State<LivreurPage> {
                               foregroundColor: Colors.white,
                               child: Icon(Icons.check),
                             ),
-                            title: Text(
-                              '${livraison['reference']}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w900,
+                            title: LigneCopiable(
+                              valeur: livraison['reference']?.toString(),
+                              libelle: 'la référence',
+                              enfant: Text(
+                                '${livraison['reference']}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w900,
+                                ),
                               ),
                             ),
                             subtitle: Text(
@@ -495,11 +504,15 @@ class _LivreurPageState extends State<LivreurPage> {
             Row(
               children: [
                 Expanded(
-                  child: Text(
-                    '${livraison['reference']} · ${livraison['client']}',
-                    style: const TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w900,
+                  child: LigneCopiable(
+                    valeur: livraison['reference']?.toString(),
+                    libelle: 'la référence',
+                    enfant: Text(
+                      '${livraison['reference']} · ${livraison['client']}',
+                      style: const TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w900,
+                      ),
                     ),
                   ),
                 ),

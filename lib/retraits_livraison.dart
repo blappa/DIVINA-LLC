@@ -8,6 +8,7 @@ import 'article_image.dart';
 import 'cadre_liste_vide.dart';
 import 'choix_ligne_scan.dart';
 import 'details_article.dart';
+import 'ligne_copiable.dart';
 import 'recherche_article.dart';
 import 'supabase_service.dart';
 import 'vendeuse.dart' show ScannerPage;
@@ -160,8 +161,12 @@ class _RetraitsLivraisonPageState extends State<RetraitsLivraisonPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            'Retour à vérifier · Commande ${retrait['reference']}',
+                          LigneCopiable(
+                            valeur: retrait['reference']?.toString(),
+                            libelle: 'la référence',
+                            enfant: Text(
+                              'Retour à vérifier · Commande ${retrait['reference']}',
+                            ),
                           ),
                           Text('Remis par : ${retrait['livreur'] ?? '—'}'),
                           ListeArticlesFiltrable<Map<String, dynamic>>(
@@ -171,8 +176,12 @@ class _RetraitsLivraisonPageState extends State<RetraitsLivraisonPage> {
                             scannerRecherche: true,
                             texteRecherche: (ligne) =>
                                 '${ligne['produit']} ${ligne['code']}',
-                            construire: (context, ligne) => Text(
-                              '${ligne['produit']} · ${ligne['quantite']} × ${ligne['code']}',
+                            construire: (context, ligne) => LigneCopiable(
+                              valeur: ligne['code']?.toString(),
+                              libelle: 'le code-barres',
+                              enfant: Text(
+                                '${ligne['produit']} · ${ligne['quantite']} × ${ligne['code']}',
+                              ),
                             ),
                           ),
                           FilledButton(
@@ -188,7 +197,11 @@ class _RetraitsLivraisonPageState extends State<RetraitsLivraisonPage> {
                 else
                   Card(
                     child: ListTile(
-                      title: Text('Commande ${retrait['reference']}'),
+                      title: LigneCopiable(
+                        valeur: retrait['reference']?.toString(),
+                        libelle: 'la référence',
+                        enfant: Text('Commande ${retrait['reference']}'),
+                      ),
                       subtitle: Text(
                         '${retrait['livreur'] ?? 'Livreur'} · '
                         '${retrait['scannes']}/${retrait['attendus']} articles scannés',
@@ -388,11 +401,15 @@ class _RetraitLivraisonPageState extends State<RetraitLivraisonPage> {
                     style: const TextStyle(color: Colors.red),
                   ),
                 if (retrait != null) ...[
-                  Text(
-                    'Commande ${retrait['reference']}',
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
+                  LigneCopiable(
+                    valeur: retrait['reference']?.toString(),
+                    libelle: 'la référence',
+                    enfant: Text(
+                      'Commande ${retrait['reference']}',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                   ),
                   Text('Livreur : ${retrait['livreur'] ?? '—'}'),
@@ -414,8 +431,12 @@ class _RetraitLivraisonPageState extends State<RetraitLivraisonPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              'Code ${ligne['code']} · ${ligne['scannes']}/${ligne['quantite']} scannés',
+                            LigneCopiable(
+                              valeur: ligne['code']?.toString(),
+                              libelle: 'le code-barres',
+                              enfant: Text(
+                                'Code ${ligne['code']} · ${ligne['scannes']}/${ligne['quantite']} scannés',
+                              ),
                             ),
                             if (produitCatalogueParCode(
                                   ligne['code']?.toString(),
