@@ -79,7 +79,6 @@ class _ImportsArticlesPageState extends State<ImportsArticlesPage> {
   final _enCours = <String>{};
   bool _traitementGroupe = false;
   String? _session;
-  String _filtre = 'TOUS';
 
   DateTime _dateImport(Map<String, dynamic> ligne) {
     final import = ligne['imports_articles'];
@@ -492,77 +491,59 @@ class _ImportsArticlesPageState extends State<ImportsArticlesPage> {
       sessions.putIfAbsent(ligne['import_id'].toString(), () => []).add(ligne);
     }
     return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: widget.importId != null,
-        title: Text(
-          widget.importId == null ? 'DIVINA LLC' : 'Rapport d’import',
-        ),
-        backgroundColor: rougeC,
-        foregroundColor: Colors.white,
-        actions: [
-          IconButton(
-            onPressed: _chargement ? null : _charger,
-            tooltip: 'Actualiser',
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (widget.importId == null)
-            Container(
-              color: const Color(0xFF0F172A),
-              child: LayoutBuilder(
-                builder: (context, contraintes) => Row(
-                  children: [
-                    IconButton(
-                      onPressed: () => Navigator.maybePop(context),
-                      tooltip: 'Retour',
-                      icon: const Icon(Icons.arrow_back, color: Colors.white),
-                    ),
-                    const Expanded(
-                      child: Text(
-                        'IMPORTS EN ATTENTE',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF334155),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        '${lignes.length}',
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    if (contraintes.maxWidth < 600)
-                      IconButton(
-                        tooltip: 'Continuer plus tard',
-                        onPressed: () => Navigator.maybePop(context),
-                        icon: const Icon(Icons.close, color: Colors.white),
-                      )
-                    else
-                      TextButton.icon(
-                        onPressed: () => Navigator.maybePop(context),
-                        icon: const Icon(Icons.close),
-                        label: const Text('Continuer plus tard'),
-                        style: TextButton.styleFrom(
-                          foregroundColor: Colors.white,
-                        ),
-                      ),
-                  ],
+      appBar: widget.importId == null
+          ? AppBar(
+              backgroundColor: const Color(0xFF0F172A),
+              foregroundColor: Colors.white,
+              leading: IconButton(
+                onPressed: () => Navigator.maybePop(context),
+                tooltip: 'Retour',
+                icon: const Icon(Icons.arrow_back),
+              ),
+              title: const FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(
+                  'IMPORTS EN ATTENTE',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                 ),
               ),
+              actions: [
+                Tooltip(
+                  message: '${sessions.length} fichier(s) en attente',
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF334155),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text('${sessions.length}'),
+                  ),
+                ),
+                IconButton(
+                  onPressed: _chargement ? null : _charger,
+                  tooltip: 'Actualiser',
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            )
+          : AppBar(
+              title: const Text('Rapport d’import'),
+              backgroundColor: rougeC,
+              foregroundColor: Colors.white,
+              actions: [
+                IconButton(
+                  onPressed: _chargement ? null : _charger,
+                  tooltip: 'Actualiser',
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
             ),
+      body: Column(
+        children: [
           Expanded(
             child: _chargement
                 ? const Center(child: CircularProgressIndicator())
@@ -603,27 +584,6 @@ class _ImportsArticlesPageState extends State<ImportsArticlesPage> {
                                     ? null
                                     : valeur,
                               ),
-                            ),
-                            Wrap(
-                              spacing: 8,
-                              children: [
-                                for (final (valeur, texte, icone) in [
-                                  ('TOUS', 'Tous', Icons.list),
-                                  (
-                                    'PHOTO',
-                                    'Photo',
-                                    Icons.photo_camera_outlined,
-                                  ),
-                                  ('CODE_INCONNU', 'Inconnu', Icons.search),
-                                ])
-                                  FilterChip(
-                                    label: Text(texte),
-                                    avatar: Icon(icone, size: 18),
-                                    selected: _filtre == valeur,
-                                    onSelected: (_) =>
-                                        setState(() => _filtre = valeur),
-                                  ),
-                              ],
                             ),
                           ],
                           for (final session in sessions.entries)
@@ -733,12 +693,7 @@ class _ImportsArticlesPageState extends State<ImportsArticlesPage> {
                                   ),
                                 ),
                               for (final ligne in session.value)
-                                if (_filtre == 'TOUS' ||
-                                    (_filtre == 'PHOTO' &&
-                                        ligne['raison'] ==
-                                            'PHOTO_DIFFERENTE') ||
-                                    ligne['raison'] == _filtre)
-                                  _carteLigne(context, ligne),
+                                _carteLigne(context, ligne),
                             ],
                         ],
                       ),

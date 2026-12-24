@@ -126,6 +126,38 @@ void main() {
       await tester.pumpWidget(const MaterialApp(home: ImportsArticlesPage()));
       await tester.pumpAndSettle();
       expect(find.text('IMPORTS EN ATTENTE'), findsOneWidget);
+      final titre = find.text('IMPORTS EN ATTENTE');
+      final titreWidget = tester.widget<Text>(titre);
+      final mesureTitre = TextPainter(
+        text: TextSpan(
+          text: titreWidget.data,
+          style: DefaultTextStyle.of(
+            tester.element(titre),
+          ).style.merge(titreWidget.style),
+        ),
+        textDirection: TextDirection.ltr,
+        maxLines: 1,
+      )..layout(maxWidth: tester.getSize(titre).width);
+      expect(mesureTitre.didExceedMaxLines, isFalse);
+      mesureTitre.dispose();
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text('DIVINA LLC'),
+        ),
+        findsNothing,
+      );
+      expect(find.byTooltip('1 fichier(s) en attente'), findsOneWidget);
+      expect(find.byTooltip('Actualiser'), findsOneWidget);
+      expect(find.byTooltip('Continuer plus tard'), findsNothing);
+      expect(find.byType(FilterChip), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byIcon(Icons.close),
+        ),
+        findsNothing,
+      );
       expect(find.text('Chemise M'), findsOneWidget);
       expect(
         find.textContaining('Article similaire déjà existant'),
@@ -144,7 +176,31 @@ void main() {
     });
   }
 
-  testWidgets('regroupe les sessions distinctes par date et filtre le motif', (
+  testWidgets('la flèche ferme la page des imports', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => const ImportsArticlesPage(),
+              ),
+            ),
+            child: const Text('Ouvrir'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Ouvrir'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Retour'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ouvrir'), findsOneWidget);
+    expect(find.text('IMPORTS EN ATTENTE'), findsNothing);
+  });
+
+  testWidgets('regroupe les sessions distinctes et filtre par session', (
     tester,
   ) async {
     lignes
@@ -185,23 +241,48 @@ void main() {
       tester.getTopLeft(find.text('Jupe')).dy,
       lessThan(tester.getTopLeft(find.text('Chemise')).dy),
     );
-    await tester.tap(find.text('Photo'));
-    await tester.pumpAndSettle();
     expect(find.text('Jupe'), findsOneWidget);
-    expect(find.text('Chemise'), findsNothing);
-    await tester.tap(find.text('Inconnu'));
-    await tester.pumpAndSettle();
-    expect(find.text('Jupe'), findsNothing);
     expect(find.text('Chemise'), findsOneWidget);
-    await tester.tap(find.text('Tous'));
-    await tester.pumpAndSettle();
+    expect(find.byTooltip('2 fichier(s) en attente'), findsOneWidget);
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('10:15:32 · stock.xlsx').last);
     await tester.pumpAndSettle();
     expect(find.text('Jupe'), findsOneWidget);
     expect(find.text('Chemise'), findsNothing);
+    expect(find.byTooltip('2 fichier(s) en attente'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('actualise le nombre de fichiers et non de lignes', (
+    tester,
+  ) async {
+    lignes.addAll([
+      for (final (id, importId) in [
+        ('ligne-2', 'import-1'),
+        ('ligne-3', 'import-2'),
+        ('ligne-4', 'import-2'),
+      ])
+        {
+          'id': id,
+          'import_id': importId,
+          'numero': 3,
+          'donnees': {'nom': id, 'code': id},
+          'raison': 'CODE_INCONNU',
+          'statut': 'EN_ATTENTE',
+        },
+    ]);
+    await tester.pumpWidget(const MaterialApp(home: ImportsArticlesPage()));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('2 fichier(s) en attente'), findsOneWidget);
+    lignes.removeWhere((ligne) => ligne['id'] == 'ligne-3');
+    await tester.tap(find.byTooltip('Actualiser'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('2 fichier(s) en attente'), findsOneWidget);
+    lignes.removeWhere((ligne) => ligne['import_id'] == 'import-2');
+    await tester.tap(find.byTooltip('Actualiser'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('1 fichier(s) en attente'), findsOneWidget);
   });
 
   testWidgets('sépare les imports créés à la même seconde', (tester) async {
