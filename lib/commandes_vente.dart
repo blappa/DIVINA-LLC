@@ -122,6 +122,7 @@ class NouvelleCommandeVentePage extends StatefulWidget {
     super.key,
     required this.role,
     this.quantitesInitiales = const {},
+    this.photosInitiales = const {},
     this.articlesScannes = const {},
     this.codesArchivesConfirmes = const {},
     this.brouillon,
@@ -136,6 +137,7 @@ class NouvelleCommandeVentePage extends StatefulWidget {
 
   final String role;
   final Map<String, int> quantitesInitiales;
+  final Map<String, String> photosInitiales;
   final Map<String, Produit> articlesScannes;
   final Set<String> codesArchivesConfirmes;
   final Map<String, dynamic>? brouillon;
@@ -205,7 +207,9 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   bool get _prixModifiables =>
       _proprietaire &&
       (_editionCommande
-          ? widget.commandeExistante!['statut'] == 'A_VALIDER'
+          ? const {'A_VALIDER', 'EN_ATTENTE'}.contains(
+              widget.commandeExistante!['statut'],
+            )
           : _creationProprietaire);
   bool get _prixRecuClientVisible =>
       !_editionCommande &&
@@ -384,6 +388,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       }
     } else {
       _quantites.addAll(widget.quantitesInitiales);
+      _photosCommande.addAll(widget.photosInitiales);
       _elementsManquants.addAll(widget.elementsManquantsInitiaux);
       _photosPubliciteEnAttente.addAll(widget.photosClientInitiales);
       // Pre-fill client name if provided from advertisement
@@ -5541,18 +5546,19 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
             Wrap(
               spacing: 8,
               children: [
-                TextButton.icon(
+                IconButton(
+                  tooltip: 'Accepter le prix proposé ($proposition FCFA)',
                   onPressed: _actionEnCours
                       ? null
                       : () => setState(() => controleur.text = '$proposition'),
-                  icon: const Icon(Icons.check, size: 18),
-                  label: const Text('Accepter le prix proposé'),
+                  icon: const Icon(Icons.check_circle, color: vertC),
                 ),
-                TextButton(
+                IconButton(
+                  tooltip: 'Rejeter et revenir à $catalogue FCFA',
                   onPressed: _actionEnCours
                       ? null
                       : () => setState(() => controleur.text = '$catalogue'),
-                  child: Text('Revenir à $catalogue FCFA'),
+                  icon: const Icon(Icons.cancel, color: rougeC),
                 ),
               ],
             ),
@@ -8312,7 +8318,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
             onTap: _actionEnCours ? null : _annulerCommandeNonLivree,
             child: const Text('Annuler'),
           ),
-        if (_proprietaire && _ouverte)
+        if (_proprietaire &&
+            _ouverte &&
+            !(commande['statut'] == 'EN_ATTENTE' && peutModifier))
           PopupMenuItem(
             onTap: _actionEnCours ? null : _modifierPaiement,
             child: const Text('Modifier le mode de paiement'),

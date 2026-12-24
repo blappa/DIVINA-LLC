@@ -348,10 +348,10 @@ void main() {
     final champ = find.byKey(const ValueKey('prix-validation-ligne'));
     expect(tester.widget<TextFormField>(champ).controller!.text, '450');
     expect(find.text('600 FCFA'), findsOneWidget);
-    await tester.tap(find.text('Revenir à 500 FCFA'));
+    await tester.tap(find.byTooltip('Rejeter et revenir à 500 FCFA'));
     await tester.pump();
     expect(find.text('600 FCFA'), findsOneWidget);
-    await tester.tap(find.text('Accepter le prix proposé'));
+    await tester.tap(find.byTooltip('Accepter le prix proposé (450 FCFA)'));
     await tester.pump();
     await tester.enterText(champ, '475');
     await tester.pump();
@@ -809,6 +809,18 @@ void main() {
     });
     expect(find.text('Mode de paiement enregistré.'), findsOneWidget);
   });
+
+  testWidgets(
+    'le propriétaire ne voit pas modifier le paiement en attente avec Modifier',
+    (tester) async {
+      await tester.pumpWidget(page('PROPRIETAIRE', 'EN_ATTENTE'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(PopupMenuButton<dynamic>));
+      await tester.pumpAndSettle();
+      expect(find.text('Modifier'), findsOneWidget);
+      expect(find.text('Modifier le mode de paiement'), findsNothing);
+    },
+  );
 
   testWidgets('le gestionnaire ne peut pas modifier le paiement', (
     tester,

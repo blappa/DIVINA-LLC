@@ -14,6 +14,7 @@ import 'avatar_profil.dart';
 import 'cadre_navigation.dart';
 import 'article_image.dart';
 import 'details_article.dart';
+import 'galerie_articles.dart';
 import 'indicateurs_article.dart';
 import 'ligne_copiable.dart';
 import 'heure_cameroun.dart';
@@ -84,6 +85,7 @@ class VendeusePage extends StatefulWidget {
 class _VendeusePageState extends State<VendeusePage> {
   String recherche = '';
   List<Map<String, dynamic>> panier = [];
+  final Map<String, String> _photosSelectionnees = {};
   Map<String, double>? _remises;
   Map<String, int> _nombresPhotos = {};
   int onglet = 0;
@@ -684,6 +686,25 @@ class _VendeusePageState extends State<VendeusePage> {
     }
   }
 
+  Future<void> _choisirPhotoArticle(Produit produit) async {
+    final photo = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder: (_) => GalerieArticlePage(
+          code: produit.code,
+          photoInitiale: _photosSelectionnees[produit.code] ?? produit.imageUrl,
+          selectionCommande: true,
+          confirmerSelectionCommande: true,
+        ),
+      ),
+    );
+    if (!mounted || photo == null) return;
+    setState(() => _photosSelectionnees[produit.code] = photo);
+    _notifierPanier();
+    if (!_estDansPanier(produit)) {
+      await ajouterAuPanier(produit);
+    }
+  }
+
   Future<bool> ajouterAuPanier(Produit produit) async {
     if (_estDansPanier(produit)) {
       ScaffoldMessenger.of(context)
@@ -1059,6 +1080,12 @@ class _VendeusePageState extends State<VendeusePage> {
             for (final ligne in panier)
               (ligne['produit'] as Produit).code: ligne['qte'] as int,
           },
+          photosInitiales: {
+            for (final ligne in panier)
+              if (_photosSelectionnees[(ligne['produit'] as Produit).code]
+                  case final String photo)
+                (ligne['produit'] as Produit).code: photo,
+          },
           articlesScannes: {
             for (final ligne in panier)
               (ligne['produit'] as Produit).code: ligne['produit'] as Produit,
@@ -1070,7 +1097,12 @@ class _VendeusePageState extends State<VendeusePage> {
         ),
       ),
     );
-    if (creee == true && mounted) setState(() => panier.clear());
+    if (creee == true && mounted) {
+      setState(() {
+        panier.clear();
+        _photosSelectionnees.clear();
+      });
+    }
   }
 
   Future<void> ouvrirPanier() async {
@@ -1224,12 +1256,19 @@ class _VendeusePageState extends State<VendeusePage> {
                                                 Row(
                                                   children: [
                                                     ArticleImage(
-                                                      chemin: produit.imageUrl,
+                                                      chemin:
+                                                          _photosSelectionnees[produit
+                                                              .code] ??
+                                                          produit.imageUrl,
                                                       code: produit.code,
                                                       nombrePhotos:
                                                           _nombresPhotos[produit
                                                               .code],
                                                       taille: 48,
+                                                      onTap: () =>
+                                                          _choisirPhotoArticle(
+                                                            produit,
+                                                          ),
                                                     ),
                                                     const SizedBox(width: 10),
                                                     Expanded(
@@ -1446,6 +1485,7 @@ class _VendeusePageState extends State<VendeusePage> {
     final quantite = panier[index]['qte'] as int;
     if (action == 'SUPPRIMER' || (action == 'RETIRER' && quantite == 1)) {
       panier.removeAt(index);
+      _photosSelectionnees.remove(code);
     } else {
       panier[index]['qte'] = quantite + (action == 'AJOUTER' ? 1 : -1);
     }
@@ -1484,10 +1524,11 @@ class _VendeusePageState extends State<VendeusePage> {
         children: [
           Center(
             child: ArticleImage(
-              chemin: produit.imageUrl,
+              chemin: _photosSelectionnees[produit.code] ?? produit.imageUrl,
               code: produit.code,
               nombrePhotos: _nombresPhotos[produit.code],
               taille: 48,
+              onTap: () => _choisirPhotoArticle(produit),
             ),
           ),
           const SizedBox(height: 6),
@@ -1510,10 +1551,11 @@ class _VendeusePageState extends State<VendeusePage> {
           Row(
             children: [
               ArticleImage(
-                chemin: produit.imageUrl,
+                chemin: _photosSelectionnees[produit.code] ?? produit.imageUrl,
                 code: produit.code,
                 nombrePhotos: _nombresPhotos[produit.code],
                 taille: 64,
+                onTap: () => _choisirPhotoArticle(produit),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -1625,10 +1667,13 @@ class _VendeusePageState extends State<VendeusePage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           ArticleImage(
-                            chemin: produit.imageUrl,
+                            chemin:
+                                _photosSelectionnees[produit.code] ??
+                                produit.imageUrl,
                             code: produit.code,
                             nombrePhotos: _nombresPhotos[produit.code],
                             taille: 48,
+                            onTap: () => _choisirPhotoArticle(produit),
                           ),
                           const SizedBox(width: 10),
                           Expanded(

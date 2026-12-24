@@ -544,6 +544,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       var fournisseurChoisi = fournisseurParDefaut(fournisseurs)!;
       var analyseEnCours = false;
       var selectionPhotosEnCours = false;
+      var ignorerRecherchePhotos = false;
       double? progressionAnalyse;
       String? erreurAnalyse;
       String? erreurPhotos;
@@ -713,6 +714,19 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                             erreurPhotos!,
                             style: TextStyle(color: Colors.red.shade800),
                           ),
+                        CheckboxListTile(
+                          value: ignorerRecherchePhotos,
+                          onChanged: analyseEnCours
+                              ? null
+                              : (value) => setDialogState(
+                                  () => ignorerRecherchePhotos = value ?? false,
+                                ),
+                          controlAffinity: ListTileControlAffinity.leading,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text(
+                            'Ne pas parcourir les galeries photo',
+                          ),
+                        ),
                         TextFormField(
                           controller: description,
                           decoration: const InputDecoration(
@@ -819,7 +833,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                               .map((a) => a.produit)
                               .toList();
                           ResultatReconnaissancePhoto? resultatPhoto;
-                          if (photos.isNotEmpty &&
+                          if (!ignorerRecherchePhotos &&
+                              photos.isNotEmpty &&
                               [
                                 ...catalogueActif,
                                 ...catalogueArchive,
@@ -844,7 +859,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                             archives: catalogueArchive,
                             photos: resultatPhoto?.propositions ?? const [],
                           );
-                          final indisponibles = photos.isEmpty
+                          final indisponibles =
+                              ignorerRecherchePhotos || photos.isEmpty
                               ? 0
                               : resultatPhoto?.imagesIndisponibles ??
                                     catalogueActif.length +
