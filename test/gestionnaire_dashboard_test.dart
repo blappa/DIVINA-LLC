@@ -226,6 +226,16 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        if (request.method == 'GET' &&
+            request.url.path ==
+                '/storage/v1/object/divina-images/articles/galerie/origine.jpg') {
+          return http.Response.bytes(
+            image.encodePng(image.Image(width: 4, height: 4)),
+            200,
+            request: request,
+            headers: {'content-type': 'image/png'},
+          );
+        }
         if (request.method == 'DELETE' &&
             request.url.path == '/storage/v1/object/divina-images') {
           final body = jsonDecode(request.body) as Map<String, dynamic>;
@@ -266,6 +276,11 @@ void main() {
                   articles.first['photo_chemin'],
               ],
             };
+          case '/rest/v1/photos_articles':
+            data = [
+              if (photoImportDejaPresente)
+                {'chemin': 'articles/galerie/origine.jpg'},
+            ];
           case '/rest/v1/import_articles_lignes':
             data = [
               if (importParCode != null)
@@ -277,6 +292,7 @@ void main() {
                   'raison': 'AUCUNE',
                   'statut': 'MIS_A_JOUR',
                   'code_resultat': '00123',
+                  'imports_articles': {'created_at': '2026-12-24T09:00:00Z'},
                 },
             ];
           case '/rest/v1/rpc/get_articles_stock':
@@ -1717,6 +1733,7 @@ void main() {
     'ajoutee',
     'existante',
     'sans identifiant',
+    'existante sans identifiant',
     'actualisation impossible',
   ]) {
     testWidgets('import Excel : photo $scenario', (tester) async {
@@ -1738,7 +1755,7 @@ void main() {
               rowIndex: 0,
               bytes: photo,
               extension: 'png',
-              identifiant: scenario == 'sans identifiant'
+              identifiant: scenario.contains('sans identifiant')
                   ? null
                   : 'articles/galerie/origine.jpg',
             ),
@@ -1749,7 +1766,7 @@ void main() {
       importParCode = null;
       photosTeleversees.clear();
       photosSupprimees.clear();
-      photoImportDejaPresente = scenario == 'existante';
+      photoImportDejaPresente = scenario.startsWith('existante');
       echecActualisationImport = scenario == 'actualisation impossible';
       Donnees.produits = [Produit('00123', 'Existant', 900, 2, 'Divers', 400)];
       addTearDown(() {
@@ -1790,28 +1807,27 @@ void main() {
       expect(lignes, hasLength(1));
       expect(lignes.single['code'], '00123');
       expect(lignes.single['quantite'], 7);
+      expect(lignes.single['nom_fichier_import'], 'articles.xlsx');
       expect(lignes.single, isNot(contains('nom')));
-      if (scenario == 'ajoutee' || scenario == 'existante') {
+      if (scenario == 'ajoutee' || scenario == 'sans identifiant') {
+        expect(lignes.single['photo_chemin'], startsWith('articles/galerie/'));
         expect(
           lignes.single['photo_identifiant'],
+          lignes.single['photo_chemin'],
+        );
+        expect(photosTeleversees, hasLength(1));
+        expect(photosSupprimees, isEmpty);
+      } else if (scenario.startsWith('existante')) {
+        expect(
+          lignes.single['photo_correspondante'],
           'articles/galerie/origine.jpg',
         );
-        expect(lignes.single['photo_chemin'], startsWith('articles/galerie/'));
-        expect(photosTeleversees, hasLength(1));
-        expect(
-          photosSupprimees,
-          scenario == 'existante' ? photosTeleversees : isEmpty,
-        );
+        expect(lignes.single.containsKey('photo_chemin'), false);
+        expect(photosTeleversees, isEmpty);
       } else {
         expect(photosTeleversees, isEmpty);
         expect(lignes.single.containsKey('photo_chemin'), false);
-        if (scenario == 'sans identifiant') {
-          expect(lignes.single['photo_non_identifiee'], true);
-          expect(
-            find.textContaining('identifiant d’origine indisponible'),
-            findsOneWidget,
-          );
-        }
+        expect(lignes.single.containsKey('photo_correspondante'), false);
       }
       if (scenario == 'actualisation impossible') {
         expect(find.text('Rapport d’import'), findsOneWidget);

@@ -314,6 +314,34 @@ void main() {
     },
   );
 
+  test('la miniature exportée conserve son empreinte après réimport', () async {
+    final original = Uint8List.fromList(
+      img.encodeJpg(img.Image(width: 350, height: 300)),
+    );
+    final fichier = await creerExcelArticlesStock(
+      [Produit('001', 'Article', 900, 2, 'Divers', 400, imageUrl: 'photo')],
+      {ChampExportArticle.photo, ChampExportArticle.code},
+      chargerPhoto: (_) async => original,
+    );
+    final image = lireProduitsExcel(
+      fichier,
+      devise: null,
+      miseAJour: true,
+    ).single.image!;
+    final dessin = ZipDecoder()
+        .decodeBytes(fichier)
+        .files
+        .singleWhere((entree) => entree.name == 'xl/drawings/drawing1.xml');
+    expect(
+      empreintesPhotoCatalogue(image).original,
+      empreintesPhotoCatalogue(original).miniature,
+    );
+    expect(
+      utf8.decode(dessin.content as List<int>),
+      contains('sha256:${empreintesPhotoCatalogue(original).miniature}'),
+    );
+  });
+
   test(
     'ancre les photos exportées sur leur ligne pour les aperçus mobiles',
     () async {

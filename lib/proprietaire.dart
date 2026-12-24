@@ -31,6 +31,7 @@ import 'liste_cinq_elements.dart';
 import 'ventes_jour.dart';
 import 'ventes_directes.dart';
 import 'articles_stock.dart';
+import 'export_articles_stock.dart';
 import 'fournisseurs.dart';
 import 'imports_articles_page.dart';
 import 'selection_fournisseur.dart';
@@ -973,6 +974,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   Future<void> _importerArticlesParCode(
     List<ProduitExcel> produits,
     Uint8List fichier,
+    String nomFichier,
   ) async {
     final verifierPhotos = await showDialog<bool>(
       context: context,
@@ -996,15 +998,50 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         throw StateError('Taux de change indisponible pour les prix d’achat.');
       }
       final lignes = <Map<String, dynamic>>[];
-      final identifiantValide = RegExp(
-        r'^articles/(galerie|import)/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$',
-      );
+      final photosGalerie = <String, String>{};
+      if (verifierPhotos && produits.any((produit) => produit.image != null)) {
+        final chemins = await Supa.getCheminsPhotosCatalogue();
+        for (var debut = 0; debut < chemins.length; debut += 6) {
+          final lot = chemins.skip(debut).take(6);
+          final resultats = await Future.wait(
+            lot.map((chemin) async {
+              try {
+                final octets = await Supa.telechargerImage(chemin);
+                final empreintes = await compute(
+                  empreintesPhotoCatalogue,
+                  octets,
+                );
+                return (chemin: chemin, empreintes: empreintes);
+              } catch (error) {
+                throw StateError(
+                  'Impossible de vérifier la photo de galerie $chemin : '
+                  '${texteErreur(error)}',
+                );
+              }
+            }),
+          );
+          for (final resultat in resultats) {
+            photosGalerie.putIfAbsent(
+              resultat.empreintes.original,
+              () => resultat.chemin,
+            );
+            photosGalerie.putIfAbsent(
+              resultat.empreintes.miniature,
+              () => resultat.chemin,
+            );
+          }
+        }
+      }
       for (final produit in produits) {
-        final identifiant = produit.identifiantImage;
-        final identifiable =
-            identifiant != null && identifiantValide.hasMatch(identifiant);
         String? chemin;
-        if (produit.image != null && identifiable) {
+        String? correspondante;
+        if (produit.image != null) {
+          final empreintes = empreintesPhotoCatalogue(produit.image!);
+          correspondante =
+              photosGalerie[empreintes.original] ??
+              photosGalerie[empreintes.miniature];
+        }
+        if (produit.image != null && correspondante == null) {
           chemin = nouveauCheminPhotoGalerie('jpg');
           final traiterPhoto = widget.traiterPhotoCatalogue;
           final contenu = traiterPhoto == null
@@ -1017,11 +1054,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         }
         lignes.add({
           'code': produit.code!,
+          'nom_fichier_import': nomFichier,
           ...produit.champs!,
-          if (chemin != null) 'photo_identifiant': identifiant,
           if (chemin != null) 'photo_chemin': chemin,
-          if (produit.image != null && !identifiable)
-            'photo_non_identifiee': true,
+          if (chemin != null) 'photo_identifiant': chemin,
+          if (correspondante != null) 'photo_correspondante': correspondante,
         });
       }
       importEnvoye = true;
@@ -1138,7 +1175,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         lireImages: false,
       );
       if (!mounted) return;
-      await _importerArticlesParCode(produits, bytes);
+      await _importerArticlesParCode(produits, bytes, selection.name);
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

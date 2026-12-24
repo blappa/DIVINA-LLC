@@ -25,7 +25,8 @@ fields. After selecting **Export**, choose whether to save
 the file or share it. Purchase prices
 are available only to owners. A photo that cannot be loaded stops the export
 and identifies the affected article. Exported photos use single-cell anchors
-for compatibility with mobile previews, including WhatsApp.
+for compatible mobile previews. WhatsApp and Files previews on iOS may hide
+embedded photos and are read-only; open the workbook in Excel or Numbers.
 
 ## Shared sales cart
 

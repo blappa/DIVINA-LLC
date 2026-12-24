@@ -323,7 +323,7 @@ class Supa {
     final requete = client
         .from('import_articles_lignes')
         .select(
-          'id, import_id, numero, donnees, raison, detail, statut, code_resultat',
+          'id, import_id, numero, donnees, raison, detail, statut, code_resultat, imports_articles(created_at)',
         );
     final filtres = importId == null
         ? requete.eq('statut', 'EN_ATTENTE')
@@ -385,6 +385,28 @@ class Supa {
             principale: photo['principale'] == true,
           ),
         )
+        .toList();
+  }
+
+  static Future<List<String>> getCheminsPhotosCatalogue() async {
+    final lignes = await _lirePages((debut, fin) async {
+      final result = await client
+          .from('photos_articles')
+          .select('chemin')
+          .order('chemin')
+          .order('id')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    return lignes
+        .map((ligne) {
+          final chemin = ligne['chemin'];
+          if (chemin is! String || chemin.trim().isEmpty) {
+            throw const FormatException('Chemin de photo de galerie invalide.');
+          }
+          return chemin;
+        })
+        .toSet()
         .toList();
   }
 
@@ -2448,7 +2470,7 @@ class Supa {
       required bool avecArchive,
     }) => _lirePages((debut, fin) async {
       final colonnes = avecArchive
-          ? 'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, archive_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire'
+          ? 'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, archive_le, archive_restauree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire'
           : 'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire';
       final result = await client
           .from('commandes_vente')
@@ -2477,6 +2499,13 @@ class Supa {
   static Future<void> archiverCommandeVente(String commandeId) async {
     await client.rpc(
       'archiver_commande_vente',
+      params: {'p_commande_id': commandeId},
+    );
+  }
+
+  static Future<void> restaurerCommandeVente(String commandeId) async {
+    await client.rpc(
+      'restaurer_commande_vente',
       params: {'p_commande_id': commandeId},
     );
   }
@@ -2551,7 +2580,7 @@ class Supa {
     final result = await client
         .from('commandes_vente')
         .select(
-          'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire',
+          'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, archive_le, archive_restauree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire',
         )
         .eq('id', id)
         .maybeSingle();
@@ -2572,7 +2601,7 @@ class Supa {
     final result = await client
         .from('commandes_vente')
         .select(
-          'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire',
+          'id, reference, cree_par, client, contact_gestionnaire_autorise, adresse_livraison, statut, paiement, total, montant_marchandise, frais_livraison, motif_retour, cree_le, archive_le, archive_restauree_le, prise_en_charge_le, livree_le, annulee_le, livreur_id, updated_at, commentaire',
         )
         .eq('reference', reference)
         .maybeSingle();

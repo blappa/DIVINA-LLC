@@ -9,12 +9,14 @@ class XlsxEmbeddedImage {
     required this.bytes,
     required this.extension,
     this.identifiant,
+    this.empreinte,
   });
 
   final int rowIndex;
   final Uint8List bytes;
   final String extension;
   final String? identifiant;
+  final String? empreinte;
 }
 
 class XlsxHyperlink {
@@ -193,6 +195,9 @@ ${worksheetRelationships.join()}
       final description = image.identifiant == null
           ? ''
           : ' descr="${_escapeXml('divina-photo:${image.identifiant}')}"';
+      final titre = image.empreinte == null
+          ? ''
+          : ' title="${_escapeXml('sha256:${image.empreinte}')}"';
       drawingRelations.add(
         '<Relationship Id="$relationshipId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/$imageName"/>',
       );
@@ -202,7 +207,7 @@ ${ancrerImagesSurUneCellule ? '<xdr:oneCellAnchor>' : '<xdr:twoCellAnchor editAs
 <xdr:from><xdr:col>0</xdr:col><xdr:colOff>${ancrerImagesSurUneCellule ? 63500 : 0}</xdr:colOff><xdr:row>$excelRow</xdr:row><xdr:rowOff>${ancrerImagesSurUneCellule ? 63500 : 0}</xdr:rowOff></xdr:from>
 ${ancrerImagesSurUneCellule ? '<xdr:ext cx="1016000" cy="635000"/>' : '<xdr:to><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${excelRow + 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>'}
 <xdr:pic>
-<xdr:nvPicPr><xdr:cNvPr id="${index + 1}" name="Article ${index + 1}"$description/>${ancrerImagesSurUneCellule ? '<xdr:cNvPicPr preferRelativeResize="0"/>' : '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr>'}</xdr:nvPicPr>
+<xdr:nvPicPr><xdr:cNvPr id="${index + 1}" name="Article ${index + 1}"$description$titre/>${ancrerImagesSurUneCellule ? '<xdr:cNvPicPr preferRelativeResize="0"/>' : '<xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr>'}</xdr:nvPicPr>
 <xdr:blipFill><a:blip ${ancrerImagesSurUneCellule ? 'cstate="print" ' : ''}r:embed="$relationshipId"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
 <xdr:spPr>${ancrerImagesSurUneCellule ? '' : '<a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="548640"/></a:xfrm>'}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${ancrerImagesSurUneCellule ? '<a:noFill/>' : ''}</xdr:spPr>
 </xdr:pic>

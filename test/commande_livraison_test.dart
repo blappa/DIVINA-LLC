@@ -584,7 +584,7 @@ void main() {
     expect(modificationsContact.single['p_telephone'], '612345678');
     await tester.tap(find.byType(PopupMenuButton));
     await tester.pumpAndSettle();
-    expect(find.text('Contacter le client'), findsOneWidget);
+    expect(find.text('Contacter le client'), findsNothing);
   });
 
   testWidgets('le propriétaire valide une demande sans changer le statut', (
@@ -654,6 +654,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Téléphone : 123456789'), findsOneWidget);
     expect(find.byType(BoutonWhatsApp), findsOneWidget);
+    expect(find.text('Envoyer un message'), findsNothing);
     expect(find.byType(SwitchListTile), findsNothing);
   });
 
@@ -685,6 +686,7 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Aucun document associé'), findsOneWidget);
+    expect(find.text('Ajouter un document'), findsOneWidget);
     await tester.tap(find.text('Ajouter un document').last);
     await tester.pumpAndSettle();
     expect(find.text('Preuve de paiement'), findsOneWidget);
@@ -791,12 +793,79 @@ void main() {
     await tester.pumpAndSettle();
     final recherche = find.widgetWithText(
       TextField,
-      'Rechercher un article ou un code-barres',
+      'Rechercher dans l’historique',
     );
-    await tester.enterText(recherche.at(1), '456');
+    expect(recherche, findsOneWidget);
+    await tester.enterText(recherche, '456');
     await tester.pump();
-    expect(find.text('Robe (123) · 1 × 500 FCFA'), findsOneWidget);
+    expect(find.text('Robe (123) · 1 × 500 FCFA'), findsNothing);
     expect(find.text('Jupe (456) · 2 × 600 FCFA'), findsNWidgets(2));
+  });
+
+  for (final (role, archive) in [
+    ('PROPRIETAIRE', {'archive_le': '2026-12-01T10:00:00Z'}),
+    ('GESTIONNAIRE', {'cree_le': '2020-01-01T00:00:00Z'}),
+  ]) {
+    testWidgets('$role : fiche archivée sans menu ni partage', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DetailCommandeVentePage(
+            role: role,
+            commande: {
+              'id': 'commande',
+              'reference': 'CV-TEST',
+              'client': 'Alice',
+              'adresse_livraison': 'Adresse',
+              'statut': 'EN_ATTENTE',
+              'total': 1250,
+              ...archive,
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(PopupMenuButton), findsNothing);
+      expect(find.text('PARTAGER PAR WHATSAPP'), findsNothing);
+    });
+  }
+
+  testWidgets('commande archivée : lecture et impression sans modification', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 1300);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: DetailCommandeVentePage(
+          role: 'PROPRIETAIRE',
+          commande: {
+            'id': 'commande',
+            'reference': 'CV-TEST',
+            'client': 'Alice',
+            'adresse_livraison': 'Adresse',
+            'statut': 'EN_ATTENTE',
+            'archive_le': '2026-12-01T10:00:00Z',
+            'total': 1250,
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(PopupMenuButton), findsNothing);
+    expect(find.text('PARTAGER PAR WHATSAPP'), findsNothing);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'IMPRIMER LE REÇU CLIENT'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    final document = find.widgetWithText(OutlinedButton, 'Ajouter un document');
+    await tester.ensureVisible(document);
+    expect(tester.widget<OutlinedButton>(document).onPressed, isNull);
   });
 
   testWidgets('affiche l’annulation à l’heure du Cameroun', (tester) async {

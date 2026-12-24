@@ -23,6 +23,8 @@ void main() {
   final actions = <Map<String, dynamic>>[];
   final photosSupprimees = <String>[];
   String? photoASupprimer;
+  String? ligneEnErreur;
+  Map<String, Object?>? articleRecherche;
   setUpAll(() async {
     await Supabase.initialize(
       url: 'https://example.invalid',
@@ -35,11 +37,27 @@ void main() {
       httpClient: MockClient((request) async {
         Object? resultat;
         if (request.url.path == '/rest/v1/import_articles_lignes') {
-          resultat = lignes;
+          resultat = [
+            for (final ligne in lignes)
+              {
+                ...ligne,
+                'imports_articles':
+                    ligne['imports_articles'] ??
+                    {'created_at': '2026-12-24T09:00:00Z'},
+              },
+          ];
         } else if (request.url.path ==
             '/rest/v1/rpc/traiter_ligne_import_article') {
           final action = Map<String, dynamic>.from(jsonDecode(request.body));
           actions.add(action);
+          if (action['p_ligne_id'] == ligneEnErreur) {
+            return http.Response(
+              jsonEncode({'message': 'Erreur simulée'}),
+              400,
+              request: request,
+              headers: {'content-type': 'application/json'},
+            );
+          }
           lignes.removeWhere((ligne) => ligne['id'] == action['p_ligne_id']);
           resultat = {
             'statut': action['p_action'],
@@ -52,6 +70,12 @@ void main() {
           resultat = [];
         } else if (request.url.path ==
             '/rest/v1/rpc/get_articles_localisation') {
+          resultat = [
+            if (request.url.queryParameters.containsKey('code') &&
+                articleRecherche != null)
+              articleRecherche,
+          ];
+        } else if (request.url.path == '/rest/v1/rpc/get_photos_article') {
           resultat = [];
         } else {
           throw StateError('Requête inattendue : ${request.url.path}');
@@ -70,6 +94,8 @@ void main() {
     actions.clear();
     photosSupprimees.clear();
     photoASupprimer = null;
+    ligneEnErreur = null;
+    articleRecherche = null;
     lignes
       ..clear()
       ..add({
@@ -85,6 +111,7 @@ void main() {
   });
 
   for (final taille in [
+    const Size(320, 640),
     const Size(390, 844),
     const Size(768, 1024),
     const Size(1280, 800),
@@ -98,6 +125,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       await tester.pumpWidget(const MaterialApp(home: ImportsArticlesPage()));
       await tester.pumpAndSettle();
+      expect(find.text('IMPORTS EN ATTENTE'), findsOneWidget);
       expect(find.text('Chemise M'), findsOneWidget);
       expect(
         find.textContaining('Article similaire déjà existant'),
@@ -115,6 +143,173 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('regroupe les sessions distinctes par date et filtre le motif', (
+    tester,
+  ) async {
+    lignes
+      ..clear()
+      ..addAll([
+        {
+          'id': 'ancienne',
+          'import_id': 'import-ancien',
+          'numero': 2,
+          'donnees': {
+            'nom': 'Chemise',
+            'code': '123',
+            'nom_fichier_import': 'stock.xlsx',
+          },
+          'raison': 'CODE_INCONNU',
+          'statut': 'EN_ATTENTE',
+          'imports_articles': {'created_at': '2026-12-24T09:15:31Z'},
+        },
+        {
+          'id': 'recente',
+          'import_id': 'import-recent',
+          'numero': 2,
+          'donnees': {
+            'nom': 'Jupe',
+            'code': '456',
+            'nom_fichier_import': 'stock.xlsx',
+          },
+          'raison': 'PHOTO_DIFFERENTE',
+          'statut': 'EN_ATTENTE',
+          'imports_articles': {'created_at': '2026-12-24T09:15:32Z'},
+        },
+      ]);
+    await tester.pumpWidget(const MaterialApp(home: ImportsArticlesPage()));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('10:15:32 · stock.xlsx'), findsOneWidget);
+    expect(find.textContaining('10:15:31 · stock.xlsx'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Jupe')).dy,
+      lessThan(tester.getTopLeft(find.text('Chemise')).dy),
+    );
+    await tester.tap(find.text('Photo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Jupe'), findsOneWidget);
+    expect(find.text('Chemise'), findsNothing);
+    await tester.tap(find.text('Inconnu'));
+    await tester.pumpAndSettle();
+    expect(find.text('Jupe'), findsNothing);
+    expect(find.text('Chemise'), findsOneWidget);
+    await tester.tap(find.text('Tous'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('10:15:32 · stock.xlsx').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Jupe'), findsOneWidget);
+    expect(find.text('Chemise'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sépare les imports créés à la même seconde', (tester) async {
+    tester.view.physicalSize = const Size(1280, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    lignes
+      ..clear()
+      ..addAll([
+        for (final (id, nom) in [('lot-1', 'Chemise'), ('lot-2', 'Jupe')])
+          {
+            'id': id,
+            'import_id': id,
+            'numero': 2,
+            'donnees': {
+              'nom': nom,
+              'code': id,
+              'nom_fichier_import': 'stock.xlsx',
+            },
+            'raison': 'CODE_INCONNU',
+            'statut': 'EN_ATTENTE',
+            'imports_articles': {'created_at': '2026-12-24T09:15:32Z'},
+          },
+      ]);
+    await tester.pumpWidget(const MaterialApp(home: ImportsArticlesPage()));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('10:15:32 · stock.xlsx'), findsNWidgets(2));
+    expect(find.text('Chemise'), findsOneWidget);
+    expect(find.text('Jupe'), findsOneWidget);
+  });
+
+  testWidgets('valide uniquement les lignes de la session confirmée', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    lignes
+      ..clear()
+      ..addAll([
+        {
+          'id': 'inconnu',
+          'import_id': 'import-1',
+          'numero': 2,
+          'donnees': {'nom': 'Chemise', 'code': '123'},
+          'raison': 'CODE_INCONNU',
+          'statut': 'EN_ATTENTE',
+        },
+        {
+          'id': 'photo',
+          'import_id': 'import-1',
+          'numero': 3,
+          'donnees': {'nom': 'Jupe', 'code': '456'},
+          'raison': 'PHOTO_DIFFERENTE',
+          'statut': 'EN_ATTENTE',
+        },
+        {
+          'id': 'autre',
+          'import_id': 'import-2',
+          'numero': 2,
+          'donnees': {'nom': 'Autre', 'code': '789'},
+          'raison': 'CODE_INCONNU',
+          'statut': 'EN_ATTENTE',
+        },
+      ]);
+    await tester.pumpWidget(const MaterialApp(home: ImportsArticlesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Tout valider').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONFIRMER'));
+    await tester.pumpAndSettle();
+    expect(actions.map((action) => action['p_action']), [
+      'CREER',
+      'METTRE_A_JOUR',
+    ]);
+    expect(lignes.single['id'], 'autre');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('interrompt le rejet groupé et signale une erreur', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    lignes.add({
+      'id': 'ligne-2',
+      'import_id': 'import-1',
+      'numero': 3,
+      'donnees': {'nom': 'Jupe', 'code': '456'},
+      'raison': 'CODE_INCONNU',
+      'statut': 'EN_ATTENTE',
+    });
+    ligneEnErreur = 'ligne-1';
+    await tester.pumpWidget(const MaterialApp(home: ImportsArticlesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Tout rejeter'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONFIRMER'));
+    await tester.pumpAndSettle();
+    expect(actions.map((action) => action['p_ligne_id']), ['ligne-1']);
+    expect(lignes, hasLength(2));
+    expect(find.textContaining('Traitement impossible'), findsOneWidget);
+    expect(find.textContaining('0 ligne(s) traitée(s) sur 2'), findsOneWidget);
+  });
 
   testWidgets('associe une ligne à un article existant', (tester) async {
     tester.view.physicalSize = const Size(390, 700);
@@ -138,6 +333,27 @@ void main() {
     expect(actions.single['p_code'], '001');
     expect(find.text('Aucun import en attente.'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('affiche les données actuelles de l’article associé', (
+    tester,
+  ) async {
+    (lignes.single['donnees'] as Map)['code'] = '001';
+    articleRecherche = {
+      'code': '001',
+      'nom': 'Chemise M',
+      'quantite': 5,
+      'prix_achat': 400,
+      'prix_vente': 900,
+    };
+    await tester.pumpWidget(const MaterialApp(home: ImportsArticlesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Article existant associé'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock : 5'), findsOneWidget);
+    expect(find.text('Achat : 400'), findsOneWidget);
+    expect(find.text('Vente : 900'), findsOneWidget);
+    expect(find.text('Galerie vide'), findsOneWidget);
   });
 
   testWidgets('présente les résultats du lot traité', (tester) async {
@@ -217,13 +433,7 @@ void main() {
       tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
       false,
     );
-    await tester.drag(
-      find.descendant(
-        of: find.byType(ImportOptionsArticlesDialog),
-        matching: find.byType(SingleChildScrollView),
-      ),
-      const Offset(0, -600),
-    );
+    await tester.ensureVisible(find.byType(Checkbox));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(Checkbox));
     await tester.tap(find.text('IMPORTER'));

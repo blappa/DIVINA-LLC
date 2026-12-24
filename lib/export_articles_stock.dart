@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:image/image.dart' as image;
 
 import 'app.dart';
@@ -22,6 +23,26 @@ enum ChampExportArticle {
   final String libelle;
 }
 
+Uint8List miniaturePhotoExport(Uint8List bytes) {
+  final decoded = image.decodeImage(bytes);
+  if (decoded == null) throw const FormatException('Image invalide.');
+  final reduite = decoded.width > 256 || decoded.height > 256
+      ? image.copyResize(
+          decoded,
+          width: decoded.width >= decoded.height ? 256 : null,
+          height: decoded.height > decoded.width ? 256 : null,
+        )
+      : decoded;
+  return Uint8List.fromList(image.encodePng(reduite));
+}
+
+({String original, String miniature}) empreintesPhotoCatalogue(
+  Uint8List bytes,
+) => (
+  original: sha256.convert(bytes).toString(),
+  miniature: sha256.convert(miniaturePhotoExport(bytes)).toString(),
+);
+
 Future<Uint8List> creerExcelArticlesStock(
   List<Produit> produits,
   Set<ChampExportArticle> selection, {
@@ -38,20 +59,13 @@ Future<Uint8List> creerExcelArticlesStock(
         chemin.isNotEmpty) {
       try {
         final bytes = await (chargerPhoto ?? chargerOctetsPhoto)(chemin);
-        final decoded = image.decodeImage(bytes);
-        if (decoded == null) throw const FormatException('Image invalide.');
-        final reduite = decoded.width > 256 || decoded.height > 256
-            ? image.copyResize(
-                decoded,
-                width: decoded.width >= decoded.height ? 256 : null,
-                height: decoded.height > decoded.width ? 256 : null,
-              )
-            : decoded;
+        final miniature = miniaturePhotoExport(bytes);
         images.add(
           XlsxEmbeddedImage(
             rowIndex: rows.length,
-            bytes: Uint8List.fromList(image.encodePng(reduite)),
+            bytes: miniature,
             extension: 'png',
+            empreinte: sha256.convert(miniature).toString(),
             identifiant:
                 RegExp(
                   r'^articles/(galerie|import)/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$',

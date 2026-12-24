@@ -3553,12 +3553,25 @@ bool commandeEnAttenteDeLivraison(
     const {'EN_ATTENTE', 'EN_LIVRAISON'}.contains(commande['statut']) &&
     statutLivraison != 'LIVREE';
 
-DateTime _ilYaUnMois(DateTime maintenant) =>
-    DateTime(maintenant.year, maintenant.month - 1, maintenant.day);
+DateTime _ilYaUnMois(DateTime maintenant) {
+  final utc = maintenant.toUtc();
+  final dernierJour = DateTime.utc(utc.year, utc.month, 0).day;
+  return DateTime.utc(
+    utc.year,
+    utc.month - 1,
+    utc.day < dernierJour ? utc.day : dernierJour,
+    utc.hour,
+    utc.minute,
+    utc.second,
+    utc.millisecond,
+    utc.microsecond,
+  );
+}
 
 /// Une commande est archivée automatiquement un mois après sa création.
 bool commandeArchivee(Map<String, dynamic> commande, DateTime maintenant) {
   if (commande['archive_le'] != null) return true;
+  if (commande['archive_restauree_le'] != null) return false;
   final creation = DateTime.tryParse(commande['cree_le']?.toString() ?? '');
   return creation != null && creation.isBefore(_ilYaUnMois(maintenant));
 }
@@ -3946,6 +3959,83 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     }
   }
 
+  Future<void> _restaurerCommande(Map<String, dynamic> commande) async {
+    final id = commande['id'].toString();
+    if (!widget.archives || _archivagesEnCours.contains(id)) return;
+    setState(() => _archivagesEnCours.add(id));
+    try {
+      await Supa.restaurerCommandeVente(id);
+      if (!mounted) return;
+      await _charger();
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Commande restaurée.')));
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de restaurer la commande : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _archivagesEnCours.remove(id));
+    }
+  }
+
+  Future<void> _supprimerCommandeArchivee(Map<String, dynamic> commande) async {
+    final id = commande['id'].toString();
+    if (!widget.archives || !_proprietaire || _archivagesEnCours.contains(id)) {
+      return;
+    }
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Supprimer définitivement ?'),
+        content: Text(
+          'La commande ${commande['reference']} sera supprimée définitivement. '
+          'Cette action ne peut pas être annulée.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('SUPPRIMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return;
+    setState(() => _archivagesEnCours.add(id));
+    try {
+      await Supa.supprimerCommandeVente(id);
+      if (!mounted) return;
+      await _charger();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Commande supprimée définitivement.')),
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de supprimer la commande : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _archivagesEnCours.remove(id));
+    }
+  }
+
   Future<void> _imprimerRecuDepuisListe(Map<String, dynamic> commande) async {
     try {
       await imprimerFactureVente(
@@ -3999,6 +4089,9 @@ class _CommandesVentePageState extends State<CommandesVentePage>
           case 'recu':
             unawaited(_imprimerRecuDepuisListe(commande));
             break;
+          case 'supprimer':
+            unawaited(_supprimerCommandeArchivee(commande));
+            break;
         }
       },
       itemBuilder: (_) => [
@@ -4018,6 +4111,11 @@ class _CommandesVentePageState extends State<CommandesVentePage>
           ),
         if (!widget.archives)
           const PopupMenuItem(value: 'archiver', child: Text('Archiver')),
+        if (widget.archives && _proprietaire)
+          const PopupMenuItem(
+            value: 'supprimer',
+            child: Text('Supprimer définitivement'),
+          ),
       ],
     );
   }
@@ -4032,11 +4130,21 @@ class _CommandesVentePageState extends State<CommandesVentePage>
           onPressed: () => _ouvrirCommande(commande),
           icon: const Icon(Icons.visibility_outlined),
         ),
-        if (const {
-          'PROPRIETAIRE',
-          'GESTIONNAIRE',
-          'VENDEUR',
-        }.contains(widget.role))
+        if (widget.archives)
+          IconButton(
+            tooltip: 'Restaurer la commande',
+            visualDensity: VisualDensity.compact,
+            onPressed: _archivagesEnCours.contains(commande['id'].toString())
+                ? null
+                : () => _restaurerCommande(commande),
+            icon: const Icon(Icons.restore),
+          ),
+        if (!commandeArchivee(commande, DateTime.now()) &&
+            const {
+              'PROPRIETAIRE',
+              'GESTIONNAIRE',
+              'VENDEUR',
+            }.contains(widget.role))
           IconButton(
             tooltip: 'Partager par WhatsApp',
             visualDensity: VisualDensity.compact,
@@ -5361,6 +5469,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   List<Map<String, dynamic>> _lignes = [];
   Map<String, Map<String, dynamic>> _statutsArticles = {};
   List<Map<String, dynamic>> _modifications = [];
+  String _rechercheHistorique = '';
   List<Employe> _employes = [];
   List<Map<String, dynamic>> _livreurs = [];
   Map<String, dynamic>? _livraison;
@@ -5370,7 +5479,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   Map<String, double> _remisesNouveauxArticles = {};
   final Set<String> _assignees = {};
   bool _chargement = true;
-  bool _actionEnCours = false;
+  bool _actionEnCoursReelle = false;
+  bool get _actionEnCours => _actionEnCoursReelle || _archivee;
+  set _actionEnCours(bool valeur) => _actionEnCoursReelle = valeur;
   bool _recuEnCours = false;
   bool _livraisonDirectePermise = false;
   final _paiementGestionnaireKey = GlobalKey<FormFieldState<String>>();
@@ -5391,6 +5502,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   late bool _contactGestionnaireAutorise;
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
+  bool get _archivee => commandeArchivee(widget.commande, DateTime.now());
   bool get _refonteDetail =>
       const {'PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR'}.contains(widget.role);
   bool get _attenteValidation => widget.commande['statut'] == 'A_VALIDER';
@@ -5723,7 +5835,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     ),
                     if (_proprietaire)
                       TextButton.icon(
-                        onPressed: _documentEnCours
+                        onPressed: _documentEnCours || _archivee
                             ? null
                             : () => _supprimerDocument(document),
                         icon: const Icon(Icons.delete_outline, color: rougeC),
@@ -5733,7 +5845,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                 ),
             if (_documents != null && peutImporter)
               OutlinedButton.icon(
-                onPressed: _documentEnCours || _documents!.isNotEmpty
+                onPressed:
+                    _archivee || _documentEnCours || _documents!.isNotEmpty
                     ? null
                     : _importerDocument,
                 icon: const Icon(Icons.upload_file),
@@ -5780,7 +5893,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
               ),
               if (_documents != null && peutImporter)
                 OutlinedButton.icon(
-                  onPressed: _documentEnCours || _documents!.isNotEmpty
+                  onPressed:
+                      _archivee || _documentEnCours || _documents!.isNotEmpty
                       ? null
                       : _importerDocument,
                   icon: const Icon(Icons.add, size: 18),
@@ -5853,7 +5967,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   ),
                   if (_proprietaire)
                     TextButton.icon(
-                      onPressed: _documentEnCours
+                      onPressed: _documentEnCours || _archivee
                           ? null
                           : () => _supprimerDocument(document),
                       icon: const Icon(Icons.delete_outline, color: rougeC),
@@ -5861,16 +5975,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     ),
                 ],
               ),
-          if (_documents != null && peutImporter)
-            Center(
-              child: OutlinedButton.icon(
-                onPressed: _documentEnCours || _documents!.isNotEmpty
-                    ? null
-                    : _importerDocument,
-                icon: const Icon(Icons.upload_file),
-                label: const Text('Ajouter un document'),
-              ),
-            ),
         ],
       ),
     );
@@ -7536,7 +7640,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                 if ((_proprietaire || widget.role == 'GESTIONNAIRE') &&
                     _contactCharge)
                   TextButton.icon(
-                    onPressed: _contactEnCours
+                    onPressed: _contactEnCours || _archivee
                         ? null
                         : _modifierTelephoneClient,
                     icon: const Icon(Icons.edit_outlined, size: 18),
@@ -7567,14 +7671,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                         'à propos de votre commande ${commande['reference']} :',
                   ),
                 ),
-                Tooltip(
-                  message: 'Envoi de message indisponible',
-                  child: OutlinedButton.icon(
-                    onPressed: null,
-                    icon: const Icon(Icons.chat_bubble_outline, size: 18),
-                    label: const Text('Envoyer un message'),
-                  ),
-                ),
               ],
             ),
           if (_proprietaire && _telephonePresent) ...[
@@ -7587,7 +7683,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
               activeThumbColor: Colors.white,
               activeTrackColor: const Color(0xFF0F172A),
               value: _contactGestionnaireAutorise,
-              onChanged: _contactEnCours || !_contactCharge
+              onChanged: _archivee || _contactEnCours || !_contactCharge
                   ? null
                   : _autoriserContactGestionnaire,
             ),
@@ -7610,13 +7706,13 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
               spacing: 8,
               children: [
                 FilledButton(
-                  onPressed: _contactEnCours
+                  onPressed: _contactEnCours || _archivee
                       ? null
                       : () => _traiterDemandeContact(true),
                   child: const Text('VALIDER LE CONTACT'),
                 ),
                 TextButton(
-                  onPressed: _contactEnCours
+                  onPressed: _contactEnCours || _archivee
                       ? null
                       : () => _traiterDemandeContact(false),
                   child: const Text('REFUSER'),
@@ -7734,7 +7830,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
               'LIVREE',
             }.contains(commande['statut']))
           FilledButton.icon(
-            onPressed: _recuEnCours || _actionEnCours ? null : _imprimerRecu,
+            onPressed: _recuEnCours || _actionEnCoursReelle
+                ? null
+                : _imprimerRecu,
             style: FilledButton.styleFrom(
               backgroundColor: const Color(0xFF4F46E5),
               foregroundColor: Colors.white,
@@ -7745,11 +7843,12 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
             icon: const Icon(Icons.print_outlined),
             label: const Text('IMPRIMER LE REÇU CLIENT'),
           ),
-        if (const {
-          'PROPRIETAIRE',
-          'GESTIONNAIRE',
-          'VENDEUR',
-        }.contains(widget.role))
+        if (!_archivee &&
+            const {
+              'PROPRIETAIRE',
+              'GESTIONNAIRE',
+              'VENDEUR',
+            }.contains(widget.role))
           FilledButton.icon(
             onPressed: () => unawaited(
               partagerParWhatsApp(
@@ -8099,6 +8198,67 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     );
   }
 
+  Widget _historiqueModifications() => Card(
+    child: ExpansionTile(
+      title: const Text('Historique des modifications'),
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: TextField(
+            decoration: const InputDecoration(
+              labelText: 'Rechercher dans l’historique',
+              prefixIcon: Icon(Icons.search),
+            ),
+            onChanged: (valeur) =>
+                setState(() => _rechercheHistorique = valeur),
+          ),
+        ),
+        for (final modification in _modifications)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${modification['acteur_nom']} · ${dateHeureCommandeVente(modification['created_at'])}',
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                if (modification['action'] == 'REJET' ||
+                    modification['action'] == 'ANNULATION')
+                  Text(
+                    '${modification['action'] == 'REJET' ? 'Rejet' : 'Annulation'} : ${modification['motif']}',
+                  )
+                else
+                  for (final entree in [
+                    ('Avant', modification['avant'] as Map),
+                    ('Après', modification['apres'] as Map),
+                  ]) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      entree.$1,
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    for (final ligne
+                        in List<Map<String, dynamic>>.from(
+                          entree.$2['lignes'] as List,
+                        ).where(
+                          (ligne) => correspondRechercheArticle(
+                            '${ligne['produit']} ${ligne['code']}',
+                            _rechercheHistorique,
+                          ),
+                        ))
+                      Text(
+                        '${ligne['produit']} (${ligne['code']}) · ${ligne['quantite']} × ${ligne['prix_unitaire']} FCFA',
+                      ),
+                    Text('Livraison : ${entree.$2['frais_livraison']} FCFA'),
+                  ],
+              ],
+            ),
+          ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final commande = widget.commande;
@@ -8132,32 +8292,16 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
             (const {'A_ACCEPTER', 'EXPIREE'}.contains(_livraison?['statut']) &&
                 _livraison?['livreur_id'] == null &&
                 _livraison?['retrait_confirme_le'] == null));
-    final peutContacter =
-        _telephonePresent &&
-        _contactCharge &&
-        lienWhatsApp(_telephoneClient) != null &&
-        (_proprietaire ||
-            (widget.role == 'GESTIONNAIRE' &&
-                _contactGestionnaireAutorise &&
-                !_contactEnAttente));
     final aMenu =
-        peutModifier ||
-        peutContacter ||
-        peutAnnuler ||
-        (_proprietaire &&
-            (_attenteValidation || _ouverte || commande['statut'] == 'LIVREE'));
+        !_archivee &&
+        (peutModifier ||
+            peutAnnuler ||
+            (_proprietaire &&
+                (_attenteValidation ||
+                    _ouverte ||
+                    commande['statut'] == 'LIVREE')));
     final menu = PopupMenuButton(
       itemBuilder: (_) => [
-        if (peutContacter)
-          PopupMenuItem(
-            onTap: () => ecrireSurWhatsApp(
-              context,
-              _telephoneClient,
-              message:
-                  'Bonjour ${commande['client']}, à propos de votre commande ${commande['reference']} :',
-            ),
-            child: const Text('Contacter le client'),
-          ),
         if (_attenteValidation && _proprietaire)
           PopupMenuItem(
             onTap: _actionEnCours ? null : _rejeterCommande,
@@ -8254,7 +8398,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                         if ((_proprietaire || widget.role == 'GESTIONNAIRE') &&
                             _contactCharge)
                           TextButton.icon(
-                            onPressed: _contactEnCours
+                            onPressed: _contactEnCours || _archivee
                                 ? null
                                 : _modifierTelephoneClient,
                             icon: const Icon(Icons.add_call),
@@ -8288,7 +8432,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                               'Autoriser le gestionnaire à contacter le client',
                             ),
                             value: _contactGestionnaireAutorise,
-                            onChanged: _contactEnCours || !_contactCharge
+                            onChanged:
+                                _archivee || _contactEnCours || !_contactCharge
                                 ? null
                                 : (valeur) => _autoriserContactGestionnaire(
                                     valeur == true,
@@ -8316,13 +8461,13 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                             spacing: 8,
                             children: [
                               FilledButton(
-                                onPressed: _contactEnCours
+                                onPressed: _contactEnCours || _archivee
                                     ? null
                                     : () => _traiterDemandeContact(true),
                                 child: const Text('VALIDER LE CONTACT'),
                               ),
                               TextButton(
-                                onPressed: _contactEnCours
+                                onPressed: _contactEnCours || _archivee
                                     ? null
                                     : () => _traiterDemandeContact(false),
                                 child: const Text('REFUSER'),
@@ -8402,17 +8547,18 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                               'LIVREE',
                             }.contains(commande['statut']))
                           OutlinedButton.icon(
-                            onPressed: _recuEnCours || _actionEnCours
+                            onPressed: _recuEnCours || _actionEnCoursReelle
                                 ? null
                                 : _imprimerRecu,
                             icon: const Icon(Icons.picture_as_pdf_outlined),
                             label: const Text('IMPRIMER LE REÇU CLIENT'),
                           ),
-                        if (const {
-                          'PROPRIETAIRE',
-                          'GESTIONNAIRE',
-                          'VENDEUR',
-                        }.contains(widget.role))
+                        if (!_archivee &&
+                            const {
+                              'PROPRIETAIRE',
+                              'GESTIONNAIRE',
+                              'VENDEUR',
+                            }.contains(widget.role))
                           OutlinedButton.icon(
                             onPressed: () => unawaited(
                               partagerParWhatsApp(
@@ -8429,63 +8575,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                if (_modifications.isNotEmpty)
-                  Card(
-                    child: ExpansionTile(
-                      title: const Text('Historique des modifications'),
-                      children: [
-                        for (final modification in _modifications)
-                          Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${modification['acteur_nom']} · ${dateHeureCommandeVente(modification['created_at'])}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-                                if (modification['action'] == 'REJET' ||
-                                    modification['action'] == 'ANNULATION')
-                                  Text(
-                                    '${modification['action'] == 'REJET' ? 'Rejet' : 'Annulation'} : ${modification['motif']}',
-                                  )
-                                else
-                                  for (final entree in [
-                                    ('Avant', modification['avant'] as Map),
-                                    ('Après', modification['apres'] as Map),
-                                  ]) ...[
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      entree.$1,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    ListeArticlesFiltrable<
-                                      Map<String, dynamic>
-                                    >(
-                                      articles: List<Map<String, dynamic>>.from(
-                                        entree.$2['lignes'] as List,
-                                      ),
-                                      scannerRecherche: true,
-                                      texteRecherche: (ligne) =>
-                                          '${ligne['produit']} ${ligne['code']}',
-                                      construire: (context, ligne) => Text(
-                                        '${ligne['produit']} (${ligne['code']}) · ${ligne['quantite']} × ${ligne['prix_unitaire']} FCFA',
-                                      ),
-                                    ),
-                                    Text(
-                                      'Livraison : ${entree.$2['frais_livraison']} FCFA',
-                                    ),
-                                  ],
-                              ],
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
+                if (_modifications.isNotEmpty) _historiqueModifications(),
                 ListeArticlesFiltrable<Map<String, dynamic>>(
                   scannerRecherche: !(_attenteValidation && _proprietaire),
                   actionsRecherche: _attenteValidation && _proprietaire
@@ -8749,13 +8839,15 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                       value: _assignees.contains(employe.id),
                       title: Text('${employe.prenom} ${employe.nom}'),
                       subtitle: Text(employe.role),
-                      onChanged: (value) => setState(() {
-                        if (value == true) {
-                          _assignees.add(employe.id);
-                        } else {
-                          _assignees.remove(employe.id);
-                        }
-                      }),
+                      onChanged: _actionEnCours
+                          ? null
+                          : (value) => setState(() {
+                              if (value == true) {
+                                _assignees.add(employe.id);
+                              } else {
+                                _assignees.remove(employe.id);
+                              }
+                            }),
                     ),
                   const Padding(
                     padding: EdgeInsets.symmetric(vertical: 12),
@@ -8767,7 +8859,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                   FilledButton(
                     onPressed: _actionEnCours ? null : _validerCommande,
                     child: Text(
-                      _actionEnCours
+                      _actionEnCoursReelle
                           ? 'VALIDATION...'
                           : 'VALIDER ET ENVOYER POUR LIVRAISON',
                     ),
@@ -8968,7 +9060,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 16),
                     ),
-                    child: _actionEnCours
+                    child: _actionEnCoursReelle
                         ? const CircularProgressIndicator()
                         : Text(
                             _livraisonDirectePermise
@@ -9035,78 +9127,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                           ),
                           const SizedBox(height: 12),
                           if (_modifications.isNotEmpty)
-                            Card(
-                              child: ExpansionTile(
-                                title: const Text(
-                                  'Historique des modifications',
-                                ),
-                                children: [
-                                  for (final modification in _modifications)
-                                    Padding(
-                                      padding: const EdgeInsets.all(12),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            '${modification['acteur_nom']} · ${dateHeureCommandeVente(modification['created_at'])}',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                          if (modification['action'] ==
-                                                  'REJET' ||
-                                              modification['action'] ==
-                                                  'ANNULATION')
-                                            Text(
-                                              '${modification['action'] == 'REJET' ? 'Rejet' : 'Annulation'} : ${modification['motif']}',
-                                            )
-                                          else
-                                            for (final entree in [
-                                              (
-                                                'Avant',
-                                                modification['avant'] as Map,
-                                              ),
-                                              (
-                                                'Après',
-                                                modification['apres'] as Map,
-                                              ),
-                                            ]) ...[
-                                              const SizedBox(height: 6),
-                                              Text(
-                                                entree.$1,
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                              ListeArticlesFiltrable<
-                                                Map<String, dynamic>
-                                              >(
-                                                articles:
-                                                    List<
-                                                      Map<String, dynamic>
-                                                    >.from(
-                                                      entree.$2['lignes']
-                                                          as List,
-                                                    ),
-                                                scannerRecherche: true,
-                                                texteRecherche: (ligne) =>
-                                                    '${ligne['produit']} ${ligne['code']}',
-                                                construire: (context, ligne) =>
-                                                    Text(
-                                                      '${ligne['produit']} (${ligne['code']}) · ${ligne['quantite']} × ${ligne['prix_unitaire']} FCFA',
-                                                    ),
-                                              ),
-                                              Text(
-                                                'Livraison : ${entree.$2['frais_livraison']} FCFA',
-                                              ),
-                                            ],
-                                        ],
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
+                            _historiqueModifications(),
                           if (_attenteValidation && _proprietaire) ...[
                             const SizedBox(height: 12),
                             const Text(
@@ -9128,13 +9149,15 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                 value: _assignees.contains(employe.id),
                                 title: Text('${employe.prenom} ${employe.nom}'),
                                 subtitle: Text(employe.role),
-                                onChanged: (value) => setState(() {
-                                  if (value == true) {
-                                    _assignees.add(employe.id);
-                                  } else {
-                                    _assignees.remove(employe.id);
-                                  }
-                                }),
+                                onChanged: _actionEnCours
+                                    ? null
+                                    : (value) => setState(() {
+                                        if (value == true) {
+                                          _assignees.add(employe.id);
+                                        } else {
+                                          _assignees.remove(employe.id);
+                                        }
+                                      }),
                               ),
                             const Padding(
                               padding: EdgeInsets.symmetric(vertical: 12),
@@ -9148,7 +9171,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                   ? null
                                   : _validerCommande,
                               child: Text(
-                                _actionEnCours
+                                _actionEnCoursReelle
                                     ? 'VALIDATION...'
                                     : 'VALIDER ET ENVOYER POUR LIVRAISON',
                               ),
@@ -9377,7 +9400,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                   vertical: 16,
                                 ),
                               ),
-                              child: _actionEnCours
+                              child: _actionEnCoursReelle
                                   ? const CircularProgressIndicator()
                                   : Text(
                                       _livraisonDirectePermise

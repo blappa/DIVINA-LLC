@@ -51,12 +51,41 @@ class _ImpressionTest extends PrintingPlatform {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('archive automatique à la limite du mois et restauration', () {
+    final maintenant = DateTime.utc(2024, 3, 31, 15, 30);
+    expect(
+      commandeArchivee({'cree_le': '2024-02-29T15:29:59Z'}, maintenant),
+      isTrue,
+    );
+    expect(
+      commandeArchivee({'cree_le': '2024-02-29T15:30:00Z'}, maintenant),
+      isFalse,
+    );
+    expect(
+      commandeArchivee({
+        'cree_le': '2024-01-01T00:00:00Z',
+        'archive_restauree_le': '2024-03-01T00:00:00Z',
+      }, maintenant),
+      isFalse,
+    );
+    expect(
+      commandeArchivee({
+        'cree_le': '2024-01-01T00:00:00Z',
+        'archive_restauree_le': '2024-03-01T00:00:00Z',
+        'archive_le': '2024-03-02T00:00:00Z',
+      }, maintenant),
+      isTrue,
+    );
+  });
   var suiviIndisponible = false;
   var retraits = <Map<String, dynamic>>[];
   var retraitsIndisponibles = false;
   var recuInaccessible = false;
   var lecturesCommandes = 0;
   final archivages = <String>[];
+  final suppressions = <String>[];
+  final restaurations = <String>[];
+  var suppressionRefusee = false;
   final preuves = <String>{};
   final statutsLivraison = <String, String>{};
   final impression = _ImpressionTest();
@@ -162,7 +191,12 @@ void main() {
         } else if (request.url.path == '/rest/v1/commandes_vente' ||
             request.url.path == '/rest/v1/rpc/get_commandes_ventes_jour') {
           lecturesCommandes++;
-          response = commandes;
+          final id = request.url.queryParameters['id'];
+          response = id != null && id.startsWith('eq.')
+              ? commandes.singleWhere(
+                  (commande) => commande['id'] == id.substring(3),
+                )
+              : commandes;
         } else if (request.url.path ==
             '/rest/v1/rpc/commandes_avec_preuve_paiement') {
           response = [
@@ -172,6 +206,38 @@ void main() {
           archivages.add(
             (jsonDecode(request.body) as Map<String, dynamic>)['p_commande_id']
                 .toString(),
+          );
+          response = null;
+        } else if (request.url.path ==
+            '/rest/v1/rpc/restaurer_commande_vente') {
+          final id =
+              (jsonDecode(request.body)
+                      as Map<String, dynamic>)['p_commande_id']
+                  .toString();
+          restaurations.add(id);
+          final commande = commandes.singleWhere((c) => c['id'] == id);
+          commande['archive_le'] = null;
+          commande['archive_restauree_le'] = DateTime.now().toIso8601String();
+          response = null;
+        } else if (request.url.path ==
+            '/rest/v1/rpc/supprimer_commande_vente') {
+          suppressions.add(
+            (jsonDecode(request.body) as Map<String, dynamic>)['p_commande_id']
+                .toString(),
+          );
+          if (suppressionRefusee) {
+            return http.Response(
+              jsonEncode({
+                'code': '55000',
+                'message': "Une commande ne peut être supprimée qu'après 1 an",
+              }),
+              400,
+              request: request,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          commandes.removeWhere(
+            (commande) => commande['id'] == suppressions.last,
           );
           response = null;
         } else if (request.url.path ==
@@ -753,6 +819,137 @@ void main() {
     expect(archivages, ['1']);
     expect(Donnees.ventesJour, anciennesVentes);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('archives : suppression réservée au propriétaire et confirmée', (
+    tester,
+  ) async {
+    final initiales = List<Map<String, dynamic>>.from(commandes);
+    addTearDown(() {
+      commandes
+        ..clear()
+        ..addAll(initiales);
+      suppressions.clear();
+      suppressionRefusee = false;
+    });
+    commandes
+      ..clear()
+      ..add({
+        'id': 'archive',
+        'reference': 'CV-ARCHIVE',
+        'client': 'Client',
+        'statut': 'EN_ATTENTE',
+        'cree_le': maintenant.toIso8601String(),
+        'archive_le': maintenant.toIso8601String(),
+        'total': 100,
+      });
+    suppressionRefusee = true;
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: CommandesVentePage(role: 'PROPRIETAIRE', archives: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Partager par WhatsApp'), findsNothing);
+    await tester.tap(find.byTooltip('Options de la commande'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supprimer définitivement'));
+    await tester.pumpAndSettle();
+    expect(suppressions, isEmpty);
+    await tester.tap(find.text('ANNULER'));
+    await tester.pumpAndSettle();
+    expect(suppressions, isEmpty);
+    await tester.tap(find.byTooltip('Options de la commande'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supprimer définitivement'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SUPPRIMER'));
+    await tester.pumpAndSettle();
+    expect(suppressions, ['archive']);
+    expect(
+      find.textContaining('Impossible de supprimer la commande'),
+      findsOneWidget,
+    );
+    expect(find.text('CV-ARCHIVE'), findsOneWidget);
+    suppressionRefusee = false;
+    await tester.tap(find.byTooltip('Options de la commande'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Supprimer définitivement'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SUPPRIMER'));
+    await tester.pumpAndSettle();
+    expect(suppressions, ['archive', 'archive']);
+    expect(find.text('CV-ARCHIVE'), findsNothing);
+  });
+
+  testWidgets('archives : pas de suppression pour le gestionnaire', (
+    tester,
+  ) async {
+    final initiales = List<Map<String, dynamic>>.from(commandes);
+    addTearDown(() {
+      commandes
+        ..clear()
+        ..addAll(initiales);
+    });
+    commandes
+      ..clear()
+      ..add({
+        'id': 'archive',
+        'reference': 'CV-ARCHIVE',
+        'client': 'Client',
+        'statut': 'EN_ATTENTE',
+        'cree_le': maintenant.toIso8601String(),
+        'archive_le': maintenant.toIso8601String(),
+        'total': 100,
+      });
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: CommandesVentePage(role: 'GESTIONNAIRE', archives: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Partager par WhatsApp'), findsNothing);
+    await tester.tap(find.byTooltip('Options de la commande'));
+    await tester.pumpAndSettle();
+    expect(find.text('Supprimer définitivement'), findsNothing);
+  });
+
+  testWidgets('archives : restauration rend la commande ancienne active', (
+    tester,
+  ) async {
+    final initiales = List<Map<String, dynamic>>.from(commandes);
+    addTearDown(() {
+      commandes
+        ..clear()
+        ..addAll(initiales);
+      restaurations.clear();
+    });
+    commandes
+      ..clear()
+      ..add({
+        'id': 'ancienne',
+        'reference': 'CV-ANCIENNE',
+        'client': 'Client',
+        'statut': 'EN_ATTENTE',
+        'cree_le': '2020-01-01T00:00:00Z',
+        'total': 100,
+      });
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: CommandesVentePage(role: 'GESTIONNAIRE', archives: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Restaurer la commande'));
+    await tester.pumpAndSettle();
+    expect(restaurations, ['ancienne']);
+    expect(find.text('CV-ANCIENNE'), findsNothing);
+    await tester.pumpWidget(
+      const MaterialApp(home: CommandesVentePage(role: 'GESTIONNAIRE')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('CV-ANCIENNE'), findsOneWidget);
+    expect(find.byTooltip('Partager par WhatsApp'), findsOneWidget);
   });
 
   testWidgets('le reçu PDF peut être imprimé depuis le menu de la commande', (

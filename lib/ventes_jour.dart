@@ -107,11 +107,26 @@ class _VentesJourPageState extends State<VentesJourPage> {
 
   Future<void> _ouvrirCommande(Map<String, dynamic> commande) async {
     final position = _positionCommandes.capturer(commande['id'].toString());
+    late final Map<String, dynamic> commandeComplete;
+    try {
+      commandeComplete = await Supa.getCommandeVente(commande['id'].toString());
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Commande indisponible : ${texteErreur(error)}'),
+        ),
+      );
+      return;
+    }
+    if (!mounted) return;
     await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) =>
-            DetailCommandeVentePage(commande: commande, role: widget.role),
+        builder: (_) => DetailCommandeVentePage(
+          commande: commandeComplete,
+          role: widget.role,
+        ),
       ),
     );
     if (!mounted) return;
