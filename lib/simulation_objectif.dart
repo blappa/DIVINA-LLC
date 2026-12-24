@@ -3046,7 +3046,8 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                               ? Colors.red.shade700
                                               : statut == 'ECHOUEE'
                                               ? const Color(0xFFB91C1C)
-                                              : statut == 'REUSSIE' ||
+                                              : statut == 'EN_COURS' ||
+                                                    statut == 'REUSSIE' ||
                                                     statut ==
                                                         'REUSSIE_EN_RETARD'
                                               ? const Color(0xFF047857)
@@ -3057,7 +3058,8 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                               statut == 'EN_RETARD' ||
                                                   statut == 'ECHOUEE'
                                               ? const Color(0xFFFEF2F2)
-                                              : statut == 'REUSSIE' ||
+                                              : statut == 'EN_COURS' ||
+                                                    statut == 'REUSSIE' ||
                                                     statut ==
                                                         'REUSSIE_EN_RETARD'
                                               ? const Color(0xFFECFDF5)
