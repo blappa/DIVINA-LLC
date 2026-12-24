@@ -8,11 +8,13 @@ class XlsxEmbeddedImage {
     required this.rowIndex,
     required this.bytes,
     required this.extension,
+    this.identifiant,
   });
 
   final int rowIndex;
   final Uint8List bytes;
   final String extension;
+  final String? identifiant;
 }
 
 class XlsxHyperlink {
@@ -32,6 +34,7 @@ Uint8List creerClasseurExcel({
   required List<List<Object?>> rows,
   List<XlsxEmbeddedImage> images = const [],
   List<XlsxHyperlink> hyperlinks = const [],
+  String nomFeuille = 'Bon de commande',
 }) {
   if (headers.isEmpty || rows.any((row) => row.length != headers.length)) {
     throw ArgumentError(
@@ -89,7 +92,7 @@ ${hasImages ? '<Override PartName="/xl/drawings/drawing1.xml" ContentType="appli
     'xl/workbook.xml',
     '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
-<sheets><sheet name="Bon de commande" sheetId="1" r:id="rId1"/></sheets>
+<sheets><sheet name="${_escapeXml(nomFeuille)}" sheetId="1" r:id="rId1"/></sheets>
 </workbook>''',
   );
   addText(
@@ -186,6 +189,9 @@ ${worksheetRelationships.join()}
       );
       final relationshipId = 'rId${index + 1}';
       final excelRow = image.rowIndex + 1;
+      final description = image.identifiant == null
+          ? ''
+          : ' descr="${_escapeXml('divina-photo:${image.identifiant}')}"';
       drawingRelations.add(
         '<Relationship Id="$relationshipId" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/$imageName"/>',
       );
@@ -194,7 +200,7 @@ ${worksheetRelationships.join()}
 <xdr:from><xdr:col>0</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>$excelRow</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>
 <xdr:to><xdr:col>1</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${excelRow + 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>
 <xdr:pic>
-<xdr:nvPicPr><xdr:cNvPr id="${index + 1}" name="Article ${index + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>
+<xdr:nvPicPr><xdr:cNvPr id="${index + 1}" name="Article ${index + 1}"$description/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>
 <xdr:blipFill><a:blip r:embed="$relationshipId"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill>
 <xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="548640"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr>
 </xdr:pic>

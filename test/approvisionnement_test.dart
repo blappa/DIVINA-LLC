@@ -164,6 +164,75 @@ void main() {
     });
   }
 
+  testWidgets('affiche la saisie propriétaire à côté du catalogue sur laptop', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1024, 768);
+    tester.view.devicePixelRatio = 1;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.produits = anciensProduits;
+    });
+    Donnees.produits = [Produit('B01', 'Article bureau', 900, 2, 'Test', 400)];
+    await tester.pumpWidget(
+      const MaterialApp(home: ApprovisionnementPage(role: 'Propriétaire')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Aucun article sélectionné'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Article bureau').first,
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(CustomScrollView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Article bureau').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Article bureau'), findsNWidgets(2));
+    expect(find.text('SAISIE D’APPROVISIONNEMENT'), findsOneWidget);
+    expect(find.text('Fournisseur'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Article bureau').first).dx,
+      lessThan(tester.getTopLeft(find.text('SAISIE D’APPROVISIONNEMENT')).dx),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ouvre la saisie propriétaire en popup sur téléphone', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(360, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('B01', 'Article mobile', 900, 2, 'Test', 400)];
+    await tester.pumpWidget(
+      const MaterialApp(home: ApprovisionnementPage(role: 'Propriétaire')),
+    );
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Article mobile'));
+    await tester.tap(find.text('Article mobile'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(
+      tester.widget<Dialog>(find.byType(Dialog)).backgroundColor,
+      Colors.white,
+    );
+    expect(find.widgetWithText(TextField, 'Quantité reçue *'), findsOneWidget);
+    expect(find.text('Fournisseur'), findsOneWidget);
+    await tester.tap(find.byTooltip('Fermer la saisie'));
+    await tester.pumpAndSettle();
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(ApprovisionnementPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('la photo sélectionne le code trouvé pour l’approvisionnement', (
     tester,
   ) async {

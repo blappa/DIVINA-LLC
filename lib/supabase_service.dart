@@ -280,6 +280,86 @@ class Supa {
     return result.toInt();
   }
 
+  static Future<
+    ({
+      int crees,
+      int modifies,
+      int enAttente,
+      String importId,
+      List<String> photosASupprimer,
+    })
+  >
+  importerArticlesParCode(
+    List<Map<String, dynamic>> articles, {
+    String? taux,
+  }) async {
+    final result = await client.rpc(
+      'importer_articles_par_code',
+      params: {'p_articles': articles, 'p_taux_attendu': taux},
+    );
+    if (result is! Map ||
+        result['crees'] is! num ||
+        result['modifies'] is! num ||
+        result['en_attente'] is! num ||
+        result['import_id'] is! String ||
+        result['photos_a_supprimer'] is! List ||
+        (result['photos_a_supprimer'] as List).any(
+          (chemin) => chemin is! String,
+        )) {
+      throw StateError('Le résultat de l’import est invalide.');
+    }
+    return (
+      crees: (result['crees'] as num).toInt(),
+      modifies: (result['modifies'] as num).toInt(),
+      enAttente: (result['en_attente'] as num).toInt(),
+      importId: result['import_id'] as String,
+      photosASupprimer: List<String>.from(result['photos_a_supprimer'] as List),
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> getImportsArticles({
+    String? importId,
+  }) => _lirePages((debut, fin) async {
+    final requete = client
+        .from('import_articles_lignes')
+        .select(
+          'id, import_id, numero, donnees, raison, detail, statut, code_resultat',
+        );
+    final filtres = importId == null
+        ? requete.eq('statut', 'EN_ATTENTE')
+        : requete.eq('import_id', importId);
+    final lignes = await filtres
+        .order('import_id')
+        .order('numero')
+        .range(debut, fin);
+    return List<Map<String, dynamic>>.from(lignes);
+  });
+
+  static Future<String?> traiterLigneImportArticle({
+    required String id,
+    required String action,
+    String? code,
+    Map<String, Object?> modifications = const {},
+    String? taux,
+  }) async {
+    final result = await client.rpc(
+      'traiter_ligne_import_article',
+      params: {
+        'p_ligne_id': id,
+        'p_action': action,
+        'p_code': code,
+        'p_modifications': modifications,
+        'p_taux_attendu': taux,
+      },
+    );
+    if (result is! Map ||
+        (result['photo_a_supprimer'] != null &&
+            result['photo_a_supprimer'] is! String)) {
+      throw StateError('Le résultat du traitement est invalide.');
+    }
+    return result['photo_a_supprimer'] as String?;
+  }
+
   static Future<Map<String, dynamic>> actualiserPrixArticles(
     String taux,
     String coefficient,
@@ -2245,31 +2325,6 @@ class Supa {
       },
     );
     return controleur.stream;
-  }
-
-  static Future<String> codeReceptionFournisseur(String commandeId) async {
-    final code = await client.rpc(
-      'code_reception_fournisseur',
-      params: {'p_commande_id': commandeId},
-    );
-    if (code is! String || !RegExp(r'^\d{4}$').hasMatch(code)) {
-      throw StateError('Code de réception invalide.');
-    }
-    return code;
-  }
-
-  static Future<String> rejoindreReceptionFournisseur(String code) async {
-    final commande = await client.rpc(
-      'rejoindre_reception_fournisseur',
-      params: {'p_code': code},
-    );
-    if (commande is! String || commande.isEmpty) {
-      throw StateError(
-        'Code invalide, expiré ou inaccessible, ou trop de tentatives. '
-        'Vérifiez le code et réessayez plus tard.',
-      );
-    }
-    return commande;
   }
 
   static Future<Map<String, dynamic>> receptionnerLigneCommande(

@@ -79,11 +79,15 @@ class ApprovisionnementPage extends StatefulWidget {
   final String role; // 'Gestionnaire' ou 'Propriétaire'
   final Produit? produitInitial;
   final String? demandeInitialeId;
+  final bool saisieSeule;
+  final VoidCallback? apresApprovisionnement;
   const ApprovisionnementPage({
     super.key,
     required this.role,
     this.produitInitial,
     this.demandeInitialeId,
+    this.saisieSeule = false,
+    this.apresApprovisionnement,
   });
   @override
   State<ApprovisionnementPage> createState() => _ApprovisionnementPageState();
@@ -152,6 +156,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   }
 
   void _selectionnerProduit(Produit produit) {
+    if (produitChoisi?.code != produit.code) qteCtrl.clear();
     produitChoisi = produit;
     _renseignerFournisseurEtPrix(produit);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -163,7 +168,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
 
   Future<void> _selectionnerPourApprovisionnement(Produit produit) async {
     final ouvrirSaisie = _ouvrirSaisieGestionnaire;
-    if (widget.role == 'Gestionnaire' && ouvrirSaisie != null) {
+    if (ouvrirSaisie != null) {
       await ouvrirSaisie(produit);
       return;
     }
@@ -177,7 +182,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       final taux = await Supa.getTauxChangeUsd();
       final associations = await Supa.getFournisseursArticlesSimulation();
       if (mounted) {
-        setState(() {
+        _actualiserSaisie(() {
           fournisseursListe = liste;
           tauxGlobal = taux;
           fournisseursParArticle = {
@@ -428,13 +433,15 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Stock ${produit.nom} : +$qte synchronisé')),
       );
-      setState(() {
+      _actualiserSaisie(() {
         produitChoisi = null;
         qteCtrl.clear();
         prixAchatCtrl.clear();
         fournisseurCtrl.clear();
       });
+      _fermerPopupSaisie?.call();
       if (_proprietaire) await _chargerDemandes();
+      if (mounted) widget.apresApprovisionnement?.call();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -897,7 +904,9 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                     horizontal: 16,
                     vertical: 24,
                   ),
-                  backgroundColor: const Color(0xFFF8F9FA),
+                  backgroundColor: _proprietaire
+                      ? Colors.white
+                      : const Color(0xFFF8F9FA),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(20),
                   ),
@@ -927,15 +936,84 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       final couleurTexteStock = produit.stock >= 10
           ? const Color(0xFF166534)
           : const Color(0xFF92400E);
+      final prix = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'PRIX DE VENTE',
+            style: TextStyle(
+              color: Color(0xFF6B7280),
+              fontSize: 9,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          Text(
+            '${produit.prixVente} FCFA',
+            style: const TextStyle(
+              color: Color(0xFF111827),
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          if (_proprietaire)
+            Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5EFE6),
+                border: Border.all(color: dore),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'PRIX D’ACHAT',
+                    style: TextStyle(
+                      color: bleuNuit,
+                      fontSize: 9,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    prixAchatAffiche(produit),
+                    style: const TextStyle(
+                      color: bleuNuit,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      );
+      final boutonApprovisionner = OutlinedButton.icon(
+        onPressed: () => ouvrirSaisie(produit),
+        style: OutlinedButton.styleFrom(
+          foregroundColor: const Color(0xFF374151),
+          side: const BorderSide(color: Color(0xFFD1D5DB)),
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+          visualDensity: VisualDensity.compact,
+        ),
+        icon: const Icon(Icons.add, size: 15),
+        label: const Text(
+          'APPROVISIONNER',
+          style: TextStyle(fontSize: 9, fontWeight: FontWeight.w700),
+        ),
+      );
       return Card(
         margin: EdgeInsets.zero,
-        color: selectionne ? const Color(0xFFF0FDF4) : Colors.white,
+        color: _proprietaire
+            ? Colors.white
+            : selectionne
+            ? const Color(0xFFF0FDF4)
+            : Colors.white,
         elevation: 1,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: BorderSide(
             color: selectionne
-                ? const Color(0xFF2E9E5B)
+                ? (_proprietaire ? dore : const Color(0xFF2E9E5B))
                 : const Color(0xFFE5E7EB),
             width: selectionne ? 2 : 1,
           ),
@@ -970,8 +1048,10 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                                     produit.nom,
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: Color(0xFF1F2937),
+                                    style: TextStyle(
+                                      color: _proprietaire
+                                          ? bleuNuit
+                                          : const Color(0xFF1F2937),
                                       fontWeight: FontWeight.w700,
                                       fontSize: 14,
                                     ),
@@ -1002,7 +1082,9 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                             ),
                             const SizedBox(height: 3),
                             Text(
-                              'Code : ${produit.code}',
+                              _proprietaire
+                                  ? 'Code ${produit.code}'
+                                  : 'Code : ${produit.code}',
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
@@ -1046,54 +1128,20 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                     border: Border.all(color: const Color(0xFFF3F4F6)),
                     borderRadius: BorderRadius.circular(8),
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
+                  child: _proprietaire
+                      ? Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const Text(
-                              'PRIX DE VENTE',
-                              style: TextStyle(
-                                color: Color(0xFF6B7280),
-                                fontSize: 9,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                            Text(
-                              '${produit.prixVente} FCFA',
-                              style: const TextStyle(
-                                color: Color(0xFF111827),
-                                fontSize: 13,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
+                            prix,
+                            if (!selectionne) boutonApprovisionner,
+                          ],
+                        )
+                      : Row(
+                          children: [
+                            Expanded(child: prix),
+                            if (!selectionne) boutonApprovisionner,
                           ],
                         ),
-                      ),
-                      if (!selectionne)
-                        OutlinedButton.icon(
-                          onPressed: () => ouvrirSaisie(produit),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: const Color(0xFF374151),
-                            side: const BorderSide(color: Color(0xFFD1D5DB)),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 7,
-                            ),
-                            visualDensity: VisualDensity.compact,
-                          ),
-                          icon: const Icon(Icons.add, size: 15),
-                          label: const Text(
-                            'APPROVISIONNER',
-                            style: TextStyle(
-                              fontSize: 9,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
                 ),
               ],
             ),
@@ -1112,7 +1160,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
         crossAxisCount: scrollable ? 2 : 1,
         crossAxisSpacing: 12,
         mainAxisSpacing: 12,
-        mainAxisExtent: 190,
+        mainAxisExtent: _proprietaire ? 300 : 190,
       ),
       itemBuilder: (context, index) => carteProduit(resultats[index]),
     );
@@ -1178,7 +1226,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
 
     panneauSaisie = () => Card(
       margin: EdgeInsets.zero,
-      color: const Color(0xFFF8F9FA),
+      color: _proprietaire ? Colors.white : const Color(0xFFF8F9FA),
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
@@ -1191,11 +1239,11 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
           children: [
             Row(
               children: [
-                const Expanded(
+                Expanded(
                   child: Text(
                     'SAISIE D’APPROVISIONNEMENT',
                     style: TextStyle(
-                      color: Color(0xFF111827),
+                      color: _proprietaire ? bleuNuit : const Color(0xFF111827),
                       fontWeight: FontWeight.w800,
                       fontSize: 16,
                     ),
@@ -1387,22 +1435,28 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                             ),
                             decoration: InputDecoration(
                               labelText: 'Quantité reçue *',
-                              labelStyle: const TextStyle(
-                                color: Color(0xFF4F46E5),
+                              labelStyle: TextStyle(
+                                color: _proprietaire
+                                    ? bleuNuit
+                                    : const Color(0xFF4F46E5),
                                 fontWeight: FontWeight.w600,
                               ),
                               filled: true,
                               fillColor: Colors.white,
                               border: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(
-                                  color: Color(0xFFA5B4FC),
+                                borderSide: BorderSide(
+                                  color: _proprietaire
+                                      ? bleuNuit
+                                      : const Color(0xFFA5B4FC),
                                 ),
                               ),
                               enabledBorder: OutlineInputBorder(
                                 borderRadius: BorderRadius.circular(12),
-                                borderSide: const BorderSide(
-                                  color: Color(0xFFA5B4FC),
+                                borderSide: BorderSide(
+                                  color: _proprietaire
+                                      ? bleuNuit
+                                      : const Color(0xFFA5B4FC),
                                   width: 2,
                                 ),
                               ),
@@ -1439,6 +1493,48 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                               ),
                             ),
                           ),
+                          if (_proprietaire) ...[
+                            const SizedBox(height: 10),
+                            DropdownButtonFormField<String>(
+                              key: ValueKey(fournisseurCtrl.text),
+                              initialValue: fournisseurCtrl.text.isEmpty
+                                  ? null
+                                  : fournisseurCtrl.text,
+                              decoration: const InputDecoration(
+                                labelText: 'Fournisseur',
+                                border: OutlineInputBorder(),
+                              ),
+                              items: fournisseursListe
+                                  .map(
+                                    (fournisseur) => DropdownMenuItem(
+                                      value: fournisseur['id'].toString(),
+                                      child: Text(
+                                        fournisseur['nom'].toString(),
+                                      ),
+                                    ),
+                                  )
+                                  .toList(),
+                              onChanged: (valeur) => _actualiserSaisie(() {
+                                fournisseurCtrl.text = valeur ?? '';
+                                prixAchatCtrl.clear();
+                              }),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: prixAchatCtrl,
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                              decoration: InputDecoration(
+                                labelText: fournisseurSelectionne == null
+                                    ? 'Prix d’achat — sélectionnez un fournisseur'
+                                    : 'Prix d’achat (${fournisseurSelectionne!['localisation'] == 'ETRANGER' ? 'USD' : 'FCFA'})',
+                                border: const OutlineInputBorder(),
+                              ),
+                              enabled: fournisseurSelectionne != null,
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           Container(
                             padding: const EdgeInsets.symmetric(
@@ -1526,8 +1622,12 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                                     }
                                   },
                                   style: TextButton.styleFrom(
-                                    backgroundColor: const Color(0xFFEEF2FF),
-                                    foregroundColor: const Color(0xFF4F46E5),
+                                    backgroundColor: _proprietaire
+                                        ? Colors.white
+                                        : const Color(0xFFEEF2FF),
+                                    foregroundColor: _proprietaire
+                                        ? bleuNuit
+                                        : const Color(0xFF4F46E5),
                                     shape: const StadiumBorder(),
                                   ),
                                   child: const Text(
@@ -1551,7 +1651,9 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                     ? null
                     : validerApprovisionnement,
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF059669),
+                  backgroundColor: _proprietaire
+                      ? vertC
+                      : const Color(0xFF059669),
                   disabledBackgroundColor: const Color(0xFFE5E7EB),
                   foregroundColor: Colors.white,
                   disabledForegroundColor: const Color(0xFF9CA3AF),
@@ -1576,7 +1678,8 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     _ouvrirSaisieGestionnaire = ouvrirSaisie;
     return LayoutBuilder(
       builder: (context, contraintes) {
-        bureau = contraintes.maxWidth >= 1000;
+        bureau = widget.saisieSeule || contraintes.maxWidth >= 840;
+        if (widget.saisieSeule) return panneauSaisie();
         if (widget.produitInitial != null &&
             !_saisieInitialeOuverte &&
             !bureau) {
@@ -1592,10 +1695,20 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
             : contraintes.maxWidth >= 620
             ? 2
             : 1;
-        final contenuCatalogue = Column(
+        final enteteCatalogue = Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            barreRecherche(contraintes.maxWidth),
+            if (_proprietaire) ...[
+              const CommandesFournisseursEnAttenteBanniere(
+                role: 'PROPRIETAIRE',
+              ),
+              const SizedBox(height: 12),
+              _demandesEnAttente(),
+            ],
+            LayoutBuilder(
+              builder: (context, dimensions) =>
+                  barreRecherche(dimensions.maxWidth),
+            ),
             const SizedBox(height: 14),
             Text(
               'Produits disponibles pour l’approvisionnement (${resultats.length} articles)',
@@ -1606,25 +1719,56 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
               ),
             ),
             const SizedBox(height: 10),
-            if (resultats.isEmpty)
-              const CadreListeVide('Aucun article trouvé.')
-            else if (bureau)
-              Expanded(child: catalogue(scrollable: true))
-            else
-              GridView.builder(
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                itemCount: resultats.length,
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: nbColonnes,
-                  crossAxisSpacing: 12,
-                  mainAxisSpacing: 12,
-                  mainAxisExtent: 210,
-                ),
-                itemBuilder: (context, index) => carteProduit(resultats[index]),
-              ),
           ],
         );
+        final contenuCatalogue = _proprietaire && bureau
+            ? CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(child: enteteCatalogue),
+                  if (resultats.isEmpty)
+                    const SliverToBoxAdapter(
+                      child: CadreListeVide('Aucun article trouvé.'),
+                    )
+                  else
+                    SliverGrid(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 2,
+                            crossAxisSpacing: 12,
+                            mainAxisSpacing: 12,
+                            mainAxisExtent: 300,
+                          ),
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) => carteProduit(resultats[index]),
+                        childCount: resultats.length,
+                      ),
+                    ),
+                ],
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  enteteCatalogue,
+                  if (resultats.isEmpty)
+                    const CadreListeVide('Aucun article trouvé.')
+                  else if (bureau)
+                    Expanded(child: catalogue(scrollable: true))
+                  else
+                    GridView.builder(
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      itemCount: resultats.length,
+                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: nbColonnes,
+                        crossAxisSpacing: 12,
+                        mainAxisSpacing: 12,
+                        mainAxisExtent: _proprietaire ? 300 : 210,
+                      ),
+                      itemBuilder: (context, index) =>
+                          carteProduit(resultats[index]),
+                    ),
+                ],
+              );
 
         if (bureau) {
           final hauteurPanneau = (contraintes.maxHeight - 40)
@@ -1693,6 +1837,13 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       }
     }
 
+    if (widget.saisieSeule) {
+      return _interfaceGestionnaire(
+        scannerDisponible: scannerDisponible,
+        rechercherParPhoto: rechercherParPhoto,
+      );
+    }
+
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
@@ -1704,7 +1855,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
           textAlign: TextAlign.center,
         ),
       ),
-      body: widget.role == 'Gestionnaire'
+      body: widget.role == 'Gestionnaire' || _proprietaire
           ? _interfaceGestionnaire(
               scannerDisponible: scannerDisponible,
               rechercherParPhoto: rechercherParPhoto,

@@ -26,6 +26,26 @@ Access-Control-Allow-Origin = "*"
 
 # Preserve previously published APK links without duplicating their files.
 [[redirects]]
+from = "/divina-1.0.22-arm64.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.22/divina-1.0.22-arm64.apk"
+status = 302
+
+[[redirects]]
+from = "/divina-1.0.22-arm32.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.22/divina-1.0.22-arm32.apk"
+status = 302
+
+[[redirects]]
+from = "/divina-1.0.21-arm64.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.21/divina-1.0.21-arm64.apk"
+status = 302
+
+[[redirects]]
+from = "/divina-1.0.21-arm32.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.21/divina-1.0.21-arm32.apk"
+status = 302
+
+[[redirects]]
 from = "/divina-1.0.20-arm64.apk"
 to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.20/divina-1.0.20-arm64.apk"
 status = 302
@@ -187,12 +207,12 @@ status = 302
 
 [[redirects]]
 from = "/divina.apk"
-to = "/divina-1.0.21-arm64.apk"
+to = "/divina-1.0.22-arm64.apk"
 status = 302
 
 [[redirects]]
 from = "/divina-arm32.apk"
-to = "/divina-1.0.21-arm32.apk"
+to = "/divina-1.0.22-arm32.apk"
 status = 302
 
 [[redirects]]

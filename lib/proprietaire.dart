@@ -32,7 +32,7 @@ import 'ventes_jour.dart';
 import 'ventes_directes.dart';
 import 'articles_stock.dart';
 import 'fournisseurs.dart';
-import 'import_fournisseur_dialog.dart';
+import 'imports_articles_page.dart';
 import 'selection_fournisseur.dart';
 import 'montants.dart';
 import 'prix_achat.dart';
@@ -132,6 +132,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   Timer? _actualisationJourTimer;
   final ScrollController _dashboardScrollController = ScrollController();
   final ScrollController _alertesScrollController = ScrollController();
+  Produit? _produitAlerteSelectionne;
   String derniereSynchro = '29/11/2026 - 14:32';
   int navIndex = 0; // 0=Dashboard, 1=Statistiques, 2=Employes
 
@@ -968,6 +969,155 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _importerArticlesParCode(
+    List<ProduitExcel> produits,
+    Uint8List fichier,
+  ) async {
+    final verifierPhotos = await showDialog<bool>(
+      context: context,
+      builder: (_) =>
+          ImportOptionsArticlesDialog(nombreLignes: produits.length),
+    );
+    if (verifierPhotos == null || !mounted) return;
+    final imagesTeleversees = <String>[];
+    String? televersementEnCours;
+    var importEnvoye = false;
+    var importEnregistre = false;
+    try {
+      if (verifierPhotos) {
+        produits = lireProduitsExcel(fichier, devise: null, miseAJour: true);
+      }
+      final prixPresents = produits.any(
+        (produit) => produit.champs!.containsKey('prix_montant'),
+      );
+      final taux = prixPresents ? await Supa.getTauxChangeUsd() : null;
+      if (prixPresents && taux == null) {
+        throw StateError('Taux de change indisponible pour les prix d’achat.');
+      }
+      final lignes = <Map<String, dynamic>>[];
+      final identifiantValide = RegExp(
+        r'^articles/(galerie|import)/[a-zA-Z0-9_-]+\.(jpg|jpeg|png|webp)$',
+      );
+      for (final produit in produits) {
+        final identifiant = produit.identifiantImage;
+        final identifiable =
+            identifiant != null && identifiantValide.hasMatch(identifiant);
+        String? chemin;
+        if (produit.image != null && identifiable) {
+          chemin = nouveauCheminPhotoGalerie('jpg');
+          final traiterPhoto = widget.traiterPhotoCatalogue;
+          final contenu = traiterPhoto == null
+              ? await compute(preparerPhotoCatalogue, produit.image!)
+              : await traiterPhoto(produit.image!);
+          televersementEnCours = chemin;
+          await Supa.televerserImageCatalogue(chemin: chemin, contenu: contenu);
+          imagesTeleversees.add(chemin);
+          televersementEnCours = null;
+        }
+        lignes.add({
+          'code': produit.code!,
+          ...produit.champs!,
+          if (chemin != null) 'photo_identifiant': identifiant,
+          if (chemin != null) 'photo_chemin': chemin,
+          if (produit.image != null && !identifiable)
+            'photo_non_identifiee': true,
+        });
+      }
+      importEnvoye = true;
+      final resultat = await Supa.importerArticlesParCode(lignes, taux: taux);
+      importEnregistre = true;
+      final erreursNettoyage = <String>[];
+      for (final chemin in resultat.photosASupprimer) {
+        if (!imagesTeleversees.contains(chemin)) {
+          erreursNettoyage.add('Chemin inattendu : $chemin');
+          continue;
+        }
+        try {
+          await Supa.supprimerImage(chemin);
+        } catch (error) {
+          erreursNettoyage.add('$chemin : ${texteErreur(error)}');
+        }
+      }
+      if (erreursNettoyage.isNotEmpty && mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Import enregistré'),
+            content: SingleChildScrollView(
+              child: Text(
+                'Le nettoyage de certaines photos temporaires a échoué :\n'
+                '${erreursNettoyage.join('\n')}',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('FERMER'),
+              ),
+            ],
+          ),
+        );
+      }
+      try {
+        Donnees.produits = await Supa.getArticles();
+        if (mounted) setState(() {});
+      } catch (error) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Import enregistré, mais la liste n’a pas pu être actualisée : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${resultat.crees} article(s) créé(s), ${resultat.modifies} mis à jour ; '
+            '${resultat.enAttente} ligne(s) en attente.',
+          ),
+          backgroundColor: vertC,
+        ),
+      );
+      await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+          builder: (_) => ImportsArticlesPage(importId: resultat.importId),
+        ),
+      );
+    } catch (error) {
+      final erreursNettoyage = <String>[];
+      if (!importEnvoye) {
+        for (final chemin in imagesTeleversees) {
+          try {
+            await Supa.supprimerImage(chemin);
+          } catch (erreur) {
+            erreursNettoyage.add('$chemin : ${texteErreur(erreur)}');
+          }
+        }
+      }
+      if (!mounted) return;
+      final details = importEnvoye && !importEnregistre
+          ? '\nLe résultat est incertain. Vérifiez les articles et les imports en attente avant de réessayer ; les photos ont été conservées.'
+          : erreursNettoyage.isEmpty
+          ? ''
+          : '\nNettoyage incomplet : ${erreursNettoyage.join('; ')}';
+      final detailTeleversement = televersementEnCours == null
+          ? ''
+          : '\nRésultat du téléversement incertain : $televersementEnCours. Vérifiez le fichier avant de le supprimer.';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${importEnregistre ? 'Import enregistré, mais une étape ultérieure a échoué' : 'Import Excel impossible'} : '
+            '${texteErreur(error)}$details$detailTeleversement',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> importerArticlesExcel() async {
     try {
       final selection = await FilePicker.pickFile(
@@ -980,128 +1130,14 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         throw StateError('Le fichier Excel est vide ou illisible.');
       }
 
-      var produits = lireProduitsExcel(bytes, devise: null);
-      final imagesTeleversees = <String>[];
-      var importEnregistre = false;
-      var importEnvoye = false;
-      try {
-        final fournisseurs = await Supa.getFournisseursDetails();
-        if (!mounted) return;
-        if (fournisseurs.isEmpty) {
-          throw StateError(
-            'Aucun fournisseur actif. Ajoutez un fournisseur avant l’import.',
-          );
-        }
-        final tauxActuel = await Supa.getTauxChangeUsd();
-        if (!mounted) return;
-        final selectionImport =
-            await showDialog<({String fournisseurId, String taux})>(
-              context: context,
-              builder: (_) => ImportFournisseurDialog(
-                fournisseurs: fournisseurs,
-                nombreArticles: produits.length,
-                nombreImages: produits.where((p) => p.image != null).length,
-                tauxInitial: tauxActuel,
-              ),
-            );
-        if (selectionImport == null || !mounted) return;
-        final fournisseur = fournisseurs.firstWhere(
-          (element) =>
-              element['id'].toString() == selectionImport.fournisseurId,
-        );
-        final localisation = fournisseur['localisation']?.toString();
-        produits = lireProduitsExcel(
-          bytes,
-          devise: localisation == 'ETRANGER' ? 'USD' : 'FCFA',
-        );
-
-        final lignes = <Map<String, dynamic>>[];
-        final codesUtilises = Donnees.produits.map((p) => p.code).toSet();
-        for (final produit in produits) {
-          var code = _nouveauCodeBarres();
-          while (!codesUtilises.add(code)) {
-            code = _nouveauCodeBarres();
-          }
-          String? imageUrl;
-          if (produit.image != null && produit.extensionImage != null) {
-            final codeFichier = code;
-            final chemin =
-                'articles/import/${codeFichier}_${DateTime.now().microsecondsSinceEpoch}.jpg';
-            final contenu = await compute(
-              preparerPhotoCatalogue,
-              produit.image!,
-            );
-            await Supa.televerserImageCatalogue(
-              chemin: chemin,
-              contenu: contenu,
-            );
-            imagesTeleversees.add(chemin);
-            imageUrl = chemin;
-          }
-          lignes.add({
-            'code': code,
-            'nom': produit.nom,
-            'quantite': produit.quantite,
-            'prix_montant': produit.prixAchatUsd,
-            'image_url': imageUrl,
-          });
-        }
-
-        importEnvoye = true;
-        final nombre = await Supa.importerArticles(
-          lignes,
-          fournisseurId: selectionImport.fournisseurId,
-          taux: selectionImport.taux,
-          localisation: localisation,
-        );
-        importEnregistre = true;
-        try {
-          Donnees.produits = await Supa.getArticles();
-          if (mounted) setState(() {});
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                '$nombre article(s) importé(s) avec succès, ${imagesTeleversees.length} image(s) enregistrée(s).',
-              ),
-              backgroundColor: vertC,
-            ),
-          );
-        } catch (error) {
-          if (!mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                '$nombre article(s) importé(s), mais la liste n’a pas pu être actualisée : ${texteErreur(error)}',
-              ),
-            ),
-          );
-        }
-      } catch (error) {
-        final erreursNettoyage = <String>[];
-        if (!importEnregistre && !importEnvoye) {
-          for (final chemin in imagesTeleversees) {
-            try {
-              await Supa.supprimerImage(chemin);
-            } catch (erreur) {
-              erreursNettoyage.add('$chemin : $erreur');
-            }
-          }
-        }
-        if (!mounted) return;
-        final detailNettoyage = importEnvoye && !importEnregistre
-            ? '\nLe résultat est incertain. Vérifiez les articles avant de réessayer ; les photos ont été conservées.'
-            : erreursNettoyage.isEmpty
-            ? ''
-            : '\nNettoyage incomplet : ${erreursNettoyage.join('; ')}';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Import Excel impossible : ${texteErreur(error)}$detailNettoyage',
-            ),
-          ),
-        );
-      }
+      final produits = lireProduitsExcel(
+        bytes,
+        devise: null,
+        miseAJour: true,
+        lireImages: false,
+      );
+      if (!mounted) return;
+      await _importerArticlesParCode(produits, bytes);
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1400,6 +1436,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ),
         );
         if (mounted) await _chargerNombresPhotos();
+        return;
+      case 'Imports en attente':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const ImportsArticlesPage()),
+        );
         return;
       case 'Fournisseurs':
         await Navigator.push(
@@ -2603,6 +2645,16 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     ),
                   ),
                   const PopupMenuItem(
+                    value: 'Imports en attente',
+                    child: Row(
+                      children: [
+                        Icon(Icons.pending_actions),
+                        SizedBox(width: 8),
+                        Flexible(child: Text('Imports en attente')),
+                      ],
+                    ),
+                  ),
+                  const PopupMenuItem(
                     value: 'Approvisionner le stock',
                     child: Row(
                       children: [
@@ -3425,296 +3477,410 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         },
                       ),
                       const SizedBox(height: 20),
-                      Container(
-                        key: _cleSectionAlertes,
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          border: Border.all(color: const Color(0xFFE5E7EB)),
-                          borderRadius: BorderRadius.circular(14),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x0A111827),
-                              blurRadius: 12,
-                              offset: Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        clipBehavior: Clip.antiAlias,
-                        child: Column(
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: LayoutBuilder(
-                                builder: (context, constraints) {
-                                  final search = SizedBox(
-                                    width: constraints.maxWidth >= 620
-                                        ? 290
-                                        : double.infinity,
-                                    child: TextField(
-                                      key: const ValueKey(
-                                        'dashboard-stock-search',
-                                      ),
-                                      controller: _controleurRechercheAlertes,
-                                      onChanged: (valeur) => setState(() {
-                                        _rechercheAlertes = valeur;
-                                        _codeAlerteRechercheExacte = null;
-                                      }),
-                                      decoration: InputDecoration(
-                                        hintText:
-                                            'Rechercher un article ou un code-barres...',
-                                        prefixIcon: const Icon(Icons.search),
-                                        isDense: true,
-                                        border: const OutlineInputBorder(),
-                                        suffixIcon: scannerCodeBarresDisponible
-                                            ? Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  IconButton(
-                                                    tooltip:
-                                                        'Scanner un article',
-                                                    onPressed:
-                                                        _scannerAlerteStock,
-                                                    icon: const Icon(
-                                                      Icons.qr_code_scanner,
-                                                    ),
-                                                  ),
-                                                  IconButton(
-                                                    tooltip:
-                                                        'Rechercher par photo',
-                                                    onPressed:
-                                                        _rechercherAlerteParPhoto,
-                                                    icon: const Icon(
-                                                      Icons
-                                                          .add_a_photo_outlined,
-                                                    ),
-                                                  ),
-                                                ],
-                                              )
-                                            : null,
-                                      ),
+                      LayoutBuilder(
+                        builder: (context, contraintesAlertes) {
+                          final coteACote = contraintesAlertes.maxWidth >= 840;
+                          return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Expanded(
+                                flex: 7,
+                                child: Container(
+                                  key: _cleSectionAlertes,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    border: Border.all(
+                                      color: const Color(0xFFE5E7EB),
                                     ),
-                                  );
-                                  final heading = Row(
-                                    children: [
-                                      const Icon(
-                                        Icons.warning_amber_rounded,
-                                        color: Color(0xFFDC2626),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      const Expanded(
-                                        child: Text(
-                                          'Alertes Stock',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: Color(0xFF111827),
-                                            fontWeight: FontWeight.w900,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Flexible(
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 9,
-                                            vertical: 4,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: const Color(0xFFFEE2E2),
-                                            borderRadius: BorderRadius.circular(
-                                              20,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            '${toutesAlertes.length} articles',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Color(0xFFB91C1C),
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ),
+                                    borderRadius: BorderRadius.circular(14),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color(0x0A111827),
+                                        blurRadius: 12,
+                                        offset: Offset(0, 3),
                                       ),
                                     ],
-                                  );
-                                  if (constraints.maxWidth >= 760) {
-                                    return Row(
-                                      children: [
-                                        Expanded(child: heading),
-                                        search,
-                                      ],
-                                    );
-                                  }
-                                  return Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: Column(
                                     children: [
-                                      heading,
-                                      const SizedBox(height: 10),
-                                      search,
-                                    ],
-                                  );
-                                },
-                              ),
-                            ),
-                            const Divider(height: 1, color: Color(0xFFE5E7EB)),
-                            if (alertes.isEmpty)
-                              Padding(
-                                padding: const EdgeInsets.all(20),
-                                child: CadreListeVide(
-                                  toutesAlertes.isEmpty
-                                      ? 'Aucune alerte'
-                                      : 'Aucun article trouvé.',
-                                ),
-                              )
-                            else
-                              SizedBox(
-                                height:
-                                    (MediaQuery.sizeOf(context).height -
-                                            MediaQuery.paddingOf(context).top -
-                                            kToolbarHeight -
-                                            kBottomNavigationBarHeight -
-                                            190)
-                                        .clamp(220.0, 720.0),
-                                child: Scrollbar(
-                                  controller: _alertesScrollController,
-                                  thumbVisibility: true,
-                                  child: ListView.separated(
-                                    key: const ValueKey(
-                                      'dashboard-stock-alerts-list',
-                                    ),
-                                    controller: _alertesScrollController,
-                                    itemCount: alertes.length,
-                                    separatorBuilder: (context, index) =>
-                                        const Divider(
-                                          height: 1,
-                                          indent: 14,
-                                          endIndent: 14,
-                                          color: Color(0xFFF3F4F6),
-                                        ),
-                                    itemBuilder: (context, index) => Builder(
-                                      builder: (context) {
-                                        final produit = alertes[index];
-                                        return Padding(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 14,
-                                            vertical: 10,
-                                          ),
-                                          child: LayoutBuilder(
-                                            builder: (context, constraints) {
-                                              final details = Row(
-                                                children: [
-                                                  ArticleImage(
-                                                    chemin: produit.imageUrl,
-                                                    code: produit.code,
-                                                    nombrePhotos:
-                                                        _nombresPhotos[produit
-                                                            .code],
-                                                    taille: 40,
+                                      Padding(
+                                        padding: const EdgeInsets.all(14),
+                                        child: LayoutBuilder(
+                                          builder: (context, constraints) {
+                                            final search = SizedBox(
+                                              width: constraints.maxWidth >= 620
+                                                  ? 290
+                                                  : double.infinity,
+                                              child: TextField(
+                                                key: const ValueKey(
+                                                  'dashboard-stock-search',
+                                                ),
+                                                controller:
+                                                    _controleurRechercheAlertes,
+                                                onChanged: (valeur) => setState(
+                                                  () {
+                                                    _rechercheAlertes = valeur;
+                                                    _codeAlerteRechercheExacte =
+                                                        null;
+                                                  },
+                                                ),
+                                                decoration: InputDecoration(
+                                                  hintText:
+                                                      'Rechercher un article ou un code-barres...',
+                                                  prefixIcon: const Icon(
+                                                    Icons.search,
                                                   ),
-                                                  const SizedBox(width: 10),
-                                                  Expanded(
-                                                    child: Column(
-                                                      crossAxisAlignment:
-                                                          CrossAxisAlignment
-                                                              .start,
-                                                      children: [
-                                                        Text(
-                                                          produit.nom,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style:
-                                                              const TextStyle(
-                                                                color: Color(
-                                                                  0xFF111827,
-                                                                ),
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w800,
+                                                  isDense: true,
+                                                  border:
+                                                      const OutlineInputBorder(),
+                                                  suffixIcon:
+                                                      scannerCodeBarresDisponible
+                                                      ? Row(
+                                                          mainAxisSize:
+                                                              MainAxisSize.min,
+                                                          children: [
+                                                            IconButton(
+                                                              tooltip:
+                                                                  'Scanner un article',
+                                                              onPressed:
+                                                                  _scannerAlerteStock,
+                                                              icon: const Icon(
+                                                                Icons
+                                                                    .qr_code_scanner,
                                                               ),
-                                                        ),
-                                                        const SizedBox(
-                                                          height: 2,
-                                                        ),
-                                                        Text(
-                                                          'Code : ${produit.code}',
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style:
-                                                              const TextStyle(
-                                                                color: Color(
-                                                                  0xFF6B7280,
-                                                                ),
-                                                                fontFamily:
-                                                                    'monospace',
-                                                                fontSize: 12,
+                                                            ),
+                                                            IconButton(
+                                                              tooltip:
+                                                                  'Rechercher par photo',
+                                                              onPressed:
+                                                                  _rechercherAlerteParPhoto,
+                                                              icon: const Icon(
+                                                                Icons
+                                                                    .add_a_photo_outlined,
                                                               ),
-                                                        ),
-                                                      ],
+                                                            ),
+                                                          ],
+                                                        )
+                                                      : null,
+                                                ),
+                                              ),
+                                            );
+                                            final heading = Row(
+                                              children: [
+                                                const Icon(
+                                                  Icons.warning_amber_rounded,
+                                                  color: Color(0xFFDC2626),
+                                                ),
+                                                const SizedBox(width: 8),
+                                                const Expanded(
+                                                  child: Text(
+                                                    'Alertes Stock',
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: Color(0xFF111827),
+                                                      fontWeight:
+                                                          FontWeight.w900,
                                                     ),
                                                   ),
-                                                  const SizedBox(width: 8),
-                                                  _badgeStockAlerte(
-                                                    produit.stock,
-                                                  ),
-                                                ],
-                                              );
-                                              final action = OutlinedButton(
-                                                onPressed: () =>
-                                                    _approvisionner(
-                                                      produitInitial: produit,
-                                                    ),
-                                                style: OutlinedButton.styleFrom(
-                                                  foregroundColor: const Color(
-                                                    0xFF374151,
-                                                  ),
-                                                  side: const BorderSide(
-                                                    color: Color(0xFFD1D5DB),
-                                                  ),
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 12,
-                                                        vertical: 9,
+                                                ),
+                                                const SizedBox(width: 8),
+                                                Flexible(
+                                                  child: Container(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 9,
+                                                          vertical: 4,
+                                                        ),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(
+                                                        0xFFFEE2E2,
                                                       ),
-                                                ),
-                                                child: const Text(
-                                                  'Approvisionner',
-                                                ),
-                                              );
-                                              if (constraints.maxWidth < 620) {
-                                                return Column(
-                                                  children: [
-                                                    details,
-                                                    const SizedBox(height: 8),
-                                                    Align(
-                                                      alignment:
-                                                          Alignment.centerRight,
-                                                      child: action,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                            20,
+                                                          ),
                                                     ),
-                                                  ],
-                                                );
-                                              }
+                                                    child: Text(
+                                                      '${toutesAlertes.length} articles',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: const TextStyle(
+                                                        color: Color(
+                                                          0xFFB91C1C,
+                                                        ),
+                                                        fontSize: 11,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            );
+                                            if (constraints.maxWidth >= 760) {
                                               return Row(
                                                 children: [
-                                                  Expanded(child: details),
-                                                  const SizedBox(width: 12),
-                                                  action,
+                                                  Expanded(child: heading),
+                                                  search,
                                                 ],
                                               );
-                                            },
+                                            }
+                                            return Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                heading,
+                                                const SizedBox(height: 10),
+                                                search,
+                                              ],
+                                            );
+                                          },
+                                        ),
+                                      ),
+                                      const Divider(
+                                        height: 1,
+                                        color: Color(0xFFE5E7EB),
+                                      ),
+                                      if (alertes.isEmpty)
+                                        Padding(
+                                          padding: const EdgeInsets.all(20),
+                                          child: CadreListeVide(
+                                            toutesAlertes.isEmpty
+                                                ? 'Aucune alerte'
+                                                : 'Aucun article trouvé.',
                                           ),
-                                        );
-                                      },
-                                    ),
+                                        )
+                                      else
+                                        SizedBox(
+                                          height:
+                                              (MediaQuery.sizeOf(
+                                                        context,
+                                                      ).height -
+                                                      MediaQuery.paddingOf(
+                                                        context,
+                                                      ).top -
+                                                      kToolbarHeight -
+                                                      kBottomNavigationBarHeight -
+                                                      190)
+                                                  .clamp(220.0, 720.0),
+                                          child: Scrollbar(
+                                            controller:
+                                                _alertesScrollController,
+                                            thumbVisibility: true,
+                                            child: ListView.separated(
+                                              key: const ValueKey(
+                                                'dashboard-stock-alerts-list',
+                                              ),
+                                              controller:
+                                                  _alertesScrollController,
+                                              itemCount: alertes.length,
+                                              separatorBuilder:
+                                                  (context, index) =>
+                                                      const Divider(
+                                                        height: 1,
+                                                        indent: 14,
+                                                        endIndent: 14,
+                                                        color: Color(
+                                                          0xFFF3F4F6,
+                                                        ),
+                                                      ),
+                                              itemBuilder: (context, index) => Builder(
+                                                builder: (context) {
+                                                  final produit =
+                                                      alertes[index];
+                                                  return Padding(
+                                                    padding:
+                                                        const EdgeInsets.symmetric(
+                                                          horizontal: 14,
+                                                          vertical: 10,
+                                                        ),
+                                                    child: LayoutBuilder(
+                                                      builder: (context, constraints) {
+                                                        final details = Row(
+                                                          children: [
+                                                            ArticleImage(
+                                                              chemin: produit
+                                                                  .imageUrl,
+                                                              code:
+                                                                  produit.code,
+                                                              nombrePhotos:
+                                                                  _nombresPhotos[produit
+                                                                      .code],
+                                                              taille: 40,
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 10,
+                                                            ),
+                                                            Expanded(
+                                                              child: Column(
+                                                                crossAxisAlignment:
+                                                                    CrossAxisAlignment
+                                                                        .start,
+                                                                children: [
+                                                                  Text(
+                                                                    produit.nom,
+                                                                    maxLines: 1,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                    style: const TextStyle(
+                                                                      color: Color(
+                                                                        0xFF111827,
+                                                                      ),
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w800,
+                                                                    ),
+                                                                  ),
+                                                                  const SizedBox(
+                                                                    height: 2,
+                                                                  ),
+                                                                  Text(
+                                                                    'Code : ${produit.code}',
+                                                                    maxLines: 1,
+                                                                    overflow:
+                                                                        TextOverflow
+                                                                            .ellipsis,
+                                                                    style: const TextStyle(
+                                                                      color: Color(
+                                                                        0xFF6B7280,
+                                                                      ),
+                                                                      fontFamily:
+                                                                          'monospace',
+                                                                      fontSize:
+                                                                          12,
+                                                                    ),
+                                                                  ),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 8,
+                                                            ),
+                                                            _badgeStockAlerte(
+                                                              produit.stock,
+                                                            ),
+                                                          ],
+                                                        );
+                                                        final action = OutlinedButton(
+                                                          onPressed: () {
+                                                            if (coteACote) {
+                                                              setState(() {
+                                                                _produitAlerteSelectionne =
+                                                                    produit;
+                                                              });
+                                                            } else {
+                                                              _approvisionner(
+                                                                produitInitial:
+                                                                    produit,
+                                                              );
+                                                            }
+                                                          },
+                                                          style: OutlinedButton.styleFrom(
+                                                            foregroundColor:
+                                                                const Color(
+                                                                  0xFF374151,
+                                                                ),
+                                                            side:
+                                                                const BorderSide(
+                                                                  color: Color(
+                                                                    0xFFD1D5DB,
+                                                                  ),
+                                                                ),
+                                                            padding:
+                                                                const EdgeInsets.symmetric(
+                                                                  horizontal:
+                                                                      12,
+                                                                  vertical: 9,
+                                                                ),
+                                                          ),
+                                                          child: const Text(
+                                                            'Approvisionner',
+                                                          ),
+                                                        );
+                                                        if (constraints
+                                                                .maxWidth <
+                                                            620) {
+                                                          return Column(
+                                                            children: [
+                                                              details,
+                                                              const SizedBox(
+                                                                height: 8,
+                                                              ),
+                                                              Align(
+                                                                alignment: Alignment
+                                                                    .centerRight,
+                                                                child: action,
+                                                              ),
+                                                            ],
+                                                          );
+                                                        }
+                                                        return Row(
+                                                          children: [
+                                                            Expanded(
+                                                              child: details,
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 12,
+                                                            ),
+                                                            action,
+                                                          ],
+                                                        );
+                                                      },
+                                                    ),
+                                                  );
+                                                },
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                    ],
                                   ),
                                 ),
                               ),
-                          ],
-                        ),
+                              if (coteACote) ...[
+                                const SizedBox(width: 16),
+                                Expanded(
+                                  flex: 5,
+                                  child: SizedBox(
+                                    height:
+                                        (MediaQuery.sizeOf(context).height -
+                                                180)
+                                            .clamp(360.0, 720.0),
+                                    child: _produitAlerteSelectionne == null
+                                        ? const Card(
+                                            child: Center(
+                                              child: Text(
+                                                'Sélectionnez un article à approvisionner.',
+                                                textAlign: TextAlign.center,
+                                              ),
+                                            ),
+                                          )
+                                        : ApprovisionnementPage(
+                                            key: ValueKey(
+                                              _produitAlerteSelectionne!.code,
+                                            ),
+                                            role: 'Propriétaire',
+                                            produitInitial:
+                                                _produitAlerteSelectionne,
+                                            saisieSeule: true,
+                                            apresApprovisionnement: () {
+                                              setState(() {});
+                                              unawaited(
+                                                _actualiserNotifications(),
+                                              );
+                                            },
+                                          ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          );
+                        },
                       ),
                     ],
                   ),

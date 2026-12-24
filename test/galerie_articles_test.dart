@@ -313,9 +313,18 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      const MaterialApp(home: ArticlesStockPage(role: 'PROPRIETAIRE')),
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => actualiserPrixArticles(context),
+              child: const Text('Actualiser'),
+            ),
+          ),
+        ),
+      ),
     );
-    await tester.tap(find.byTooltip('Actualiser les prix avec le taux USD'));
+    await tester.tap(find.text('Actualiser'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).last, '0');
     await tester.tap(find.text('CONFIRMER'));

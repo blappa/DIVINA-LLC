@@ -13,6 +13,9 @@ class ProduitExcel {
     required this.prixAchatUsd,
     this.image,
     this.extensionImage,
+    this.identifiantImage,
+    this.code,
+    this.champs,
   });
 
   final String nom;
@@ -20,11 +23,16 @@ class ProduitExcel {
   final String prixAchatUsd;
   final Uint8List? image;
   final String? extensionImage;
+  final String? identifiantImage;
+  final String? code;
+  final Map<String, Object?>? champs;
 }
 
 List<ProduitExcel> lireProduitsExcel(
   Uint8List bytes, {
   String? devise = 'USD',
+  bool miseAJour = false,
+  bool lireImages = true,
 }) {
   final archive = ZipDecoder().decodeBytes(bytes);
   XmlDocument document(String path) {
@@ -166,17 +174,34 @@ List<ProduitExcel> lireProduitsExcel(
 
   final headerRow = sheetRows.firstWhere(
     (row) => row.cells.values.any(
-      (value) => const {
-        'nom',
-        'nomarticle',
-        'article',
-        'produit',
-        'description',
-        'descriptionarticle',
-      }.contains(normalize(value)),
+      (value) =>
+          (miseAJour
+                  ? const {
+                      'codebarres',
+                      'codebarre',
+                      'barcode',
+                      'code',
+                      'nom',
+                      'nomarticle',
+                      'article',
+                      'produit',
+                      'description',
+                      'descriptionarticle',
+                    }
+                  : const {
+                      'nom',
+                      'nomarticle',
+                      'article',
+                      'produit',
+                      'description',
+                      'descriptionarticle',
+                    })
+              .contains(normalize(value)),
     ),
-    orElse: () => throw const FormatException(
-      'La ligne d’en-tête doit contenir « Nom ».',
+    orElse: () => throw FormatException(
+      miseAJour
+          ? 'La ligne d’en-tête doit contenir « Nom » ou « Code-barres ».'
+          : 'La ligne d’en-tête doit contenir « Nom ».',
     ),
   );
   final headerColumns = <String, List<int>>{};
@@ -191,7 +216,7 @@ List<ProduitExcel> lireProduitsExcel(
         .add(entry.key);
   }
 
-  int requiredColumn(List<String> aliases, String label) {
+  int? colonne(List<String> aliases, String label, {bool obligatoire = true}) {
     final colonnes = aliases
         .expand((alias) => headerColumns[alias] ?? const <int>[])
         .toSet();
@@ -199,38 +224,70 @@ List<ProduitExcel> lireProduitsExcel(
       throw FormatException('Plusieurs colonnes correspondent à $label.');
     }
     if (colonnes.isNotEmpty) return colonnes.single;
-    throw FormatException('Colonne Excel manquante : $label.');
+    if (obligatoire) throw FormatException('Colonne Excel manquante : $label.');
+    return null;
   }
 
-  final nameColumn = requiredColumn(const [
-    'nom',
-    'nomarticle',
-    'article',
-    'produit',
-    'description',
-    'descriptionarticle',
-  ], 'Nom');
-  final quantityColumn = requiredColumn(const [
-    'quantite',
-    'stock',
-  ], 'Quantité');
-  final usdColumn = requiredColumn(const [
-    'prixunitaire',
-    'prixunitaireusd',
-    'prixunitairedollar',
-    'prixunitairedollars',
-    'prixunitairedollarsus',
-    'prixunitairefcfa',
-    'prixunitairexaf',
-    'prixdachat',
-    'prixdachatusd',
-    'prixdachatdollar',
-    'prixdachatfcfa',
-    'prixdachatxaf',
-  ], 'Prix unitaire');
-  final entetePrix = headerColumns.entries
-      .firstWhere((entry) => entry.value.contains(usdColumn))
-      .key;
+  final codeColumn = miseAJour
+      ? colonne(
+          const ['codebarres', 'codebarre', 'barcode', 'code'],
+          'Code-barres',
+          obligatoire: false,
+        )
+      : null;
+  final nameColumn = colonne(
+    const [
+      'nom',
+      'nomarticle',
+      'article',
+      'produit',
+      'description',
+      'descriptionarticle',
+    ],
+    'Nom',
+    obligatoire: !miseAJour,
+  );
+  final quantityColumn = colonne(
+    const ['quantite', 'stock'],
+    'Quantité',
+    obligatoire: !miseAJour,
+  );
+  final usdColumn = colonne(
+    const [
+      'prixunitaire',
+      'prixunitaireusd',
+      'prixunitairedollar',
+      'prixunitairedollars',
+      'prixunitairedollarsus',
+      'prixunitairefcfa',
+      'prixunitairexaf',
+      'prixdachat',
+      'prixdachatusd',
+      'prixdachatdollar',
+      'prixdachatfcfa',
+      'prixdachatxaf',
+    ],
+    'Prix unitaire',
+    obligatoire: !miseAJour,
+  );
+  final venteColumn = miseAJour
+      ? colonne(
+          const ['prixdevente', 'prixdeventefcfa', 'prixvente'],
+          'Prix de vente',
+          obligatoire: false,
+        )
+      : null;
+  final fournisseurColumn = miseAJour
+      ? colonne(const ['fournisseur'], 'Fournisseur', obligatoire: false)
+      : null;
+  final categorieColumn = miseAJour
+      ? colonne(const ['categorie'], 'Catégorie', obligatoire: false)
+      : null;
+  final entetePrix = usdColumn == null
+      ? ''
+      : headerColumns.entries
+            .firstWhere((entry) => entry.value.contains(usdColumn))
+            .key;
   final deviseExplicite =
       entetePrix.contains('usd') || entetePrix.contains('dollar')
       ? 'USD'
@@ -252,8 +309,8 @@ List<ProduitExcel> lireProduitsExcel(
         ),
       )
       .firstOrNull;
-  final rowImages = <int, (Uint8List, String)>{};
-  if (drawingId != null) {
+  final rowImages = <int, (Uint8List, String, String?)>{};
+  if (lireImages && drawingId != null) {
     final sheetRelations = relations(sheetPath);
     final drawingPath = sheetRelations[drawingId];
     if (drawingPath != null) {
@@ -291,9 +348,19 @@ List<ProduitExcel> lireProduitsExcel(
         );
         if (imageFiles.isEmpty) continue;
         final extension = imagePath.split('.').last.toLowerCase();
+        final description = anchor.descendants
+            .whereType<XmlElement>()
+            .where((element) => element.name.local == 'cNvPr')
+            .map((element) => element.getAttribute('descr'))
+            .firstOrNull;
+        const prefixe = 'divina-photo:';
+        final identifiant = description?.startsWith(prefixe) == true
+            ? description!.substring(prefixe.length)
+            : null;
         rowImages[excelRow + 1] = (
           Uint8List.fromList(imageFiles.first.content as List<int>),
           extension,
+          identifiant,
         );
       }
     }
@@ -315,7 +382,67 @@ List<ProduitExcel> lireProduitsExcel(
   for (final row in sheetRows.where((row) => row.number > headerRow.number)) {
     final name = (row.cells[nameColumn] ?? '').trim();
     final quantityText = (row.cells[quantityColumn] ?? '').trim();
-    final usdText = (row.cells[usdColumn] ?? '').trim();
+    var usdText = (row.cells[usdColumn] ?? '').trim();
+    final code = (row.cells[codeColumn] ?? '').trim();
+    final venteText = (row.cells[venteColumn] ?? '').trim();
+    final fournisseur = (row.cells[fournisseurColumn] ?? '').trim();
+    final categorie = (row.cells[categorieColumn] ?? '').trim();
+    final image = rowImages[row.number];
+    if (miseAJour) {
+      if (row.cells.values.every((value) => value.trim().isEmpty) &&
+          image == null) {
+        continue;
+      }
+      final devisePrix = RegExp(
+        r'\s+(USD|FCFA)$',
+        caseSensitive: false,
+      ).firstMatch(usdText);
+      if (devisePrix != null) {
+        usdText = usdText.substring(0, devisePrix.start).trim();
+      }
+      final achat = usdText.isEmpty
+          ? null
+          : normaliserDecimal(usdText, positif: false);
+      if (usdText.isNotEmpty && achat == null) {
+        throw FormatException(
+          'Prix d’achat invalide à la ligne ${row.number}.',
+        );
+      }
+      final quantite = quantityText.isEmpty
+          ? null
+          : parseInteger(quantityText, 'Quantité', row.number);
+      final vente = venteText.isEmpty
+          ? null
+          : parseInteger(venteText, 'Prix de vente', row.number);
+      if ((quantite != null && (quantite < 0 || quantite > 2147483647)) ||
+          (vente != null && (vente < 0 || vente > 2147483647))) {
+        throw FormatException(
+          'Quantité ou prix invalide à la ligne ${row.number}.',
+        );
+      }
+      products.add(
+        ProduitExcel(
+          nom: name,
+          quantite: quantite ?? 0,
+          prixAchatUsd: achat ?? '',
+          code: code,
+          image: image?.$1,
+          extensionImage: image?.$2,
+          identifiantImage: image?.$3,
+          champs: {
+            if (name.isNotEmpty) 'nom': name,
+            if (quantite != null) 'quantite': quantite,
+            if (vente != null) 'prix_vente': vente,
+            if (achat != null) 'prix_montant': achat,
+            if (devisePrix != null)
+              'devise': devisePrix.group(1)!.toUpperCase(),
+            if (fournisseur.isNotEmpty) 'fournisseur': fournisseur,
+            if (categorie.isNotEmpty) 'categorie': categorie,
+          },
+        ),
+      );
+      continue;
+    }
     if ([name, quantityText, usdText].every((value) => value.isEmpty)) {
       continue;
     }
@@ -326,7 +453,6 @@ List<ProduitExcel> lireProduitsExcel(
     if (quantity < 0 || quantity > 2147483647) {
       throw FormatException('Quantité invalide à la ligne ${row.number}.');
     }
-    final image = rowImages[row.number];
     var usd = normaliserDecimal(usdText, positif: false);
     if (usd == null &&
         row.numericColumns.contains(usdColumn) &&
@@ -362,6 +488,7 @@ List<ProduitExcel> lireProduitsExcel(
         prixAchatUsd: usd,
         image: image?.$1,
         extensionImage: image?.$2,
+        identifiantImage: image?.$3,
       ),
     );
   }

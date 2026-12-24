@@ -32,6 +32,8 @@ import 'package:divina_shopping/statistiques.dart';
 import 'package:divina_shopping/ventes_directes.dart';
 import 'package:divina_shopping/ventes_jour.dart';
 import 'package:divina_shopping/vendeuse.dart';
+import 'package:divina_shopping/xlsx_export.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
 import 'package:flutter/material.dart';
@@ -50,6 +52,44 @@ class _StockageTest extends GotrueAsyncStorage {
   Future<void> removeItem({required String key}) async {}
   @override
   Future<void> setItem({required String key, required String value}) async {}
+}
+
+base class _FichierExcelTest extends PlatformFile {
+  _FichierExcelTest(this.contenu);
+  final Uint8List contenu;
+  @override
+  String get name => 'articles.xlsx';
+  @override
+  Uri get uri => Uri.parse('file:///articles.xlsx');
+  @override
+  XFile get xFile => XFile.fromData(contenu, name: name);
+  @override
+  int? lengthSync() => contenu.length;
+  @override
+  Future<int?> length() async => contenu.length;
+  @override
+  Future<Uint8List> readAsBytes() async => contenu;
+  @override
+  Stream<Uint8List> readAsByteStream() => Stream.value(contenu);
+}
+
+class _SelecteurExcelTest extends FilePickerPlatform {
+  _SelecteurExcelTest(this.contenu);
+  final Uint8List contenu;
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    void Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async => _FichierExcelTest(contenu);
 }
 
 class _SelecteurPhotoTest extends ImagePickerPlatform {
@@ -135,10 +175,14 @@ void main() {
   var invitationManuelle = false;
   var affectations = 0;
   Map<String, dynamic>? modificationArticle;
+  Map<String, dynamic>? importParCode;
+  var photoImportDejaPresente = false;
+  var echecActualisationImport = false;
   final articlesActifs = <Map<String, dynamic>>[];
   final articlesArchives = <Map<String, dynamic>>[];
   final articlesCrees = <Map<String, dynamic>>[];
   final photosTeleversees = <String>[];
+  final photosSupprimees = <String>[];
   final photosAjoutees = <String>[];
   var echecPhotoNumero = 0;
   Map<String, dynamic>? photoModifiee;
@@ -175,9 +219,57 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        if (request.method == 'DELETE' &&
+            request.url.path == '/storage/v1/object/divina-images') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          photosSupprimees.addAll(List<String>.from(body['prefixes'] as List));
+          return http.Response(
+            '[]',
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (echecActualisationImport &&
+            importParCode != null &&
+            request.url.path == '/rest/v1/rpc/get_articles_localisation') {
+          return http.Response(
+            '{"message":"Actualisation indisponible"}',
+            500,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         switch (request.url.path) {
           case '/rest/v1/rpc/get_taux_change_usd':
             data = 600;
+          case '/rest/v1/rpc/importer_articles_par_code':
+            importParCode = jsonDecode(request.body) as Map<String, dynamic>;
+            final articles = importParCode!['p_articles'] as List;
+            data = {
+              'import_id': 'import-test',
+              'crees': 0,
+              'modifies': 1,
+              'en_attente': 0,
+              'photos_a_supprimer': [
+                if (photoImportDejaPresente &&
+                    articles.first['photo_chemin'] != null)
+                  articles.first['photo_chemin'],
+              ],
+            };
+          case '/rest/v1/import_articles_lignes':
+            data = [
+              if (importParCode != null)
+                {
+                  'id': 'ligne-test',
+                  'import_id': 'import-test',
+                  'numero': 1,
+                  'donnees': (importParCode!['p_articles'] as List).first,
+                  'raison': 'AUCUNE',
+                  'statut': 'MIS_A_JOUR',
+                  'code_resultat': '00123',
+                },
+            ];
           case '/rest/v1/rpc/get_articles_stock':
             if (erreurArticles) {
               return http.Response(
@@ -1419,6 +1511,142 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('approvisionne une alerte dans le panneau laptop', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    final anciensProduits = Donnees.produits;
+    Donnees.produits = [Produit('B01', 'Alerte bureau', 900, 1, 'Test', 400)];
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      Donnees.produits = anciensProduits;
+    });
+    await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Alertes Stock').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Approvisionner').last);
+    await tester.pumpAndSettle();
+    expect(find.byType(ProprietairePage), findsOneWidget);
+    expect(find.text('SAISIE D’APPROVISIONNEMENT'), findsOneWidget);
+    expect(find.text('Alerte bureau'), findsWidgets);
+    expect(
+      tester.getTopLeft(find.text('Alertes Stock').first).dx,
+      lessThan(tester.getTopLeft(find.text('SAISIE D’APPROVISIONNEMENT')).dx),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final scenario in [
+    'ignoree',
+    'ajoutee',
+    'existante',
+    'sans identifiant',
+    'actualisation impossible',
+  ]) {
+    testWidgets('import Excel : photo $scenario', (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1;
+      final ancienSelecteur = FilePickerPlatform.instance;
+      final anciensProduits = Donnees.produits;
+      final photo = Uint8List.fromList(
+        image.encodePng(image.Image(width: 4, height: 4)),
+      );
+      FilePickerPlatform.instance = _SelecteurExcelTest(
+        creerClasseurExcel(
+          headers: const ['Photo principale', 'Code-barres', 'Quantité'],
+          rows: const [
+            ['', '00123', 7],
+          ],
+          images: [
+            XlsxEmbeddedImage(
+              rowIndex: 0,
+              bytes: photo,
+              extension: 'png',
+              identifiant: scenario == 'sans identifiant'
+                  ? null
+                  : 'articles/galerie/origine.jpg',
+            ),
+          ],
+          nomFeuille: 'Articles & stock',
+        ),
+      );
+      importParCode = null;
+      photosTeleversees.clear();
+      photosSupprimees.clear();
+      photoImportDejaPresente = scenario == 'existante';
+      echecActualisationImport = scenario == 'actualisation impossible';
+      Donnees.produits = [Produit('00123', 'Existant', 900, 2, 'Divers', 400)];
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        FilePickerPlatform.instance = ancienSelecteur;
+        Donnees.produits = anciensProduits;
+        photosTeleversees.clear();
+        photosSupprimees.clear();
+        photoImportDejaPresente = false;
+        echecActualisationImport = false;
+      });
+      await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
+      await tester.pumpAndSettle();
+      await _ouvrirArticlesDuProprietaire(tester);
+      await tester.tap(find.text('IMPORTER EXCEL'));
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.textContaining('quantités renseignées remplacent'),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+        false,
+      );
+      if (scenario != 'ignoree' && scenario != 'actualisation impossible') {
+        await tester.tap(find.byType(CheckboxListTile));
+      }
+      await tester.tap(find.text('IMPORTER').last);
+      for (var i = 0; i < 20 && importParCode == null; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 100)),
+        );
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      final lignes = importParCode!['p_articles'] as List;
+      expect(lignes, hasLength(1));
+      expect(lignes.single['code'], '00123');
+      expect(lignes.single['quantite'], 7);
+      expect(lignes.single, isNot(contains('nom')));
+      if (scenario == 'ajoutee' || scenario == 'existante') {
+        expect(
+          lignes.single['photo_identifiant'],
+          'articles/galerie/origine.jpg',
+        );
+        expect(lignes.single['photo_chemin'], startsWith('articles/galerie/'));
+        expect(photosTeleversees, hasLength(1));
+        expect(
+          photosSupprimees,
+          scenario == 'existante' ? photosTeleversees : isEmpty,
+        );
+      } else {
+        expect(photosTeleversees, isEmpty);
+        expect(lignes.single.containsKey('photo_chemin'), false);
+        if (scenario == 'sans identifiant') {
+          expect(lignes.single['photo_non_identifiee'], true);
+          expect(
+            find.textContaining('identifiant d’origine indisponible'),
+            findsOneWidget,
+          );
+        }
+      }
+      if (scenario == 'actualisation impossible') {
+        expect(find.text('Rapport d’import'), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('le tableau propriétaire n’affiche pas les dépenses anciennes', (
     tester,

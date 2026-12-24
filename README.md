@@ -15,6 +15,15 @@ The APKs in `build/app/outputs/flutter-apk` target 32-bit ARM and 64-bit ARM
 respectively. Publish these APKs and the web application by default; build and
 publish a universal APK only when explicitly requested.
 
+## Articles and stock export
+
+The owner-only Excel export in **Articles & stock** includes only the articles matching
+the current search and filters. Main photos, barcodes and quantities are
+selected by default; the barcode is included in the export, and other fields
+can be chosen before export. Purchase prices
+are available only to owners. A photo that cannot be loaded stops the export
+and identifies the affected article.
+
 ## Shared sales cart
 
 When creating a sales order, tap an article to add its main photo, or tap its
@@ -82,14 +91,19 @@ scans are separated by five seconds; the most recently received line moves to
 the top and is highlighted. Barcode and photo search can locate a line without
 receiving it; use + to receive or − to undo one unit before closing reception.
 Undo adjusts stock and records a stock movement, and is refused if stock is
-insufficient. Supplier reception barcode sheets are available to both roles.
-The reception header shares a four-digit code for joining an open order.
-Participants must be authenticated owners or authorized managers who can see
-the order's group; the code does not grant additional access. This deployment
-uses one Supabase project per company. The code expires on validation, and
-repeated failed attempts are temporarily limited. Connected viewers and active
-scanners appear beside the code; received quantities and the latest scanner are
-synchronized across screens. Filters distinguish completed and pending lines.
+insufficient. Once every line is received and eligible, reception closes
+automatically, the scanner closes, and article search remains available.
+Supplier reception barcode sheets are available to both roles. The reception
+can be opened directly from the order list by authenticated owners and
+authorized managers who can see its group. Connected viewers and active
+scanners appear while reception is open; received quantities and the latest
+scanner are synchronized across screens. In reception mode, recent scans move
+to the top and the latest scanned article is brought into view. Filters
+distinguish completed and pending lines.
+
+For stock replenishment, owners and managers use a popup on phones and a
+side-by-side catalogue and entry panel on wider screens. On the owner dashboard,
+selecting a stock alert opens its entry panel beside the alert list on laptops.
 
 All owners can access the shared treasury balances regardless of their group;
 treasury history remains subject to existing group visibility rules.
@@ -299,19 +313,24 @@ pg_net request queue; restrict direct database access accordingly.
 The last registered token is kept in encrypted device storage so it can be
 removed on rotation or sign-out even after an application restart.
 
-When importing articles from Excel, the owner must select one active supplier
-for the entire workbook. The supplier is saved on each imported article;
-articles created before this migration are left unchanged.
-The first sheet requires article name or description, quantity, and unit price.
-Prices are in USD for foreign suppliers and integer FCFA for Cameroon; an
-explicit currency in the column header must match the supplier. If the
-supplier's location is unknown, FCFA is used and indicated. Other columns are
-ignored. PNG and JPEG photos anchored to one or two cells are imported; the
-confirmation dialog shows the number detected, and the success message shows
-the number saved. The configured global
-USD/FCFA rate is required and must not change during import. The selling price
-is the FCFA purchase price multiplied by three. From Articles & stock, the
-owner can recalculate selling prices using a coefficient and a new rate;
+Owners can import an Excel file and update existing articles by barcode.
+Missing or empty fields are preserved; a supplied quantity replaces the stock
+and records an adjustment. A row without a barcode creates an article with a
+temporary code only if no article has the same complete name. Unknown codes,
+matching names, archived articles and incomplete rows remain in the persistent
+**Stock > Imports en attente** report, where the owner can correct, create or
+ignore them. The catalogue and duplicate check are shared across groups.
+New articles require a name, quantity, purchase price and an unambiguous active
+supplier. Photos are ignored by default. If photo verification is selected,
+photos with an identifiable source are added only when absent from the article's
+gallery, without replacing an existing main photo. Photos without a reliable
+source identifier are reported and not added. Prices are in USD for foreign
+suppliers and FCFA for Cameroon; an explicit currency must match the supplier.
+The configured global
+USD/FCFA rate is required when importing purchase prices and must not change
+during import. For new articles without a selling price, the selling price is
+the FCFA purchase price multiplied by three. From settings, the owner can
+recalculate selling prices using a coefficient and a new rate;
 foreign articles without a USD price are skipped and counted, while local
 purchase prices remain in FCFA.
 Article thumbnails open a zoomable gallery for sellers, managers and owners.

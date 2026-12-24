@@ -84,14 +84,38 @@ begin
   if public.rejoindre_reception_fournisseur(v_code) <> v_bon then
     raise exception 'Jumelage du gestionnaire refusé';
   end if;
-  perform public.receptionner_commande_fournisseur_ligne(v_bon, v_article_code, v_ligne);
+  v_donnees := public.receptionner_commande_fournisseur_ligne(v_bon, v_article_code, v_ligne);
+  if v_donnees ->> 'statut' <> 'PARTIELLE' then
+    raise exception 'La réception partielle a été clôturée';
+  end if;
   select l into v_donnees from public.get_lignes_bon_fournisseur_devise(v_bon) l;
   if v_donnees ->> 'dernier_scan_initiales' <> 'JD' or v_donnees ->> 'dernier_scan_le' is null then
     raise exception 'Attribution du scan incorrecte';
   end if;
+  execute 'reset role';
+  if not exists (
+    select 1 from app_private.livraisons_lignes_fournisseurs where ligne_id = v_ligne
+  ) then raise exception 'La réception a supprimé la livraison'; end if;
+  v_refuse := false;
+  begin
+    update public.commandes_fournisseurs_lignes set prix_achat = 99 where id = v_ligne;
+  exception when object_not_in_prerequisite_state then v_refuse := true;
+  end;
+  if not v_refuse then raise exception 'Modification du bon payé acceptée'; end if;
+  v_refuse := false;
+  begin
+    update public.commandes_fournisseurs_lignes set dernier_scan_le = null where id = v_ligne;
+  exception when object_not_in_prerequisite_state then v_refuse := true;
+  end;
+  if not v_refuse then raise exception 'Modification du dernier scan acceptée'; end if;
+  execute 'set local role authenticated';
   perform set_config('request.jwt.claim.sub', v_owner_auth::text, true);
-  perform public.receptionner_commande_fournisseur_ligne(v_bon, v_article_code, v_ligne);
-  perform public.terminer_reception_commande(v_bon, false);
+  v_donnees := public.receptionner_commande_fournisseur_ligne(v_bon, v_article_code, v_ligne);
+  if v_donnees ->> 'statut' <> 'RECUE'
+    or not exists (select 1 from public.commandes_fournisseurs
+      where id = v_bon and statut = 'RECUE') then
+    raise exception 'La réception complète n’a pas été clôturée';
+  end if;
   if public.rejoindre_reception_fournisseur(v_code) is not null then
     raise exception 'Code toujours valide après clôture';
   end if;

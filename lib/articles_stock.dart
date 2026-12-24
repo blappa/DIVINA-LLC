@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:share_plus/share_plus.dart';
 import 'messages_erreur.dart';
 
 import 'app.dart';
@@ -13,6 +14,7 @@ import 'galerie_articles.dart';
 import 'montants.dart';
 import 'prix_achat.dart';
 import 'heure_cameroun.dart';
+import 'export_articles_stock.dart';
 import 'recherche_article.dart';
 import 'supabase_service.dart';
 
@@ -173,7 +175,7 @@ Future<void> actualiserPrixArticles(
 
 class _ArticlesStockPageState extends State<ArticlesStockPage> {
   bool _importEnCours = false;
-  bool _actualisationEnCours = false;
+  bool _exportEnCours = false;
   final Set<String> _archivagesEnCours = {};
   Map<String, int> _nombresPhotos = {};
   List<ArticleStockInfo>? _infos;
@@ -241,6 +243,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
         return true;
       }).toList();
     }
+
     final parCode = {for (final info in infos) info.produit.code: info};
     return produits.where((produit) {
       final info = parCode[produit.code];
@@ -268,6 +271,99 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
       }
       return true;
     }).toList();
+  }
+
+  Future<void> _exporterArticles(List<Produit> produits) async {
+    final selection = <ChampExportArticle>{
+      ChampExportArticle.photo,
+      ChampExportArticle.code,
+      ChampExportArticle.quantite,
+    };
+    final champs = ChampExportArticle.values
+        .where(
+          (champ) =>
+              champ != ChampExportArticle.prixAchat ||
+              widget.role == 'PROPRIETAIRE',
+        )
+        .toList();
+    final confirmer = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, actualiser) => AlertDialog(
+          title: const Text('Exporter les articles en Excel'),
+          content: SizedBox(
+            width: 400,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('${produits.length} article(s) affiché(s).'),
+                  for (final champ in champs)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(champ.libelle),
+                      value: selection.contains(champ),
+                      onChanged: champ == ChampExportArticle.code
+                          ? null
+                          : (valeur) => actualiser(() {
+                              if (valeur == true) {
+                                selection.add(champ);
+                              } else {
+                                selection.remove(champ);
+                              }
+                            }),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('ANNULER'),
+            ),
+            FilledButton(
+              onPressed: selection.isEmpty
+                  ? null
+                  : () => Navigator.pop(context, true),
+              child: const Text('EXPORTER'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmer != true || !mounted) return;
+    setState(() => _exportEnCours = true);
+    try {
+      final bytes = await creerExcelArticlesStock(produits, selection);
+      const nom = 'articles-stock.xlsx';
+      await SharePlus.instance.share(
+        ShareParams(
+          title: 'Articles & stock',
+          files: [
+            XFile.fromData(
+              bytes,
+              mimeType:
+                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+              name: nom,
+            ),
+          ],
+          fileNameOverrides: const [nom],
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible d’exporter les articles : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exportEnCours = false);
+    }
   }
 
   Widget _filtresRapides() => Wrap(
@@ -745,24 +841,6 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     }
   }
 
-  Future<void> _actualiserPrix() async {
-    if (_actualisationEnCours || widget.role != 'PROPRIETAIRE') return;
-    setState(() => _actualisationEnCours = true);
-    try {
-      await actualiserPrixArticles(
-        context,
-        onMiseAJour: () {
-          if (mounted) {
-            setState(() {});
-            if (_infos != null) unawaited(_chargerInfos());
-          }
-        },
-      );
-    } finally {
-      if (mounted) setState(() => _actualisationEnCours = false);
-    }
-  }
-
   Future<void> _gererPhotos(Produit produit) async {
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
@@ -1014,12 +1092,6 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
               ),
           if (proprietaire)
             IconButton(
-              tooltip: 'Actualiser les prix avec le taux USD',
-              onPressed: _actualisationEnCours ? null : _actualiserPrix,
-              icon: const Icon(Icons.currency_exchange),
-            ),
-          if (proprietaire)
-            IconButton(
               tooltip: 'Archivage',
               onPressed: _ouvrirArchives,
               icon: const Icon(Icons.inventory_2_outlined),
@@ -1079,9 +1151,29 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-            child: Text(
-              'Articles enregistrés : ${produits.length}',
-              style: Theme.of(context).textTheme.titleMedium,
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Articles enregistrés : ${produits.length}',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                ),
+                if (proprietaire)
+                  IconButton(
+                    tooltip: 'Exporter les articles en Excel',
+                    onPressed: _exportEnCours || produits.isEmpty
+                        ? null
+                        : () => _exporterArticles(List.of(produits)),
+                    icon: _exportEnCours
+                        ? const SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.file_download_outlined),
+                  ),
+              ],
             ),
           ),
           Expanded(

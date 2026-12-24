@@ -282,8 +282,8 @@ void main() {
   var fournisseurEtrangerDisponible = false;
   var formatEtiquettes = <String, dynamic>{};
   var receptionEchoue = false;
+  var receptionTermineeAutomatiquement = false;
   var quantiteRecue = 0;
-  String? codeJoint;
   var employePresent = false;
   var accesReception = false;
   var lecturesGroupes = 0;
@@ -722,16 +722,8 @@ void main() {
               'qte_recue': index < 0 ? 1 : lignesBon[index]['qte_recue'],
               'qte_commandee': 3,
               'stock': 3 + quantiteRecue,
+              if (receptionTermineeAutomatiquement) 'statut': 'RECUE',
             };
-          case '/rest/v1/rpc/code_reception_fournisseur':
-            result = '4829';
-          case '/rest/v1/rpc/rejoindre_reception_fournisseur':
-            codeJoint = (jsonDecode(request.body) as Map)['p_code'] as String;
-            result = codeJoint == '4829'
-                ? 'bon'
-                : codeJoint == '1234'
-                ? 'bon-cible'
-                : null;
           case '/rest/v1/rpc/annuler_reception_ligne_fournisseur':
             final parametresAnnulation =
                 jsonDecode(request.body) as Map<String, dynamic>;
@@ -793,8 +785,8 @@ void main() {
     fournisseurArticle = 'cm';
     fournisseurEtrangerDisponible = false;
     receptionEchoue = false;
+    receptionTermineeAutomatiquement = false;
     quantiteRecue = 0;
-    codeJoint = null;
     employePresent = false;
     accesReception = false;
     lecturesGroupes = 0;
@@ -1079,6 +1071,8 @@ void main() {
       find.widgetWithText(TextField, 'Réception · code-barres'),
       '002',
     );
+    await tester.ensureVisible(find.byTooltip('Réceptionner le code saisi'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Réceptionner le code saisi'));
     await attendreMessage('Autre (002)');
     expect(quantiteRecue, 4);
@@ -1086,6 +1080,72 @@ void main() {
     await tester.tap(find.byTooltip('Fermer le scanner de réception'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Reçu : 2 / 2'), findsWidgets);
+  });
+
+  testWidgets('ferme le scanner après la dernière unité reçue', (tester) async {
+    const canauxScanner = [
+      MethodChannel('dev.steenbakker.mobile_scanner/scanner/method'),
+      MethodChannel('dev.steenbakker.mobile_scanner/scanner/event'),
+      MethodChannel('dev.steenbakker.mobile_scanner/scanner/deviceOrientation'),
+    ];
+    for (final canal in canauxScanner) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        canal,
+        (appel) async => appel.method == 'state'
+            ? 0
+            : (appel.method == 'request' ? false : null),
+      );
+    }
+    addTearDown(() {
+      for (final canal in canauxScanner) {
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          canal,
+          null,
+        );
+      }
+    });
+    receptionTermineeAutomatiquement = true;
+    lignesBon = [
+      {
+        'id': 'l1',
+        'code': '001',
+        'produit': 'Article',
+        'qte_commandee': 1,
+        'qte_recue': 0,
+        'receptionnable': true,
+      },
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ReceptionCommandePage(
+          suivreReception: _pasDeSuivi,
+          commande: {
+            'id': 'bon',
+            'reference': 'CMD-TEST',
+            'statut': 'PARTIELLE',
+            'payee': true,
+            'ligne_livree': true,
+          },
+          role: 'PROPRIETAIRE',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await activerModeReception(tester);
+    await tester.tap(find.byTooltip('Scanner pour réceptionner'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ScannerPage), findsOneWidget);
+    await tester.tap(find.byTooltip('Réceptionner cet article'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ScannerPage), findsNothing);
+    expect(find.text('REÇUE'), findsOneWidget);
+    expect(find.byTooltip('Passer en mode réception'), findsNothing);
+    expect(find.byTooltip('Réceptionner cet article'), findsNothing);
+    expect(find.text('TERMINER LA RÉCEPTION'), findsNothing);
+    expect(
+      find.text('Rechercher un article ou un code-barres'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('actualise la réception à chaque événement et reconnexion', (
@@ -1279,119 +1339,52 @@ void main() {
     await Supa.client.realtime.disconnect();
   });
 
-  testWidgets('partage et rejoint une réception par code à quatre chiffres', (
-    tester,
-  ) async {
-    final bon = {
-      'id': 'bon',
-      'reference': 'CMD-TEST',
-      'statut': 'EN_ATTENTE',
-      'payee': true,
-      'ligne_livree': true,
-    };
-    bons = [bon];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ReceptionCommandePage(
-          commande: bon,
-          role: 'PROPRIETAIRE',
-          suivreReception: _pasDeSuivi,
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Rejoindre / partager le code'));
-    await tester.pumpAndSettle();
-    expect(find.text('4  8  2  9'), findsOneWidget);
-    await tester.tap(find.text('REJOINDRE'));
-    await tester.pumpAndSettle();
-    expect(find.text('Saisissez 4 chiffres.'), findsOneWidget);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Code à 4 chiffres'),
-      '1111',
-    );
-    await tester.tap(find.text('REJOINDRE'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Code invalide'), findsOneWidget);
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Code à 4 chiffres'),
-      '4829',
-    );
-    await tester.tap(find.text('REJOINDRE'));
-    await tester.pumpAndSettle();
-    expect(codeJoint, '4829');
-    expect(find.text('Réception · code-barres'), findsOneWidget);
-  });
-
-  testWidgets('rejoint un autre bon et propage sa modification', (
-    tester,
-  ) async {
-    final bon = {
-      'id': 'bon',
-      'reference': 'CMD-TEST',
-      'statut': 'EN_ATTENTE',
-      'payee': true,
-      'ligne_livree': true,
-    };
-    bons = [
-      bon,
-      {
-        'id': 'bon-cible',
-        'reference': 'CMD-CIBLE',
+  testWidgets(
+    'affiche la collaboration seulement pendant une réception prête',
+    (tester) async {
+      final evenements = StreamController<void>.broadcast();
+      addTearDown(evenements.close);
+      final bon = <String, dynamic>{
+        'id': 'bon',
+        'reference': 'CMD-TEST',
         'statut': 'EN_ATTENTE',
         'payee': true,
-        'ligne_livree': true,
-      },
-    ];
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Builder(
-          builder: (context) => Scaffold(
-            body: TextButton(
-              onPressed: () async {
-                final modifie = await Navigator.push<bool>(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => ReceptionCommandePage(
-                      commande: bon,
-                      role: 'PROPRIETAIRE',
-                      suivreReception: _pasDeSuivi,
-                      construireReceptionJumelee: (cible) => Scaffold(
-                        body: TextButton(
-                          onPressed: () => Navigator.pop(context, true),
-                          child: Text('Modifier ${cible['reference']}'),
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-                if (context.mounted && modifie == true) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Liste actualisée')),
-                  );
-                }
-              },
-              child: const Text('Ouvrir'),
-            ),
+        'livre': false,
+      };
+      bons = [bon];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ReceptionCommandePage(
+            commande: Map.of(bon),
+            role: 'PROPRIETAIRE',
+            suivreReception: (_) => evenements.stream,
           ),
         ),
-      ),
-    );
-    await tester.tap(find.text('Ouvrir'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Rejoindre / partager le code'));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Code à 4 chiffres'),
-      '1234',
-    );
-    await tester.tap(find.text('REJOINDRE'));
-    await tester.pumpAndSettle();
-    expect(find.text('Modifier CMD-CIBLE'), findsOneWidget);
-    await tester.tap(find.text('Modifier CMD-CIBLE'));
-    await tester.pumpAndSettle();
-    expect(find.text('Liste actualisée'), findsOneWidget);
-  });
+      );
+      await tester.pumpAndSettle();
+      void verifier(bool visible) {
+        expect(find.byTooltip('Rejoindre / partager le code'), findsNothing);
+        expect(
+          find.byType(AvatarsReception),
+          visible ? findsOneWidget : findsNothing,
+        );
+      }
+
+      verifier(false);
+      bon['livre'] = true;
+      evenements.add(null);
+      await tester.pumpAndSettle();
+      verifier(true);
+      bon['statut'] = 'PARTIELLE';
+      evenements.add(null);
+      await tester.pumpAndSettle();
+      verifier(true);
+      bon['statut'] = 'RECUE';
+      evenements.add(null);
+      await tester.pumpAndSettle();
+      verifier(false);
+    },
+  );
 
   testWidgets('conserve la position lors d’un scan distant', (tester) async {
     final evenements = StreamController<void>.broadcast();
@@ -1439,6 +1432,72 @@ void main() {
     evenements.add(null);
     await tester.pumpAndSettle();
     expect(defilement.position.pixels, position);
+  });
+
+  testWidgets('suit les scans distants par ordre pendant la réception', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final evenements = StreamController<void>.broadcast();
+    addTearDown(evenements.close);
+    final bon = {
+      'id': 'bon',
+      'reference': 'CMD-TEST',
+      'statut': 'PARTIELLE',
+      'payee': true,
+      'ligne_livree': true,
+    };
+    bons = [bon];
+    lignesBon = List.generate(
+      12,
+      (i) => {
+        'id': 'ligne-$i',
+        'code': 'code-$i',
+        'produit': 'Article $i',
+        'qte_commandee': 3,
+        'qte_recue': 0,
+        'receptionnable': true,
+      },
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReceptionCommandePage(
+          commande: bon,
+          role: 'PROPRIETAIRE',
+          suivreReception: (_) => evenements.stream,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byTooltip('Passer en mode réception'),
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await activerModeReception(tester);
+    final liste = find.byType(ListView).first;
+    await tester.drag(liste, const Offset(0, -1200));
+    await tester.pumpAndSettle();
+    lignesBon[4]['qte_recue'] = 1;
+    lignesBon[4]['dernier_scan_le'] = '2026-12-24T00:00:00Z';
+    lignesBon[9]['qte_recue'] = 1;
+    lignesBon[9]['dernier_scan_le'] = '2026-12-24T00:00:01Z';
+    evenements.add(null);
+    await tester.pumpAndSettle();
+    final dernier = tester.getRect(find.text('Article 9'));
+    final precedent = tester.getRect(find.text('Article 4'));
+    final zone = tester.getRect(liste);
+    expect(dernier.top, greaterThanOrEqualTo(zone.top));
+    expect(dernier.bottom, lessThanOrEqualTo(zone.bottom));
+    expect(dernier.top, lessThan(precedent.top));
   });
 
   testWidgets('suspend et reprend la réception lors de l’archivage', (
