@@ -472,18 +472,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
                   tooltip: 'Menu Gestionnaire',
                 ),
               ),
-              title: const Column(
-                children: [
-                  Text(
-                    'Gestionnaire',
-                    style: TextStyle(fontWeight: FontWeight.w900, fontSize: 18),
-                  ),
-                  Text(
-                    'Boutique Divina LLC - Aujourd hui',
-                    style: TextStyle(fontSize: 11, color: Colors.white70),
-                  ),
-                ],
-              ),
+              title: const BandeauRole('GESTIONNAIRE'),
               actions: [
                 const AvatarProfil(),
                 IconButton(

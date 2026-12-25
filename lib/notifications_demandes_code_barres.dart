@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'articles_stock.dart';
@@ -47,6 +49,9 @@ class _NotificationsDemandesCodeBarresPageState
         }
         await Supa.marquerNotificationDemandeCodeBarres(id, lue: true);
         notifications.single['lue_le'] = DateTime.now().toIso8601String();
+        if (mounted && widget.role == 'ADMINISTRATEUR') {
+          unawaited(_ouvrirArticle(notifications.single));
+        }
       }
       if (!mounted) return;
       setState(() => _notifications = notifications);
@@ -65,7 +70,12 @@ class _NotificationsDemandesCodeBarresPageState
       await Supa.marquerNotificationDemandeCodeBarres(id, lue: true);
       if (!mounted) return;
       setState(() => notification['lue_le'] = DateTime.now().toIso8601String());
-      final ouvrirArticles = await showDialog<bool>(
+      if (widget.role == 'ADMINISTRATEUR') {
+        await _ouvrirArticle(notification);
+        if (mounted) await _charger();
+        return;
+      }
+      await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Demande de code-barres'),
@@ -78,26 +88,12 @@ class _NotificationsDemandesCodeBarresPageState
           ),
           actions: [
             TextButton(
-              onPressed: () => Navigator.pop(context, false),
+              onPressed: () => Navigator.pop(context),
               child: const Text('FERMER'),
             ),
-            if (widget.role == 'ADMINISTRATEUR' &&
-                notification['statut'] == 'A_VALIDER')
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('VOIR LES ARTICLES'),
-              ),
           ],
         ),
       );
-      if (ouvrirArticles == true && mounted) {
-        await Navigator.of(context).push<void>(
-          MaterialPageRoute<void>(
-            builder: (_) => const ArticlesStockPage(role: 'ADMINISTRATEUR'),
-          ),
-        );
-        if (mounted) await _charger();
-      }
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -111,6 +107,16 @@ class _NotificationsDemandesCodeBarresPageState
       if (mounted) setState(() => _lectureEnCours = null);
     }
   }
+
+  Future<void> _ouvrirArticle(Map<String, dynamic> notification) =>
+      Navigator.of(context).push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => ArticlesStockPage(
+            role: 'ADMINISTRATEUR',
+            codeInitial: notification['article_code'] as String,
+          ),
+        ),
+      );
 
   String _libelleStatut(String statut) => switch (statut) {
     'A_VALIDER' => 'En attente',

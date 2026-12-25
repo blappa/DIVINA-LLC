@@ -293,7 +293,9 @@ class _LivreurPageState extends State<LivreurPage> {
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
-        title: const Text('LIVRAISONS'),
+        title: widget.role == 'LIVREUR'
+            ? const BandeauRole('LIVREUR')
+            : const Text('LIVRAISONS'),
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
         actions: [

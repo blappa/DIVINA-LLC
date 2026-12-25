@@ -400,14 +400,17 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                         ),
                         const SizedBox(height: 16),
                       ],
-                      _sectionFormulaire(
-                        titre: 'Validation des ventes & Permissions',
-                        icone: Icons.verified_user_outlined,
-                        enfants: [
-                          FormulaireValidationVentes(key: _validationKey),
-                        ],
-                      ),
-                      const SizedBox(height: 16),
+                      // Réglages propres à un groupe : absents pour l'administrateur.
+                      if (!widget.administrateur) ...[
+                        _sectionFormulaire(
+                          titre: 'Validation des ventes & Permissions',
+                          icone: Icons.verified_user_outlined,
+                          enfants: [
+                            FormulaireValidationVentes(key: _validationKey),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                      ],
                       if (widget.administrateur)
                         _sectionFormulaire(
                           titre: 'Actualiser les prix',

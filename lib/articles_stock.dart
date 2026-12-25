@@ -29,12 +29,16 @@ class ArticlesStockPage extends StatefulWidget {
     this.onCreateArticle,
     this.onImportProducts,
     this.onEditArticle,
+    this.codeInitial,
   });
 
   final String role;
   final Future<void> Function()? onCreateArticle;
   final Future<void> Function()? onImportProducts;
   final Future<void> Function(Produit)? onEditArticle;
+
+  /// Article à afficher à l'ouverture, depuis une notification.
+  final String? codeInitial;
 
   @override
   State<ArticlesStockPage> createState() => _ArticlesStockPageState();
@@ -895,6 +899,10 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   void initState() {
     super.initState();
     _alertesArticles.demarrer();
+    if (widget.codeInitial case final code?) {
+      _codeRechercheExacte = code;
+      _recherche.text = code;
+    }
     if (Donnees.produits.isNotEmpty) _chargerNombresPhotos();
   }
 

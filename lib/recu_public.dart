@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -40,6 +41,7 @@ class _Article {
     required this.prixInitial,
     required this.remise,
     required this.photos,
+    this.selection = false,
   });
 
   final String id;
@@ -48,6 +50,9 @@ class _Article {
   final int prixInitial;
   final double remise;
   final List<_Photo> photos;
+
+  /// Article choisi lors de la création de la publicité.
+  final bool selection;
 
   factory _Article.fromJson(Map<dynamic, dynamic> json) {
     final id = json['id'];
@@ -91,6 +96,7 @@ class _Article {
       prixInitial: initial,
       remise: remise.toDouble(),
       photos: photos,
+      selection: json['selection'] == true,
     );
   }
 }
@@ -100,20 +106,36 @@ class _Selection {
   _Article article;
   _Photo photo;
   int quantite = 1;
+  String? taille;
 }
+
+const _tailles = ['S', 'M', 'L', 'X', 'XL', '2XL', '3XL', '4XL', '5XL'];
+const _accent = Color(0xFF8A2452);
+
+Widget _image(String? url, {double? height, BoxFit fit = BoxFit.cover}) =>
+    url == null || url.isEmpty
+    ? SizedBox(height: height, child: const Icon(Icons.image_outlined))
+    : Image.network(
+        url,
+        height: height,
+        fit: fit,
+        errorBuilder: (_, _, _) => SizedBox(
+          height: height,
+          child: const Center(child: Text('Photo indisponible')),
+        ),
+      );
 
 class _RecuPublicPageState extends State<RecuPublicPage> {
   static const _stockage = FlutterSecureStorage();
-  static const _accent = Color(0xFF8A2452);
   final _articles = <_Article>[];
   final _selection = <String, _Selection>{};
   Map<String, dynamic>? _recu;
+  Map<String, dynamic>? _client;
   Map<String, dynamic>? _envoiEnAttente;
   String? _erreur;
   bool _chargement = true;
   bool _operation = false;
   bool _plus = false;
-  bool _resumeOuvert = false;
   bool _promotionActive = false;
   bool _rafraichissement = false;
   String? _erreurPhotos;
@@ -128,10 +150,12 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
   void initState() {
     super.initState();
     _initialiser();
+    // Les changements de la publicité et les adresses signées des photos sont
+    // repris sans perdre la sélection.
     _timerPhotos = Timer.periodic(const Duration(minutes: 1), (_) {
       final dernier = _dernierRafraichissement;
       if (dernier != null &&
-          DateTime.now().difference(dernier) >= const Duration(minutes: 4)) {
+          DateTime.now().difference(dernier) >= const Duration(minutes: 1)) {
         unawaited(_rafraichirPhotos());
       }
     });
@@ -196,6 +220,8 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
       if (!mounted) return;
       setState(() {
         _recu = Map<String, dynamic>.from(recu);
+        final client = donnees['client'];
+        _client = client is Map ? Map<String, dynamic>.from(client) : null;
         if (page == 0) _articles.clear();
         _articles.addAll(nouveaux);
         _page = page;
@@ -272,17 +298,6 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
     }
   }
 
-  void _selectionnerArticle(_Article article, bool selectionner) {
-    setState(() {
-      if (selectionner) {
-        final photo = article.photos.first;
-        _selection.putIfAbsent(photo.id, () => _Selection(article, photo));
-      } else {
-        _selection.removeWhere((_, ligne) => ligne.article.id == article.id);
-      }
-    });
-  }
-
   Future<void> _ouvrirGalerie(_Article article) async {
     if (_operation || _envoiEnAttente != null) return;
     final initiales = _selection.values
@@ -331,20 +346,18 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
     try {
       var envoi = _envoiEnAttente;
       if (envoi == null) {
-        Map<String, String>? coordonnees;
-        if (_recu?['type'] == 'publicite') {
-          coordonnees = await _demanderCoordonnees();
-          if (coordonnees == null || !mounted) return;
-        }
+        final coordonnees = await _ouvrirPanier();
+        if (coordonnees == null || !mounted || _selection.isEmpty) return;
         envoi = {
           'cle_soumission': const Uuid().v4(),
-          if (coordonnees != null) ...coordonnees,
+          ...coordonnees,
           'lignes': _selection.values
               .map(
                 (ligne) => {
                   'article_id': ligne.article.id,
                   'photo_id': ligne.photo.id,
                   'quantite': ligne.quantite,
+                  'taille': ligne.taille,
                 },
               )
               .toList(),
@@ -366,7 +379,6 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
       setState(() {
         _envoiEnAttente = null;
         _selection.clear();
-        _resumeOuvert = false;
       });
       await showDialog<void>(
         context: context,
@@ -397,71 +409,121 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
     }
   }
 
-  Future<Map<String, String>?> _demanderCoordonnees() async {
+  /// Récapitulatif avant confirmation. Un lien de publicité demande le contact ;
+  /// le client d'un reçu est déjà identifié. Retourne null si annulé.
+  Future<Map<String, String>?> _ouvrirPanier() async {
     final formulaire = GlobalKey<FormState>();
+    final publicite = _recu?['type'] == 'publicite';
     final client = TextEditingController();
     final telephone = TextEditingController();
     final note = TextEditingController();
     try {
-      return await showDialog<Map<String, String>>(
+      return await showModalBottomSheet<Map<String, String>>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Vos coordonnées'),
-          content: Form(
-            key: formulaire,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextFormField(
-                    controller: client,
-                    maxLength: 120,
-                    decoration: const InputDecoration(
-                      labelText: 'Nom (facultatif)',
-                    ),
-                  ),
-                  TextFormField(
-                    controller: telephone,
-                    maxLength: 30,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(labelText: 'Téléphone *'),
-                    validator: (value) =>
-                        !RegExp(
-                              r'^\+?[0-9 ()-]+$',
-                            ).hasMatch(value?.trim() ?? '') ||
-                            lienWhatsApp(value) == null
-                        ? 'Saisissez un numéro de téléphone valide.'
-                        : null,
-                  ),
-                  TextFormField(
-                    controller: note,
-                    maxLength: 1000,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Note (facultative)',
-                    ),
-                  ),
-                ],
+        isScrollControlled: true,
+        useSafeArea: true,
+        showDragHandle: true,
+        builder: (context) => StatefulBuilder(
+          builder: (context, rafraichir) {
+            void changer(VoidCallback action) {
+              setState(action);
+              rafraichir(() {});
+            }
+
+            final total = _selection.values.fold<int>(
+              0,
+              (somme, ligne) => somme + ligne.article.prix * ligne.quantite,
+            );
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                0,
+                16,
+                16 + MediaQuery.viewInsetsOf(context).bottom,
               ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('ANNULER'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (formulaire.currentState?.validate() != true) return;
-                Navigator.pop(context, {
-                  'client': client.text.trim(),
-                  'telephone': telephone.text.trim(),
-                  'note': note.text.trim(),
-                });
-              },
-              child: const Text('ENVOYER'),
-            ),
-          ],
+              child: Form(
+                key: formulaire,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Votre panier',
+                        style: Theme.of(context).textTheme.titleLarge,
+                      ),
+                      for (final ligne in _selection.values.toList())
+                        _lignePanier(ligne, changer),
+                      const Divider(),
+                      Text(
+                        'Total estimatif : $total FCFA',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 17,
+                        ),
+                      ),
+                      if (publicite) ...[
+                        TextFormField(
+                          controller: telephone,
+                          maxLength: 30,
+                          keyboardType: TextInputType.phone,
+                          decoration: const InputDecoration(
+                            labelText: 'Contact téléphone ou WhatsApp *',
+                          ),
+                          validator: (value) =>
+                              !RegExp(
+                                    r'^\+?[0-9 ()-]+$',
+                                  ).hasMatch(value?.trim() ?? '') ||
+                                  lienWhatsApp(value) == null
+                              ? 'Saisissez un numéro de téléphone valide.'
+                              : null,
+                        ),
+                        TextFormField(
+                          controller: client,
+                          maxLength: 120,
+                          decoration: const InputDecoration(
+                            labelText: 'Nom (facultatif)',
+                          ),
+                        ),
+                        TextFormField(
+                          controller: note,
+                          maxLength: 1000,
+                          maxLines: 2,
+                          decoration: const InputDecoration(
+                            labelText: 'Commentaire (facultatif)',
+                          ),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      FilledButton(
+                        style: FilledButton.styleFrom(backgroundColor: _accent),
+                        onPressed: _selection.isEmpty
+                            ? null
+                            : () {
+                                if (formulaire.currentState?.validate() !=
+                                    true) {
+                                  return;
+                                }
+                                Navigator.pop(context, <String, String>{
+                                  if (publicite) ...{
+                                    'client': client.text.trim(),
+                                    'telephone': telephone.text.trim(),
+                                    'note': note.text.trim(),
+                                  },
+                                });
+                              },
+                        child: const Text('Confirmer'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Fermer'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
         ),
       );
     } finally {
@@ -470,6 +532,58 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
       note.dispose();
     }
   }
+
+  Widget _lignePanier(_Selection ligne, void Function(VoidCallback) changer) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Row(
+          children: [
+            SizedBox(width: 52, child: _image(ligne.photo.url, height: 52)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(ligne.article.nom, maxLines: 2),
+                  Text('${ligne.article.prix} FCFA'),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      _ChoixTaille(
+                        taille: ligne.taille,
+                        onChanged: (taille) =>
+                            changer(() => ligne.taille = taille),
+                      ),
+                      IconButton(
+                        tooltip: 'Diminuer la quantité',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: ligne.quantite <= 1
+                            ? null
+                            : () => changer(() => ligne.quantite--),
+                        icon: const Icon(Icons.remove),
+                      ),
+                      Text('${ligne.quantite}'),
+                      IconButton(
+                        tooltip: 'Augmenter la quantité',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: ligne.quantite >= 100
+                            ? null
+                            : () => changer(() => ligne.quantite++),
+                        icon: const Icon(Icons.add),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: 'Retirer',
+              onPressed: () => changer(() => _selection.remove(ligne.photo.id)),
+              icon: const Icon(Icons.close),
+            ),
+          ],
+        ),
+      );
 
   Future<void> _pdf({required bool imprimer}) async {
     final recu = _recu;
@@ -535,18 +649,6 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
     _ => statut?.toString() ?? 'Indisponible',
   };
 
-  Widget _image(String? url, {double? height}) => url == null || url.isEmpty
-      ? SizedBox(height: height, child: const Icon(Icons.image_outlined))
-      : Image.network(
-          url,
-          height: height,
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => SizedBox(
-            height: height,
-            child: const Center(child: Text('Photo indisponible')),
-          ),
-        );
-
   Widget _recuWidget() {
     final recu = _recu!;
     final lignes = recu['lignes'] as List;
@@ -607,157 +709,88 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
     );
   }
 
-  Widget _carte(_Article article) {
-    final ligneSelectionnee = _selection.values
-        .where((ligne) => ligne.article.id == article.id)
-        .firstOrNull;
-    final coche = ligneSelectionnee != null;
-    final bloque = _operation || _envoiEnAttente != null;
-    return Card(
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
-        side: BorderSide(color: coche ? _accent : Colors.transparent, width: 2),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                InkWell(
-                  onTap: bloque ? null : () => _ouvrirGalerie(article),
-                  child: ClipRRect(
-                    borderRadius: const BorderRadius.vertical(
-                      top: Radius.circular(12),
-                    ),
-                    child: _image(article.photos.first.url),
-                  ),
-                ),
-                Positioned(
-                  left: 4,
-                  top: 4,
-                  child: Material(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(6),
-                    child: Checkbox(
-                      value: coche,
-                      onChanged: bloque
-                          ? null
-                          : (valeur) =>
-                                _selectionnerArticle(article, valeur == true),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(article.nom, maxLines: 2, overflow: TextOverflow.ellipsis),
-                if (article.remise > 0)
-                  Text(
-                    '${article.prixInitial} FCFA · -${article.remise.toStringAsFixed(0)} %',
-                    style: const TextStyle(
-                      decoration: TextDecoration.lineThrough,
-                    ),
-                  ),
-                Text(
-                  '${article.prix} FCFA',
-                  style: const TextStyle(fontWeight: FontWeight.bold),
-                ),
-                Text(
-                  '${article.photos.length} photo(s)',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                if (ligneSelectionnee != null)
-                  Row(
-                    children: [
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Diminuer la quantité',
-                        onPressed: bloque || ligneSelectionnee.quantite <= 1
-                            ? null
-                            : () =>
-                                  setState(() => ligneSelectionnee.quantite--),
-                        icon: const Icon(Icons.remove),
-                      ),
-                      Text('${ligneSelectionnee.quantite}'),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        tooltip: 'Augmenter la quantité',
-                        onPressed: bloque || ligneSelectionnee.quantite >= 100
-                            ? null
-                            : () =>
-                                  setState(() => ligneSelectionnee.quantite++),
-                        icon: const Icon(Icons.add),
-                      ),
-                    ],
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget _carte(_Article article) => _CarteVitrine(
+    key: ValueKey(article.id),
+    article: article,
+    selection: _selection,
+    bloque: _operation || _envoiEnAttente != null,
+    onGalerie: () => _ouvrirGalerie(article),
+    onChoisir: (photo, choisi) => setState(() {
+      if (choisi) {
+        _selection.putIfAbsent(photo.id, () => _Selection(article, photo));
+      } else {
+        _selection.remove(photo.id);
+      }
+    }),
+    onTaille: (ligne, taille) => setState(() => ligne.taille = taille),
+    onQuantite: (ligne, quantite) => setState(() => ligne.quantite = quantite),
+  );
 
-  Widget _vitrine() => Column(
+  Widget _section(String titre, List<_Article> articles) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Padding(
-        padding: const EdgeInsets.all(12),
+        padding: const EdgeInsets.fromLTRB(4, 20, 4, 12),
         child: Text(
-          'Découvrez aussi nos autres articles',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-      ),
-      if (_articles.isEmpty && !_chargement)
-        const Padding(
-          padding: EdgeInsets.all(12),
-          child: Text('Aucun article disponible pour le moment.'),
-        ),
-      if (_promotionActive)
-        Card(
-          color: const Color(0xFFFFE8EF),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Text(
-              'Découvrez nos promotions en cours !',
-              textAlign: TextAlign.center,
-              style: Theme.of(
-                context,
-              ).textTheme.titleMedium?.copyWith(color: _accent),
-            ),
+          titre,
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: _accent,
+            fontWeight: FontWeight.w800,
           ),
         ),
+      ),
       GridView.builder(
         shrinkWrap: true,
         physics: const NeverScrollableScrollPhysics(),
-        itemCount: _articles.length,
+        itemCount: articles.length,
         gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-          maxCrossAxisExtent: 240,
-          mainAxisExtent: 285,
-          crossAxisSpacing: 8,
-          mainAxisSpacing: 8,
+          maxCrossAxisExtent: 300,
+          mainAxisExtent: 420,
+          crossAxisSpacing: 12,
+          mainAxisSpacing: 12,
         ),
-        itemBuilder: (_, index) => _carte(_articles[index]),
+        itemBuilder: (_, index) => _carte(articles[index]),
       ),
-      if (_plus)
-        Center(
-          child: TextButton(
-            onPressed: _chargement || _rafraichissement
-                ? null
-                : () => _chargerPage(_page + 1),
-            child: const Text('Voir plus d’articles'),
-          ),
-        ),
-      if (_chargement) const Center(child: CircularProgressIndicator()),
     ],
   );
+
+  Widget _vitrine() {
+    final publicite = _recu?['type'] == 'publicite';
+    final choisis = publicite
+        ? [..._articles.where((article) => article.selection)]
+        : <_Article>[];
+    final autres = publicite
+        ? [..._articles.where((article) => !article.selection)]
+        : _articles;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_articles.isNotEmpty)
+          _Banniere(articles: _articles, promotion: _promotionActive),
+        if (choisis.isNotEmpty) _section('Sélection / Premier choix', choisis),
+        if (autres.isNotEmpty)
+          _section(
+            publicite ? 'Catalogue' : 'Découvrez aussi nos autres articles',
+            autres,
+          ),
+        if (_articles.isEmpty && !_chargement)
+          const Padding(
+            padding: EdgeInsets.all(12),
+            child: Text('Aucun article disponible pour le moment.'),
+          ),
+        if (_plus)
+          Center(
+            child: TextButton(
+              onPressed: _chargement || _rafraichissement
+                  ? null
+                  : () => _chargerPage(_page + 1),
+              child: const Text('Voir plus d’articles'),
+            ),
+          ),
+        if (_chargement) const Center(child: CircularProgressIndicator()),
+      ],
+    );
+  }
 
   Widget _resume() {
     final total = _selection.values.fold<int>(
@@ -768,97 +801,74 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
       elevation: 8,
       color: Colors.white,
       child: SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_resumeOuvert)
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(context).height * .35,
-                ),
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final ligne in _selection.values)
-                      ListTile(
-                        leading: SizedBox(
-                          width: 44,
-                          child: _image(ligne.photo.url, height: 44),
-                        ),
-                        title: Text(ligne.article.nom),
-                        subtitle: Text(
-                          '${ligne.article.prix} FCFA × ${ligne.quantite}',
-                        ),
-                        trailing: Wrap(
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            IconButton(
-                              onPressed:
-                                  _operation ||
-                                      _envoiEnAttente != null ||
-                                      ligne.quantite <= 1
-                                  ? null
-                                  : () => setState(() => ligne.quantite--),
-                              icon: const Icon(Icons.remove),
-                            ),
-                            Text('${ligne.quantite}'),
-                            IconButton(
-                              onPressed:
-                                  _operation ||
-                                      _envoiEnAttente != null ||
-                                      ligne.quantite >= 100
-                                  ? null
-                                  : () => setState(() => ligne.quantite++),
-                              icon: const Icon(Icons.add),
-                            ),
-                            IconButton(
-                              tooltip: 'Retirer',
-                              onPressed: _operation || _envoiEnAttente != null
-                                  ? null
-                                  : () => setState(
-                                      () => _selection.remove(ligne.photo.id),
-                                    ),
-                              icon: const Icon(Icons.close),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _envoiEnAttente != null
+                      ? 'Envoi en attente de confirmation'
+                      : 'Articles sélectionnés (${_selection.length}) · $total FCFA',
+                  maxLines: 2,
                 ),
               ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextButton(
-                      onPressed: () =>
-                          setState(() => _resumeOuvert = !_resumeOuvert),
-                      child: Text(
-                        _envoiEnAttente != null
-                            ? 'Envoi en attente de confirmation'
-                            : 'Articles sélectionnés (${_selection.length}) · $total FCFA',
-                        maxLines: 2,
-                      ),
-                    ),
-                  ),
-                  FilledButton(
-                    onPressed:
-                        _operation ||
-                            (_selection.isEmpty && _envoiEnAttente == null)
-                        ? null
-                        : _envoyer,
-                    child: Text(
-                      _envoiEnAttente == null
-                          ? 'Envoyer ma commande'
-                          : 'Réessayer',
-                    ),
-                  ),
-                ],
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: _accent),
+                onPressed:
+                    _operation ||
+                        (_selection.isEmpty && _envoiEnAttente == null)
+                    ? null
+                    : _envoyer,
+                child: Text(
+                  _envoiEnAttente == null ? 'Envoyer ma commande' : 'Réessayer',
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
+      ),
+    );
+  }
+
+  /// En-tête personnalisé pour le client d'un reçu.
+  Widget _enTete() {
+    final publicite = _recu?['type'] == 'publicite';
+    final nom = _client?['nom']?.toString() ?? '';
+    final telephone = _client?['telephone']?.toString() ?? '';
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        gradient: const LinearGradient(
+          colors: [_accent, Color(0xFFD94F7E)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Column(
+        children: [
+          Text(
+            publicite
+                ? 'Bienvenue chez DIVINA LLC'
+                : nom.isEmpty || nom == 'Client'
+                ? 'Merci pour votre achat !'
+                : 'Merci $nom !',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              color: Colors.white,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          if (!publicite && telephone.isNotEmpty)
+            Text(telephone, style: const TextStyle(color: Colors.white)),
+          const SizedBox(height: 6),
+          const Text(
+            'Choisissez vos styles et transmettez-nous vos envies.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.white70),
+          ),
+        ],
       ),
     );
   }
@@ -894,59 +904,427 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
-                Text(
-                  publiciteManuelle
-                      ? 'Bienvenue chez DIVINA LLC'
-                      : 'Merci pour votre achat !',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.headlineSmall?.copyWith(color: _accent),
-                ),
-                Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(
-                    publiciteManuelle
-                        ? 'Découvrez notre sélection et transmettez-nous vos envies.'
-                        : 'Merci pour votre confiance.',
-                    textAlign: TextAlign.center,
-                  ),
-                ),
-                if (_erreur != null)
-                  Text('Articles supplémentaires indisponibles : $_erreur'),
-                if (_erreurPhotos != null)
-                  ListTile(
-                    title: Text(
-                      'Actualisation des photos impossible : $_erreurPhotos',
-                    ),
-                    trailing: TextButton(
-                      onPressed: _rafraichirPhotos,
-                      child: const Text('RÉESSAYER'),
-                    ),
-                  ),
-                if (publiciteManuelle)
-                  _vitrine()
-                else
-                  LayoutBuilder(
-                    builder: (context, contraintes) =>
-                        contraintes.maxWidth < 750
-                        ? Column(children: [_recuWidget(), _vitrine()])
-                        : Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Expanded(flex: 4, child: _recuWidget()),
-                              const SizedBox(width: 12),
-                              Expanded(flex: 6, child: _vitrine()),
-                            ],
+                Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 1100),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _enTete(),
+                        const SizedBox(height: 12),
+                        if (_erreur != null)
+                          Text(
+                            'Articles supplémentaires indisponibles : $_erreur',
                           ),
+                        if (_erreurPhotos != null)
+                          ListTile(
+                            title: Text(
+                              'Actualisation des photos impossible : $_erreurPhotos',
+                            ),
+                            trailing: TextButton(
+                              onPressed: _rafraichirPhotos,
+                              child: const Text('RÉESSAYER'),
+                            ),
+                          ),
+                        // Le reçu reste au-dessus du catalogue sur tout écran.
+                        if (!publiciteManuelle) _recuWidget(),
+                        _vitrine(),
+                        const SizedBox(height: 16),
+                        const Text(
+                          'DIVINA LLC · Beauty & Lingerie',
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
                   ),
-                const SizedBox(height: 16),
-                const Text(
-                  'DIVINA LLC · Beauty & Lingerie',
-                  textAlign: TextAlign.center,
                 ),
               ],
             ),
+    );
+  }
+}
+
+class _ChoixTaille extends StatelessWidget {
+  const _ChoixTaille({required this.taille, required this.onChanged});
+
+  final String? taille;
+  final ValueChanged<String?>? onChanged;
+
+  @override
+  Widget build(BuildContext context) => DropdownButton<String>(
+    value: taille,
+    hint: const Text('Taille'),
+    isDense: true,
+    items: [
+      for (final valeur in _tailles)
+        DropdownMenuItem(value: valeur, child: Text(valeur)),
+    ],
+    onChanged: onChanged,
+  );
+}
+
+/// Fiche article : photos à faire défiler en perspective, chacune cochable.
+class _CarteVitrine extends StatefulWidget {
+  const _CarteVitrine({
+    super.key,
+    required this.article,
+    required this.selection,
+    required this.bloque,
+    required this.onGalerie,
+    required this.onChoisir,
+    required this.onTaille,
+    required this.onQuantite,
+  });
+
+  final _Article article;
+  final Map<String, _Selection> selection;
+  final bool bloque;
+  final VoidCallback onGalerie;
+  final void Function(_Photo, bool) onChoisir;
+  final void Function(_Selection, String?) onTaille;
+  final void Function(_Selection, int) onQuantite;
+
+  @override
+  State<_CarteVitrine> createState() => _CarteVitrineState();
+}
+
+class _CarteVitrineState extends State<_CarteVitrine> {
+  final _pages = PageController(viewportFraction: 0.86);
+  int _courante = 0;
+
+  @override
+  void dispose() {
+    _pages.dispose();
+    super.dispose();
+  }
+
+  void _aller(int page) => _pages.animateToPage(
+    page,
+    duration: const Duration(milliseconds: 350),
+    curve: Curves.easeOutCubic,
+  );
+
+  Widget _photo(BuildContext context, int index) {
+    final photo = widget.article.photos[index];
+    final choisie = widget.selection.containsKey(photo.id);
+    return AnimatedBuilder(
+      animation: _pages,
+      builder: (context, enfant) {
+        final position = _pages.hasClients && _pages.position.haveDimensions
+            ? _pages.page ?? _courante.toDouble()
+            : _courante.toDouble();
+        final ecart = (index - position).clamp(-1.0, 1.0);
+        return Transform(
+          alignment: ecart > 0 ? Alignment.centerLeft : Alignment.centerRight,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.0015)
+            ..rotateY(ecart * 0.7),
+          child: Opacity(opacity: 1 - ecart.abs() * 0.35, child: enfant),
+        );
+      },
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(12),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              InkWell(
+                onTap: widget.bloque ? null : widget.onGalerie,
+                child: _image(photo.url),
+              ),
+              Positioned(
+                left: 4,
+                top: 4,
+                child: Material(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(6),
+                  child: Checkbox(
+                    value: choisie,
+                    activeColor: _accent,
+                    onChanged: widget.bloque
+                        ? null
+                        : (valeur) => widget.onChoisir(photo, valeur == true),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final article = widget.article;
+    final courante = _courante.clamp(0, article.photos.length - 1);
+    final ligne = widget.selection[article.photos[courante].id];
+    final choisies = article.photos
+        .where((photo) => widget.selection.containsKey(photo.id))
+        .length;
+    return Card(
+      elevation: 2,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: BorderSide(
+          color: choisies > 0 ? _accent : Colors.transparent,
+          width: 2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Stack(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: ScrollConfiguration(
+                    behavior: const MaterialScrollBehavior().copyWith(
+                      dragDevices: PointerDeviceKind.values.toSet(),
+                    ),
+                    child: PageView.builder(
+                      controller: _pages,
+                      itemCount: article.photos.length,
+                      onPageChanged: (page) => setState(() => _courante = page),
+                      itemBuilder: _photo,
+                    ),
+                  ),
+                ),
+                if (article.remise > 0)
+                  Positioned(
+                    right: 8,
+                    top: 12,
+                    child: Chip(
+                      backgroundColor: _accent,
+                      label: Text(
+                        '-${article.remise.toStringAsFixed(0)} %',
+                        style: const TextStyle(color: Colors.white),
+                      ),
+                    ),
+                  ),
+                if (courante > 0)
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    child: IconButton.filledTonal(
+                      tooltip: 'Photo précédente',
+                      onPressed: () => _aller(courante - 1),
+                      icon: const Icon(Icons.chevron_left),
+                    ),
+                  ),
+                if (courante < article.photos.length - 1)
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    bottom: 0,
+                    child: IconButton.filledTonal(
+                      tooltip: 'Photo suivante',
+                      onPressed: () => _aller(courante + 1),
+                      icon: const Icon(Icons.chevron_right),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  article.nom,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    Text(
+                      '${article.prix} FCFA',
+                      style: const TextStyle(
+                        color: _accent,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 16,
+                      ),
+                    ),
+                    if (article.remise > 0)
+                      Text(
+                        '${article.prixInitial} FCFA',
+                        style: const TextStyle(
+                          decoration: TextDecoration.lineThrough,
+                        ),
+                      ),
+                  ],
+                ),
+                Text(
+                  'Style ${courante + 1}/${article.photos.length}'
+                  '${choisies > 0 ? ' · $choisies choisi(s)' : ''}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                if (ligne != null)
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 4,
+                    children: [
+                      _ChoixTaille(
+                        taille: ligne.taille,
+                        onChanged: widget.bloque
+                            ? null
+                            : (taille) => widget.onTaille(ligne, taille),
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Diminuer la quantité',
+                        onPressed: widget.bloque || ligne.quantite <= 1
+                            ? null
+                            : () =>
+                                  widget.onQuantite(ligne, ligne.quantite - 1),
+                        icon: const Icon(Icons.remove),
+                      ),
+                      Text('${ligne.quantite}'),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        tooltip: 'Augmenter la quantité',
+                        onPressed: widget.bloque || ligne.quantite >= 100
+                            ? null
+                            : () =>
+                                  widget.onQuantite(ligne, ligne.quantite + 1),
+                        icon: const Icon(Icons.add),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bannière défilante tirée des articles (promotions d'abord) et messages flash.
+class _Banniere extends StatefulWidget {
+  const _Banniere({required this.articles, required this.promotion});
+
+  final List<_Article> articles;
+  final bool promotion;
+
+  @override
+  State<_Banniere> createState() => _BanniereState();
+}
+
+class _BanniereState extends State<_Banniere> {
+  Timer? _timer;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) {
+      if (mounted) setState(() => _index++);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final promos = widget.articles.where((a) => a.remise > 0).toList();
+    final vedettes = (promos.isEmpty ? widget.articles : promos)
+        .take(6)
+        .toList();
+    final article = vedettes[_index % vedettes.length];
+    final messages = [
+      if (widget.promotion) '🔥 Promotions en cours : profitez-en !',
+      '✨ Nouveautés disponibles en boutique',
+      '💬 Commandez en quelques clics, nous vous rappelons',
+      '🎀 Choisissez vos styles et vos tailles préférés',
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 400),
+          child: Container(
+            key: ValueKey('message-${_index % messages.length}'),
+            padding: const EdgeInsets.all(10),
+            color: const Color(0xFFFFE8EF),
+            child: Text(
+              messages[_index % messages.length],
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: _accent,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
+        AnimatedSwitcher(
+          duration: const Duration(milliseconds: 600),
+          child: ClipRRect(
+            key: ValueKey(article.id),
+            borderRadius: BorderRadius.circular(18),
+            child: SizedBox(
+              height: 180,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  _image(article.photos.first.url),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [Color(0xCC000000), Color(0x11000000)],
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          article.remise > 0
+                              ? '-${article.remise.toStringAsFixed(0)} %'
+                              : 'Coup de cœur',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 30,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                        Text(
+                          article.nom,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(color: Colors.white),
+                        ),
+                        Text(
+                          '${article.prix} FCFA',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

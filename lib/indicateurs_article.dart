@@ -7,10 +7,19 @@ import 'messages_erreur.dart';
 import 'supabase_service.dart';
 
 class DemandeCodeBarres {
-  const DemandeCodeBarres({required this.id, required this.nom});
+  const DemandeCodeBarres({
+    required this.id,
+    required this.nom,
+    required this.statut,
+    required this.aMoi,
+  });
 
   final String id;
   final String nom;
+  final String statut;
+  final bool aMoi;
+
+  bool get enAttente => statut == 'A_VALIDER';
 }
 
 class ControleurAlertesArticles extends ChangeNotifier {
@@ -45,11 +54,15 @@ class ControleurAlertesArticles extends ChangeNotifier {
       final demandes = <String, List<DemandeCodeBarres>>{};
       for (final demande in resultat) {
         final code = demande['article_code'] as String;
-        final nom = demande['demandeur_nom'] as String;
         demandes
             .putIfAbsent(code, () => [])
             .add(
-              DemandeCodeBarres(id: demande['demande_id'] as String, nom: nom),
+              DemandeCodeBarres(
+                id: demande['demande_id'] as String,
+                nom: demande['demandeur_nom'] as String,
+                statut: demande['statut'] as String,
+                aMoi: demande['a_moi'] == true,
+              ),
             );
       }
       if (_dispose) return;
@@ -64,15 +77,19 @@ class ControleurAlertesArticles extends ChangeNotifier {
     notifyListeners();
   }
 
+  bool demandeEnCours(String code) => _demandesEnCours.contains(code);
+
   Future<void> demander(String code) async {
     if (!_demandesEnCours.add(code)) {
       throw StateError('Une demande est déjà en cours.');
     }
+    notifyListeners();
     try {
       await Supa.demanderNouveauCodeBarres(code);
       await _actualiserApresMutation();
     } finally {
       _demandesEnCours.remove(code);
+      if (!_dispose) notifyListeners();
     }
   }
 
@@ -176,142 +193,208 @@ class AlertesArticle extends StatelessWidget {
     final demandes = controleur != null && code != null
         ? controleur.demandesPour(code)
         : const <DemandeCodeBarres>[];
-    final alertes = <String>[
-      if (stock <= 0)
-        'Rupture de stock'
-      else if (stock < 5)
-        'Stock faible : $stock article(s)',
-      ...autresAlertes,
-    ];
+    final nombre =
+        _textesAlertes().length + demandes.where((d) => d.enAttente).length;
     final erreur = controleur?.erreur;
-    final peutDemander =
-        controleur != null &&
-        code != null &&
-        const ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE'].contains(role);
-    return PopupMenuButton<String>(
+    return PopupMenuButton<void>(
       tooltip: 'Alertes de l’article',
+      constraints: const BoxConstraints(minWidth: 280, maxWidth: 360),
       onOpened: controleur == null
           ? null
           : () => unawaited(controleur.actualiser()),
-      onSelected: (action) async {
-        if (action == 'actualiser') {
-          await controleur!.actualiser();
-          return;
-        }
-        if (action.startsWith('traiter:')) {
-          final decision = await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: const Text('Demande de nouveau code-barres'),
-              content: const Text(
-                'Valider remplacera immédiatement le code-barres existant.',
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('ANNULER'),
-                ),
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: const Text('REFUSER'),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: const Text('VALIDER'),
-                ),
-              ],
-            ),
-          );
-          if (decision == null || !context.mounted) return;
-          try {
-            final id = action.substring('traiter:'.length);
-            if (decision) {
-              final nouveauCode = await controleur!.valider(id);
-              if (!context.mounted) return;
-              onCodeModifie!(nouveauCode);
-            } else {
-              await controleur!.refuser(id);
-            }
-            if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  decision ? 'Code-barres remplacé.' : 'Demande refusée.',
-                ),
-              ),
-            );
-          } catch (error) {
-            if (!context.mounted) return;
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Impossible de traiter la demande : ${texteErreur(error)}',
-                ),
-              ),
-            );
-          }
-          return;
-        }
-        if (action != 'demander') return;
-        try {
-          await controleur!.demander(code!);
-          if (!context.mounted) return;
-          final erreurChargement = controleur.erreur;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                erreurChargement == null
-                    ? 'Demande de nouveau code-barres envoyée.'
-                    : 'Demande envoyée, mais les alertes ne peuvent pas être '
-                          'actualisées : ${texteErreur(erreurChargement)}',
-              ),
-            ),
-          );
-        } catch (error) {
-          if (!context.mounted) return;
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Impossible d’envoyer la demande : ${texteErreur(error)}',
-              ),
-            ),
-          );
-        }
-      },
       icon: Badge(
-        isLabelVisible:
-            erreur != null || alertes.isNotEmpty || demandes.isNotEmpty,
-        label: Text(
-          erreur != null ? '!' : '${alertes.length + demandes.length}',
-        ),
+        isLabelVisible: erreur != null || nombre > 0,
+        label: Text(erreur != null ? '!' : '$nombre'),
         child: const Icon(Icons.notifications_outlined),
       ),
       itemBuilder: (context) => [
-        if (erreur != null)
-          const PopupMenuItem<String>(
-            value: 'actualiser',
-            child: Text('Alertes indisponibles — réessayer'),
-          ),
-        if (alertes.isEmpty && demandes.isEmpty && erreur == null)
-          const PopupMenuItem<String>(
-            enabled: false,
-            child: Text('Aucune alerte'),
-          )
-        else
-          for (final alerte in alertes)
-            PopupMenuItem<String>(enabled: false, child: Text(alerte)),
-        for (final demande in demandes)
-          PopupMenuItem<String>(
-            enabled: role == 'ADMINISTRATEUR' && onCodeModifie != null,
-            value: 'traiter:${demande.id}',
-            child: Text('Nouveau code-barres demandé par ${demande.nom}'),
-          ),
-        if (peutDemander)
-          const PopupMenuItem<String>(
-            value: 'demander',
-            child: Text('Demander un nouveau code-barres'),
-          ),
+        PopupMenuItem<void>(enabled: false, child: _PanneauAlertes(this)),
       ],
+    );
+  }
+
+  List<String> _textesAlertes() => [
+    if (stock <= 0)
+      'Rupture de stock'
+    else if (stock < 5)
+      'Stock faible : $stock article(s)',
+    ...autresAlertes,
+  ];
+}
+
+/// Contenu de la fenêtre d'alerte, actualisé sans la refermer.
+class _PanneauAlertes extends StatefulWidget {
+  const _PanneauAlertes(this.alerte);
+
+  final AlertesArticle alerte;
+
+  @override
+  State<_PanneauAlertes> createState() => _PanneauAlertesState();
+}
+
+class _PanneauAlertesState extends State<_PanneauAlertes> {
+  late String? _code = widget.alerte.code;
+  bool _traitement = false;
+  String? _message;
+
+  Future<void> _decider(String id, {required bool accepte}) async {
+    final controleur = widget.alerte.controleur!;
+    setState(() {
+      _traitement = true;
+      _message = null;
+    });
+    try {
+      if (accepte) {
+        final nouveauCode = await controleur.valider(id);
+        widget.alerte.onCodeModifie?.call(nouveauCode);
+        if (mounted) setState(() => _code = nouveauCode);
+      } else {
+        await controleur.refuser(id);
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _message =
+              'Impossible de traiter la demande : ${texteErreur(error)}',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _traitement = false);
+    }
+  }
+
+  Future<void> _demander() async {
+    setState(() => _message = null);
+    try {
+      await widget.alerte.controleur!.demander(_code!);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _message =
+              'Impossible d’envoyer la demande : ${texteErreur(error)}',
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final controleur = widget.alerte.controleur;
+    if (controleur == null) return _contenu(const []);
+    return ListenableBuilder(
+      listenable: controleur,
+      builder: (context, _) =>
+          _contenu(_code == null ? const [] : controleur.demandesPour(_code!)),
+    );
+  }
+
+  Widget _contenu(List<DemandeCodeBarres> demandes) {
+    final alerte = widget.alerte;
+    final controleur = alerte.controleur;
+    final textes = alerte._textesAlertes();
+    final administrateur =
+        alerte.role == 'ADMINISTRATEUR' && alerte.onCodeModifie != null;
+    final peutDemander =
+        controleur != null &&
+        _code != null &&
+        const ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE'].contains(alerte.role);
+    const rougeGras = TextStyle(color: rougeC, fontWeight: FontWeight.bold);
+    return SizedBox(
+      width: 320,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (controleur?.erreur != null)
+            TextButton(
+              onPressed: () => unawaited(controleur!.actualiser()),
+              child: const Text('Alertes indisponibles — réessayer'),
+            ),
+          if (textes.isEmpty && demandes.isEmpty && controleur?.erreur == null)
+            const Text('Aucune alerte'),
+          for (final texte in textes)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(texte, style: rougeGras),
+            ),
+          if (administrateur)
+            for (final demande in demandes)
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 4),
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: switch (demande.statut) {
+                    'VALIDEE' => Colors.green.shade200,
+                    'REFUSEE' => Colors.red.shade200,
+                    _ => Colors.yellow.shade200,
+                  },
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Demande de nouveau code-barres - par ${demande.nom}',
+                        style: const TextStyle(
+                          color: Colors.black87,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    if (demande.enAttente) ...[
+                      IconButton(
+                        tooltip: 'Valider',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _traitement
+                            ? null
+                            : () => _decider(demande.id, accepte: true),
+                        icon: const Text('✅'),
+                      ),
+                      IconButton(
+                        tooltip: 'Rejeter',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _traitement
+                            ? null
+                            : () => _decider(demande.id, accepte: false),
+                        icon: const Text('❌'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          if (peutDemander) _boutonGenerer(demandes),
+          if (_message != null) Text(_message!, style: rougeGras),
+        ],
+      ),
+    );
+  }
+
+  Widget _boutonGenerer(List<DemandeCodeBarres> demandes) {
+    final envoye =
+        widget.alerte.controleur!.demandeEnCours(_code!) ||
+        demandes.any((demande) => demande.enAttente);
+    final decision = demandes.where((demande) => demande.aMoi).lastOrNull;
+    final libelle = envoye
+        ? 'Générer'
+        : switch (decision?.statut) {
+            'VALIDEE' => 'Demandé ✔️',
+            'REFUSEE' => 'Rejeté ❌',
+            _ => 'Générer',
+          };
+    return Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: FilledButton(
+        onPressed: envoye ? null : _demander,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(libelle),
+            const SizedBox(width: 6),
+            const Icon(Icons.qr_code_2, size: 18),
+            if (envoye) const Text(' envoyé'),
+          ],
+        ),
+      ),
     );
   }
 }

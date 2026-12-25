@@ -2588,7 +2588,7 @@ class Supa {
 
   static Future<List<Map<String, dynamic>>>
   getDemandesCodeBarresArticles() async {
-    final result = await client.rpc('get_demandes_code_barres_articles');
+    final result = await client.rpc('get_etat_demandes_code_barres');
     return List<Map<String, dynamic>>.from(result as List);
   }
 
@@ -2976,7 +2976,7 @@ class Supa {
     bool inclurePhotosBrouillon = false,
   }) async {
     final colonnes =
-        'id, article_id, code, produit, quantite, quantite_confirmee, prix_unitaire, prix_recu_client, prix_propose, prix_a_valider, total, image_produit_url, photo_retour_url'
+        'id, article_id, code, produit, quantite, quantite_confirmee, prix_unitaire, prix_recu_client, prix_propose, prix_a_valider, prix_valide, total, image_produit_url, photo_retour_url'
         '${inclurePhotosBrouillon ? ', photo_proposition_url, photo_selection_client_url' : ''}';
     final result = await client
         .from('commandes_vente_lignes')
@@ -3058,6 +3058,20 @@ class Supa {
       'rejeter_commande_vente_a_valider',
       params: {'p_commande_id': commandeId, 'p_motif_rejet': motifRejet},
     );
+  }
+
+  /// Enregistre l'acceptation ou le rejet du prix d'une ligne et renvoie la
+  /// nouvelle version de la commande.
+  static Future<String> deciderPrixLigneVente({
+    required String ligneId,
+    required bool accepte,
+    int? prix,
+  }) async {
+    final version = await client.rpc(
+      'decider_prix_ligne_vente',
+      params: {'p_ligne_id': ligneId, 'p_accepte': accepte, 'p_prix': prix},
+    );
+    return version as String;
   }
 
   static Future<Map<String, dynamic>> validerCommandeVente({
@@ -3195,6 +3209,62 @@ class Supa {
     await client.rpc(
       'lire_notification_demande_publicitaire',
       params: {'p_notification_id': id},
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>>
+  listerNotificationsDemandesPublicitaires() async {
+    final result = await client.rpc(
+      'lister_notifications_demandes_publicitaires',
+    );
+    return List<Map<String, dynamic>>.from(result);
+  }
+
+  static Future<Map<String, Map<String, dynamic>>>
+  resumeDemandesPublicites() async {
+    final result = await client.rpc('resume_demandes_publicites');
+    return {
+      for (final ligne in result as List)
+        (ligne as Map)['publicite_id'].toString(): Map<String, dynamic>.from(
+          ligne,
+        ),
+    };
+  }
+
+  static Future<void> modifierDemandePublicitaire({
+    required String demandeId,
+    String? nomClient,
+    String? telephone,
+    required List<Map<String, Object?>> lignes,
+  }) async {
+    await client.rpc(
+      'modifier_demande_publicitaire',
+      params: {
+        'p_demande_id': demandeId,
+        'p_client': nomClient,
+        'p_telephone': telephone,
+        'p_lignes': lignes,
+      },
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> listerEmployesAssignablesPublicite(
+    String publiciteId,
+  ) async {
+    final result = await client.rpc(
+      'lister_employes_assignables_publicite',
+      params: {'p_publicite_id': publiciteId},
+    );
+    return List<Map<String, dynamic>>.from(result);
+  }
+
+  static Future<void> assignerDemandePublicitaire(
+    String demandeId,
+    String? employeId,
+  ) async {
+    await client.rpc(
+      'assigner_demande_publicitaire',
+      params: {'p_demande_id': demandeId, 'p_employe_id': employeId},
     );
   }
 
@@ -3374,7 +3444,7 @@ class Supa {
     final res = await client
         .from('publicites')
         .select(
-          'id, nom, nom_client, created_at, derniere_exportation, cree_par, assigned_to, elements_import_manquants, photos_client_associees, publicite_articles(article_code, selection_order, photo_publicite), employes!cree_par(prenom, nom)',
+          'id, nom, nom_client, origine_recu, created_at, derniere_exportation, cree_par, assigned_to, elements_import_manquants, photos_client_associees, publicite_articles(article_code, selection_order, photo_publicite), employes!cree_par(prenom, nom)',
         )
         .order('created_at', ascending: false);
 

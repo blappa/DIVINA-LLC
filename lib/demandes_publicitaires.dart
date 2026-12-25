@@ -25,24 +25,18 @@ class _NotificationsDemandesPublicitairesPageState
   }
 
   void _actualiser() {
-    _notifications = Supa.getNotificationsDemandesPublicitaires();
+    _notifications = Supa.listerNotificationsDemandesPublicitaires();
   }
 
+  /// Marque la notification lue puis la renvoie à l'appelant, qui ouvre la
+  /// publicité concernée.
   Future<void> _ouvrir(Map<String, dynamic> notification) async {
     setState(() => _operation = true);
     try {
       await Supa.lireNotificationDemandePublicitaire(
         notification['id'].toString(),
       );
-      if (!mounted) return;
-      await Navigator.of(context).push<void>(
-        MaterialPageRoute(
-          builder: (_) => DemandePublicitairePage(
-            demandeId: notification['demande_id'].toString(),
-          ),
-        ),
-      );
-      if (mounted) setState(_actualiser);
+      if (mounted) Navigator.of(context).pop(notification);
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -101,6 +95,10 @@ class _NotificationsDemandesPublicitairesPageState
                       : Icons.notifications_none,
                 ),
                 title: Text(notification['message'].toString()),
+                subtitle: Text(
+                  '${notification['publicite_nom'] ?? 'Publicité'} · '
+                  '${notification['reference']}',
+                ),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: _operation ? null : () => _ouvrir(notification),
               );
@@ -202,12 +200,33 @@ class _DemandesPublicitairesPageState extends State<DemandesPublicitairesPage> {
 }
 
 String _statut(Object? statut) => switch (statut) {
-  'NOUVELLE' => 'Nouvelle',
-  'EN_COURS' => 'En cours',
+  'NOUVELLE' || 'EN_COURS' => 'Brouillon',
   'CONVERTIE' => 'Convertie',
   'ANNULEE' => 'Annulée',
+  'REMPLACEE' => 'Remplacée',
   _ => 'Statut inconnu : $statut',
 };
+
+/// Ouvre la création de la commande de vente à partir d'un brouillon client.
+Future<void> ouvrirConversionDemande(
+  BuildContext context,
+  String demandeId,
+) async {
+  try {
+    final demande = await Supa.getDemandePublicitaire(demandeId);
+    if (!context.mounted) return;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => _ConversionDemandePage(demande: demande),
+      ),
+    );
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Commande impossible : ${texteErreur(error)}')),
+    );
+  }
+}
 
 class DemandePublicitairePage extends StatefulWidget {
   const DemandePublicitairePage({super.key, required this.demandeId});
@@ -354,6 +373,7 @@ class _DemandePublicitairePageState extends State<DemandePublicitairePage> {
                     ),
                     title: Text('${valeur['nom']}'),
                     subtitle: Text(
+                      '${valeur['taille'] == null ? '' : 'Taille ${valeur['taille']} · '}'
                       '${valeur['quantite']} × ${valeur['prix_unitaire']} FCFA'
                       ' · Stock actuel : ${valeur['stock_actuel']}'
                       '${valeur['actif'] == true ? '' : ' · Article inactif'}',
@@ -550,7 +570,11 @@ class _ConversionDemandePageState extends State<_ConversionDemandePage> {
                       code: ligne['code'] as String?,
                       conserverPhotoHistorique: true,
                     ),
-                    title: Text(ligne['nom'].toString()),
+                    title: Text(
+                      ligne['taille'] == null
+                          ? ligne['nom'].toString()
+                          : '${ligne['nom']} · Taille ${ligne['taille']}',
+                    ),
                     subtitle: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [

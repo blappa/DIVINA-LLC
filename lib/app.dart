@@ -137,47 +137,28 @@ Future<void> actualiserCaNet() async {
 }
 
 Widget pagePourRole(String role) {
-  if (role == 'ADMINISTRATEUR') {
-    return const NavigationNotifications(
-      role: 'ADMINISTRATEUR',
-      child: ProprietairePage(administrateur: true),
-    );
-  }
-  if (role == 'PROPRIETAIRE' || role == 'GESTIONNAIRE') {
-    final proprietaire = role == 'PROPRIETAIRE';
+  if (role == 'PROPRIETAIRE' ||
+      role == 'GESTIONNAIRE' ||
+      role == 'ADMINISTRATEUR') {
+    final (couleur, menu) = switch (role) {
+      'PROPRIETAIRE' => (rougeC, 'Menu propriétaire'),
+      'GESTIONNAIRE' => (vertC, 'Menu gestionnaire'),
+      _ => (bleuNuit, 'Menu administrateur'),
+    };
     return Builder(
       builder: (context) => CadreNavigation(
         barre: AppBar(
-          backgroundColor: proprietaire ? rougeC : vertC,
+          backgroundColor: couleur,
           foregroundColor: Colors.white,
           centerTitle: true,
           leading: Builder(
             builder: (context) => IconButton(
               icon: const Icon(Icons.menu),
-              tooltip: proprietaire ? 'Menu propriétaire' : 'Menu gestionnaire',
+              tooltip: menu,
               onPressed: () => Scaffold.of(context).openDrawer(),
             ),
           ),
-          title: proprietaire
-              ? const Text(
-                  'PROPRIETAIRE - Grace - Yaounde',
-                  textAlign: TextAlign.center,
-                )
-              : const Column(
-                  children: [
-                    Text(
-                      'Gestionnaire',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w900,
-                        fontSize: 18,
-                      ),
-                    ),
-                    Text(
-                      'Boutique Divina LLC - Aujourd hui',
-                      style: TextStyle(fontSize: 11, color: Colors.white70),
-                    ),
-                  ],
-                ),
+          title: BandeauRole(role),
           actions: [
             const AvatarProfil(),
             IconButton(
@@ -189,9 +170,11 @@ Widget pagePourRole(String role) {
         ),
         pageInitiale: (cle) => NavigationNotifications(
           role: role,
-          child: proprietaire
-              ? ProprietairePage(cleCadre: cle)
-              : GestionnairePage(cleCadre: cle),
+          child: switch (role) {
+            'PROPRIETAIRE' => ProprietairePage(cleCadre: cle),
+            'GESTIONNAIRE' => GestionnairePage(cleCadre: cle),
+            _ => ProprietairePage(cleCadre: cle, administrateur: true),
+          },
         ),
       ),
     );
@@ -204,6 +187,17 @@ Widget pagePourRole(String role) {
       _ => throw StateError('Aucun profil applicatif pour le rôle $role.'),
     },
   );
+}
+
+/// Titre de bandeau affiché selon le rôle connecté.
+class BandeauRole extends StatelessWidget {
+  const BandeauRole(this.role, {super.key});
+
+  final String role;
+
+  @override
+  Widget build(BuildContext context) =>
+      FittedBox(fit: BoxFit.scaleDown, child: Text('$role - DIVINA LLC'));
 }
 
 Future<void> fermerSession(BuildContext context) async {

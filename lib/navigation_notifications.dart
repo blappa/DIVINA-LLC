@@ -3,10 +3,11 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'commandes_vente.dart';
 import 'commandes_fournisseur.dart';
-import 'demandes_publicitaires.dart';
+import 'publicites.dart';
 import 'approvisionnement.dart';
 import 'livreur.dart';
 import 'messages_erreur.dart';
@@ -107,17 +108,15 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           .toList();
       if (nouvelles.isNotEmpty) {
         _publicitesSignalees.addAll(nouvelles.map((n) => n['id'] as String));
+        unawaited(HapticFeedback.vibrate());
+        unawaited(SystemSound.play(SystemSoundType.alert));
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('${nouvelles.length} nouvelle(s) demande(s) client.'),
             action: SnackBarAction(
               label: 'VOIR',
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) =>
-                      const NotificationsDemandesPublicitairesPage(),
-                ),
-              ),
+              onPressed: () =>
+                  unawaited(ouvrirNotificationsDemandes(context, widget.role)),
             ),
           ),
         );
@@ -329,17 +328,17 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           notificationInitialeId: id,
         );
       } else if (type == 'demande_publicite') {
-        final notification = await Supa.client
-            .from('notifications_demandes_publicitaires')
-            .select('demande_id')
-            .eq('id', id)
-            .maybeSingle();
-        if (notification == null || notification['demande_id'] is! String) {
+        final notification =
+            (await Supa.listerNotificationsDemandesPublicitaires())
+                .where((n) => n['id']?.toString() == id)
+                .firstOrNull;
+        if (notification == null) {
           throw StateError('Notification introuvable ou inaccessible.');
         }
         await Supa.lireNotificationDemandePublicitaire(id);
-        destination = DemandePublicitairePage(
-          demandeId: notification['demande_id'] as String,
+        destination = await destinationNotificationDemande(
+          notification,
+          widget.role,
         );
       } else if (type == 'depense' || type == 'depense_partagee') {
         if (type == 'depense_partagee' &&

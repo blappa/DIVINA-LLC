@@ -96,7 +96,6 @@ class ApprovisionnementPage extends StatefulWidget {
 }
 
 class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
-  final _alertesArticles = ControleurAlertesArticles();
   Produit? produitChoisi;
   String recherche = '';
   final qteCtrl = TextEditingController();
@@ -221,7 +220,6 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   @override
   void initState() {
     super.initState();
-    _alertesArticles.demarrer();
     if (_proprietaire) _chargerFournisseurs();
     produitChoisi = widget.produitInitial;
     if (produitChoisi != null) {
@@ -234,7 +232,6 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
 
   @override
   void dispose() {
-    _alertesArticles.dispose();
     qteCtrl.dispose();
     _focusQuantite.dispose();
     prixAchatCtrl.dispose();
@@ -1163,16 +1160,6 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                 ),
               ),
             ),
-            Positioned(
-              top: 0,
-              right: 0,
-              child: AlertesArticle(
-                stock: produit.stock,
-                controleur: _alertesArticles,
-                code: produit.code,
-                role: _roleAlertes,
-              ),
-            ),
           ],
         ),
       );
@@ -1950,12 +1937,6 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                         for (var p in resultats)
                           CarteArticle(
                             color: Colors.white,
-                            actionEnHautADroite: AlertesArticle(
-                              stock: p.stock,
-                              controleur: _alertesArticles,
-                              code: p.code,
-                              role: widget.role,
-                            ),
                             onTap: () => setState(() {
                               _selectionnerProduit(p);
                             }),

@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -17,12 +18,12 @@ import 'details_article.dart';
 import 'demandes_publicitaires.dart';
 import 'elements_import_manquants.dart';
 import 'galerie_articles.dart';
-import 'indicateurs_article.dart';
 import 'liens_partage.dart';
 import 'messages_erreur.dart';
 import 'photo_commande.dart';
 import 'recherche_article.dart';
 import 'supabase_service.dart';
+import 'whatsapp.dart';
 
 Future<List<Produit>> _catalogue() async =>
     Donnees.produits.isEmpty ? Supa.getArticles() : Donnees.produits;
@@ -120,61 +121,179 @@ class _PhotosPubliciteGenerees {
   final List<Produit> sansPhoto;
 }
 
-enum _ActionPublication { enregistrerPhotos, partagerPhotos, partagerLien }
+enum _ActionPartage { enregistrer, partager }
 
-Future<_ActionPublication?> _choisirPublication(BuildContext context) async {
-  final type = await showDialog<bool>(
-    context: context,
-    builder: (context) => SimpleDialog(
-      title: const Text('Que souhaitez-vous publier ?'),
-      children: [
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(context, true),
-          child: const Text('Les photos de la publicité'),
-        ),
-        SimpleDialogOption(
-          onPressed: () => Navigator.pop(context, false),
-          child: const Text('Le lien public'),
-        ),
-      ],
-    ),
-  );
-  if (type == null || !context.mounted) return null;
-  if (!type) return _ActionPublication.partagerLien;
-  return showDialog<_ActionPublication>(
-    context: context,
-    builder: (context) => SimpleDialog(
-      title: const Text('Que faire des photos ?'),
-      children: [
-        SimpleDialogOption(
-          onPressed: () =>
-              Navigator.pop(context, _ActionPublication.enregistrerPhotos),
-          child: const Text('Enregistrer les photos'),
-        ),
-        SimpleDialogOption(
-          onPressed: () =>
-              Navigator.pop(context, _ActionPublication.partagerPhotos),
-          child: const Text('Partager les photos'),
-        ),
-      ],
-    ),
-  );
-}
-
-Future<void> _partagerLienPublicite(String publiciteId) async {
+/// Active le lien public de la publicité et renvoie ses informations.
+Future<Map<String, dynamic>> _publierLienPublicite(String publiciteId) async {
   var lien = await Supa.getLienPubliciteRecu(publiciteId);
   if (lien == null || lien['commande_id'] == null) {
     lien = await Supa.preparerPubliciteManuelle(publiciteId);
   } else if (lien['actif'] != true) {
     lien = await Supa.preparerRecuPublic(lien['commande_id'].toString());
   }
-  final jeton = lien['jeton'];
-  if (jeton is! String) {
+  if (lien['jeton'] is! String) {
     throw const FormatException('Lien de publicité invalide.');
   }
-  await SharePlus.instance.share(
-    ShareParams(text: lienRecuPublic(jeton).toString()),
+  return lien;
+}
+
+String? _adresseLien(Map<String, dynamic>? lien) =>
+    lien?['actif'] == true && lien?['jeton'] is String
+    ? lienRecuPublic(lien!['jeton'] as String).toString()
+    : null;
+
+Future<void> _copierLien(BuildContext context, String adresse) async {
+  await Clipboard.setData(ClipboardData(text: adresse));
+  if (!context.mounted) return;
+  ScaffoldMessenger.of(
+    context,
+  ).showSnackBar(const SnackBar(content: Text('Lien copié.')));
+}
+
+/// Volet de partage : photos avec code-barres ou partage natif. Sans lien, seuls
+/// les visuels sont partagés. Retourne true quand les photos ont été exportées.
+Future<bool> _partagerPublicite(
+  BuildContext context, {
+  required String nom,
+  required List<Produit> produits,
+  required Map<String, String> photos,
+  String? lien,
+  void Function(List<Produit>)? surEchecs,
+}) async {
+  final action = await showModalBottomSheet<_ActionPartage>(
+    context: context,
+    useSafeArea: true,
+    builder: (context) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListTile(
+          leading: const Icon(Icons.download_outlined),
+          title: const Text('Enregistrer les photos'),
+          subtitle: const Text('Toutes les photos avec leur code-barres'),
+          onTap: () => Navigator.pop(context, _ActionPartage.enregistrer),
+        ),
+        ListTile(
+          leading: const Icon(Icons.share_outlined),
+          title: const Text('Partager'),
+          subtitle: Text(lien == null ? 'Les photos' : 'Le lien public'),
+          onTap: () => Navigator.pop(context, _ActionPartage.partager),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Fermer'),
+        ),
+      ],
+    ),
   );
+  if (action == null || !context.mounted) return false;
+  if (action == _ActionPartage.enregistrer) {
+    return _enregistrerPhotosPublicite(
+      context,
+      produits,
+      photosSelectionnees: photos,
+    );
+  }
+  if (lien != null) {
+    await SharePlus.instance.share(ShareParams(text: lien));
+    return false;
+  }
+  return exporterPublicite(
+    context,
+    nom,
+    produits,
+    photosSelectionnees: photos,
+    surEchecs: surEchecs,
+  );
+}
+
+PubliciteEditeurPage _editeurPublicite(
+  Map<String, dynamic>? publicite,
+  String role, {
+  List<String> codes = const [],
+  String? demandeId,
+}) => PubliciteEditeurPage(
+  id: publicite?['id']?.toString(),
+  nomInitial: publicite?['nom']?.toString() ?? '',
+  nomClientInitial: publicite?['nom_client']?.toString() ?? '',
+  codesInitiaux: codes,
+  photosPubliciteInitiales: _photosPublicite(publicite),
+  role: role,
+  elementsInitiaux: publicite == null
+      ? const []
+      : lireElementsImportManquants(publicite['elements_import_manquants']),
+  photosClientInitiales: lirePhotosClientAssociees(
+    publicite?['photos_client_associees'],
+  ),
+  origineRecu: publicite?['origine_recu'] == true,
+  demandeId: demandeId,
+);
+
+List<String> _codesPublicite(Map<String, dynamic> publicite) {
+  final lignes =
+      [
+        ...(publicite['publicite_articles'] as List? ?? const []),
+      ].map((e) => Map<String, dynamic>.from(e as Map)).toList()..sort(
+        (a, b) => ((a['selection_order'] as num?) ?? 0).compareTo(
+          (b['selection_order'] as num?) ?? 0,
+        ),
+      );
+  return lignes.map((e) => e['article_code'].toString()).toList();
+}
+
+/// Écran visé par une notification de commande client.
+Future<Widget> destinationNotificationDemande(
+  Map<String, dynamic> notification,
+  String role,
+) async {
+  if (role == 'VENDEUR') {
+    return DemandePublicitairePage(
+      demandeId: notification['demande_id'].toString(),
+    );
+  }
+  final publiciteId = notification['publicite_id'].toString();
+  if (notification['type'] != 'ASSIGNATION') {
+    return PublicitesPage(publiciteSurbrillance: publiciteId);
+  }
+  final publicite = (await Supa.getPublicites())
+      .where((p) => p['id'].toString() == publiciteId)
+      .firstOrNull;
+  if (publicite == null) {
+    throw StateError('Publicité introuvable ou inaccessible.');
+  }
+  return _editeurPublicite(
+    publicite,
+    role,
+    codes: _codesPublicite(publicite),
+    demandeId: notification['demande_id'].toString(),
+  );
+}
+
+/// Liste des notifications de commandes clients, puis ouverture de la cible.
+Future<void> ouvrirNotificationsDemandes(
+  BuildContext context,
+  String role,
+) async {
+  final notification = await Navigator.of(context).push<Map<String, dynamic>>(
+    MaterialPageRoute(
+      builder: (_) => const NotificationsDemandesPublicitairesPage(),
+    ),
+  );
+  if (notification == null || !context.mounted) return;
+  try {
+    final destination = await destinationNotificationDemande(
+      notification,
+      role,
+    );
+    if (!context.mounted) return;
+    await Navigator.of(
+      context,
+    ).push<Object?>(MaterialPageRoute(builder: (_) => destination));
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Ouverture impossible : ${texteErreur(error)}')),
+    );
+  }
 }
 
 Future<_PhotosPubliciteGenerees> _genererPhotosPublicite(
@@ -302,7 +421,10 @@ Future<bool> _enregistrerPhotosPublicite(
 }
 
 class PublicitesPage extends StatefulWidget {
-  const PublicitesPage({super.key});
+  const PublicitesPage({super.key, this.publiciteSurbrillance});
+
+  /// Publicité mise en évidence après une notification.
+  final String? publiciteSurbrillance;
 
   @override
   State<PublicitesPage> createState() => _PublicitesPageState();
@@ -313,13 +435,82 @@ class _PublicitesPageState extends State<PublicitesPage> {
   bool _occupe = false;
   String? _erreur;
   List<Map<String, dynamic>> _publicites = [];
+  Map<String, Map<String, dynamic>> _resume = {};
+  String? _surbrillance;
+  int _revisionResume = 0;
+  Timer? _timerResume;
   String? _userId;
   String? _userRole;
 
   @override
   void initState() {
     super.initState();
+    _surbrillance = widget.publiciteSurbrillance;
     unawaited(_chargerTout());
+    _timerResume = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => unawaited(_chargerResume()),
+    );
+  }
+
+  @override
+  void dispose() {
+    _timerResume?.cancel();
+    super.dispose();
+  }
+
+  int get _nonLues => _resume.values.fold(
+    0,
+    (total, ligne) => total + ((ligne['non_lues'] as num?)?.toInt() ?? 0),
+  );
+
+  Future<void> _chargerResume() async {
+    try {
+      final avant = _resume.isEmpty ? null : _nonLues;
+      final resume = await Supa.resumeDemandesPublicites();
+      if (!mounted) return;
+      setState(() {
+        _resume = resume;
+        _revisionResume++;
+      });
+      if (avant != null && _nonLues > avant) {
+        unawaited(HapticFeedback.vibrate());
+        unawaited(SystemSound.play(SystemSoundType.alert));
+      }
+    } catch (error) {
+      debugPrint('Résumé des commandes clients indisponible : $error');
+    }
+  }
+
+  Future<void> _ouvrirNotifications() async {
+    final notification = await Navigator.of(context).push<Map<String, dynamic>>(
+      MaterialPageRoute(
+        builder: (_) => const NotificationsDemandesPublicitairesPage(),
+      ),
+    );
+    if (!mounted) return;
+    await _chargerResume();
+    if (notification == null || !mounted) return;
+    if (notification['type'] != 'ASSIGNATION' && _userRole != 'VENDEUR') {
+      setState(() => _surbrillance = notification['publicite_id'].toString());
+      return;
+    }
+    try {
+      final destination = await destinationNotificationDemande(
+        notification,
+        _userRole ?? 'VENDEUR',
+      );
+      if (!mounted) return;
+      await Navigator.of(
+        context,
+      ).push<Object?>(MaterialPageRoute(builder: (_) => destination));
+      if (mounted) await _charger();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ouverture impossible : ${texteErreur(error)}')),
+      );
+    }
   }
 
   Future<void> _chargerTout() async {
@@ -341,6 +532,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
   }
 
   Future<void> _charger() async {
+    unawaited(_chargerResume());
     try {
       final publicites = await Supa.getPublicites();
       if (!mounted) return;
@@ -358,17 +550,8 @@ class _PublicitesPageState extends State<PublicitesPage> {
     }
   }
 
-  List<String> _codes(Map<String, dynamic> publicite) {
-    final lignes =
-        [
-          ...(publicite['publicite_articles'] as List? ?? const []),
-        ].map((e) => Map<String, dynamic>.from(e as Map)).toList()..sort(
-          (a, b) => ((a['selection_order'] as num?) ?? 0).compareTo(
-            (b['selection_order'] as num?) ?? 0,
-          ),
-        );
-    return lignes.map((e) => e['article_code'].toString()).toList();
-  }
+  List<String> _codes(Map<String, dynamic> publicite) =>
+      _codesPublicite(publicite);
 
   String _titre(Map<String, dynamic> publicite) {
     final nom = publicite['nom']?.toString() ?? '';
@@ -382,86 +565,49 @@ class _PublicitesPageState extends State<PublicitesPage> {
   String _date(DateTime date) =>
       '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
 
-  Future<void> _ouvrirEditeur([Map<String, dynamic>? publicite]) async {
+  Future<void> _ouvrirEditeur([
+    Map<String, dynamic>? publicite,
+    String? demandeId,
+  ]) async {
     final modifie = await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (_) => PubliciteEditeurPage(
-          id: publicite?['id']?.toString(),
-          nomInitial: publicite == null
-              ? ''
-              : publicite['nom']?.toString() ?? '',
-          nomClientInitial: publicite?['nom_client']?.toString() ?? '',
-          codesInitiaux: publicite == null ? const [] : _codes(publicite),
-          photosPubliciteInitiales: _photosPublicite(publicite),
-          role: _userRole ?? 'VENDEUR',
-          elementsInitiaux: publicite == null
-              ? const []
-              : lireElementsImportManquants(
-                  publicite['elements_import_manquants'],
-                ),
-          photosClientInitiales: lirePhotosClientAssociees(
-            publicite?['photos_client_associees'],
-          ),
+        builder: (_) => _editeurPublicite(
+          publicite,
+          _userRole ?? 'VENDEUR',
+          codes: publicite == null ? const [] : _codes(publicite),
+          demandeId: demandeId,
         ),
       ),
     );
-    if (modifie == true) await _charger();
-  }
-
-  Future<void> _creerBonCommande(Map<String, dynamic> publicite) async {
-    try {
-      final catalogue = await _catalogue();
-      if (!mounted) return;
-      final codes = _codes(publicite);
-      final produits = [
-        for (final code in codes) ...catalogue.where((p) => p.code == code),
-      ];
-      if (produits.isEmpty) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Aucun article valide.')));
-        return;
-      }
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => _PageBonCommande(
-            publicite: publicite,
-            produits: produits,
-            role: _userRole!,
-            onCommande: _charger,
-          ),
-        ),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Erreur: ${texteErreur(error)}')));
+    if (modifie == true) {
+      await _charger();
+    } else {
+      unawaited(_chargerResume());
     }
   }
 
-  Future<void> _reexporter(Map<String, dynamic> publicite) async {
+  Future<void> _partager(Map<String, dynamic> publicite, String? lien) async {
     setState(() => _occupe = true);
     try {
       final catalogue = await _catalogue();
+      final parCode = {for (final p in catalogue) p.code: p};
       final produits = [
         for (final code in _codes(publicite))
-          ...catalogue.where((produit) => produit.code == code),
+          parCode[code] ?? Produit(code, code, 0, 0, '', 0),
       ];
-      if (!mounted) return;
       final elements =
           lireElementsImportManquants(publicite['elements_import_manquants'])
             ..removeWhere(
               (element) => element.type == TypeElementManquant.photoNonExportee,
             );
-      final fait = await exporterPublicite(
+      if (!mounted) return;
+      final exportee = await _partagerPublicite(
         context,
-        _titre(publicite),
-        produits,
-        photosSelectionnees: _photosPublicite(publicite),
+        nom: _titre(publicite),
+        produits: produits,
+        photos: _photosPublicite(publicite),
+        lien: lien,
         surEchecs: (echecs) => elements.addAll(
           echecs.map(
             (produit) => ElementImportManquant(
@@ -473,7 +619,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
           ),
         ),
       );
-      if (fait) {
+      if (exportee) {
         await Supa.marquerPubliciteExportee(
           publicite['id'].toString(),
           elements.map((element) => element.toJson()).toList(),
@@ -483,9 +629,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Publication impossible : ${texteErreur(error)}'),
-        ),
+        SnackBar(content: Text('Partage impossible : ${texteErreur(error)}')),
       );
     } finally {
       if (mounted) setState(() => _occupe = false);
@@ -493,51 +637,15 @@ class _PublicitesPageState extends State<PublicitesPage> {
   }
 
   Future<void> _publier(Map<String, dynamic> publicite) async {
-    final action = await _choisirPublication(context);
-    if (!mounted || action == null) return;
-    if (action == _ActionPublication.partagerLien) {
-      setState(() => _occupe = true);
-      try {
-        await _partagerLienPublicite(publicite['id'].toString());
-        await _charger();
-      } catch (error) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Publication impossible : ${texteErreur(error)}'),
-            ),
-          );
-        }
-      } finally {
-        if (mounted) setState(() => _occupe = false);
-      }
-      return;
-    }
-    if (action == _ActionPublication.partagerPhotos) {
-      await _reexporter(publicite);
-      return;
-    }
     setState(() => _occupe = true);
     try {
-      final catalogue = await _catalogue();
-      final produitsParCode = {
-        for (final produit in catalogue) produit.code: produit,
-      };
-      final produits = [
-        for (final code in _codes(publicite))
-          produitsParCode[code] ?? Produit(code, code, 0, 0, '', 0),
-      ];
-      if (!mounted) return;
-      await _enregistrerPhotosPublicite(
-        context,
-        produits,
-        photosSelectionnees: _photosPublicite(publicite),
-      );
+      await _publierLienPublicite(publicite['id'].toString());
+      await _charger();
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Téléchargement impossible : ${texteErreur(error)}'),
+          content: Text('Publication impossible : ${texteErreur(error)}'),
         ),
       );
     } finally {
@@ -656,6 +764,12 @@ class _PublicitesPageState extends State<PublicitesPage> {
     }
   }
 
+  /// La publicité visée par une notification apparaît en premier.
+  List<Map<String, dynamic>> get _publicitesTriees => [
+    ..._publicites.where((p) => p['id'].toString() == _surbrillance),
+    ..._publicites.where((p) => p['id'].toString() != _surbrillance),
+  ];
+
   @override
   Widget build(BuildContext context) {
     final desktop = MediaQuery.sizeOf(context).width >= 720;
@@ -672,12 +786,12 @@ class _PublicitesPageState extends State<PublicitesPage> {
         actions: [
           IconButton(
             tooltip: 'Notifications des demandes clients',
-            onPressed: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(
-                builder: (_) => const NotificationsDemandesPublicitairesPage(),
-              ),
+            onPressed: _ouvrirNotifications,
+            icon: Badge(
+              isLabelVisible: _nonLues > 0,
+              label: Text('$_nonLues'),
+              child: const Icon(Icons.notifications_outlined),
             ),
-            icon: const Icon(Icons.notifications_outlined),
           ),
           if (desktop && (_chargement || _erreur != null))
             TextButton.icon(
@@ -727,17 +841,22 @@ class _PublicitesPageState extends State<PublicitesPage> {
                         'Aucune publicité. Créez-en une.',
                       );
                     }
-                    final publicite = _publicites[index - 1];
-                    return _PubliciteHistoriqueCard(
+                    final publicite = _publicitesTriees[index - 1];
+                    final id = publicite['id'].toString();
+                    return _CartePublicite(
                       key: ValueKey(publicite['id']),
                       publicite: publicite,
                       userRole: _userRole,
                       userId: _userId,
                       occupe: _occupe,
+                      resume: _resume[id],
+                      revisionResume: _revisionResume,
+                      surbrillance: id == _surbrillance,
+                      onAlerte: _ouvrirNotifications,
                       onAssigner: _assigner,
                       onDesassigner: _desassigner,
-                      onCreerBonCommande: _creerBonCommande,
                       onPublier: _publier,
+                      onPartager: _partager,
                       onSupprimer: _supprimer,
                       onOuvrirEditeur: _ouvrirEditeur,
                     );
@@ -749,97 +868,137 @@ class _PublicitesPageState extends State<PublicitesPage> {
   }
 }
 
-class _PubliciteHistoriqueCard extends StatefulWidget {
-  final Map<String, dynamic> publicite;
-  final String? userRole;
-  final String? userId;
-  final bool occupe;
-  final Function(Map<String, dynamic>) onAssigner;
-  final Function(Map<String, dynamic>) onDesassigner;
-  final Function(Map<String, dynamic>) onCreerBonCommande;
-  final Function(Map<String, dynamic>) onPublier;
-  final Function(Map<String, dynamic>) onSupprimer;
-  final Function(Map<String, dynamic>) onOuvrirEditeur;
-
-  const _PubliciteHistoriqueCard({
+class _CartePublicite extends StatefulWidget {
+  const _CartePublicite({
     super.key,
     required this.publicite,
     required this.userRole,
     required this.userId,
     required this.occupe,
+    required this.resume,
+    required this.revisionResume,
+    required this.surbrillance,
+    required this.onAlerte,
     required this.onAssigner,
     required this.onDesassigner,
-    required this.onCreerBonCommande,
     required this.onPublier,
+    required this.onPartager,
     required this.onSupprimer,
     required this.onOuvrirEditeur,
   });
 
+  final Map<String, dynamic> publicite;
+  final String? userRole;
+  final String? userId;
+  final bool occupe;
+  final Map<String, dynamic>? resume;
+  final int revisionResume;
+  final bool surbrillance;
+  final VoidCallback onAlerte;
+  final Future<void> Function(Map<String, dynamic>) onAssigner;
+  final Future<void> Function(Map<String, dynamic>) onDesassigner;
+  final Future<void> Function(Map<String, dynamic>) onPublier;
+  final Future<void> Function(Map<String, dynamic>, String?) onPartager;
+  final Future<void> Function(Map<String, dynamic>) onSupprimer;
+  final Future<void> Function([Map<String, dynamic>?, String?]) onOuvrirEditeur;
+
   @override
-  State<_PubliciteHistoriqueCard> createState() =>
-      _PubliciteHistoriqueCardState();
+  State<_CartePublicite> createState() => _CartePubliciteState();
 }
 
-class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
-  bool _expandedCommandes = false;
+class _CartePubliciteState extends State<_CartePublicite> {
+  late bool _ouvert = widget.surbrillance;
   List<Map<String, dynamic>>? _commandes;
-  bool _chargementCommandes = false;
-  int? _nombreCommandes;
-  bool _erreurNombreCommandes = false;
-  bool _expandedDemandes = false;
-  bool _chargementDemandes = false;
-  String? _erreurDemandes;
   List<Map<String, dynamic>>? _demandes;
-  Map<String, dynamic>? _lienRecu;
-  String? _erreurLienRecu;
-  int _versionChargement = 0;
+  int? _nombreVentes;
+  Map<String, dynamic>? _lien;
+  String? _erreur;
+  int _version = 0;
+  bool _action = false;
+
+  String get _id => widget.publicite['id'].toString();
 
   @override
   void initState() {
     super.initState();
-    unawaited(_chargerNombreCommandes());
-    unawaited(_chargerDemandes());
-    unawaited(_chargerLienRecu());
+    _charger();
   }
 
   @override
-  void didUpdateWidget(covariant _PubliciteHistoriqueCard oldWidget) {
+  void didUpdateWidget(covariant _CartePublicite oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.publicite != widget.publicite) {
-      _versionChargement++;
-      _commandes = null;
-      _nombreCommandes = null;
-      _erreurNombreCommandes = false;
-      _chargementCommandes = false;
-      _demandes = null;
-      _erreurDemandes = null;
-      _chargementDemandes = false;
-      _lienRecu = null;
-      _erreurLienRecu = null;
-      unawaited(_chargerNombreCommandes());
-      unawaited(_chargerDemandes());
-      unawaited(_chargerLienRecu());
-      if (_expandedCommandes) unawaited(_chargerCommandes());
+    if (widget.surbrillance && !oldWidget.surbrillance) {
+      _ouvert = true;
+      _charger();
+    } else if (oldWidget.publicite != widget.publicite) {
+      _charger();
+    } else if (oldWidget.revisionResume != widget.revisionResume) {
+      unawaited(_chargerDemandes(_version));
     }
   }
 
-  Future<void> _chargerLienRecu() async {
-    final version = _versionChargement;
+  void _charger() {
+    final version = ++_version;
+    unawaited(_chargerDemandes(version));
+    unawaited(_chargerVentes(version));
+    unawaited(_chargerLien(version));
+  }
+
+  Future<void> _chargerDemandes(int version) async {
     try {
-      final lien = await Supa.getLienPubliciteRecu(
-        widget.publicite['id'].toString(),
-      );
-      if (mounted && version == _versionChargement) {
-        setState(() {
-          _lienRecu = lien;
-          _erreurLienRecu = null;
-        });
+      final demandes = await Supa.listerDemandesPublicite(_id);
+      if (mounted && version == _version) {
+        setState(() => _demandes = demandes);
       }
     } catch (error) {
-      if (mounted && version == _versionChargement) {
-        setState(() => _erreurLienRecu = texteErreur(error));
+      if (mounted && version == _version) {
+        setState(() => _erreur = texteErreur(error));
       }
     }
+  }
+
+  Future<void> _chargerVentes(int version) async {
+    try {
+      if (_ouvert) {
+        final commandes = await _commandesPublicite(_id);
+        if (mounted && version == _version) {
+          setState(() {
+            _commandes = commandes;
+            _nombreVentes = commandes.length;
+          });
+        }
+      } else {
+        final nombre = await Supa.countCommandesVenteByPublicite(_id);
+        if (mounted && version == _version) {
+          setState(() {
+            _commandes = null;
+            _nombreVentes = nombre;
+          });
+        }
+      }
+    } catch (error) {
+      if (mounted && version == _version) {
+        setState(() => _erreur = texteErreur(error));
+      }
+    }
+  }
+
+  Future<void> _chargerLien(int version) async {
+    try {
+      final lien = await Supa.getLienPubliciteRecu(_id);
+      if (mounted && version == _version) setState(() => _lien = lien);
+    } catch (error) {
+      if (mounted && version == _version) {
+        setState(() => _erreur = texteErreur(error));
+      }
+    }
+  }
+
+  void _signaler(Object error) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Action impossible : ${texteErreur(error)}')),
+    );
   }
 
   Future<void> _revoquerLien() async {
@@ -862,550 +1021,468 @@ class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
     );
     if (confirme != true || !mounted) return;
     try {
-      await Supa.revoquerRecuPublic(widget.publicite['id'].toString());
-      await _chargerLienRecu();
+      await Supa.revoquerRecuPublic(_id);
+      await _chargerLien(_version);
     } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Désactivation impossible : ${texteErreur(error)}'),
+      _signaler(error);
+    }
+  }
+
+  Future<void> _assignerBrouillon(Map<String, dynamic> demande) async {
+    setState(() => _action = true);
+    try {
+      final employes = await Supa.listerEmployesAssignablesPublicite(_id);
+      if (!mounted) return;
+      final choix = await showDialog<String>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: Text('Assigner ${demande['reference']}'),
+          children: [
+            for (final employe in employes)
+              SimpleDialogOption(
+                onPressed: () =>
+                    Navigator.pop(context, employe['id'].toString()),
+                child: Text(
+                  '${employe['prenom']} ${employe['nom']} · ${employe['role']}',
+                ),
+              ),
+            if (demande['assigne_a'] != null)
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(context, ''),
+                child: const Text('Retirer l’affectation'),
+              ),
+          ],
+        ),
+      );
+      if (choix == null) return;
+      await Supa.assignerDemandePublicitaire(
+        demande['id'].toString(),
+        choix.isEmpty ? null : choix,
+      );
+      await _chargerDemandes(_version);
+    } catch (error) {
+      _signaler(error);
+    } finally {
+      if (mounted) setState(() => _action = false);
+    }
+  }
+
+  Future<void> _commander(Map<String, dynamic> demande) async {
+    await ouvrirConversionDemande(context, demande['id'].toString());
+    if (mounted) _charger();
+  }
+
+  String _date(Object? valeur) {
+    final instant = DateTime.tryParse(valeur?.toString() ?? '');
+    if (instant == null) return '';
+    final date = heureCameroun(instant);
+    final aujourdhui = heureCameroun(DateTime.now());
+    final hier = aujourdhui.subtract(const Duration(days: 1));
+    if (DateUtils.isSameDay(date, aujourdhui)) return 'Aujourd\'hui';
+    if (DateUtils.isSameDay(date, hier)) return 'Hier';
+    return '${date.day}/${date.month}/${date.year}';
+  }
+
+  Widget _etiquette(String texte, Color couleur) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+    decoration: BoxDecoration(
+      color: couleur.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(4),
+    ),
+    child: Text(
+      texte,
+      style: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        color: couleur,
+      ),
+    ),
+  );
+
+  /// Référence, client, téléphone et date sur une ligne, repliée par bloc.
+  Widget _enteteCommande({
+    required String reference,
+    Object? client,
+    Object? telephone,
+    Object? date,
+    required Widget etiquette,
+  }) => Wrap(
+    spacing: 10,
+    runSpacing: 4,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      Text(reference, style: const TextStyle(fontWeight: FontWeight.w700)),
+      if ((client?.toString() ?? '').isNotEmpty) Text(client.toString()),
+      if ((telephone?.toString() ?? '').isNotEmpty) Text(telephone.toString()),
+      Text(
+        _date(date),
+        style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+      ),
+      etiquette,
+    ],
+  );
+
+  Widget _cadreCommande({required VoidCallback onTap, required Widget child}) =>
+      Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 8),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          border: Border.all(color: Colors.grey.shade300),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(padding: const EdgeInsets.all(10), child: child),
+        ),
+      );
+
+  /// Ouvre WhatsApp avec le lien de la commande du client.
+  Future<void> _ecrireClient(Map<String, dynamic> demande) {
+    final client = demande['client']?.toString().trim() ?? '';
+    final adresse = _adresseLien(_lien);
+    return ecrireSurWhatsApp(
+      context,
+      demande['telephone']?.toString(),
+      message:
+          'Bonjour${client.isEmpty || client == 'Client' ? '' : ' $client'}, '
+          'nous avons bien reçu votre commande ${demande['reference']} chez '
+          'DIVINA LLC et souhaitons la préciser avec vous.'
+          '${adresse == null ? '' : ' Vous pouvez la consulter ou la modifier ici : $adresse'}',
+    );
+  }
+
+  Widget _brouillon(Map<String, dynamic> demande) {
+    final peutAssigner = widget.userRole != 'VENDEUR';
+    final occupe = widget.occupe || _action;
+    void modifier() => unawaited(
+      widget.onOuvrirEditeur(widget.publicite, demande['id'].toString()),
+    );
+    return _cadreCommande(
+      onTap: modifier,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _enteteCommande(
+            reference: demande['reference'].toString(),
+            client: demande['client'],
+            telephone: demande['telephone'],
+            date: demande['cree_le'],
+            etiquette: _etiquette('Brouillon', Colors.blueGrey),
           ),
-        );
-      }
-    }
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '${demande['nombre_articles']} art. · ${demande['total']} FCFA'
+                  '${demande['assigne_nom'] == null ? '' : ' · ${demande['assigne_nom']}'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              if (lienWhatsApp(demande['telephone']?.toString()) != null)
+                IconButton(
+                  tooltip: 'Écrire sur WhatsApp',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () => _ecrireClient(demande),
+                  icon: const Icon(Icons.chat, color: Color(0xFF25D366)),
+                ),
+              if (peutAssigner)
+                IconButton(
+                  tooltip: 'Assigner',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: occupe ? null : () => _assignerBrouillon(demande),
+                  icon: Icon(
+                    demande['assigne_a'] == null
+                        ? Icons.person_add_alt
+                        : Icons.how_to_reg,
+                  ),
+                ),
+              IconButton(
+                tooltip: 'Modifier',
+                visualDensity: VisualDensity.compact,
+                onPressed: occupe ? null : modifier,
+                icon: const Icon(Icons.edit_outlined),
+              ),
+              IconButton(
+                tooltip: 'Commander',
+                visualDensity: VisualDensity.compact,
+                onPressed: occupe ? null : () => _commander(demande),
+                icon: const Icon(Icons.add_shopping_cart),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
-  Future<void> _chargerDemandes() async {
-    if (_chargementDemandes) return;
-    final version = _versionChargement;
-    if (mounted) setState(() => _chargementDemandes = true);
-    try {
-      final demandes = await Supa.listerDemandesPublicite(
-        widget.publicite['id'].toString(),
-      );
-      if (mounted && version == _versionChargement) {
-        setState(() {
-          _demandes = demandes;
-          _erreurDemandes = null;
-          _chargementDemandes = false;
-        });
-      }
-    } catch (error) {
-      if (mounted && version == _versionChargement) {
-        setState(() {
-          _erreurDemandes = texteErreur(error);
-          _chargementDemandes = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _chargerNombreCommandes() async {
-    final version = _versionChargement;
-    try {
-      final nombre = await Supa.countCommandesVenteByPublicite(
-        widget.publicite['id'].toString(),
-      );
-      if (mounted && version == _versionChargement && _commandes == null) {
-        setState(() {
-          _nombreCommandes = nombre;
-          _erreurNombreCommandes = false;
-        });
-      }
-    } catch (error) {
-      if (mounted && version == _versionChargement && _commandes == null) {
-        setState(() => _erreurNombreCommandes = true);
-      }
-    }
-  }
-
-  Future<void> _chargerCommandes() async {
-    if (_commandes != null || _chargementCommandes) return;
-
-    final version = _versionChargement;
-    setState(() => _chargementCommandes = true);
-    try {
-      final publiciteId = widget.publicite['id'].toString();
-      final commandes = await _commandesPublicite(publiciteId);
-
-      if (mounted && version == _versionChargement) {
-        setState(() {
-          _commandes = commandes;
-          _nombreCommandes = commandes.length;
-          _erreurNombreCommandes = false;
-          _chargementCommandes = false;
-        });
-      }
-    } catch (e) {
-      if (mounted && version == _versionChargement) {
-        setState(() => _chargementCommandes = false);
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Erreur: ${texteErreur(e)}')));
-      }
-    }
-  }
+  Widget _vente(Map<String, dynamic> commande) => _cadreCommande(
+    onTap: () => _ouvrirCommandePublicite(context, commande['id'].toString()),
+    child: _enteteCommande(
+      reference: commande['reference']?.toString() ?? '?',
+      client: commande['client_nom'],
+      telephone: commande['client_telephone'],
+      date: commande['cree_le'],
+      etiquette: _etiquette(
+        '${commande['statut'] ?? '?'} · ${commande['total'] ?? 0} FCFA',
+        switch (commande['statut']) {
+          'EN_ATTENTE' => Colors.orange.shade800,
+          'LIVREE' => Colors.green.shade800,
+          'ANNULEE' => Colors.red,
+          _ => Colors.grey.shade700,
+        },
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
     final publicite = widget.publicite;
-    final codesLength = (publicite['publicite_articles'] as List?)?.length ?? 0;
-    final badge = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: const Color(0xffeee8ff),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        publicite['assigned_to'] == null
-            ? 'Assignée à : Non assignée'
-            : 'Assignée à : ${(publicite['nom_gestionnaire'] as String?)?.isNotEmpty == true ? publicite['nom_gestionnaire'] : 'Gestionnaire indisponible'}',
-        style: const TextStyle(fontWeight: FontWeight.w600),
-      ),
-    );
-    final titre = InkWell(
-      onTap: () => widget.onOuvrirEditeur(publicite),
-      child: Text(
-        _titre(publicite),
-        style: Theme.of(
-          context,
-        ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
-      ),
-    );
+    final origineRecu = publicite['origine_recu'] == true;
+    final adresse = origineRecu ? null : _adresseLien(_lien);
+    final nombreArticles =
+        (publicite['publicite_articles'] as List?)?.length ?? 0;
+    final brouillons = [
+      for (final demande in _demandes ?? const <Map<String, dynamic>>[])
+        if (demande['statut'] == 'NOUVELLE' || demande['statut'] == 'EN_COURS')
+          demande,
+    ];
+    final nonLues = (widget.resume?['non_lues'] as num?)?.toInt() ?? 0;
+    final nom = publicite['nom']?.toString().trim() ?? '';
+    final nomAssigne = publicite['nom_gestionnaire'] as String?;
+    final total = _nombreVentes == null || _demandes == null
+        ? '…'
+        : '${_nombreVentes! + brouillons.length}';
 
     return Card(
-      color: Colors.white,
+      color: widget.surbrillance ? const Color(0xFFFFF8DC) : Colors.white,
       elevation: 0,
       margin: const EdgeInsets.only(bottom: 12),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.shade300),
+        side: BorderSide(
+          color: widget.surbrillance ? Colors.amber : Colors.grey.shade300,
+        ),
       ),
-      child: Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                LayoutBuilder(
-                  builder: (context, constraints) => constraints.maxWidth < 560
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [titre, const SizedBox(height: 8), badge],
-                        )
-                      : Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(child: titre),
-                            const SizedBox(width: 16),
-                            Flexible(child: badge),
-                          ],
-                        ),
+                Expanded(
+                  child: InkWell(
+                    onTap: () => widget.onOuvrirEditeur(publicite),
+                    child: Text(
+                      nom.isEmpty ? '(Publicité sans titre)' : nom,
+                      style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
                 ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 16,
-                  runSpacing: 4,
-                  children: [
-                    if ((publicite['nom_createur'] ?? '').toString().isNotEmpty)
-                      Text('Créée par ${publicite['nom_createur']}'),
-                    Text('$codesLength article(s)'),
-                    Text(
-                      publicite['derniere_exportation'] == null
-                          ? 'Jamais exportée'
-                          : 'Exportée le ${_date(DateTime.parse(publicite['derniere_exportation'].toString()))}',
+                IconButton(
+                  tooltip: 'Nouvelles commandes clients',
+                  onPressed: widget.onAlerte,
+                  icon: Badge(
+                    isLabelVisible: nonLues > 0,
+                    label: Text('$nonLues'),
+                    child: Icon(
+                      nonLues > 0
+                          ? Icons.notifications_active
+                          : Icons.notifications_none,
+                      color: nonLues > 0 ? rougeC : null,
                     ),
-                    if (_lienRecu != null)
-                      Text(
-                        _lienRecu!['actif'] == true
-                            ? 'Lien public actif'
-                            : 'Lien public désactivé',
-                      ),
-                    if (_erreurLienRecu != null)
-                      Text('Lien public indisponible : $_erreurLienRecu'),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          Tooltip(
-                            message: 'Publier à nouveau',
-                            child: FilledButton.icon(
-                              label: const Text('Publier'),
-                              icon: const Icon(Icons.ios_share),
-                              onPressed: widget.occupe
-                                  ? null
-                                  : () => widget.onPublier(publicite),
-                            ),
-                          ),
-                          Tooltip(
-                            message: 'Voir / Modifier',
-                            child: OutlinedButton.icon(
-                              onPressed: widget.occupe
-                                  ? null
-                                  : () => widget.onOuvrirEditeur(publicite),
-                              icon: const Icon(Icons.edit_outlined),
-                              label: const Text('Modifier'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    MenuAnchor(
-                      menuChildren: [
-                        if (_lienRecu?['actif'] == true)
-                          MenuItemButton(
-                            leadingIcon: const Icon(Icons.link_off),
-                            onPressed: widget.occupe ? null : _revoquerLien,
-                            child: const Text('Désactiver le lien public'),
-                          ),
-                        if (widget.userRole == 'PROPRIETAIRE')
-                          MenuItemButton(
-                            leadingIcon: Icon(
-                              publicite['assigned_to'] == null
-                                  ? Icons.person_add
-                                  : Icons.person_remove,
-                            ),
-                            onPressed: widget.occupe
-                                ? null
-                                : () => publicite['assigned_to'] == null
-                                      ? widget.onAssigner(publicite)
-                                      : widget.onDesassigner(publicite),
-                            child: Text(
-                              publicite['assigned_to'] == null
-                                  ? 'Assigner'
-                                  : 'Désassigner',
-                            ),
-                          ),
-                        MenuItemButton(
-                          leadingIcon: const Icon(Icons.shopping_cart),
-                          onPressed: widget.occupe
-                              ? null
-                              : () => widget.onCreerBonCommande(publicite),
-                          child: const Text('Commande'),
-                        ),
-                        if (widget.userRole == 'PROPRIETAIRE' ||
-                            (widget.userRole == 'GESTIONNAIRE' &&
-                                publicite['cree_par'] == widget.userId))
-                          MenuItemButton(
-                            leadingIcon: const Icon(
-                              Icons.delete_outline,
-                              color: Colors.red,
-                            ),
-                            onPressed: widget.occupe
-                                ? null
-                                : () => widget.onSupprimer(publicite),
-                            child: const Text(
-                              'Supprimer',
-                              style: TextStyle(color: Colors.red),
-                            ),
-                          ),
-                      ],
-                      builder: (context, controller, child) => IconButton(
-                        tooltip: 'Plus d’actions',
-                        onPressed: widget.occupe
-                            ? null
-                            : () => controller.isOpen
-                                  ? controller.close()
-                                  : controller.open(),
-                        icon: const Icon(Icons.more_vert),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ],
             ),
-          ),
-          Divider(height: 1, color: Colors.grey.shade300),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: InkWell(
-                onTap: () {
-                  if (!_expandedCommandes &&
-                      _commandes == null &&
-                      !_chargementCommandes) {
-                    _chargerCommandes();
-                  }
-                  setState(() => _expandedCommandes = !_expandedCommandes);
-                },
+            Wrap(
+              spacing: 16,
+              runSpacing: 4,
+              children: [
+                Text(
+                  publicite['assigned_to'] == null
+                      ? 'Non assignée'
+                      : 'Assignée à : ${nomAssigne?.isNotEmpty == true ? nomAssigne : 'Gestionnaire indisponible'}',
+                ),
+                if ((publicite['nom_createur'] ?? '').toString().isNotEmpty)
+                  Text('Créée par ${publicite['nom_createur']}'),
+                Text('$nombreArticles article(s)'),
+                if (widget.resume?['telephone_client'] case final String numero)
+                  Text('Client : $numero'),
+                Text(
+                  publicite['derniere_exportation'] == null
+                      ? 'Jamais exportée'
+                      : 'Exportée le ${_date(publicite['derniere_exportation'])}',
+                ),
+              ],
+            ),
+            if (_erreur != null)
+              Text(_erreur!, style: const TextStyle(color: rougeC)),
+            if (adresse != null)
+              Row(
+                children: [
+                  const Icon(Icons.link, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      adresse,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(color: bleuNuit),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Copier le lien',
+                    onPressed: () => _copierLien(context, adresse),
+                    icon: const Icon(Icons.copy),
+                  ),
+                  IconButton(
+                    tooltip: 'Partager',
+                    onPressed: widget.occupe
+                        ? null
+                        : () => widget.onPartager(publicite, adresse),
+                    icon: const Icon(Icons.share),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      if (!origineRecu && adresse == null)
+                        FilledButton.icon(
+                          onPressed: widget.occupe
+                              ? null
+                              : () => widget.onPublier(publicite),
+                          icon: const Icon(Icons.public),
+                          label: const Text('Publier'),
+                        ),
+                      OutlinedButton.icon(
+                        onPressed: widget.occupe
+                            ? null
+                            : () => widget.onOuvrirEditeur(publicite),
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Modifier'),
+                      ),
+                    ],
+                  ),
+                ),
+                if (adresse == null)
+                  IconButton(
+                    tooltip: 'Partager',
+                    onPressed: widget.occupe
+                        ? null
+                        : () => widget.onPartager(publicite, null),
+                    icon: const Icon(Icons.share),
+                  ),
+                MenuAnchor(
+                  menuChildren: [
+                    if (adresse != null)
+                      MenuItemButton(
+                        leadingIcon: const Icon(Icons.link_off),
+                        onPressed: widget.occupe ? null : _revoquerLien,
+                        child: const Text('Désactiver le lien public'),
+                      ),
+                    if (widget.userRole == 'PROPRIETAIRE' ||
+                        widget.userRole == 'ADMINISTRATEUR')
+                      MenuItemButton(
+                        leadingIcon: Icon(
+                          publicite['assigned_to'] == null
+                              ? Icons.person_add
+                              : Icons.person_remove,
+                        ),
+                        onPressed: widget.occupe
+                            ? null
+                            : () => publicite['assigned_to'] == null
+                                  ? widget.onAssigner(publicite)
+                                  : widget.onDesassigner(publicite),
+                        child: Text(
+                          publicite['assigned_to'] == null
+                              ? 'Assigner'
+                              : 'Désassigner',
+                        ),
+                      ),
+                    if (widget.userRole == 'PROPRIETAIRE' ||
+                        (widget.userRole == 'GESTIONNAIRE' &&
+                            publicite['cree_par'] == widget.userId))
+                      MenuItemButton(
+                        leadingIcon: const Icon(
+                          Icons.delete_outline,
+                          color: Colors.red,
+                        ),
+                        onPressed: widget.occupe
+                            ? null
+                            : () => widget.onSupprimer(publicite),
+                        child: const Text(
+                          'Supprimer',
+                          style: TextStyle(color: Colors.red),
+                        ),
+                      ),
+                  ],
+                  builder: (context, controller, child) => IconButton(
+                    tooltip: 'Plus d’actions',
+                    onPressed: widget.occupe
+                        ? null
+                        : () => controller.isOpen
+                              ? controller.close()
+                              : controller.open(),
+                    icon: const Icon(Icons.more_vert),
+                  ),
+                ),
+              ],
+            ),
+            const Divider(),
+            InkWell(
+              onTap: () {
+                setState(() => _ouvert = !_ouvert);
+                if (_ouvert && _commandes == null) {
+                  unawaited(_chargerVentes(_version));
+                }
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Row(
                   children: [
                     Expanded(
                       child: Text(
-                        'Commandes associées (${_erreurNombreCommandes ? 'indisponible' : _nombreCommandes?.toString() ?? '…'})',
+                        'Commandes associées ($total)',
                         style: const TextStyle(
-                          fontSize: 13,
                           fontWeight: FontWeight.w600,
                           color: bleuNuit,
                         ),
                       ),
                     ),
                     Icon(
-                      _expandedCommandes
-                          ? Icons.expand_less
-                          : Icons.expand_more,
+                      _ouvert ? Icons.expand_less : Icons.expand_more,
                       color: bleuNuit,
                     ),
                   ],
                 ),
               ),
             ),
-          ),
-          if (_expandedCommandes)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-              child: _chargementCommandes
-                  ? const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : _commandes == null || _commandes!.isEmpty
-                  ? Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Text(
-                        'Aucune commande associée',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontStyle: FontStyle.italic,
-                          color: Colors.grey.shade600,
-                        ),
-                      ),
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        for (final commande in _commandes!)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: InkWell(
-                              onTap: () => _ouvrirCommandePublicite(
-                                context,
-                                commande['id'].toString(),
-                              ),
-                              child: Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: Colors.grey.shade300,
-                                  ),
-                                  borderRadius: BorderRadius.circular(4),
-                                ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            commande['reference'] ?? '?',
-                                            style: const TextStyle(
-                                              fontWeight: FontWeight.w600,
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                          if (commande['client_nom'] != null)
-                                            Padding(
-                                              padding: const EdgeInsets.only(
-                                                top: 2,
-                                              ),
-                                              child: Text(
-                                                commande['client_nom'],
-                                                style: const TextStyle(
-                                                  fontSize: 11,
-                                                ),
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
-                                            ),
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              top: 4,
-                                            ),
-                                            child: Text(
-                                              _date(
-                                                DateTime.parse(
-                                                  commande['cree_le']
-                                                      .toString(),
-                                                ),
-                                              ),
-                                              style: TextStyle(
-                                                fontSize: 10,
-                                                color: Colors.grey.shade600,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const Divider(height: 1),
-                                    ListTile(
-                                      leading: Icon(
-                                        _demandes?.any(
-                                                  (d) =>
-                                                      d['statut'] == 'NOUVELLE',
-                                                ) ==
-                                                true
-                                            ? Icons.mark_email_unread
-                                            : Icons.mark_email_read_outlined,
-                                      ),
-                                      title: const Text(
-                                        'Nouvelles commandes du client',
-                                      ),
-                                      subtitle: Text(
-                                        _erreurDemandes != null
-                                            ? 'Demandes indisponibles : $_erreurDemandes'
-                                            : _demandes == null
-                                            ? 'Chargement…'
-                                            : '${_demandes!.where((d) => d['statut'] == 'NOUVELLE').length} nouvelle(s) · '
-                                                  '${_demandes!.where((d) => d['statut'] == 'CONVERTIE').length} convertie(s)',
-                                      ),
-                                      trailing: Icon(
-                                        _expandedDemandes
-                                            ? Icons.expand_less
-                                            : Icons.expand_more,
-                                      ),
-                                      onTap: () {
-                                        if (_erreurDemandes != null)
-                                          unawaited(_chargerDemandes());
-                                        setState(
-                                          () => _expandedDemandes =
-                                              !_expandedDemandes,
-                                        );
-                                      },
-                                    ),
-                                    if (_expandedDemandes)
-                                      if (_chargementDemandes)
-                                        const Center(
-                                          child: CircularProgressIndicator(),
-                                        )
-                                      else if (_demandes?.isEmpty == true)
-                                        const ListTile(
-                                          title: Text('Aucune demande client.'),
-                                        )
-                                      else if (_demandes != null)
-                                        for (final demande in _demandes!)
-                                          ListTile(
-                                            title: Text(
-                                              '${demande['reference']} · ${demande['statut']}',
-                                            ),
-                                            subtitle: Text(
-                                              '${_date(DateTime.parse(demande['cree_le'].toString()))} · '
-                                              '${demande['nombre_articles']} article(s) · ${demande['total']} FCFA',
-                                            ),
-                                            trailing: const Icon(
-                                              Icons.chevron_right,
-                                            ),
-                                            onTap: () async {
-                                              await Navigator.of(
-                                                context,
-                                              ).push<void>(
-                                                MaterialPageRoute(
-                                                  builder: (_) =>
-                                                      DemandePublicitairePage(
-                                                        demandeId: demande['id']
-                                                            .toString(),
-                                                      ),
-                                                ),
-                                              );
-                                              if (mounted)
-                                                await _chargerDemandes();
-                                            },
-                                          ),
-                                    const SizedBox(width: 8),
-                                    Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.end,
-                                      children: [
-                                        Text(
-                                          '${commande['total'] ?? 0} FCFA',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                            fontSize: 12,
-                                            color: rougeC,
-                                          ),
-                                        ),
-                                        Padding(
-                                          padding: const EdgeInsets.only(
-                                            top: 4,
-                                          ),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 6,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: _getStatusColor(
-                                                commande['statut'],
-                                              ).withValues(alpha: 0.1),
-                                              borderRadius:
-                                                  BorderRadius.circular(3),
-                                            ),
-                                            child: Text(
-                                              commande['statut'] ?? '?',
-                                              style: TextStyle(
-                                                fontSize: 9,
-                                                fontWeight: FontWeight.w500,
-                                                color: _getStatusColor(
-                                                  commande['statut'],
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-            ),
-        ],
+            if (_ouvert) ...[
+              const SizedBox(height: 8),
+              for (final demande in brouillons) _brouillon(demande),
+              if (_commandes == null)
+                const Center(child: CircularProgressIndicator(strokeWidth: 2))
+              else
+                for (final commande in _commandes!) _vente(commande),
+              if (brouillons.isEmpty && _commandes?.isEmpty == true)
+                const Text('Aucune commande associée'),
+            ],
+          ],
+        ),
       ),
     );
-  }
-
-  String _titre(Map<String, dynamic> publicite) {
-    final nom = publicite['nom']?.toString().trim();
-    return nom?.isEmpty ?? true ? '(Publicité sans titre)' : nom!;
-  }
-
-  String _date(DateTime dt) {
-    dt = heureCameroun(dt);
-    final today = heureCameroun(DateTime.now());
-    final yesterday = today.subtract(const Duration(days: 1));
-    final isToday =
-        dt.year == today.year && dt.month == today.month && dt.day == today.day;
-    final isYesterday =
-        dt.year == yesterday.year &&
-        dt.month == yesterday.month &&
-        dt.day == yesterday.day;
-
-    if (isToday) return 'Aujourd\'hui';
-    if (isYesterday) return 'Hier';
-    return '${dt.day}/${dt.month}/${dt.year}';
-  }
-
-  Color _getStatusColor(String? statut) {
-    return switch (statut) {
-      'EN_ATTENTE' => Colors.orange,
-      'LIVREE' => Colors.green,
-      'ANNULEE' => Colors.red,
-      'NON_LIVREE' => Colors.amber,
-      _ => Colors.grey,
-    };
   }
 }
 
@@ -1420,6 +1497,8 @@ class PubliciteEditeurPage extends StatefulWidget {
     this.photosPubliciteInitiales = const {},
     this.photosClientInitiales = const [],
     this.role = 'VENDEUR',
+    this.origineRecu = false,
+    this.demandeId,
   });
 
   final String? id;
@@ -1431,12 +1510,36 @@ class PubliciteEditeurPage extends StatefulWidget {
   final List<PhotoClientAssociee> photosClientInitiales;
   final String role;
 
+  /// Publicité créée depuis un reçu : ses visuels sont partagés, sans « Publier ».
+  final bool origineRecu;
+
+  /// Commande brouillon chargée dans l'éditeur.
+  final String? demandeId;
+
   @override
   State<PubliciteEditeurPage> createState() => _PubliciteEditeurPageState();
 }
 
 class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
-  final _alertesArticles = ControleurAlertesArticles();
+  static const _tailles = [
+    'S',
+    'M',
+    'L',
+    'X',
+    'XL',
+    '2XL',
+    '3XL',
+    '4XL',
+    '5XL',
+  ];
+
+  final _telephoneCtrl = TextEditingController();
+  final _nomDemandeCtrl = TextEditingController();
+  Map<String, dynamic>? _demande;
+  String? _erreurDemande;
+  List<Map<String, dynamic>> _lignesDemande = [];
+  Map<String, dynamic>? _lien;
+  bool _publicationFaite = false;
   final _nomCtrl = TextEditingController();
   final _nomClientCtrl = TextEditingController();
   final _rechercheCtrl = TextEditingController();
@@ -1459,7 +1562,6 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   @override
   void initState() {
     super.initState();
-    _alertesArticles.demarrer();
     _nomCtrl.text = widget.nomInitial;
     _nomClientCtrl.text = widget.nomClientInitial;
     _idPublicite = widget.id;
@@ -1471,16 +1573,180 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
     unawaited(_chargerNombresPhotos());
     if (widget.id != null) {
       unawaited(_chargerCommandes());
+      unawaited(_chargerLien());
     }
+    if (widget.demandeId != null) unawaited(_chargerDemande());
   }
 
   @override
   void dispose() {
-    _alertesArticles.dispose();
     _nomCtrl.dispose();
     _nomClientCtrl.dispose();
+    _nomDemandeCtrl.dispose();
+    _telephoneCtrl.dispose();
     _rechercheCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _chargerLien() async {
+    try {
+      final lien = await Supa.getLienPubliciteRecu(widget.id!);
+      if (mounted) setState(() => _lien = lien);
+    } catch (error) {
+      debugPrint('Lien public indisponible : $error');
+    }
+  }
+
+  Future<void> _chargerDemande() async {
+    try {
+      final demande = await Supa.getDemandePublicitaire(widget.demandeId!);
+      if (!mounted) return;
+      final lignes = [
+        for (final ligne in demande['lignes'] as List)
+          Map<String, dynamic>.from(ligne as Map),
+      ];
+      setState(() {
+        _demande = demande;
+        _erreurDemande = null;
+        _lignesDemande = lignes;
+        _nomDemandeCtrl.text = demande['client']?.toString() ?? '';
+        _telephoneCtrl.text = demande['telephone']?.toString() ?? '';
+        _selection.addAll(lignes.map((ligne) => ligne['code'].toString()));
+        for (final ligne in lignes) {
+          final chemin = ligne['photo_chemin']?.toString();
+          if (chemin != null && chemin.isNotEmpty) {
+            _photosPublicite.putIfAbsent(
+              ligne['code'].toString(),
+              () => chemin,
+            );
+          }
+        }
+      });
+    } catch (error) {
+      if (mounted) setState(() => _erreurDemande = texteErreur(error));
+    }
+  }
+
+  bool get _demandeModifiable =>
+      _demande?['statut'] == 'NOUVELLE' || _demande?['statut'] == 'EN_COURS';
+
+  /// Commande brouillon du client, en tête de l'éditeur.
+  Widget _sectionDemande() {
+    if (_erreurDemande != null) {
+      return Padding(
+        padding: const EdgeInsets.all(16),
+        child: Text('Commande client indisponible : $_erreurDemande'),
+      );
+    }
+    final demande = _demande;
+    if (demande == null) return const SizedBox.shrink();
+    var total = 0;
+    for (final ligne in _lignesDemande) {
+      total +=
+          (ligne['prix_unitaire'] as num).toInt() *
+          (ligne['quantite'] as num).toInt();
+    }
+    return Card(
+      color: const Color(0xFFFFF8DC),
+      margin: const EdgeInsets.all(12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Commande client ${demande['reference']}'
+              '${demande['assigne_nom'] == null ? '' : ' · ${demande['assigne_nom']}'}',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+            for (final ligne in _lignesDemande) _ligneDemande(ligne),
+            const SizedBox(height: 8),
+            Text(
+              'Total : $total FCFA',
+              style: const TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _ligneDemande(Map<String, dynamic> ligne) {
+    final quantite = (ligne['quantite'] as num).toInt();
+    final modifiable = _demandeModifiable && !_occupe;
+    void changer(int valeur) => setState(() {
+      ligne['quantite'] = valeur;
+      if (valeur == 0) ligne['supprimee'] = true;
+      if (valeur > 0) ligne.remove('supprimee');
+    });
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          ArticleImage(
+            chemin: ligne['photo_chemin'] as String?,
+            code: ligne['code'] as String?,
+            taille: 48,
+            conserverPhotoHistorique: true,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  ligne['nom'].toString(),
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    decoration: quantite == 0
+                        ? TextDecoration.lineThrough
+                        : null,
+                  ),
+                ),
+                Text('${ligne['prix_unitaire']} FCFA'),
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 4,
+                  children: [
+                    DropdownButton<String>(
+                      value: _tailles.contains(ligne['taille'])
+                          ? ligne['taille'] as String
+                          : null,
+                      hint: const Text('Taille'),
+                      isDense: true,
+                      items: [
+                        for (final taille in _tailles)
+                          DropdownMenuItem(value: taille, child: Text(taille)),
+                      ],
+                      onChanged: modifiable
+                          ? (taille) => setState(() => ligne['taille'] = taille)
+                          : null,
+                    ),
+                    IconButton(
+                      tooltip: 'Diminuer',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: modifiable && quantite > 0
+                          ? () => changer(quantite - 1)
+                          : null,
+                      icon: const Icon(Icons.remove_circle_outline),
+                    ),
+                    Text('$quantite'),
+                    IconButton(
+                      tooltip: 'Augmenter',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: modifiable && quantite < 100
+                          ? () => changer(quantite + 1)
+                          : null,
+                      icon: const Icon(Icons.add_circle_outline),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _charger() async {
@@ -1823,12 +2089,30 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   ];
 
   Future<void> _publier() async {
-    final action = await _choisirPublication(context);
-    if (!mounted || action == null) return;
-    await _enregistrer(publication: action);
+    await _enregistrer(publier: true);
   }
 
-  Future<void> _enregistrer({_ActionPublication? publication}) async {
+  Future<void> _partager() async {
+    setState(() => _occupe = true);
+    try {
+      await _partagerPublicite(
+        context,
+        nom: _nomCtrl.text.trim(),
+        produits: _produitsSelectionnes,
+        photos: _photosPubliciteSelectionnees,
+        lien: widget.origineRecu ? null : _adresseLien(_lien),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Partage impossible : ${texteErreur(error)}')),
+      );
+    } finally {
+      if (mounted) setState(() => _occupe = false);
+    }
+  }
+
+  Future<void> _enregistrer({bool publier = false}) async {
     if (_selection.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Sélectionnez au moins un article.')),
@@ -1838,45 +2122,17 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
     setState(() => _occupe = true);
     try {
       final nom = _nomCtrl.text.trim();
-      final nomClient = _nomClientCtrl.text.trim();
+      final demandeModifiee = _demande != null && _demandeModifiable;
+      final nomClient = (demandeModifiee ? _nomDemandeCtrl : _nomClientCtrl)
+          .text
+          .trim();
       final produits = _produitsSelectionnes;
-      var exportee = false;
-      if (publication == _ActionPublication.partagerPhotos) {
-        _elementsManquants.removeWhere(
-          (element) => element.type == TypeElementManquant.photoNonExportee,
-        );
-        exportee = await exporterPublicite(
-          context,
-          nom,
-          produits,
-          photosSelectionnees: _photosPubliciteSelectionnees,
-          surEchecs: (echecs) => _elementsManquants.addAll(
-            echecs.map(
-              (produit) => ElementImportManquant(
-                id: 'export-${produit.code}',
-                type: TypeElementManquant.photoNonExportee,
-                libelle: produit.nom,
-                code: produit.code,
-              ),
-            ),
-          ),
-        );
-        if (mounted) setState(() {});
-        if (!exportee) return;
-      } else if (publication == _ActionPublication.enregistrerPhotos) {
-        final enregistrees = await _enregistrerPhotosPublicite(
-          context,
-          produits,
-          photosSelectionnees: _photosPubliciteSelectionnees,
-        );
-        if (!enregistrees) return;
-      }
       Future<String> enregistrer({bool signalerPhotosEnAttente = false}) =>
           Supa.enregistrerPublicite(
             id: _idPublicite,
             nom: nom,
             codes: produits.map((produit) => produit.code).toList(),
-            exportee: exportee,
+            exportee: false,
             nomClient: nomClient.isEmpty ? null : nomClient,
             elementsImportManquants: [
               ..._elementsManquants.map((element) => element.toJson()),
@@ -1918,10 +2174,36 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
         await _televerserPhotosImportees(_idPublicite!);
         await enregistrer();
       }
-      if (publication == _ActionPublication.partagerLien) {
-        await _partagerLienPublicite(_idPublicite!);
+      if (demandeModifiee) {
+        final telephone = _telephoneCtrl.text.trim();
+        await Supa.modifierDemandePublicitaire(
+          demandeId: widget.demandeId!,
+          nomClient: nomClient.isEmpty ? null : nomClient,
+          telephone: _demande!['telephone'] == null || telephone.isEmpty
+              ? null
+              : telephone,
+          lignes: [
+            for (final ligne in _lignesDemande)
+              {
+                'id': ligne['id'],
+                'quantite': ligne['quantite'],
+                'taille': ligne['taille'],
+              },
+          ],
+        );
       }
-      if (mounted) setState(() {});
+      if (publier) {
+        final lien = await _publierLienPublicite(_idPublicite!);
+        if (!mounted) return;
+        setState(() {
+          _lien = lien;
+          _publicationFaite = true;
+        });
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Lien public activé.')));
+        return;
+      }
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (error) {
@@ -1938,11 +2220,26 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   @override
   Widget build(BuildContext context) {
     final produits = filtrerArticles(_catalogueComplet, _recherche);
-    return Scaffold(
+    final adresse = widget.origineRecu ? null : _adresseLien(_lien);
+    final page = Scaffold(
       appBar: AppBar(
         title: Text(widget.id == null ? 'Créer une publicité' : 'Modifier'),
         backgroundColor: rougeC,
         foregroundColor: Colors.white,
+        actions: [
+          if (adresse != null)
+            IconButton(
+              tooltip: 'Copier le lien',
+              onPressed: () => _copierLien(context, adresse),
+              icon: const Icon(Icons.copy),
+            ),
+          if (adresse != null || widget.id != null)
+            IconButton(
+              tooltip: 'Partager',
+              onPressed: _occupe ? null : _partager,
+              icon: const Icon(Icons.share),
+            ),
+        ],
       ),
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
@@ -1960,14 +2257,29 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                         ),
                       ),
                       const SizedBox(height: 8),
-                      TextField(
-                        controller: _nomClientCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Nom du client cible (optionnel)',
-                          border: OutlineInputBorder(),
+                      if (_demande != null) ...[
+                        TextField(
+                          controller: _nomDemandeCtrl,
+                          enabled: _demandeModifiable,
+                          decoration: const InputDecoration(
+                            labelText: 'Nom du client cible',
+                            border: OutlineInputBorder(),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
+                        const SizedBox(height: 8),
+                        if (_demande!['telephone'] != null) ...[
+                          TextField(
+                            controller: _telephoneCtrl,
+                            enabled: _demandeModifiable,
+                            keyboardType: TextInputType.phone,
+                            decoration: const InputDecoration(
+                              labelText: 'Numéro de téléphone client',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                      ],
                       TextField(
                         controller: _rechercheCtrl,
                         decoration: InputDecoration(
@@ -2108,6 +2420,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                       if (index == 0) {
                         return Column(
                           children: [
+                            _sectionDemande(),
                             ListeElementsImportManquants(
                               elements: _elementsManquants,
                               catalogue: _catalogueComplet,
@@ -2141,77 +2454,57 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                         );
                       }
                       final produit = produits[index - 1];
-                      return Stack(
+                      return Row(
                         children: [
-                          Padding(
-                            padding: const EdgeInsets.only(right: 48),
-                            child: Row(
-                              children: [
-                                const SizedBox(width: 16),
-                                ArticleImage(
-                                  chemin:
-                                      _photosPublicite[produit.code] ??
-                                      produit.imageUrl,
-                                  code: produit.code,
-                                  taille: 44,
-                                  nombrePhotos: _nombresPhotos[produit.code],
-                                  onTap: _occupe
-                                      ? null
-                                      : () => _choisirPhotoPublicite(produit),
-                                ),
-                                Expanded(
-                                  child: CheckboxListTile(
-                                    value: _selection.contains(produit.code),
-                                    title: Text(produit.nom),
-                                    subtitle: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(produit.code),
-                                        DetailsArticle(
-                                          produit: produit,
-                                          role: widget.role,
-                                        ),
-                                      ],
+                          const SizedBox(width: 16),
+                          ArticleImage(
+                            chemin:
+                                _photosPublicite[produit.code] ??
+                                produit.imageUrl,
+                            code: produit.code,
+                            taille: 44,
+                            nombrePhotos: _nombresPhotos[produit.code],
+                            onTap: _occupe
+                                ? null
+                                : () => _choisirPhotoPublicite(produit),
+                          ),
+                          Expanded(
+                            child: CheckboxListTile(
+                              value: _selection.contains(produit.code),
+                              title: Text(produit.nom),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(produit.code),
+                                  DetailsArticle(
+                                    produit: produit,
+                                    role: widget.role,
+                                  ),
+                                ],
+                              ),
+                              onChanged: (valeur) => setState(() {
+                                if (valeur == true) {
+                                  _selection.add(produit.code);
+                                } else {
+                                  _selection.remove(produit.code);
+                                  _elementsManquants.removeWhere(
+                                    (element) => element.code == produit.code,
+                                  );
+                                }
+                              }),
+                            ),
+                          ),
+                          if (_photosPublicite.containsKey(produit.code))
+                            IconButton(
+                              tooltip: 'Utiliser la photo principale',
+                              onPressed: _occupe
+                                  ? null
+                                  : () => setState(
+                                      () =>
+                                          _photosPublicite.remove(produit.code),
                                     ),
-                                    onChanged: (valeur) => setState(() {
-                                      if (valeur == true) {
-                                        _selection.add(produit.code);
-                                      } else {
-                                        _selection.remove(produit.code);
-                                        _elementsManquants.removeWhere(
-                                          (element) =>
-                                              element.code == produit.code,
-                                        );
-                                      }
-                                    }),
-                                  ),
-                                ),
-                                if (_photosPublicite.containsKey(produit.code))
-                                  IconButton(
-                                    tooltip: 'Utiliser la photo principale',
-                                    onPressed: _occupe
-                                        ? null
-                                        : () => setState(
-                                            () => _photosPublicite.remove(
-                                              produit.code,
-                                            ),
-                                          ),
-                                    icon: const Icon(Icons.undo),
-                                  ),
-                              ],
+                              icon: const Icon(Icons.undo),
                             ),
-                          ),
-                          Positioned(
-                            top: 0,
-                            right: 0,
-                            child: AlertesArticle(
-                              stock: produit.stock,
-                              controleur: _alertesArticles,
-                              code: produit.code,
-                              role: widget.role,
-                            ),
-                          ),
                         ],
                       );
                     },
@@ -2222,34 +2515,36 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                     padding: const EdgeInsets.all(12),
                     child: Row(
                       children: [
-                        if (widget.id != null) ...[
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _occupe ? null : _enregistrer,
+                            icon: const Icon(Icons.save_outlined),
+                            label: const Text('ENREGISTRER'),
+                          ),
+                        ),
+                        if (!widget.origineRecu && adresse == null) ...[
+                          const SizedBox(width: 8),
                           Expanded(
-                            child: OutlinedButton(
-                              onPressed: _occupe ? null : _enregistrer,
-                              child: const Text('ENREGISTRER'),
+                            child: FilledButton.icon(
+                              onPressed: _occupe ? null : _publier,
+                              icon: const Icon(Icons.public),
+                              label: Text('PUBLIER (${_selection.length})'),
                             ),
                           ),
-                          const SizedBox(width: 8),
                         ],
-                        Expanded(
-                          child: widget.id == null
-                              ? FilledButton.icon(
-                                  onPressed: _occupe ? null : _enregistrer,
-                                  icon: const Icon(Icons.save_outlined),
-                                  label: const Text('ENREGISTRER'),
-                                )
-                              : FilledButton.icon(
-                                  onPressed: _occupe ? null : _publier,
-                                  icon: const Icon(Icons.ios_share),
-                                  label: Text('PUBLIER (${_selection.length})'),
-                                ),
-                        ),
                       ],
                     ),
                   ),
                 ),
               ],
             ),
+    );
+    return PopScope(
+      canPop: !_publicationFaite,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) Navigator.pop(context, true);
+      },
+      child: page,
     );
   }
 
@@ -2277,430 +2572,5 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
       'NON_LIVREE' => Colors.amber,
       _ => Colors.grey,
     };
-  }
-}
-
-class _PageBonCommande extends StatefulWidget {
-  final Map<String, dynamic> publicite;
-  final List<Produit> produits;
-  final String role;
-  final VoidCallback onCommande;
-
-  const _PageBonCommande({
-    required this.publicite,
-    required this.produits,
-    required this.role,
-    required this.onCommande,
-  });
-
-  @override
-  State<_PageBonCommande> createState() => _PageBonCommandeState();
-}
-
-class _PageBonCommandeState extends State<_PageBonCommande> {
-  final _alertesArticles = ControleurAlertesArticles();
-  late Map<String, int> _quantites;
-  bool _occupe = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _alertesArticles.demarrer();
-    _quantites = {for (final p in widget.produits) p.code: 1};
-  }
-
-  @override
-  void dispose() {
-    _alertesArticles.dispose();
-    super.dispose();
-  }
-
-  /// Get articles sorted by their position in the ad's article list
-  List<Produit> _getOrderedArticles() {
-    // Extract codes from publicite_articles and sort by selection_order
-    final articlesData =
-        (widget.publicite['publicite_articles'] as List?) ?? [];
-
-    // Sort by selection_order, then extract codes
-    final sortedArticles = List<Map<String, dynamic>>.from(
-      articlesData.cast<Map<String, dynamic>>(),
-    );
-    sortedArticles.sort((a, b) {
-      final orderA = (a['selection_order'] as num?)?.toInt() ?? 999;
-      final orderB = (b['selection_order'] as num?)?.toInt() ?? 999;
-      return orderA.compareTo(orderB);
-    });
-
-    final codesEnOrdre = sortedArticles
-        .map((item) => item['article_code'].toString())
-        .toList();
-
-    // Split articles into those in ad order and remaining
-    final enOrdre = <Produit>[];
-    final autres = <Produit>[];
-
-    for (final produit in widget.produits) {
-      if (codesEnOrdre.contains(produit.code)) {
-        enOrdre.add(produit);
-      } else {
-        autres.add(produit);
-      }
-    }
-
-    // Sort articles by their position in the ad
-    enOrdre.sort(
-      (a, b) =>
-          codesEnOrdre.indexOf(a.code).compareTo(codesEnOrdre.indexOf(b.code)),
-    );
-
-    return [...enOrdre, ...autres];
-  }
-
-  /// Calculate cart items (articles with quantity > 0)
-  List<({Produit produit, int quantite})> _getCartItems() {
-    final items = <({Produit produit, int quantite})>[];
-    for (final produit in widget.produits) {
-      final quantite = _quantites[produit.code] ?? 1;
-      if (quantite > 0) {
-        items.add((produit: produit, quantite: quantite));
-      }
-    }
-    return items;
-  }
-
-  Future<void> _showCartDialog() async {
-    final cartItems = _getCartItems();
-    final total = widget.produits.fold<int>(
-      0,
-      (sum, p) =>
-          sum +
-          (p.prixVente *
-              ((_quantites[p.code] ?? 1).clamp(0, double.infinity).toInt())),
-    );
-
-    if (!mounted) return;
-    return showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(
-          'PANIER (${cartItems.length} article${cartItems.length != 1 ? 's' : ''})',
-          style: const TextStyle(fontWeight: FontWeight.bold),
-        ),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              ListeArticlesFiltrable<({Produit produit, int quantite})>(
-                articles: cartItems,
-                scannerRecherche: true,
-                texteRecherche: (item) =>
-                    '${item.produit.nom} ${item.produit.code}',
-                construire: (context, item) => Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      ArticleImage(
-                        chemin: item.produit.imageUrl,
-                        code: item.produit.code,
-                        taille: 50,
-                        conserverPhotoHistorique: true,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              item.produit.nom,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            DetailsArticle(
-                              produit: item.produit,
-                              role: widget.role,
-                              quantite: item.quantite,
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '${item.quantite}x',
-                        style: const TextStyle(fontWeight: FontWeight.w500),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        '${item.produit.prixVente * item.quantite} FCFA',
-                        style: const TextStyle(fontWeight: FontWeight.w500),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const Divider(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Total:',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                  ),
-                  Text(
-                    '$total FCFA',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                      color: rougeC,
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('CONTINUER SHOPPING'),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: bleuNuit),
-            onPressed: () {
-              Navigator.pop(context);
-              _ouvrirFormulairePrincipale();
-            },
-            child: const Text('CRÉER COMMANDE'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Future<void> _ouvrirFormulairePrincipale() async {
-    final cartItems = _getCartItems();
-    if (cartItems.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Sélectionnez au moins un article.')),
-      );
-      return;
-    }
-
-    // Build quantities map for pre-filling
-    final quantitesInitiales = <String, int>{
-      for (final item in cartItems) item.produit.code: item.quantite,
-    };
-
-    if (!mounted) return;
-    final resultat = await Navigator.push<bool>(
-      context,
-      MaterialPageRoute(
-        builder: (_) => NouvelleCommandeVentePage(
-          role: widget.role,
-          quantitesInitiales: quantitesInitiales,
-          clientInitial:
-              (widget.publicite['nom_client']?.toString().trim().isNotEmpty ??
-                  false)
-              ? widget.publicite['nom_client'].toString()
-              : null,
-          publiciteId: widget.publicite['id'].toString(),
-          elementsManquantsInitiaux: lireElementsImportManquants(
-            widget.publicite['elements_import_manquants'],
-          ),
-          photosClientInitiales: lirePhotosClientAssociees(
-            widget.publicite['photos_client_associees'],
-          ),
-        ),
-      ),
-    );
-
-    if (resultat == true && mounted) {
-      widget.onCommande();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Commande créée avec succès')),
-      );
-      Navigator.pop(context);
-    }
-  }
-
-  Future<void> _creerCommande() async {
-    // This method now opens the form instead of creating directly
-    await _ouvrirFormulairePrincipale();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final orderedArticles = _getOrderedArticles();
-    final cartItems = _getCartItems();
-    final total = widget.produits.fold<int>(
-      0,
-      (sum, p) => sum + (p.prixVente * (_quantites[p.code] ?? 1)),
-    );
-
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Bon de commande'),
-        backgroundColor: rougeC,
-        foregroundColor: Colors.white,
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.all(16),
-              children: [
-                Text(
-                  widget.publicite['nom'] ?? 'Publicité',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 18,
-                  ),
-                ),
-                const SizedBox(height: 16),
-                ListeArticlesFiltrable<Produit>(
-                  articles: orderedArticles,
-                  texteRecherche: (produit) => '${produit.nom} ${produit.code}',
-                  construire: (context, produit) => Card(
-                    child: Stack(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 10, 58, 10),
-                          child: Row(
-                            children: [
-                              ArticleImage(
-                                chemin: produit.imageUrl,
-                                code: produit.code,
-                                taille: 60,
-                                conserverPhotoHistorique: true,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      produit.nom,
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    Text(
-                                      '${produit.prixVente} FCFA',
-                                      style: const TextStyle(fontSize: 12),
-                                    ),
-                                    DetailsArticle(
-                                      produit: produit,
-                                      role: widget.role,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              SizedBox(
-                                width: 70,
-                                child: TextField(
-                                  textAlign: TextAlign.center,
-                                  keyboardType: TextInputType.number,
-                                  decoration: const InputDecoration(
-                                    border: OutlineInputBorder(),
-                                    isDense: true,
-                                  ),
-                                  onChanged: (v) => setState(
-                                    () => _quantites[produit.code] =
-                                        int.tryParse(v) ?? 1,
-                                  ),
-                                  controller: TextEditingController(
-                                    text: '${_quantites[produit.code]}',
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Positioned(
-                          top: 0,
-                          right: 0,
-                          child: AlertesArticle(
-                            stock: produit.stock,
-                            controleur: _alertesArticles,
-                            code: produit.code,
-                            role: widget.role,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.grey.shade100,
-              border: Border(top: BorderSide(color: Colors.grey.shade300)),
-            ),
-            child: SafeArea(
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Total:',
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      Text(
-                        '$total FCFA',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 18,
-                          color: rougeC,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: _occupe ? null : _showCartDialog,
-                          child: Text(
-                            'PANIER (${cartItems.length})',
-                            style: const TextStyle(fontWeight: FontWeight.bold),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: _occupe ? null : _creerCommande,
-                          style: FilledButton.styleFrom(
-                            backgroundColor: bleuNuit,
-                          ),
-                          child: _occupe
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Text('CRÉER COMMANDE'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
   }
 }

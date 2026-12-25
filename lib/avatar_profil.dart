@@ -106,9 +106,13 @@ class _AvatarProfilState extends State<AvatarProfil> {
   }
 
   Future<void> _ouvrirProfil() async {
-    await Navigator.of(
-      context,
-    ).push(MaterialPageRoute<void>(builder: (_) => const ProfilPage()));
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      clipBehavior: Clip.antiAlias,
+      builder: (_) => const ProfilPage(),
+    );
     if (!mounted) return;
     setState(() {
       _version++;
@@ -146,6 +150,7 @@ class ProfilPage extends StatefulWidget {
 
 class _ProfilPageState extends State<ProfilPage> {
   late Future<Employe?> _profil;
+  final _messages = GlobalKey<ScaffoldMessengerState>();
   bool _enregistrement = false;
   int _versionPhoto = 0;
 
@@ -178,12 +183,12 @@ class _ProfilPageState extends State<ProfilPage> {
       await Supa.enregistrerAvatarProfil(employeId: employe.id, contenu: photo);
       if (!mounted) return;
       setState(() => _versionPhoto++);
-      ScaffoldMessenger.of(context).showSnackBar(
+      _messages.currentState?.showSnackBar(
         const SnackBar(content: Text('Photo de profil mise à jour.')),
       );
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      _messages.currentState?.showSnackBar(
         SnackBar(
           content: Text(
             'Impossible de modifier la photo : ${texteErreur(error)}',
@@ -196,8 +201,28 @@ class _ProfilPageState extends State<ProfilPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('Mon profil')),
+  Widget build(BuildContext context) => SizedBox(
+    height: 440,
+    child: ScaffoldMessenger(key: _messages, child: _contenu(context)),
+  );
+
+  Widget _contenu(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      automaticallyImplyLeading: false,
+      title: const Text('Mon profil'),
+    ),
+    bottomNavigationBar: Padding(
+      padding: const EdgeInsets.all(8),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Fermer'),
+          ),
+        ],
+      ),
+    ),
     body: FutureBuilder<Employe?>(
       future: _profil,
       builder: (context, resultat) {

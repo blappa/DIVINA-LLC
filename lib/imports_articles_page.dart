@@ -493,7 +493,7 @@ class _ImportsArticlesPageState extends State<ImportsArticlesPage> {
     return Scaffold(
       appBar: widget.importId == null
           ? AppBar(
-              backgroundColor: const Color(0xFF0F172A),
+              backgroundColor: bleuNuit,
               foregroundColor: Colors.white,
               leading: IconButton(
                 onPressed: () => Navigator.maybePop(context),
@@ -517,7 +517,7 @@ class _ImportsArticlesPageState extends State<ImportsArticlesPage> {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: const Color(0xFF334155),
+                      color: Colors.white24,
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text('${sessions.length}'),

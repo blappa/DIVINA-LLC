@@ -26,6 +26,7 @@ import 'supabase_service.dart';
 import 'commandes_fournisseur.dart';
 import 'commandes_vente.dart';
 import 'simulation_objectif.dart';
+import 'notifications_demandes_code_barres.dart';
 import 'notifications_employes.dart';
 import 'liste_cinq_elements.dart';
 import 'ventes_jour.dart';
@@ -2501,81 +2502,135 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     setState(() => navIndex = 0);
   }
 
+  /// Même navigation que les autres profils : barre, menu latéral et barre
+  /// du bas.
   Widget _interfaceAdministrateur() {
-    Future<void> ouvrir(Widget page) async {
-      await Navigator.of(
-        context,
-      ).push<void>(MaterialPageRoute<void>(builder: (_) => page));
+    Future<void> ouvrir(Widget page) => Navigator.of(
+      context,
+    ).push<void>(MaterialPageRoute<void>(builder: (_) => page));
+
+    Future<void> ouvrirGroupes() async {
+      await ouvrir(const GroupesPage());
+      if (mounted) setState(() => _revisionGroupesAdministrateur++);
     }
 
+    Future<void> ouvrirSection(String entree) => switch (entree) {
+      'Articles & stock' => ouvrir(
+        ArticlesStockPage(
+          role: 'ADMINISTRATEUR',
+          onCreateArticle: creerArticle,
+          onEditArticle: modifierArticle,
+        ),
+      ),
+      'Groupes' => ouvrirGroupes(),
+      'Employés' => _ouvrirEmployes(),
+      'Demandes de code-barres' => ouvrir(
+        const NotificationsDemandesCodeBarresPage(role: 'ADMINISTRATEUR'),
+      ),
+      'Notifications' => ouvrir(
+        const NotificationsEmployePage(role: 'ADMINISTRATEUR'),
+      ),
+      'Journal d’audit' => ouvrir(const JournalAuditPage()),
+      'Configuration' => ouvrir(const ConfigurationPage(administrateur: true)),
+      _ => Future<void>.value(),
+    };
+
+    void choisir(String entree) {
+      Navigator.of(context, rootNavigator: _dansCadre).pop();
+      if (entree == 'Tableau de bord') {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+        return;
+      }
+      unawaited(ouvrirSection(entree));
+    }
+
+    Widget entree(String titre, IconData icone) => ListTile(
+      leading: Icon(icone),
+      title: Text(titre),
+      onTap: () => choisir(titre),
+    );
+
     return Scaffold(
+      key: widget.cleCadre,
       backgroundColor: const Color(0xFFF5F6F8),
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: const Text('Administration globale'),
-        actions: [
-          const AvatarProfil(),
-          IconButton(
-            icon: const Icon(Icons.logout),
-            tooltip: 'Déconnexion',
-            onPressed: () => fermerSession(context),
+      appBar: _dansCadre
+          ? null
+          : AppBar(
+              backgroundColor: bleuNuit,
+              foregroundColor: Colors.white,
+              centerTitle: true,
+              title: const BandeauRole('ADMINISTRATEUR'),
+              actions: [
+                const AvatarProfil(),
+                IconButton(
+                  icon: const Icon(Icons.logout),
+                  tooltip: 'Déconnexion',
+                  onPressed: () => fermerSession(context),
+                ),
+              ],
+            ),
+      drawer: Drawer(
+        child: SafeArea(
+          top: false,
+          child: ListView(
+            padding: EdgeInsets.zero,
+            children: [
+              const DrawerHeader(
+                decoration: BoxDecoration(color: bleuNuit),
+                child: Center(
+                  child: Text(
+                    'DIVINA LLC',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                ),
+              ),
+              entree('Tableau de bord', Icons.dashboard),
+              const Divider(),
+              entree('Articles & stock', Icons.inventory),
+              entree('Groupes', Icons.groups_outlined),
+              entree('Employés', Icons.people),
+              entree('Demandes de code-barres', Icons.qr_code_2),
+              entree('Notifications', Icons.notifications_outlined),
+              const Divider(),
+              entree('Journal d’audit', Icons.history),
+              entree('Configuration', Icons.settings),
+            ],
           ),
+        ),
+      ),
+      bottomNavigationBar: BottomNavigationBar(
+        currentIndex: 0,
+        selectedItemColor: bleuNuit,
+        onTap: (index) {
+          if (index == 1) unawaited(ouvrirGroupes());
+          if (index == 2) unawaited(_ouvrirEmployes());
+        },
+        items: const [
+          BottomNavigationBarItem(
+            icon: Icon(Icons.dashboard),
+            label: 'Dashboard',
+          ),
+          BottomNavigationBarItem(icon: Icon(Icons.groups), label: 'Groupes'),
+          BottomNavigationBarItem(icon: Icon(Icons.people), label: 'Employés'),
         ],
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          TableauAdministrateurGroupes(
-            key: ValueKey(_revisionGroupesAdministrateur),
-          ),
-          ListTile(
-            leading: const Icon(Icons.groups_outlined),
-            title: const Text('Groupes'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () async {
-              await ouvrir(const GroupesPage());
-              if (mounted) setState(() => _revisionGroupesAdministrateur++);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.badge_outlined),
-            title: const Text('Employés'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _ouvrirEmployes,
-          ),
-          ListTile(
-            leading: const Icon(Icons.inventory_2_outlined),
-            title: const Text('Articles et stock'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => ouvrir(
-              ArticlesStockPage(
-                role: 'ADMINISTRATEUR',
-                onCreateArticle: creerArticle,
-                onEditArticle: modifierArticle,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1180),
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              TableauAdministrateurGroupes(
+                key: ValueKey(_revisionGroupesAdministrateur),
               ),
-            ),
+            ],
           ),
-          ListTile(
-            leading: const Icon(Icons.settings_outlined),
-            title: const Text('Configuration'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => ouvrir(const ConfigurationPage(administrateur: true)),
-          ),
-          ListTile(
-            leading: const Icon(Icons.history),
-            title: const Text('Journal d’audit'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => ouvrir(const JournalAuditPage()),
-          ),
-          ListTile(
-            leading: const Icon(Icons.notifications_outlined),
-            title: const Text('Notifications'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () =>
-                ouvrir(const NotificationsEmployePage(role: 'ADMINISTRATEUR')),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -2708,10 +2763,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               backgroundColor: rougeC,
               foregroundColor: Colors.white,
               centerTitle: true,
-              title: const Text(
-                'PROPRIETAIRE - Grace - Yaounde',
-                textAlign: TextAlign.center,
-              ),
+              title: const BandeauRole('PROPRIETAIRE'),
               actions: [
                 const AvatarProfil(),
                 IconButton(
@@ -2729,12 +2781,15 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
             children: [
               const DrawerHeader(
                 decoration: BoxDecoration(color: rougeC),
-                child: Text(
-                  'DIVINA LLC\nADMIN',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
+                child: Center(
+                  child: Text(
+                    'DIVINA LLC',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900,
+                    ),
                   ),
                 ),
               ),

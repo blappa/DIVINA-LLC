@@ -3880,9 +3880,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
   final _rechercheCommande = TextEditingController();
   final _positionCommandes = PositionListe();
   Set<String> _commandesAvecDocument = {};
-  Set<String> _recusDisponibles = {};
   final Set<String> _archivagesEnCours = {};
-  final Set<String> _recusEnCours = {};
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
 
@@ -3970,7 +3968,6 @@ class _CommandesVentePageState extends State<CommandesVentePage>
 
   Future<void> _charger() async {
     if (_brouillonsActifs) unawaited(_chargerNombreBrouillons());
-    unawaited(_chargerRecusDisponibles());
     setState(() {
       _chargement = true;
       _erreur = null;
@@ -4006,32 +4003,6 @@ class _CommandesVentePageState extends State<CommandesVentePage>
         _erreur = texteErreur(error);
         _chargement = false;
       });
-    }
-  }
-
-  Future<void> _chargerRecusDisponibles() async {
-    try {
-      final disponibles = await Supa.commandesAvecRecuDisponible();
-      if (mounted) setState(() => _recusDisponibles = disponibles);
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _recusDisponibles = {});
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Envoi des reçus indisponible : ${texteErreur(error)}'),
-        ),
-      );
-    }
-  }
-
-  Future<void> _envoyerRecu(Map<String, dynamic> commande) async {
-    final id = commande['id'].toString();
-    if (_recusEnCours.contains(id)) return;
-    setState(() => _recusEnCours.add(id));
-    try {
-      await envoyerRecuClient(context, id);
-    } finally {
-      if (mounted) setState(() => _recusEnCours.remove(id));
     }
   }
 
@@ -4331,22 +4302,6 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                 ? null
                 : () => _restaurerCommande(commande),
             icon: const Icon(Icons.restore),
-          ),
-        if (const {
-          'PROPRIETAIRE',
-          'GESTIONNAIRE',
-          'VENDEUR',
-          'ADMINISTRATEUR',
-        }.contains(widget.role))
-          IconButton(
-            tooltip: 'Envoyer le reçu au client',
-            visualDensity: VisualDensity.compact,
-            onPressed:
-                !_recusDisponibles.contains(commande['id'].toString()) ||
-                    _recusEnCours.contains(commande['id'].toString())
-                ? null
-                : () => _envoyerRecu(commande),
-            icon: const Icon(Icons.send_outlined),
           ),
         if (const {
           'PROPRIETAIRE',
@@ -4734,12 +4689,18 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     final placerCommande = MediaQuery.sizeOf(context).width >= 900
         ? FilledButton.icon(
             style: FilledButton.styleFrom(
-              backgroundColor: vertC,
-              foregroundColor: Colors.white,
+              backgroundColor: Colors.white,
+              foregroundColor: bleuNuit,
+              shape: const StadiumBorder(),
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
             ),
             onPressed: _nouvelleCommande,
-            icon: const Icon(Icons.add_shopping_cart),
-            label: const Text('Placer une commande'),
+            icon: const Icon(Icons.add_shopping_cart, size: 18),
+            label: const Text(
+              'Placer une commande',
+              style: TextStyle(fontSize: 12),
+            ),
           )
         : IconButton(
             tooltip: 'Placer une commande',
@@ -5666,7 +5627,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   Map<String, dynamic>? _suivi;
   String? _monId;
   final Map<String, TextEditingController> _prixControllers = {};
-  final Map<String, String> _prixConfirmes = {};
+  final Map<String, int> _prixValides = {};
+  String? _prixEnSaisie;
   Map<String, double> _remisesNouveauxArticles = {};
   final Set<String> _assignees = {};
   bool _chargement = true;
@@ -5727,36 +5689,58 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   Widget _champPrixVenteAvecValidation(Map<String, dynamic> ligne) {
     final id = ligne['id'].toString();
     final controleur = _prixControllers[id]!;
-    final catalogue =
-        produitCatalogueParCode(ligne['code']?.toString())?.prixVente ??
-        ligne['prix_unitaire'] as int;
     final saisi = int.tryParse(controleur.text.trim());
-    final couleur = saisi == null || saisi < catalogue
-        ? rougeC
-        : saisi > catalogue
+    final modifie = saisi != ligne['prix_unitaire'];
+    final valide = modifie && saisi != null && _prixValides[id] == saisi;
+    final verrouille = modifie && _prixEnSaisie != id;
+    final couleur = !modifie
+        ? Colors.amber
+        : valide
         ? vertC
-        : Colors.amber;
+        : rougeC;
     final bordure = OutlineInputBorder(
       borderSide: BorderSide(color: couleur, width: 2),
     );
+    final actif = !_actionEnCours && !_commandePayee;
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          TextFormField(
-            key: ValueKey('prix-validation-$id'),
-            controller: controleur,
-            enabled: !_actionEnCours && !_commandePayee,
-            onChanged: (_) => setState(() {}),
-            keyboardType: TextInputType.number,
-            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-            decoration: InputDecoration(
-              labelText: 'Prix de vente',
-              suffixText: 'FCFA',
-              enabledBorder: bordure,
-              focusedBorder: bordure,
-              isDense: true,
+          Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onFocusChange: (focus) {
+              if (!focus && _prixEnSaisie == id && mounted) {
+                setState(() => _prixEnSaisie = null);
+              }
+            },
+            child: TextFormField(
+              key: ValueKey('prix-validation-$id'),
+              controller: controleur,
+              enabled: actif,
+              readOnly: verrouille,
+              onChanged: (_) => setState(() => _prixEnSaisie = id),
+              onFieldSubmitted: (_) => setState(() => _prixEnSaisie = null),
+              onTapOutside: (_) =>
+                  FocusManager.instance.primaryFocus?.unfocus(),
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              decoration: InputDecoration(
+                labelText: 'Prix de vente',
+                suffixText: 'FCFA',
+                helperText: !modifie
+                    ? null
+                    : valide
+                    ? 'Prix validé'
+                    : 'Validation obligatoire (✓) ou rejet (✕)',
+                filled: verrouille,
+                fillColor: couleur.withValues(alpha: 0.08),
+                enabledBorder: bordure,
+                focusedBorder: bordure,
+                disabledBorder: bordure,
+                isDense: true,
+              ),
             ),
           ),
           Wrap(
@@ -5764,27 +5748,72 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
             children: [
               IconButton(
                 tooltip: 'Valider le prix saisi',
-                onPressed: _actionEnCours || _commandePayee || saisi == null
-                    ? null
-                    : () => setState(() {
-                        _prixConfirmes[id] = controleur.text;
-                        FocusScope.of(context).unfocus();
-                      }),
-                icon: const Icon(Icons.check_circle, color: vertC),
+                onPressed: actif && modifie && !valide && saisi != null
+                    ? () => _deciderPrix(ligne, accepte: true)
+                    : null,
+                icon: const Icon(Icons.check_circle),
+                color: vertC,
               ),
               IconButton(
-                tooltip: 'Annuler la modification du prix',
-                onPressed: _actionEnCours || _commandePayee
-                    ? null
-                    : () =>
-                          setState(() => controleur.text = _prixConfirmes[id]!),
-                icon: const Icon(Icons.cancel, color: rougeC),
+                tooltip: 'Rejeter le prix saisi',
+                onPressed: actif && modifie
+                    ? () => _deciderPrix(ligne, accepte: false)
+                    : null,
+                icon: const Icon(Icons.cancel),
+                color: rougeC,
               ),
             ],
           ),
         ],
       ),
     );
+  }
+
+  Future<void> _deciderPrix(
+    Map<String, dynamic> ligne, {
+    required bool accepte,
+  }) async {
+    final id = ligne['id'].toString();
+    final controleur = _prixControllers[id]!;
+    final prix = int.tryParse(controleur.text.trim());
+    if (accepte && prix == null) return;
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _actionEnCours = true;
+      _prixEnSaisie = null;
+    });
+    try {
+      // Un article ajouté sur cette page n'existe en base qu'après validation.
+      if (ligne['_quantite_initiale'] != null) {
+        widget.commande['updated_at'] = await Supa.deciderPrixLigneVente(
+          ligneId: id,
+          accepte: accepte,
+          prix: prix,
+        );
+      }
+      if (!mounted) return;
+      setState(() {
+        if (accepte) {
+          _prixValides[id] = prix!;
+          ligne['prix_a_valider'] = prix;
+        } else {
+          _prixValides.remove(id);
+          ligne['prix_a_valider'] = ligne['prix_unitaire'];
+          controleur.text = '${ligne['prix_unitaire']}';
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible d’enregistrer la décision : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _actionEnCours = false);
+    }
   }
 
   int? get _montantValidation => _montantArticlesCommande(validerPrix: true);
@@ -6293,7 +6322,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
             id,
             () => TextEditingController(text: '$prix'),
           );
-          _prixConfirmes.putIfAbsent(id, () => '$prix');
+          if (ligne['prix_valide'] case final int valide) {
+            _prixValides.putIfAbsent(id, () => valide);
+          }
         }
         _chargement = false;
       });
@@ -6485,7 +6516,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       _prixControllers[id] = TextEditingController(
         text: produit.prixVente.toString(),
       );
-      _prixConfirmes[id] = produit.prixVente.toString();
     });
   }
 
@@ -6555,6 +6585,17 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Entrez un prix valide pour ${ligne['produit']}.'),
+          ),
+        );
+        return;
+      }
+      if (prix != ligne['prix_unitaire'] &&
+          _prixValides[ligne['id'].toString()] != prix) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Validez (✓) ou rejetez (✕) le prix de ${ligne['produit']}.',
+            ),
           ),
         );
         return;
@@ -8371,7 +8412,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                 );
                                 final id = ligne['id'].toString();
                                 _prixControllers.remove(id)?.dispose();
-                                _prixConfirmes.remove(id);
+                                _prixValides.remove(id);
                               });
                             },
                     ),
@@ -8922,7 +8963,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                                             _prixControllers
                                                 .remove(id)
                                                 ?.dispose();
-                                            _prixConfirmes.remove(id);
+                                            _prixValides.remove(id);
                                           });
                                         },
                                 ),
