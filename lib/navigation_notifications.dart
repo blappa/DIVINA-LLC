@@ -1,16 +1,19 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'commandes_vente.dart';
 import 'commandes_fournisseur.dart';
+import 'demandes_publicitaires.dart';
 import 'approvisionnement.dart';
 import 'livreur.dart';
 import 'messages_erreur.dart';
 import 'notification_service.dart';
 import 'push_service.dart';
 import 'notifications_employes.dart';
+import 'notifications_demandes_code_barres.dart';
 import 'reimpression_etiquettes.dart';
 import 'simulation_objectif.dart';
 import 'supabase_service.dart';
@@ -34,6 +37,11 @@ class NavigationNotifications extends StatefulWidget {
 class _NavigationNotificationsState extends State<NavigationNotifications>
     with WidgetsBindingObserver {
   late final void Function(String) _gestionnaire;
+  final _demandesSignalees = <String>{};
+  final _publicitesSignalees = <String>{};
+  Timer? _timerDemandes;
+  bool _synchronisationDemandesEnCours = false;
+  bool _synchronisationPublicitesEnCours = false;
 
   @override
   void initState() {
@@ -43,8 +51,12 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         NotificationService.definirGestionnaire(_gestionnaire);
-        unawaited(_activerPush());
+        unawaited(_activerEtSynchroniser());
       }
+    });
+    _timerDemandes = Timer.periodic(const Duration(minutes: 1), (_) {
+      unawaited(_synchroniserDemandesCodeBarres());
+      unawaited(_synchroniserDemandesPublicitaires());
     });
   }
 
@@ -67,14 +79,134 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
     }
   }
 
+  Future<void> _activerEtSynchroniser() async {
+    await _activerPush();
+    if (mounted) {
+      await Future.wait([
+        _synchroniserDemandesCodeBarres(),
+        _synchroniserDemandesPublicitaires(),
+      ]);
+    }
+  }
+
+  Future<void> _synchroniserDemandesPublicitaires() async {
+    if (_synchronisationPublicitesEnCours) return;
+    final mobile =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+    if (mobile) return;
+    _synchronisationPublicitesEnCours = true;
+    try {
+      final notifications = await Supa.getNotificationsDemandesPublicitaires(
+        nonLues: true,
+      );
+      if (!mounted) return;
+      final nouvelles = notifications
+          .where((n) => !_publicitesSignalees.contains(n['id']))
+          .toList();
+      if (nouvelles.isNotEmpty) {
+        _publicitesSignalees.addAll(nouvelles.map((n) => n['id'] as String));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('${nouvelles.length} nouvelle(s) demande(s) client.'),
+            action: SnackBarAction(
+              label: 'VOIR',
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) =>
+                      const NotificationsDemandesPublicitairesPage(),
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      debugPrint('Échec de synchronisation des demandes clients : $error');
+    } finally {
+      _synchronisationPublicitesEnCours = false;
+    }
+  }
+
+  Future<void> _synchroniserDemandesCodeBarres() async {
+    if (_synchronisationDemandesEnCours) return;
+    _synchronisationDemandesEnCours = true;
+    try {
+      final notifications = await Supa.getNotificationsDemandesCodeBarres(
+        nonLues: true,
+      );
+      if (!mounted) return;
+      final mobile =
+          !kIsWeb &&
+          (defaultTargetPlatform == TargetPlatform.android ||
+              defaultTargetPlatform == TargetPlatform.iOS);
+      if (!mobile) {
+        final nouvelles = notifications
+            .where(
+              (n) =>
+                  n['lue_le'] == null && !_demandesSignalees.contains(n['id']),
+            )
+            .toList();
+        if (nouvelles.isNotEmpty) {
+          _demandesSignalees.addAll(nouvelles.map((n) => n['id'] as String));
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                '${nouvelles.length} demande(s) de code-barres non lue(s).',
+              ),
+              action: SnackBarAction(
+                label: 'VOIR',
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        NotificationsDemandesCodeBarresPage(role: widget.role),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        return;
+      }
+      for (final notification in notifications) {
+        if (!mounted) return;
+        if (notification['notifie_le'] != null ||
+            notification['lue_le'] != null) {
+          continue;
+        }
+        final id = notification['id'] as String;
+        if (await PushService.estCouvert(id, 'demande_code_barres')) continue;
+        await NotificationService.afficher(
+          id: id.hashCode,
+          tag: id,
+          titre: 'Demande de code-barres',
+          message:
+              '${notification['demandeur_nom']} · ${notification['produit']}',
+          payload: jsonEncode({'type': 'demande_code_barres', 'id': id}),
+        );
+        await Supa.marquerNotificationDemandeCodeBarres(id, lue: false);
+      }
+    } catch (error) {
+      debugPrint(
+        'Échec de synchronisation des demandes de code-barres : $error',
+      );
+    } finally {
+      _synchronisationDemandesEnCours = false;
+    }
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_activerPush());
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_activerEtSynchroniser());
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _timerDemandes?.cancel();
     NotificationService.retirerGestionnaire(_gestionnaire);
     super.dispose();
   }
@@ -190,6 +322,24 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
         destination = NotificationsEmployePage(
           role: widget.role,
           notificationInitialeId: id,
+        );
+      } else if (type == 'demande_code_barres') {
+        destination = NotificationsDemandesCodeBarresPage(
+          role: widget.role,
+          notificationInitialeId: id,
+        );
+      } else if (type == 'demande_publicite') {
+        final notification = await Supa.client
+            .from('notifications_demandes_publicitaires')
+            .select('demande_id')
+            .eq('id', id)
+            .maybeSingle();
+        if (notification == null || notification['demande_id'] is! String) {
+          throw StateError('Notification introuvable ou inaccessible.');
+        }
+        await Supa.lireNotificationDemandePublicitaire(id);
+        destination = DemandePublicitairePage(
+          demandeId: notification['demande_id'] as String,
         );
       } else if (type == 'depense' || type == 'depense_partagee') {
         if (type == 'depense_partagee' &&

@@ -1,7 +1,11 @@
 type Scenario = {
-  ownerGroup?: string;
+  callerRole?: string;
+  callerInactive?: boolean;
+  role?: string;
   existingGroup?: string;
   existing?: boolean;
+  inactiveGroup?: boolean;
+  groupBecomesInactive?: boolean;
   invitationFails?: boolean;
   profileFails?: boolean;
 };
@@ -51,14 +55,21 @@ globalThis.fetch = async (input, init) => {
     if (request.method === "DELETE") deletionCount++;
     return json({});
   }
-  if (url.pathname === "/rest/v1/groupes") return json([{ id: "group-a" }]);
+  if (url.pathname === "/rest/v1/groupes") {
+    const id = url.searchParams.get("id")?.replace(/^eq\./, "");
+    return json(
+      id === "group-a" || id === "group-b"
+        ? [{ id, actif: !scenario.inactiveGroup }]
+        : [],
+    );
+  }
   if (url.pathname === "/rest/v1/employes" && request.method === "GET") {
     if (url.searchParams.has("auth_user_id")) {
       return json([{
         id: "owner",
-        role: "PROPRIETAIRE",
-        actif: true,
-        groupe_id: scenario.ownerGroup ?? null,
+        role: scenario.callerRole ?? "ADMINISTRATEUR",
+        actif: !scenario.callerInactive,
+        groupe_id: null,
       }]);
     }
     if (url.searchParams.has("email")) return json([]);
@@ -80,6 +91,12 @@ globalThis.fetch = async (input, init) => {
     (request.method === "POST" || request.method === "PATCH")
   ) {
     profile = await request.json();
+    if (scenario.groupBecomesInactive) {
+      return json({
+        code: "55000",
+        message: "Ce groupe est désactivé : affectation impossible",
+      }, 400);
+    }
     return scenario.profileFails
       ? json({ code: "23514", message: "Profil invalide" }, 400)
       : json({ id: scenario.existing ? "existing" : "new", ...profile });
@@ -109,7 +126,7 @@ async function submit(current: Scenario, group: string | null) {
         prenom: "Alice",
         nom: "Martin",
         email: "alice@example.invalid",
-        role: "GESTIONNAIRE",
+        role: current.role ?? "GESTIONNAIRE",
         groupe_id: group,
         ...(current.existing ? { employe_id: "existing" } : {}),
       }),
@@ -119,43 +136,92 @@ async function submit(current: Scenario, group: string | null) {
 }
 
 Deno.test({
-  name: "création du gestionnaire : groupe, autorisation et reprise",
+  name: "création par administrateur : groupe obligatoire et reprise",
   sanitizeOps: false,
   sanitizeResources: false,
   async fn() {
     try {
-      let result = await submit({}, null);
+      for (
+        const role of ["VENDEUR", "GESTIONNAIRE", "PROPRIETAIRE", "LIVREUR"]
+      ) {
+        let result = await submit({ role }, null);
+        assert(
+          result.status === 400 && invitationCount === 0,
+          `Groupe obligatoire : ${role}`,
+        );
+        result = await submit({ role }, "group-a");
+        assert(result.status === 201, `Création ${role} : ${result.status}`);
+        assert(
+          profile?.groupe_id === "group-a",
+          `Groupe non enregistré : ${role}`,
+        );
+        assert(invitationCount === 1, `Invitation non créée : ${role}`);
+      }
+
+      for (
+        const callerRole of [
+          "PROPRIETAIRE",
+          "GESTIONNAIRE",
+          "VENDEUR",
+          "LIVREUR",
+        ]
+      ) {
+        const result = await submit({ callerRole }, "group-a");
+        assert(
+          result.status === 403 && invitationCount === 0,
+          `Création interdite : ${callerRole}`,
+        );
+      }
+      let result = await submit({ callerInactive: true }, "group-a");
+      assert(
+        result.status === 403 && invitationCount === 0,
+        "Administrateur inactif interdit",
+      );
+      result = await submit({}, "group-missing");
       assert(
         result.status === 400 && invitationCount === 0,
-        "Groupe obligatoire",
+        "Groupe inexistant interdit",
       );
-
-      result = await submit({}, "group-a");
-      assert(result.status === 201, `Création globale : ${result.status}`);
-      assert(profile?.groupe_id === "group-a", "Groupe non enregistré");
-      assert(invitationCount === 1, "Invitation non créée");
-
-      result = await submit({ ownerGroup: "group-a" }, "group-a");
+      result = await submit({ inactiveGroup: true }, "group-a");
       assert(
-        result.status === 403 && invitationCount === 0,
-        "Création interdite",
+        result.status === 409 && invitationCount === 0,
+        "Nouvelle affectation dans un groupe désactivé interdite",
       );
-
       result = await submit(
-        { ownerGroup: "group-a", existing: true, existingGroup: "group-a" },
-        "group-a",
-      );
-      assert(result.status === 201, "Reprise du profil du même groupe");
-      assert(profile?.groupe_id === "group-a", "Groupe existant non conservé");
-
-      result = await submit(
-        { ownerGroup: "group-a", existing: true, existingGroup: "group-b" },
+        { existing: true, existingGroup: "group-a", inactiveGroup: true },
         "group-a",
       );
       assert(
-        result.status === 403 && invitationCount === 0,
-        "Autre groupe interdit",
+        result.status === 201,
+        "Compte existant conservé dans son groupe désactivé",
       );
+      result = await submit(
+        { existing: true, existingGroup: "group-a", inactiveGroup: true },
+        "group-b",
+      );
+      assert(
+        result.status === 409 && invitationCount === 0,
+        "Transfert vers un groupe désactivé interdit",
+      );
+      result = await submit({ groupBecomesInactive: true }, "group-a");
+      assert(
+        result.status === 409 && deletionCount === 1,
+        "Désactivation concurrente : invitation annulée",
+      );
+      result = await submit(
+        { invitationFails: true, groupBecomesInactive: true },
+        "group-a",
+      );
+      assert(
+        result.status === 409,
+        "Désactivation concurrente sans invitation : profil refusé",
+      );
+      result = await submit(
+        { existing: true, existingGroup: "group-a" },
+        "group-b",
+      );
+      assert(result.status === 201, "Reprise du profil existant");
+      assert(profile?.groupe_id === "group-b", "Nouveau groupe non enregistré");
 
       result = await submit({ invitationFails: true }, "group-a");
       assert(

@@ -83,6 +83,7 @@ void main() {
 
   Widget page() => MaterialApp(
     home: PageEmployes(
+      administrateur: true,
       employes: () => employes,
       libellesGroupes: () => const {},
       onNouveau: () async {},
@@ -90,6 +91,110 @@ void main() {
       onAction: (_, _) async {},
     ),
   );
+
+  for (final largeur in [390.0, 1280.0]) {
+    testWidgets('Mes employés limite le groupe et les actions à $largeur px', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(largeur, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      var modifications = 0;
+      final personnes = [
+        Employe(
+          id: 'manager-a',
+          prenom: 'Membre',
+          nom: 'Groupe A',
+          email: 'a@example.invalid',
+          role: 'GESTIONNAIRE',
+          actif: true,
+          dateEntree: '',
+          groupeId: 'a',
+        ),
+        Employe(
+          id: 'manager-b',
+          prenom: 'Membre',
+          nom: 'Groupe B',
+          email: 'b@example.invalid',
+          role: 'GESTIONNAIRE',
+          actif: true,
+          dateEntree: '',
+          groupeId: 'b',
+        ),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: PageEmployes(
+            administrateur: false,
+            groupeProprietaire: 'a',
+            employes: () => personnes,
+            libellesGroupes: () => {'a': 'A', 'b': 'B'},
+            onNouveau: () async {},
+            onModifier: (_) async {
+              modifications++;
+            },
+            onAction: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Mes employés'), findsOneWidget);
+      expect(find.text('Membre Groupe A'), findsOneWidget);
+      expect(find.text('Membre Groupe B'), findsNothing);
+      expect(find.text('NOUVEL EMPLOYÉ'), findsNothing);
+      expect(find.byTooltip('Modifier l’employé'), findsNothing);
+      await tester.tap(find.text('Membre Groupe A'));
+      await tester.pumpAndSettle();
+      expect(modifications, 0);
+      await tester.tap(find.byTooltip('Autres actions'));
+      await tester.pumpAndSettle();
+      expect(find.text('Bloquer'), findsOneWidget);
+      expect(find.text('Accès aux livraisons'), findsOneWidget);
+      expect(find.text('Modifier'), findsNothing);
+      expect(find.text('Réinitialiser le mot de passe'), findsNothing);
+    });
+  }
+
+  testWidgets('seul administrateur peut gérer le compte propriétaire', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final proprietaire = Employe(
+      id: 'owner-a',
+      prenom: 'Propriétaire',
+      nom: 'A',
+      email: 'owner@example.invalid',
+      role: 'PROPRIETAIRE',
+      actif: false,
+      dateEntree: '',
+      groupeId: 'a',
+    );
+    Widget vue(bool administrateur) => MaterialApp(
+      home: PageEmployes(
+        administrateur: administrateur,
+        groupeProprietaire: administrateur ? null : 'a',
+        employes: () => [proprietaire],
+        libellesGroupes: () => {'a': 'A'},
+        onNouveau: () async {},
+        onModifier: (_) async {},
+        onAction: (_, _) async {},
+      ),
+    );
+    await tester.pumpWidget(vue(false));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Autres actions'), findsNothing);
+    expect(find.byTooltip('Modifier l’employé'), findsNothing);
+    await tester.pumpWidget(vue(true));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Autres actions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Activer'), findsOneWidget);
+    expect(find.text('Réinitialiser le mot de passe'), findsOneWidget);
+  });
 
   testWidgets('affiche le tableau desktop et filtre les propriétaires', (
     tester,

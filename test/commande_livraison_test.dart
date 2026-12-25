@@ -903,6 +903,31 @@ void main() {
       commandeSupprimable({'cree_le': '2025-12-01T00:00:00Z'}, now),
       isTrue,
     );
+    for (final statut in ['A_VALIDER', 'ANNULEE']) {
+      expect(
+        commandeSupprimable({
+          'cree_le': '2026-12-01T00:00:00Z',
+          'archive_le': '2026-12-02T00:00:00Z',
+          'statut': statut,
+        }, now),
+        isTrue,
+      );
+      expect(
+        commandeSupprimable({
+          'cree_le': '2026-12-01T00:00:00Z',
+          'statut': statut,
+        }, now),
+        isFalse,
+      );
+    }
+    expect(
+      commandeSupprimable({
+        'cree_le': '2026-12-01T00:00:00Z',
+        'archive_le': '2026-12-02T00:00:00Z',
+        'statut': 'EN_ATTENTE',
+      }, now),
+      isFalse,
+    );
     final depense = {'date_depense': '2026-06-01'};
     expect(depenseSupprimable(depense, now), isTrue);
     expect(depenseSupprimable({'date_depense': '2026-07-01'}, now), isFalse);

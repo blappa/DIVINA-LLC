@@ -16,13 +16,17 @@ class PageEmployes extends StatefulWidget {
     required this.onNouveau,
     required this.onModifier,
     required this.onAction,
-  });
+    required this.administrateur,
+    this.groupeProprietaire,
+  }) : assert(administrateur || groupeProprietaire != null);
 
   final List<Employe> Function() employes;
   final Map<String, String> Function() libellesGroupes;
   final Future<void> Function() onNouveau;
   final Future<void> Function(Employe) onModifier;
   final Future<void> Function(String action, Employe personne) onAction;
+  final bool administrateur;
+  final String? groupeProprietaire;
 
   @override
   State<PageEmployes> createState() => _PageEmployesState();
@@ -35,9 +39,11 @@ class _PageEmployesState extends State<PageEmployes> {
 
   static const _roles = [
     ('TOUS', 'Tous'),
+    ('ADMINISTRATEUR', 'Administrateur'),
     ('PROPRIETAIRE', 'Propriétaire'),
     ('GESTIONNAIRE', 'Gestionnaire'),
     ('VENDEUR', 'Vendeur'),
+    ('LIVREUR', 'Livreur'),
   ];
 
   Future<void> _executer(Future<void> Function() action) async {
@@ -72,7 +78,12 @@ class _PageEmployesState extends State<PageEmployes> {
   Widget build(BuildContext context) {
     final libelles = widget.libellesGroupes();
     final recherche = _recherche.trim().toLowerCase();
-    final liste = widget.employes().where((employe) {
+    final tousLesEmployes = widget.employes().where((employe) {
+      return widget.administrateur ||
+          (widget.groupeProprietaire != null &&
+              employe.groupeId == widget.groupeProprietaire);
+    }).toList();
+    final liste = tousLesEmployes.where((employe) {
       final nomComplet = '${employe.prenom} ${employe.nom}'.toLowerCase();
       return (_role == 'TOUS' || employe.role == _role) &&
           correspondGroupe(_groupe, employe.groupeId) &&
@@ -81,7 +92,6 @@ class _PageEmployesState extends State<PageEmployes> {
               employe.email.toLowerCase().contains(recherche));
     }).toList();
 
-    final tousLesEmployes = widget.employes();
     final proprietaires = tousLesEmployes
         .where((employe) => employe.role == 'PROPRIETAIRE')
         .length;
@@ -120,35 +130,36 @@ class _PageEmployesState extends State<PageEmployes> {
                         ),
                         const Icon(Icons.groups_outlined, color: bleuNuit),
                         const SizedBox(width: 10),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'Employés',
-                            style: TextStyle(
+                            widget.administrateur ? 'Employés' : 'Mes employés',
+                            style: const TextStyle(
                               color: bleuNuit,
                               fontSize: 20,
                               fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
-                        FilledButton.icon(
-                          onPressed: () => _executer(widget.onNouveau),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: rougeC,
-                            foregroundColor: Colors.white,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 12,
+                        if (widget.administrateur)
+                          FilledButton.icon(
+                            onPressed: () => _executer(widget.onNouveau),
+                            style: FilledButton.styleFrom(
+                              backgroundColor: rougeC,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 12,
+                              ),
+                            ),
+                            icon: const Icon(Icons.add, size: 18),
+                            label: const Text(
+                              'NOUVEL EMPLOYÉ',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
                           ),
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text(
-                            'NOUVEL EMPLOYÉ',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
                       ],
                     ),
                   ),
@@ -302,6 +313,7 @@ class _PageEmployesState extends State<PageEmployes> {
       child: FiltreGroupe(
         valeur: _groupe,
         onChanged: (value) => setState(() => _groupe = value),
+        visible: widget.administrateur,
       ),
     );
 
@@ -366,7 +378,9 @@ class _PageEmployesState extends State<PageEmployes> {
                 cells: [
                   DataCell(
                     InkWell(
-                      onTap: () => _executer(() => widget.onModifier(personne)),
+                      onTap: widget.administrateur
+                          ? () => _executer(() => widget.onModifier(personne))
+                          : null,
                       child: SizedBox(
                         width: 250,
                         child: Row(
@@ -468,8 +482,9 @@ class _PageEmployesState extends State<PageEmployes> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: InkWell(
-                        onTap: () =>
-                            _executer(() => widget.onModifier(personne)),
+                        onTap: widget.administrateur
+                            ? () => _executer(() => widget.onModifier(personne))
+                            : null,
                         child: Text(
                           '${personne.prenom} ${personne.nom}',
                           style: const TextStyle(
@@ -546,36 +561,41 @@ class _PageEmployesState extends State<PageEmployes> {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        IconButton(
-          tooltip: 'Modifier l’employé',
-          visualDensity: VisualDensity.compact,
-          iconSize: 19,
-          onPressed: () => _executer(() => widget.onModifier(personne)),
-          icon: const Icon(Icons.edit_outlined),
-        ),
-        PopupMenuButton<String>(
-          tooltip: 'Autres actions',
-          padding: EdgeInsets.zero,
-          onSelected: (action) =>
-              _executer(() => widget.onAction(action, personne)),
-          itemBuilder: (context) => [
-            if (personne.role != 'PROPRIETAIRE')
-              const PopupMenuItem(
-                value: 'livraisons',
-                child: Text('Accès aux livraisons'),
-              ),
-            PopupMenuItem(
-              value: 'basculer_acces',
-              child: Text(personne.actif ? 'Bloquer' : 'Activer'),
-            ),
-            const PopupMenuItem(
-              value: 'reinitialiser',
-              child: Text('Réinitialiser le mot de passe'),
-            ),
-            const PopupMenuItem(value: 'modifier', child: Text('Modifier')),
-          ],
-          icon: const Icon(Icons.more_vert),
-        ),
+        if (widget.administrateur)
+          IconButton(
+            tooltip: 'Modifier l’employé',
+            visualDensity: VisualDensity.compact,
+            iconSize: 19,
+            onPressed: () => _executer(() => widget.onModifier(personne)),
+            icon: const Icon(Icons.edit_outlined),
+          ),
+        if (widget.administrateur || personne.role != 'PROPRIETAIRE')
+          PopupMenuButton<String>(
+            tooltip: 'Autres actions',
+            padding: EdgeInsets.zero,
+            onSelected: (action) =>
+                _executer(() => widget.onAction(action, personne)),
+            itemBuilder: (context) => [
+              if (personne.role != 'PROPRIETAIRE')
+                const PopupMenuItem(
+                  value: 'livraisons',
+                  child: Text('Accès aux livraisons'),
+                ),
+              if (widget.administrateur || personne.role != 'PROPRIETAIRE')
+                PopupMenuItem(
+                  value: 'basculer_acces',
+                  child: Text(personne.actif ? 'Bloquer' : 'Activer'),
+                ),
+              if (widget.administrateur) ...[
+                const PopupMenuItem(
+                  value: 'reinitialiser',
+                  child: Text('Réinitialiser le mot de passe'),
+                ),
+                const PopupMenuItem(value: 'modifier', child: Text('Modifier')),
+              ],
+            ],
+            icon: const Icon(Icons.more_vert),
+          ),
       ],
     );
   }
@@ -641,6 +661,7 @@ class _PageEmployesState extends State<PageEmployes> {
   }
 
   Color _couleurRole(String role) => switch (role) {
+    'ADMINISTRATEUR' => Colors.black,
     'PROPRIETAIRE' => const Color(0xFF7C3AED),
     'GESTIONNAIRE' => const Color(0xFF2563EB),
     'VENDEUR' => const Color(0xFF059669),
@@ -648,6 +669,8 @@ class _PageEmployesState extends State<PageEmployes> {
   };
 
   String _libelleRole(String role) => switch (role) {
+    'ADMINISTRATEUR' => 'Administrateur',
+    'LIVREUR' => 'Livreur',
     'PROPRIETAIRE' => 'Propriétaire',
     'GESTIONNAIRE' => 'Gestionnaire',
     'VENDEUR' => 'Vendeur',

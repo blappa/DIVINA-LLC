@@ -62,6 +62,18 @@ class _ReconnaissancePhotoTest extends ReconnaissancePhoto {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  const utilisateurId = '00000000-0000-4000-8000-000000000101';
+  const proprietaire = {
+    'id': 'proprietaire-test',
+    'prenom': 'Test',
+    'nom': 'Proprietaire',
+    'email': 'test@example.invalid',
+    'role': 'PROPRIETAIRE',
+    'actif': true,
+    'date_entree': '2026-01-01',
+    'auth_user_id': utilisateurId,
+    'groupe_id': null,
+  };
   final stocks = <String, int>{};
   final remises = <Map<String, dynamic>>[];
   Map<String, dynamic>? modification;
@@ -79,9 +91,43 @@ void main() {
     await Supabase.initialize(
       url: 'https://example.invalid',
       publishableKey: 'test-key',
-      accessToken: () async => 'test-token',
-      authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
+      authOptions: FlutterAuthClientOptions(
+        pkceAsyncStorage: _StockageTest(),
+        persistSession: false,
+        detectSessionInUri: false,
+      ),
       httpClient: MockClient((request) async {
+        if (request.url.path == '/auth/v1/token') {
+          final payload = base64Url
+              .encode(
+                utf8.encode(
+                  jsonEncode({
+                    'sub': utilisateurId,
+                    'exp': DateTime.now().millisecondsSinceEpoch ~/ 1000 + 3600,
+                  }),
+                ),
+              )
+              .replaceAll('=', '');
+          return http.Response(
+            jsonEncode({
+              'access_token': 'eyJhbGciOiJub25lIn0.$payload.test',
+              'refresh_token': 'refresh-token',
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'user': {
+                'id': utilisateurId,
+                'aud': 'authenticated',
+                'role': 'authenticated',
+                'app_metadata': <String, dynamic>{},
+                'user_metadata': <String, dynamic>{},
+                'created_at': '2026-01-01T00:00:00Z',
+              },
+            }),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path ==
             '/rest/v1/rpc/modifier_commande_vente_en_attente') {
           modification = Map<String, dynamic>.from(
@@ -166,8 +212,15 @@ void main() {
             },
           );
         }
-        if (request.url.path == '/rest/v1/employes' ||
-            request.url.path == '/rest/v1/rpc/obtenir_groupes_entites') {
+        if (request.url.path == '/rest/v1/employes') {
+          return http.Response(
+            jsonEncode([proprietaire]),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/obtenir_groupes_entites') {
           return http.Response(
             '[]',
             200,
@@ -188,6 +241,10 @@ void main() {
         }
         throw StateError('Requête inattendue : ${request.url.path}');
       }),
+    );
+    await Supabase.instance.client.auth.signInWithPassword(
+      email: 'test@example.invalid',
+      password: 'test-password',
     );
   });
 
@@ -509,7 +566,7 @@ void main() {
         findsOneWidget,
       );
       final prices = _champsPrixVente();
-      expect(prices, role == 'PROPRIETAIRE' ? findsNWidgets(2) : findsNothing);
+      expect(prices, findsNWidgets(2));
       final ajouterUnite = find.byTooltip('Ajouter une unité').last;
       await tester.ensureVisible(ajouterUnite);
       await tester.pumpAndSettle();
@@ -1110,7 +1167,7 @@ void main() {
 
   for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
     testWidgets(
-      'total fixe de la commande $role avec prix proposé, remise et livraison',
+      'total de la commande $role avec prix proposé, remise et livraison',
       (tester) async {
         final produits = Donnees.produits;
         addTearDown(() => Donnees.produits = produits);
@@ -1141,10 +1198,16 @@ void main() {
         expect(find.text('2000 FCFA'), findsOneWidget);
         await tester.enterText(_champsPrixVente(), '450');
         await tester.pump();
-        expect(find.text('2000 FCFA'), findsOneWidget);
+        expect(
+          find.text(role == 'PROPRIETAIRE' ? '2000 FCFA' : '1920 FCFA'),
+          findsOneWidget,
+        );
         await tester.enterText(_champsPrixVente(), '375');
         await tester.pump();
-        expect(find.text('2000 FCFA'), findsOneWidget);
+        expect(
+          find.text(role == 'PROPRIETAIRE' ? '2000 FCFA' : '1800 FCFA'),
+          findsOneWidget,
+        );
       },
     );
   }
@@ -1190,11 +1253,12 @@ void main() {
           .labelText,
       isNull,
     );
-    expect(find.byIcon(Icons.check_circle), findsNothing);
+    expect(find.byTooltip('Valider le prix saisi'), findsOneWidget);
+    expect(find.byTooltip('Annuler la modification du prix'), findsOneWidget);
     await tester.enterText(prixClient, '450');
     await tester.pump();
     expect(find.text('450'), findsOneWidget);
-    expect(find.text('1000 FCFA'), findsWidgets);
+    expect(find.text('900 FCFA'), findsWidgets);
     await tester.enterText(prixClient, '0');
     await tester.pump();
     expect(
@@ -1202,7 +1266,7 @@ void main() {
       findsOneWidget,
     );
 
-    expect(find.text('1000 FCFA'), findsWidgets);
+    expect(find.text('0 FCFA'), findsWidgets);
     await tester.enterText(prixClient, '');
     await tester.pump();
     expect(find.text('1000 FCFA'), findsWidgets);

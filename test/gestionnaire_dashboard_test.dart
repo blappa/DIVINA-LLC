@@ -173,6 +173,8 @@ void main() {
   const lienTest =
       'https://example.invalid/auth/v1/verify?token=test&type=invite';
   var invitationManuelle = false;
+  var roleInvitation = 'GESTIONNAIRE';
+  var groupesIndisponibles = false;
   var affectations = 0;
   final modificationsGroupe = <Map<String, dynamic>>[];
   var echecModificationGroupe = false;
@@ -404,7 +406,16 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
-        if (invitationManuelle && request.url.path == '/rest/v1/groupes') {
+        if ((invitationManuelle || invitationIndisponible) &&
+            request.url.path == '/rest/v1/groupes') {
+          if (groupesIndisponibles) {
+            return http.Response(
+              '{"message":"Groupes indisponibles"}',
+              403,
+              request: request,
+              headers: {'content-type': 'application/json'},
+            );
+          }
           return http.Response(
             '[{"id":"groupe-a","label":"A","description":""}]',
             200,
@@ -444,7 +455,7 @@ void main() {
           final saisie = jsonDecode(request.body) as Map<String, dynamic>;
           expect(saisie['invitation_mode'], 'manual');
           if (invitationManuelle) {
-            expect(saisie['role'], 'GESTIONNAIRE');
+            expect(saisie['role'], roleInvitation);
             expect(saisie['groupe_id'], 'groupe-a');
             return http.Response(
               jsonEncode({
@@ -520,11 +531,12 @@ void main() {
     ('commandes de vente', const CommandesVentePage(role: 'PROPRIETAIRE')),
     ('nouvelle vente', const NouvelleCommandeVentePage(role: 'PROPRIETAIRE')),
     ('catalogues de vente', const BrouillonsVentePage(role: 'PROPRIETAIRE')),
-    ('configuration', const ConfigurationPage()),
+    ('configuration', const ConfigurationPage(administrateur: false)),
     ('groupes', const GroupesPage()),
     (
       'utilisateurs',
       PageEmployes(
+        administrateur: true,
         employes: () => [],
         libellesGroupes: () => {},
         onNouveau: () async {},
@@ -2603,25 +2615,49 @@ void main() {
   Future<void> ouvrirFormulaireEmploye(WidgetTester tester) async {
     await tester.pumpWidget(const MaterialApp(home: ProprietairePage()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Open navigation menu'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(
-      find.text('Paramètres'),
-      200,
-      scrollable: find.descendant(
-        of: find.byType(Drawer),
-        matching: find.byType(Scrollable),
-      ),
-    );
-    await tester.ensureVisible(find.text('Paramètres'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Paramètres'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Créer un profil / Utilisateurs'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('NOUVEL EMPLOYÉ'));
+    tester
+        .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger).first)
+        .clearSnackBars();
+    final dynamic proprietaire = tester.state(find.byType(ProprietairePage));
+    unawaited(proprietaire.employe(null) as Future<void>);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('signale une erreur de chargement des groupes pour un employé', (
+    tester,
+  ) async {
+    invitationManuelle = true;
+    groupesIndisponibles = true;
+    addTearDown(() {
+      invitationManuelle = false;
+      groupesIndisponibles = false;
+    });
+    await ouvrirFormulaireEmploye(tester);
+    for (
+      var i = 0;
+      i < 50 &&
+          find
+              .textContaining('Impossible de charger les groupes')
+              .evaluate()
+              .isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(
+      find.textContaining('Impossible de charger les groupes'),
+      findsOneWidget,
+      reason: tester
+          .widgetList<Text>(find.byType(Text))
+          .map((text) => text.data)
+          .whereType<String>()
+          .join(' | '),
+    );
+    expect(find.text('Nouvel Employé'), findsNothing);
+  });
 
   testWidgets(
     'garde le profil sans authentification et ferme après copie du lien',
@@ -2649,6 +2685,10 @@ void main() {
         find.widgetWithText(TextField, 'E-mail'),
         'alice@example.invalid',
       );
+      await tester.tap(find.byKey(const Key('employe-groupe')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('A').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('ENREGISTRER'));
       final erreurInvitation = find.textContaining(
         'Employé créé sans authentification',
@@ -2706,73 +2746,88 @@ void main() {
     },
   );
 
-  testWidgets(
-    'invitation manuelle du gestionnaire exige un groupe et permet la copie',
-    (tester) async {
-      invitationManuelle = true;
-      invitations = affectations = 0;
-      String? copie;
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') copie = call.arguments['text'];
-        return null;
-      });
-      addTearDown(() {
-        invitationManuelle = false;
-        GestionEmployes.liste.removeWhere((e) => e.id == 'nouveau');
-        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
-      });
-      await ouvrirFormulaireEmploye(tester);
-      await tester.enterText(find.widgetWithText(TextField, 'Prénom'), 'Alice');
-      await tester.enterText(find.widgetWithText(TextField, 'Nom'), 'Martin');
-      await tester.enterText(
-        find.widgetWithText(TextField, 'E-mail'),
-        'test@example.invalid',
-      );
-      await tester.tap(find.text('VENDEUR').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('GESTIONNAIRE').last);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('ENREGISTRER'));
-      await tester.pumpAndSettle();
-      expect(
-        find.text('Un groupe est obligatoire pour un gestionnaire.'),
-        findsOneWidget,
-      );
-      expect(invitations, 0);
-      await tester.tap(find.byKey(const Key('employe-groupe')));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('A').last);
-      await tester.pumpAndSettle();
-      Future<void> attendre(String libelle) async {
-        for (var i = 0; i < 100 && find.text(libelle).evaluate().isEmpty; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 30)),
-          );
-          await tester.pump(const Duration(milliseconds: 50));
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE', 'LIVREUR']) {
+    testWidgets(
+      'invitation manuelle $role exige un groupe et permet la copie',
+      (tester) async {
+        invitationManuelle = true;
+        roleInvitation = role;
+        invitations = affectations = 0;
+        String? copie;
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method == 'Clipboard.setData')
+            copie = call.arguments['text'];
+          return null;
+        });
+        addTearDown(() {
+          invitationManuelle = false;
+          GestionEmployes.liste.removeWhere((e) => e.id == 'nouveau');
+          messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+        await ouvrirFormulaireEmploye(tester);
+        await tester.enterText(
+          find.widgetWithText(TextField, 'Prénom'),
+          'Alice',
+        );
+        await tester.enterText(find.widgetWithText(TextField, 'Nom'), 'Martin');
+        await tester.enterText(
+          find.widgetWithText(TextField, 'E-mail'),
+          'test@example.invalid',
+        );
+        if (role != 'VENDEUR') {
+          await tester.tap(find.text('VENDEUR').last);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(role).last);
+          await tester.pumpAndSettle();
         }
+        await tester.tap(find.text('ENREGISTRER'));
         await tester.pumpAndSettle();
-        expect(find.text(libelle), findsOneWidget);
-      }
+        expect(
+          find.text('Un groupe est obligatoire pour cet employé.'),
+          findsOneWidget,
+        );
+        expect(invitations, 0);
+        await tester.tap(find.byKey(const Key('employe-groupe')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('A').last);
+        await tester.pumpAndSettle();
+        Future<void> attendre(String libelle) async {
+          for (
+            var i = 0;
+            i < 100 && find.text(libelle).evaluate().isEmpty;
+            i++
+          ) {
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 30)),
+            );
+            await tester.pump(const Duration(milliseconds: 50));
+          }
+          await tester.pumpAndSettle();
+          expect(find.text(libelle), findsOneWidget);
+        }
 
-      await tester.tap(find.text('ENREGISTRER'));
-      await attendre('COPIER LE LIEN');
-      expect(invitations, 1);
-      expect(affectations, 0);
-      expect(
-        GestionEmployes.liste.singleWhere((e) => e.id == 'nouveau').groupeId,
-        'groupe-a',
-      );
-      expect(copie, isNull);
-      expect(find.text(lienTest), findsNothing);
-      await tester.tap(find.text('COPIER LE LIEN'));
-      await tester.pumpAndSettle();
-      expect(copie, lienTest);
-      expect(find.text('Lien d’invitation'), findsNothing);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpAndSettle();
-    },
-  );
+        await tester.tap(find.text('ENREGISTRER'));
+        await attendre('COPIER LE LIEN');
+        expect(invitations, 1);
+        expect(affectations, 0);
+        expect(
+          GestionEmployes.liste.singleWhere((e) => e.id == 'nouveau').groupeId,
+          'groupe-a',
+        );
+        expect(copie, isNull);
+        expect(find.text(lienTest), findsNothing);
+        await tester.tap(find.text('COPIER LE LIEN'));
+        await tester.pumpAndSettle();
+        expect(copie, lienTest);
+        expect(find.text('Lien d’invitation'), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+  }
 
   testWidgets('modifie le rôle et le groupe ensemble et permet de réessayer', (
     tester,

@@ -1,0 +1,249 @@
+// @ts-ignore Deno resolves URL imports at runtime.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+
+const cors = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const deno = (globalThis as typeof globalThis & {
+  Deno: {
+    env: { get(name: string): string | undefined };
+    serve(handler: (request: Request) => Response | Promise<Response>): void;
+  };
+}).Deno;
+
+function response(status: number, body: Record<string, unknown>): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      ...cors,
+      "Content-Type": "application/json",
+      "Cache-Control": "no-store",
+      "X-Robots-Tag": "noindex, nofollow, noarchive",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
+}
+
+function object(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function cheminHistorique(value: unknown, supabaseUrl: string): string | null {
+  if (typeof value !== "string" || !value) return null;
+  let chemin = value;
+  if (value.includes("://")) {
+    try {
+      const adresse = new URL(value);
+      if (adresse.origin !== new URL(supabaseUrl).origin) return null;
+      const prefixe = /^\/storage\/v1\/object\/(?:public|sign|authenticated)\/divina-images\//;
+      if (!prefixe.test(adresse.pathname)) return null;
+      chemin = decodeURIComponent(adresse.pathname.replace(prefixe, ""));
+    } catch {
+      return null;
+    }
+  }
+  if (chemin.length > 1024 || chemin.startsWith("/") ||
+      chemin.includes("..") || chemin.includes("://")) return null;
+  return chemin;
+}
+
+async function lireCorps(request: Request): Promise<unknown> {
+  const reader = request.body?.getReader();
+  if (!reader) throw new Error("Corps requis");
+  const chunks: Uint8Array[] = [];
+  let taille = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    taille += value.length;
+    if (taille > 32768) {
+      await reader.cancel();
+      throw new Error("Corps trop volumineux");
+    }
+    chunks.push(value);
+  }
+  const bytes = new Uint8Array(taille);
+  let position = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, position);
+    position += chunk.length;
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+deno.serve(async (request) => {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: cors });
+  }
+  if (request.method !== "POST") {
+    return response(405, { error: "Méthode non autorisée." });
+  }
+
+  let input: Record<string, unknown> | null;
+  try {
+    input = object(await lireCorps(request));
+  } catch {
+    return response(400, { error: "Requête invalide ou trop volumineuse." });
+  }
+  if (!input || typeof input.jeton !== "string" ||
+      !/^[0-9a-f]{64}$/.test(input.jeton)) {
+    return response(400, { error: "Lien invalide." });
+  }
+
+  const url = deno.env.get("SUPABASE_URL");
+  let key = deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  const secretKeys = deno.env.get("SUPABASE_SECRET_KEYS");
+  if (secretKeys) {
+    try {
+      const secrets = object(JSON.parse(secretKeys));
+      const selected = secrets?.default ?? secrets?.service_role;
+      if (typeof selected === "string" && selected) key = selected;
+    } catch {
+      console.error("Configuration des clés Supabase invalide");
+      return response(500, { error: "Configuration serveur invalide." });
+    }
+  }
+  if (!url || !key) {
+    console.error("Configuration Supabase manquante");
+    return response(500, { error: "Configuration serveur incomplète." });
+  }
+  const client = createClient(url, key, {
+    auth: { autoRefreshToken: false, persistSession: false },
+  });
+
+  if (input.action === "envoyer") {
+    if (typeof input.cle_soumission !== "string" || !Array.isArray(input.lignes) ||
+        (input.client !== undefined && typeof input.client !== "string") ||
+        (input.telephone !== undefined && typeof input.telephone !== "string") ||
+        (input.note !== undefined && typeof input.note !== "string")) {
+      return response(400, { error: "Sélection invalide." });
+    }
+    const { data, error } = await client.rpc("envoyer_demande_publicitaire", {
+      p_jeton: input.jeton,
+      p_cle_soumission: input.cle_soumission,
+      p_lignes: input.lignes,
+      p_client: input.client ?? null,
+      p_telephone: input.telephone ?? null,
+      p_note: input.note ?? null,
+    });
+    if (error) {
+      if (error.code === "P0002") return response(404, { error: "Lien ou article indisponible." });
+      if (error.code === "P0001") return response(429, { error: "Veuillez patienter avant un nouvel envoi." });
+      if (error.code === "22023" || error.code === "22P02") {
+        return response(400, { error: "Sélection invalide." });
+      }
+      if (error.code === "55000" || error.code === "22003") {
+        return response(409, { error: error.message });
+      }
+      console.error("Échec d'enregistrement de la demande", error.code);
+      return response(500, { error: "Impossible de transmettre la sélection." });
+    }
+    const result = object(data);
+    if (!result) return response(500, { error: "Réponse serveur invalide." });
+    return response(200, result);
+  }
+
+  if (input.action !== "consulter" || !Number.isInteger(input.page) ||
+      typeof input.page !== "number" || input.page < 0 || input.page > 500) {
+    return response(400, { error: "Requête invalide." });
+  }
+  const { data, error } = await client.rpc("get_donnees_recu_public", {
+    p_jeton: input.jeton,
+    p_page: input.page,
+  });
+  if (error) {
+    if (error.code === "P0002") return response(404, { error: "Lien indisponible." });
+    if (error.code === "P0001") return response(429, { error: "Veuillez patienter avant de réessayer." });
+    console.error("Échec de lecture du reçu", error.code);
+    return response(500, { error: "Impossible de charger le reçu." });
+  }
+  const result = object(data);
+  const recu = object(result?.recu);
+  if (!result || !recu || !Array.isArray(recu.lignes) || !Array.isArray(result.articles)) {
+    return response(500, { error: "Données du reçu invalides." });
+  }
+
+  const lignes = recu.lignes.map(object);
+  const articles = result.articles.map(object);
+  if (lignes.some((ligne) => !ligne) || articles.some((article) => !article) ||
+      articles.some((article) => !Array.isArray(article?.photos))) {
+    return response(500, { error: "Données des articles invalides." });
+  }
+  const photos = articles.flatMap((article) => (article!.photos as unknown[]).map(object));
+  if (photos.some((photo) => !photo)) {
+    return response(500, { error: "Données des photos invalides." });
+  }
+  const chemins = new Set<string>();
+  const cheminsArticles = new Set<string>();
+  let photosHistoriquesIndisponibles = 0;
+  for (const ligne of lignes) {
+    const valeur = ligne!.image_produit_url;
+    const chemin = cheminHistorique(valeur, url);
+    if (valeur && !chemin) photosHistoriquesIndisponibles++;
+    ligne!.image_produit_url = chemin;
+  }
+  for (const chemin of [
+    ...lignes.map((ligne) => ligne!.image_produit_url),
+    ...photos.map((photo) => photo!.chemin),
+  ]) {
+    if (chemin === null || chemin === undefined || chemin === "") continue;
+    if (typeof chemin !== "string" || chemin.length > 1024 ||
+        chemin.startsWith("/") || chemin.includes("..") || chemin.includes("://")) {
+      return response(409, { error: "Une photo du reçu ne peut pas être affichée." });
+    }
+    chemins.add(chemin);
+  }
+  for (const photo of photos) {
+    if (typeof photo!.chemin === "string" && photo!.chemin) {
+      cheminsArticles.add(photo!.chemin);
+    }
+  }
+  if (chemins.size > 1000) {
+    return response(409, { error: "Trop de photos à afficher sur cette page." });
+  }
+
+  const urls = new Map<string, string>();
+  if (chemins.size > 0) {
+    const cheminsDemandes = [...chemins];
+    const { data: signed, error: signedError } = await client.storage
+      .from("divina-images").createSignedUrls(cheminsDemandes, 300);
+    if (signedError || !signed || signed.length !== chemins.size) {
+      console.error("Échec de signature des photos");
+      return response(502, { error: "Impossible de charger les photos." });
+    }
+    for (let i = 0; i < signed.length; i++) {
+      const item = signed[i];
+      const chemin = cheminsDemandes[i];
+      if (!item.signedUrl || item.error) {
+        if (cheminsArticles.has(chemin)) {
+          return response(502, { error: "Impossible de charger les photos." });
+        }
+        photosHistoriquesIndisponibles++;
+      } else {
+        urls.set(chemin, item.signedUrl);
+      }
+    }
+  }
+
+  if (photosHistoriquesIndisponibles) {
+    console.warn("Certaines photos historiques du reçu sont indisponibles");
+  }
+  recu.photos_historiques_indisponibles = photosHistoriquesIndisponibles;
+  for (const ligne of lignes) {
+    const chemin = ligne!.image_produit_url;
+    ligne!.image_produit_url = typeof chemin === "string" && chemin
+      ? urls.get(chemin) ?? null
+      : null;
+  }
+  for (const photo of photos) {
+    const chemin = photo!.chemin;
+    photo!.url = typeof chemin === "string" && chemin ? urls.get(chemin) : null;
+    delete photo!.chemin;
+  }
+  return response(200, result);
+});

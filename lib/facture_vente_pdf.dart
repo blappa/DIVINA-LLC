@@ -67,6 +67,55 @@ Future<Uint8List> genererFactureVentePdf({
   required DateTime emission,
   Map<String, pw.MemoryImage> photos = const {},
   bool afficherTelephone = false,
+}) => _genererFactureVentePdf(
+  commande: commande,
+  lignes: lignes,
+  emission: emission,
+  photos: photos,
+  afficherTelephone: afficherTelephone,
+);
+
+Future<Uint8List> genererRecuPublicPdf({
+  required Map<String, dynamic> commande,
+  required List<Map<String, dynamic>> lignes,
+  required String statutAffiche,
+  required DateTime emission,
+  Map<String, pw.MemoryImage> photos = const {},
+}) {
+  if (statutAffiche.trim().isEmpty) {
+    throw const FormatException('Statut de commande manquant.');
+  }
+  return _genererFactureVentePdf(
+    commande: {
+      'reference': commande['reference'],
+      'cree_le': commande['cree_le'],
+      'montant_marchandise': commande['montant_reel_encaisse'],
+      'frais_livraison': commande['frais_livraison'],
+      'total': commande['total_reel_encaisse'],
+    },
+    lignes: [
+      for (final ligne in lignes)
+        {
+          'produit': ligne['produit'],
+          'image_produit_url': ligne['image_produit_url'],
+          'quantite': ligne['quantite'],
+          'prix_unitaire': ligne['prix_recu_client'],
+          'total': ligne['total_recu_client'],
+        },
+    ],
+    emission: emission,
+    photos: photos,
+    statutPublic: statutAffiche.trim(),
+  );
+}
+
+Future<Uint8List> _genererFactureVentePdf({
+  required Map<String, dynamic> commande,
+  required List<Map<String, dynamic>> lignes,
+  required DateTime emission,
+  required Map<String, pw.MemoryImage> photos,
+  bool afficherTelephone = false,
+  String? statutPublic,
 }) async {
   String texte(Map<String, dynamic> source, String cle) {
     final valeur = source[cle];
@@ -97,8 +146,10 @@ Future<Uint8List> genererFactureVentePdf({
   }
 
   final reference = texte(commande, 'reference');
-  final client = texte(commande, 'client');
-  final adresse = texte(commande, 'adresse_livraison');
+  final client = statutPublic == null ? texte(commande, 'client') : null;
+  final adresse = statutPublic == null
+      ? texte(commande, 'adresse_livraison')
+      : null;
   final creeLe = DateTime.tryParse(texte(commande, 'cree_le'));
   if (creeLe == null) throw const FormatException('Date de commande invalide.');
   if (lignes.isEmpty) throw const FormatException('La commande est vide.');
@@ -145,7 +196,7 @@ Future<Uint8List> genererFactureVentePdf({
           ),
         ],
       ),
-      texte(ligne, 'code'),
+      if (statutPublic == null) texte(ligne, 'code'),
       '$quantite',
       '$prix FCFA',
       '$totalLigne FCFA',
@@ -215,46 +266,71 @@ Future<Uint8List> genererFactureVentePdf({
         pw.SizedBox(width: 220, child: pw.Center(child: pw.Text(reference))),
         pw.Text('Date de commande : ${date(creeLe)}'),
         pw.Text('Date d’émission : ${date(emission)}'),
-        pw.SizedBox(height: 18),
-        pw.Container(
-          width: double.infinity,
-          padding: const pw.EdgeInsets.all(12),
-          decoration: const pw.BoxDecoration(color: gris),
-          child: pw.Column(
-            crossAxisAlignment: pw.CrossAxisAlignment.start,
-            children: [
-              pw.Text('CLIENT', style: pw.TextStyle(color: bleu, fontSize: 12)),
-              pw.SizedBox(height: 5),
-              pw.Text(client),
-              pw.Text('Adresse de livraison : $adresse'),
-              if (afficherTelephone &&
-                  telephone is String &&
-                  telephone.trim().isNotEmpty)
-                pw.Text('Téléphone : ${telephone.trim()}'),
-              if (paiement != null) pw.Text('Mode de paiement : $paiement'),
-            ],
+        if (statutPublic != null) pw.Text('Statut : $statutPublic'),
+        if (statutPublic == null) ...[
+          pw.SizedBox(height: 18),
+          pw.Container(
+            width: double.infinity,
+            padding: const pw.EdgeInsets.all(12),
+            decoration: const pw.BoxDecoration(color: gris),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text(
+                  'CLIENT',
+                  style: pw.TextStyle(color: bleu, fontSize: 12),
+                ),
+                pw.SizedBox(height: 5),
+                pw.Text(client!),
+                pw.Text('Adresse de livraison : $adresse'),
+                if (afficherTelephone &&
+                    telephone is String &&
+                    telephone.trim().isNotEmpty)
+                  pw.Text('Téléphone : ${telephone.trim()}'),
+                if (paiement != null) pw.Text('Mode de paiement : $paiement'),
+              ],
+            ),
           ),
-        ),
+        ],
         pw.SizedBox(height: 20),
         pw.TableHelper.fromTextArray(
-          headers: ['Article', 'Code', 'Qté', 'Prix unitaire', 'Total'],
+          headers: [
+            'Article',
+            if (statutPublic == null) 'Code',
+            'Qté',
+            'Prix unitaire',
+            'Total',
+          ],
           data: articles,
           headerDecoration: const pw.BoxDecoration(color: bleu),
           headerStyle: const pw.TextStyle(color: PdfColors.white, fontSize: 9),
           cellStyle: const pw.TextStyle(fontSize: 9),
           cellPadding: const pw.EdgeInsets.all(6),
-          cellAlignments: {
-            2: pw.Alignment.centerRight,
-            3: pw.Alignment.centerRight,
-            4: pw.Alignment.centerRight,
-          },
-          columnWidths: {
-            0: const pw.FlexColumnWidth(3),
-            1: const pw.FlexColumnWidth(2),
-            2: const pw.FlexColumnWidth(1),
-            3: const pw.FlexColumnWidth(2),
-            4: const pw.FlexColumnWidth(2),
-          },
+          cellAlignments: statutPublic == null
+              ? {
+                  2: pw.Alignment.centerRight,
+                  3: pw.Alignment.centerRight,
+                  4: pw.Alignment.centerRight,
+                }
+              : {
+                  1: pw.Alignment.centerRight,
+                  2: pw.Alignment.centerRight,
+                  3: pw.Alignment.centerRight,
+                },
+          columnWidths: statutPublic == null
+              ? {
+                  0: const pw.FlexColumnWidth(3),
+                  1: const pw.FlexColumnWidth(2),
+                  2: const pw.FlexColumnWidth(1),
+                  3: const pw.FlexColumnWidth(2),
+                  4: const pw.FlexColumnWidth(2),
+                }
+              : {
+                  0: const pw.FlexColumnWidth(3),
+                  1: const pw.FlexColumnWidth(1),
+                  2: const pw.FlexColumnWidth(2),
+                  3: const pw.FlexColumnWidth(2),
+                },
         ),
         pw.SizedBox(height: 18),
         pw.Align(

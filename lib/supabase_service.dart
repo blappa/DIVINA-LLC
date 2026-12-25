@@ -65,6 +65,82 @@ class Supa {
   static Future<void> demanderLienReinitialisation(String email) =>
       client.auth.resetPasswordForEmail(email.trim().toLowerCase());
 
+  static Future<Map<String, dynamic>> preparerRecuPublic(
+    String commandeId,
+  ) async {
+    final result = await client.rpc(
+      'preparer_recu_public',
+      params: {'p_commande_id': commandeId},
+    );
+    if (result is! Map ||
+        result['jeton'] is! String ||
+        result['telephone'] is! String) {
+      throw const FormatException('Données du reçu public invalides.');
+    }
+    return Map<String, dynamic>.from(result);
+  }
+
+  static Future<Set<String>> commandesAvecRecuDisponible() async {
+    final lignes = await _lirePages((debut, fin) async {
+      final result = await client
+          .rpc('commandes_avec_recu_disponible')
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    return lignes.map((ligne) {
+      final id = ligne['commande_id'];
+      if (id is! String || id.isEmpty) {
+        throw const FormatException('Commande de reçu invalide.');
+      }
+      return id;
+    }).toSet();
+  }
+
+  static Future<void> revoquerRecuPublic(String publiciteId) async {
+    await client.rpc(
+      'revoquer_recu_public',
+      params: {'p_publicite_id': publiciteId},
+    );
+  }
+
+  static Future<Map<String, dynamic>?> getLienPubliciteRecu(
+    String publiciteId,
+  ) async {
+    final result = await client.rpc(
+      'get_lien_publicite_recu',
+      params: {'p_publicite_id': publiciteId},
+    );
+    return result == null ? null : Map<String, dynamic>.from(result as Map);
+  }
+
+  static Future<Map<String, dynamic>> preparerPubliciteManuelle(
+    String publiciteId,
+  ) async {
+    final result = await client.rpc(
+      'preparer_publicite_manuelle',
+      params: {'p_publicite_id': publiciteId},
+    );
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  static Future<Map<String, dynamic>> requeteRecuPublic(
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      final response = await client.functions.invoke('recu-public', body: body);
+      if (response.data is! Map) {
+        throw const FormatException('Réponse du reçu public invalide.');
+      }
+      return Map<String, dynamic>.from(response.data as Map);
+    } on FunctionException catch (error) {
+      final details = error.details;
+      if (details is Map && details['error'] is String) {
+        throw StateError(details['error'] as String);
+      }
+      rethrow;
+    }
+  }
+
   static Future<String> creerLienReinitialisationEmploye(
     String employeId,
   ) async {
@@ -77,7 +153,20 @@ class Supa {
     if (lien is! String || lien.isEmpty) {
       throw StateError('Le lien de réinitialisation est invalide.');
     }
+
     return lien;
+  }
+
+  static Future<void> envoyerLienReinitialisationEmploye(
+    String employeId,
+  ) async {
+    final response = await client.functions.invoke(
+      'generate-employee-reset-link',
+      body: {'employe_id': employeId, 'mode': 'email'},
+    );
+    if (response.data is! Map || response.data['sent'] != true) {
+      throw StateError('La confirmation d’envoi est invalide.');
+    }
   }
 
   static Future<void> deconnecter() async {
@@ -86,16 +175,15 @@ class Supa {
     await client.auth.signOut();
   }
 
-  static Future<Map<String, dynamic>> getFormatEtiquettes() async {
+  static Future<Map<String, dynamic>> getFormatEtiquettes({
+    String? groupeId,
+  }) async {
     try {
-      final results = await client
-          .from('format_etiquettes')
-          .select('id, largeur_mm, hauteur_mm')
-          .eq('id', true);
-      if (results.isEmpty) {
-        throw StateError('Format étiquettes non trouvé');
-      }
-      return results.first as Map<String, dynamic>;
+      final result = await client.rpc(
+        'get_format_etiquettes_groupe',
+        params: {'p_groupe_id': groupeId},
+      );
+      return Map<String, dynamic>.from(result as Map);
     } catch (e) {
       throw StateError('Erreur lors de la récupération du format: $e');
     }
@@ -104,16 +192,17 @@ class Supa {
   static Future<void> enregistrerFormatEtiquettes({
     required double? largeurMm,
     required double? hauteurMm,
+    String? groupeId,
   }) async {
     try {
-      final results = await client
-          .from('format_etiquettes')
-          .update({'largeur_mm': largeurMm, 'hauteur_mm': hauteurMm})
-          .eq('id', true)
-          .select('id');
-      if (results.isEmpty) {
-        throw StateError('Impossible de mettre à jour le format étiquettes');
-      }
+      await client.rpc(
+        'enregistrer_format_etiquettes_groupe',
+        params: {
+          'p_largeur_mm': largeurMm,
+          'p_hauteur_mm': hauteurMm,
+          'p_groupe_id': groupeId,
+        },
+      );
     } catch (e) {
       throw StateError('Erreur lors de l\'enregistrement du format: $e');
     }
@@ -911,11 +1000,33 @@ class Supa {
         .toList();
   }
 
+  // ===== JOURNAL =====
+  static Future<List<Map<String, dynamic>>> getJournalAuditGlobal({
+    int limite = 50,
+    DateTime? avantDate,
+    int? avantId,
+  }) async {
+    if (limite < 1 ||
+        limite > 100 ||
+        ((avantDate == null) != (avantId == null))) {
+      throw ArgumentError('Pagination du journal invalide.');
+    }
+    final result = await client.rpc(
+      'get_journal_audit_global',
+      params: {
+        'p_limite': limite,
+        'p_avant_date': avantDate?.toUtc().toIso8601String(),
+        'p_avant_id': avantId,
+      },
+    );
+    return List<Map<String, dynamic>>.from(result);
+  }
+
   // ===== GROUPES =====
   static Future<List<Map<String, dynamic>>> getGroupes() async {
     final rows = await client
         .from('groupes')
-        .select('id, label, description')
+        .select('id, label, description, actif')
         .order('label');
     return List<Map<String, dynamic>>.from(rows);
   }
@@ -945,8 +1056,11 @@ class Supa {
     );
   }
 
-  static Future<void> supprimerGroupe(String id) async {
-    await client.rpc('supprimer_groupe', params: {'p_id': id});
+  static Future<void> definirGroupeActif(String id, bool actif) async {
+    await client.rpc(
+      'definir_groupe_actif',
+      params: {'p_id': id, 'p_actif': actif},
+    );
   }
 
   static Future<void> definirGroupeEmploye(
@@ -1126,7 +1240,7 @@ class Supa {
           'email': e.email,
           'role': e.role,
           'date_entree': e.dateEntree,
-          if (e.role == 'GESTIONNAIRE') 'groupe_id': e.groupeId,
+          'groupe_id': e.groupeId,
         },
       );
     } on FunctionException catch (error) {
@@ -1321,6 +1435,37 @@ class Supa {
       throw const FormatException('Montants du groupe invalides.');
     }
     return (ventes: ventes, depenses: depenses);
+  }
+
+  static Future<Map<String, int>> getDashboardAdministrateurGroupe(
+    String groupeId,
+  ) async {
+    final result = await client.rpc(
+      'dashboard_administrateur_groupe',
+      params: {'p_groupe_id': groupeId},
+    );
+    const champs = [
+      'ventes_jour',
+      'cout_jour',
+      'depenses_jour',
+      'recompenses_jour',
+      'ventes_mois',
+      'cout_mois',
+      'depenses_mois',
+      'operations_sans_groupe',
+    ];
+    if (result is! Map ||
+        champs.any(
+          (champ) =>
+              result[champ] is! num ||
+              !(result[champ] as num).isFinite ||
+              (result[champ] as num) < 0 ||
+              (result[champ] as num) !=
+                  (result[champ] as num).truncateToDouble(),
+        )) {
+      throw const FormatException('Indicateurs du groupe invalides.');
+    }
+    return {for (final champ in champs) champ: (result[champ] as num).toInt()};
   }
 
   static Future<List<Map<String, dynamic>>> getMouvementsCa() async {
@@ -2438,7 +2583,68 @@ class Supa {
       'regenerer_code_barres_article',
       params: {'p_code_actuel': codeActuel},
     );
-    return result.toString();
+    return result as String;
+  }
+
+  static Future<List<Map<String, dynamic>>>
+  getDemandesCodeBarresArticles() async {
+    final result = await client.rpc('get_demandes_code_barres_articles');
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<void> demanderNouveauCodeBarres(String code) async {
+    await client.rpc('demander_nouveau_code_barres', params: {'p_code': code});
+  }
+
+  static Future<String> validerDemandeCodeBarres(String demandeId) async {
+    final result = await client.rpc(
+      'valider_demande_code_barres',
+      params: {'p_demande_id': demandeId},
+    );
+    return result as String;
+  }
+
+  static Future<void> refuserDemandeCodeBarres(String demandeId) async {
+    await client.rpc(
+      'refuser_demande_code_barres',
+      params: {'p_demande_id': demandeId},
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> getNotificationsDemandesCodeBarres({
+    bool nonLues = false,
+  }) async {
+    final notifications = await _lirePages((debut, fin) async {
+      var requete = client.rpc('get_notifications_demandes_code_barres');
+      if (nonLues) requete = requete.isFilter('lue_le', null);
+      final result = await requete
+          .order('cree_le', ascending: false)
+          .order('id', ascending: false)
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result);
+    });
+    if (notifications.any(
+      (n) =>
+          n['id'] is! String ||
+          n['demande_id'] is! String ||
+          n['produit'] is! String ||
+          n['article_code'] is! String ||
+          n['demandeur_nom'] is! String ||
+          n['statut'] is! String,
+    )) {
+      throw const FormatException('Notification de code-barres invalide.');
+    }
+    return notifications;
+  }
+
+  static Future<void> marquerNotificationDemandeCodeBarres(
+    String notificationId, {
+    required bool lue,
+  }) async {
+    await client.rpc(
+      'marquer_notification_demande_code_barres',
+      params: {'p_id': notificationId, 'p_lue': lue},
+    );
   }
 
   static Future<List<Map<String, dynamic>>> getNotificationsEmploye() async {
@@ -2947,6 +3153,69 @@ class Supa {
     );
   }
 
+  static Future<List<Map<String, dynamic>>> listerDemandesPublicite(
+    String publiciteId,
+  ) async {
+    final result = await client.rpc(
+      'lister_demandes_publicite',
+      params: {'p_publicite_id': publiciteId},
+    );
+    return List<Map<String, dynamic>>.from(result);
+  }
+
+  static Future<Map<String, dynamic>> getDemandePublicitaire(String id) async {
+    final result = await client.rpc(
+      'get_demande_publicitaire',
+      params: {'p_demande_id': id},
+    );
+    return Map<String, dynamic>.from(result as Map);
+  }
+
+  static Future<void> modifierStatutDemandePublicitaire(
+    String id,
+    String statut,
+  ) async {
+    await client.rpc(
+      'modifier_statut_demande_publicitaire',
+      params: {'p_demande_id': id, 'p_statut': statut},
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>>
+  getNotificationsDemandesPublicitaires({bool nonLues = false}) async {
+    var requete = client
+        .from('notifications_demandes_publicitaires')
+        .select('id, demande_id, message, cree_le, lue_le');
+    if (nonLues) requete = requete.isFilter('lue_le', null);
+    final result = await requete.order('cree_le', ascending: false);
+    return List<Map<String, dynamic>>.from(result);
+  }
+
+  static Future<void> lireNotificationDemandePublicitaire(String id) async {
+    await client.rpc(
+      'lire_notification_demande_publicitaire',
+      params: {'p_notification_id': id},
+    );
+  }
+
+  static Future<Map<String, dynamic>> convertirDemandePublicitaire({
+    required String demandeId,
+    required String adresse,
+    required int frais,
+    required List<Map<String, dynamic>> lignes,
+  }) async {
+    final result = await client.rpc(
+      'convertir_demande_publicitaire',
+      params: {
+        'p_demande_id': demandeId,
+        'p_adresse': adresse,
+        'p_frais': frais,
+        'p_lignes': lignes,
+      },
+    );
+    return Map<String, dynamic>.from(result as Map);
+  }
+
   static Future<Map<String, dynamic>> scannerCommandeVente(
     String commandeId,
     String code,
@@ -3051,6 +3320,13 @@ class Supa {
   static Future<void> reactiverQualificationLivraison(String employeId) async {
     await client.rpc(
       'reactiver_qualification_livraison',
+      params: {'p_employe_id': employeId},
+    );
+  }
+
+  static Future<void> suspendreQualificationLivraison(String employeId) async {
+    await client.rpc(
+      'suspendre_qualification_livraison',
       params: {'p_employe_id': employeId},
     );
   }
@@ -3738,12 +4014,8 @@ class Supa {
 
   // ===== CONFIGURATION ET COEFFICIENT =====
   static Future<String?> getCoefficientVente() async {
-    try {
-      final result = await client.rpc('get_coefficient_vente');
-      return result?.toString();
-    } catch (_) {
-      return null;
-    }
+    final result = await client.rpc('get_coefficient_vente');
+    return result?.toString();
   }
 
   static Future<void> definirCoefficientVente(String coefficient) async {

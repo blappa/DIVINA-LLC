@@ -23,6 +23,12 @@ void main() {
   final prix = <Map<String, dynamic>>[];
   final coefficients = <Map<String, dynamic>>[];
   var employes = <Map<String, dynamic>>[];
+  var lecturesTaux = 0;
+  final formatsEnregistres = <Map<String, dynamic>>[];
+  final formatsConsultes = <Map<String, dynamic>>[];
+  final formatsGroupes = <String, Map<String, dynamic>>{};
+  String? groupeEnErreur;
+  var coefficientEnErreur = false;
 
   setUpAll(() async {
     await Supabase.initialize(
@@ -33,13 +39,49 @@ void main() {
       httpClient: MockClient((request) async {
         Object? response;
         switch (request.url.path) {
-          case '/rest/v1/format_etiquettes':
-            if (request.method == 'PATCH') {
-              format = jsonDecode(request.body) as Map<String, dynamic>;
+          case '/rest/v1/rpc/get_format_etiquettes_groupe':
+            final valeurs = jsonDecode(request.body) as Map<String, dynamic>;
+            formatsConsultes.add(valeurs);
+            final groupeId = valeurs['p_groupe_id'] as String?;
+            if (groupeId != null && groupeId == groupeEnErreur) {
+              return http.Response(
+                jsonEncode({'message': 'Format indisponible'}),
+                500,
+                request: request,
+                headers: {'content-type': 'application/json'},
+              );
             }
-            response = [format];
+            response = formatsGroupes[groupeId] ?? format;
+          case '/rest/v1/rpc/enregistrer_format_etiquettes_groupe':
+            final valeurs = jsonDecode(request.body) as Map<String, dynamic>;
+            formatsEnregistres.add(valeurs);
+            format = {
+              'largeur_mm': valeurs['p_largeur_mm'],
+              'hauteur_mm': valeurs['p_hauteur_mm'],
+            };
+            final groupeId = valeurs['p_groupe_id'] as String?;
+            if (groupeId != null && formatsGroupes.containsKey(groupeId)) {
+              formatsGroupes[groupeId] = Map.of(format);
+            }
+            response = null;
+          case '/rest/v1/groupes':
+            response = [
+              {'id': 'groupe-a', 'label': 'Groupe A'},
+              {'id': 'groupe-b', 'label': 'Groupe B'},
+            ];
           case '/rest/v1/rpc/get_taux_change_usd':
+            lecturesTaux++;
             response = 600;
+          case '/rest/v1/rpc/get_coefficient_vente':
+            if (coefficientEnErreur) {
+              return http.Response(
+                jsonEncode({'message': 'Coefficient indisponible'}),
+                500,
+                request: request,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            response = null;
           case '/rest/v1/rpc/definir_taux_change_usd':
             taux.add(jsonDecode(request.body) as Map<String, dynamic>);
             response = null;
@@ -80,12 +122,22 @@ void main() {
     prix.clear();
     coefficients.clear();
     employes = [];
+    lecturesTaux = 0;
+    formatsEnregistres.clear();
+    formatsConsultes.clear();
+    formatsGroupes.clear();
+    groupeEnErreur = null;
+    coefficientEnErreur = false;
   });
 
   testWidgets('affiche les valeurs enregistrées et ouvre la validation', (
     tester,
   ) async {
-    await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ConfigurationPage(administrateur: true, groupeId: 'groupe-a'),
+      ),
+    );
     await tester.pumpAndSettle();
     expect(
       tester
@@ -106,6 +158,248 @@ void main() {
     expect(find.text('ENREGISTRER'), findsOneWidget);
   });
 
+  testWidgets('la configuration du propriétaire ne modifie pas les prix', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: ConfigurationPage(administrateur: false)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Actualiser les prix'), findsNothing);
+    expect(find.text('ACTUALISER LES PRIX'), findsNothing);
+    expect(find.text('Dimensions des étiquettes'), findsOneWidget);
+    expect(lecturesTaux, 0);
+    final largeur = find.widgetWithText(TextFormField, 'Largeur (mm)');
+    await tester.ensureVisible(largeur);
+    await tester.enterText(largeur, '36');
+    await tester.ensureVisible(find.text('ENREGISTRER'));
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Configurations enregistrées avec succès'),
+      findsOneWidget,
+    );
+    expect(taux, isEmpty);
+    expect(prix, isEmpty);
+    expect(coefficients, isEmpty);
+    expect(formatsEnregistres.single['p_largeur_mm'], closeTo(36, 0.001));
+    expect(formatsEnregistres.single['p_groupe_id'], isNull);
+  });
+
+  testWidgets('la configuration administrateur cible le groupe sélectionné', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ConfigurationPage(administrateur: true, groupeId: 'groupe-b'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(formatsConsultes.single['p_groupe_id'], 'groupe-b');
+    final largeur = find.widgetWithText(TextFormField, 'Largeur (mm)');
+    await tester.ensureVisible(largeur);
+    await tester.enterText(largeur, '42');
+    await tester.ensureVisible(find.text('ENREGISTRER'));
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(formatsEnregistres.single['p_groupe_id'], 'groupe-b');
+    expect(formatsEnregistres.single['p_largeur_mm'], closeTo(42, 0.001));
+  });
+
+  testWidgets('un administrateur choisit le groupe du format', (tester) async {
+    formatsGroupes.addAll({
+      'groupe-a': {'largeur_mm': 30, 'hauteur_mm': 50},
+      'groupe-b': {'largeur_mm': 45, 'hauteur_mm': 55},
+    });
+    await tester.pumpWidget(
+      const MaterialApp(home: ConfigurationPage(administrateur: true)),
+    );
+    await tester.pumpAndSettle();
+    expect(formatsConsultes, isEmpty);
+    expect(
+      find.text('Sélectionnez un groupe pour configurer ses étiquettes.'),
+      findsOneWidget,
+    );
+
+    final liste = find.byKey(const Key('configuration-groupe'));
+    await tester.ensureVisible(liste);
+    await tester.tap(liste);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groupe B').last);
+    await tester.pumpAndSettle();
+    expect(formatsConsultes.single['p_groupe_id'], 'groupe-b');
+    final largeur = find.widgetWithText(TextFormField, 'Largeur (mm)');
+    expect(tester.widget<TextFormField>(largeur).controller!.text, '45');
+    await tester.enterText(largeur, '48');
+    await tester.ensureVisible(find.text('ENREGISTRER'));
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(formatsEnregistres.single['p_groupe_id'], 'groupe-b');
+    expect(formatsGroupes['groupe-a']!['largeur_mm'], 30);
+    expect(formatsGroupes['groupe-b']!['largeur_mm'], closeTo(48, 0.001));
+  });
+
+  testWidgets('un changement de groupe échoué ne modifie aucun format', (
+    tester,
+  ) async {
+    groupeEnErreur = 'groupe-b';
+    await tester.pumpWidget(
+      const MaterialApp(home: ConfigurationPage(administrateur: true)),
+    );
+    await tester.pumpAndSettle();
+    final liste = find.byKey(const Key('configuration-groupe'));
+    await tester.ensureVisible(liste);
+    await tester.tap(liste);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groupe B').last);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Impossible de charger le format'),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Sélectionnez un groupe pour configurer ses étiquettes.'),
+      findsOneWidget,
+    );
+    expect(formatsEnregistres, isEmpty);
+    expect(tester.widget<DropdownButton<String>>(liste).value, isNull);
+  });
+
+  testWidgets('conserve la saisie si le chargement du nouveau groupe échoue', (
+    tester,
+  ) async {
+    groupeEnErreur = 'groupe-b';
+    await tester.pumpWidget(
+      const MaterialApp(home: ConfigurationPage(administrateur: true)),
+    );
+    await tester.pumpAndSettle();
+    final liste = find.byKey(const Key('configuration-groupe'));
+    await tester.ensureVisible(liste);
+    await tester.tap(liste);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groupe A').last);
+    await tester.pumpAndSettle();
+    final largeur = find.widgetWithText(TextFormField, 'Largeur (mm)');
+    await tester.enterText(largeur, '48');
+    await tester.tap(liste);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groupe B').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CHANGER'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<DropdownButton<String>>(liste).value, 'groupe-a');
+    expect(tester.widget<TextFormField>(largeur).controller!.text, '48');
+    expect(
+      find.textContaining('Impossible de charger le format'),
+      findsOneWidget,
+    );
+    expect(formatsEnregistres, isEmpty);
+  });
+
+  testWidgets(
+    'confirme avant de perdre le format saisi en changeant de groupe',
+    (tester) async {
+      formatsGroupes.addAll({
+        'groupe-a': {'largeur_mm': 45, 'hauteur_mm': 55},
+        'groupe-b': {'largeur_mm': 45, 'hauteur_mm': 55},
+      });
+      await tester.pumpWidget(
+        const MaterialApp(home: ConfigurationPage(administrateur: true)),
+      );
+      await tester.pumpAndSettle();
+      final liste = find.byKey(const Key('configuration-groupe'));
+      await tester.ensureVisible(liste);
+      await tester.tap(liste);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Groupe B').last);
+      await tester.pumpAndSettle();
+      final largeur = find.widgetWithText(TextFormField, 'Largeur (mm)');
+      await tester.enterText(largeur, '48');
+      await tester.tap(liste);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Groupe A').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ANNULER'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<DropdownButton<String>>(liste).value, 'groupe-b');
+      expect(tester.widget<TextFormField>(largeur).controller!.text, '48');
+      await tester.tap(liste);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Groupe A').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('CHANGER'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<DropdownButton<String>>(liste).value, 'groupe-a');
+      expect(tester.widget<TextFormField>(largeur).controller!.text, '45');
+      expect(formatsEnregistres, isEmpty);
+    },
+  );
+
+  testWidgets('la configuration globale reste modifiable sans groupe choisi', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: ConfigurationPage(administrateur: true)),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).at(1), '650');
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(taux.single, {'p_taux': '650'});
+    expect(formatsConsultes, isEmpty);
+    expect(formatsEnregistres, isEmpty);
+  });
+
+  testWidgets('sélectionne le groupe sur un écran de téléphone', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      const MaterialApp(home: ConfigurationPage(administrateur: true)),
+    );
+    await tester.pumpAndSettle();
+    final liste = find.byKey(const Key('configuration-groupe'));
+    await tester.ensureVisible(liste);
+    await tester.tap(liste);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groupe B').last);
+    await tester.pumpAndSettle();
+    expect(tester.widget<DropdownButton<String>>(liste).value, 'groupe-b');
+    expect(formatsConsultes.single['p_groupe_id'], 'groupe-b');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'un format inaccessible bloque la sauvegarde jusqu’au rechargement',
+    (tester) async {
+      groupeEnErreur = 'groupe-b';
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ConfigurationPage(administrateur: true, groupeId: 'groupe-b'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Le format des étiquettes est indisponible.'),
+        findsOneWidget,
+      );
+      final enregistrer = find.widgetWithText(FilledButton, 'ENREGISTRER');
+      expect(tester.widget<FilledButton>(enregistrer).onPressed, isNull);
+      groupeEnErreur = null;
+      await tester.ensureVisible(find.text('RÉESSAYER'));
+      await tester.tap(find.text('RÉESSAYER'));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(TextFormField, 'Largeur (mm)'),
+        findsOneWidget,
+      );
+      expect(tester.widget<FilledButton>(enregistrer).onPressed, isNotNull);
+    },
+  );
+
   testWidgets('affiche les exceptions employés dans la configuration', (
     tester,
   ) async {
@@ -119,7 +413,11 @@ void main() {
       },
     ];
 
-    await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ConfigurationPage(administrateur: true, groupeId: 'groupe-a'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Alice Test'), findsOneWidget);
@@ -143,7 +441,11 @@ void main() {
             'actif': true,
           },
       ];
-      await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ConfigurationPage(administrateur: true, groupeId: 'groupe-a'),
+        ),
+      );
       await tester.pumpAndSettle();
       final liste = find.byKey(const ValueKey('exceptions-employes'));
       final grille = find.descendant(
@@ -172,7 +474,11 @@ void main() {
         },
       ];
       await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: ConfigurationPage(administrateur: true, groupeId: 'groupe-a'),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(tester.getSize(grille).height, 168);
       expect(tester.getSize(grille).height, greaterThan(hauteurQuatre));
@@ -196,7 +502,11 @@ void main() {
   testWidgets('prévisualise et actualise les prix avec les valeurs saisies', (
     tester,
   ) async {
-    await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ConfigurationPage(administrateur: true, groupeId: 'groupe-a'),
+      ),
+    );
     await tester.pumpAndSettle();
 
     final champs = find.byType(TextFormField);
@@ -213,14 +523,51 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(prix.single, {'p_taux': '600', 'p_coefficient': '2'});
-    expect(coefficients.single, {'p_coefficient': '2'});
+    expect(coefficients, isEmpty);
     expect(find.text('Prix des articles actualisés.'), findsOneWidget);
+  });
+
+  testWidgets('affiche une erreur si le coefficient ne peut être chargé', (
+    tester,
+  ) async {
+    coefficientEnErreur = true;
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ConfigurationPage(administrateur: true, groupeId: 'groupe-a'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Coefficient indisponible'), findsOneWidget);
+  });
+
+  testWidgets('enregistre les prix et le coefficient en un seul appel', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ConfigurationPage(administrateur: true, groupeId: 'groupe-a'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).at(0), '2');
+    await tester.enterText(find.byType(TextFormField).at(1), '650');
+    await tester.ensureVisible(find.text('ENREGISTRER'));
+    await tester.tap(find.text('ENREGISTRER'));
+    await tester.pumpAndSettle();
+    expect(prix.single, {'p_taux': '650', 'p_coefficient': '2'});
+    expect(coefficients, isEmpty);
+    expect(taux, isEmpty);
+    expect(find.text('Configurations enregistrées avec succès'), findsOne);
   });
 
   testWidgets('enregistre le taux sans exiger les autres champs', (
     tester,
   ) async {
-    await tester.pumpWidget(const MaterialApp(home: ConfigurationPage()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: ConfigurationPage(administrateur: true, groupeId: 'groupe-a'),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField).at(1), '650,5');
     await tester.ensureVisible(find.text('ENREGISTRER'));

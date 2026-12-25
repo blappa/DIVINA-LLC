@@ -65,6 +65,7 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: PageEmployes(
+          administrateur: true,
           employes: () => [employe],
           libellesGroupes: () => const {},
           onNouveau: () async {},

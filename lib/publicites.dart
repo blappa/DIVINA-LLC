@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
@@ -12,8 +14,11 @@ import 'article_image.dart';
 import 'cadre_liste_vide.dart';
 import 'commandes_vente.dart';
 import 'details_article.dart';
+import 'demandes_publicitaires.dart';
 import 'elements_import_manquants.dart';
 import 'galerie_articles.dart';
+import 'indicateurs_article.dart';
+import 'liens_partage.dart';
 import 'messages_erreur.dart';
 import 'photo_commande.dart';
 import 'recherche_article.dart';
@@ -115,6 +120,63 @@ class _PhotosPubliciteGenerees {
   final List<Produit> sansPhoto;
 }
 
+enum _ActionPublication { enregistrerPhotos, partagerPhotos, partagerLien }
+
+Future<_ActionPublication?> _choisirPublication(BuildContext context) async {
+  final type = await showDialog<bool>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Que souhaitez-vous publier ?'),
+      children: [
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Les photos de la publicité'),
+        ),
+        SimpleDialogOption(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Le lien public'),
+        ),
+      ],
+    ),
+  );
+  if (type == null || !context.mounted) return null;
+  if (!type) return _ActionPublication.partagerLien;
+  return showDialog<_ActionPublication>(
+    context: context,
+    builder: (context) => SimpleDialog(
+      title: const Text('Que faire des photos ?'),
+      children: [
+        SimpleDialogOption(
+          onPressed: () =>
+              Navigator.pop(context, _ActionPublication.enregistrerPhotos),
+          child: const Text('Enregistrer les photos'),
+        ),
+        SimpleDialogOption(
+          onPressed: () =>
+              Navigator.pop(context, _ActionPublication.partagerPhotos),
+          child: const Text('Partager les photos'),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<void> _partagerLienPublicite(String publiciteId) async {
+  var lien = await Supa.getLienPubliciteRecu(publiciteId);
+  if (lien == null || lien['commande_id'] == null) {
+    lien = await Supa.preparerPubliciteManuelle(publiciteId);
+  } else if (lien['actif'] != true) {
+    lien = await Supa.preparerRecuPublic(lien['commande_id'].toString());
+  }
+  final jeton = lien['jeton'];
+  if (jeton is! String) {
+    throw const FormatException('Lien de publicité invalide.');
+  }
+  await SharePlus.instance.share(
+    ShareParams(text: lienRecuPublic(jeton).toString()),
+  );
+}
+
 Future<_PhotosPubliciteGenerees> _genererPhotosPublicite(
   List<Produit> produits, {
   Map<String, String> photosSelectionnees = const {},
@@ -192,6 +254,50 @@ Future<bool> exporterPublicite(
       ),
     );
   }
+  return true;
+}
+
+Future<bool> _enregistrerPhotosPublicite(
+  BuildContext context,
+  List<Produit> produits, {
+  Map<String, String> photosSelectionnees = const {},
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final photos = await _genererPhotosPublicite(
+    produits,
+    photosSelectionnees: photosSelectionnees,
+  );
+  if (!context.mounted) return false;
+  if (photos.photos.isEmpty) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Aucune photo téléchargeable.')),
+    );
+    return false;
+  }
+  final archive = Archive();
+  for (var index = 0; index < photos.photos.length; index++) {
+    final photo = photos.photos[index];
+    final code = photo.produit.code.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final nom =
+        '${(index + 1).toString().padLeft(3, '0')}-'
+        '${code.isEmpty ? 'article' : code}.jpg';
+    archive.addFile(ArchiveFile(nom, photo.bytes.length, photo.bytes));
+  }
+  final uri = await FilePicker.saveFile(
+    fileName: 'photos-publicite.zip',
+    bytes: Uint8List.fromList(ZipEncoder().encode(archive)),
+    mimeType: 'application/zip',
+    dialogTitle: 'Enregistrer les photos de la publicité',
+  );
+  if ((!kIsWeb && uri == null) || !context.mounted) return false;
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(
+        '${kIsWeb ? 'Téléchargement lancé' : 'Photos enregistrées'} : ${photos.photos.length}.'
+        '${photos.sansPhoto.isEmpty ? '' : ' Photos indisponibles : ${photos.sansPhoto.map((p) => p.nom).join(', ')}'}',
+      ),
+    ),
+  );
   return true;
 }
 
@@ -386,7 +492,31 @@ class _PublicitesPageState extends State<PublicitesPage> {
     }
   }
 
-  Future<void> _telechargerPhotos(Map<String, dynamic> publicite) async {
+  Future<void> _publier(Map<String, dynamic> publicite) async {
+    final action = await _choisirPublication(context);
+    if (!mounted || action == null) return;
+    if (action == _ActionPublication.partagerLien) {
+      setState(() => _occupe = true);
+      try {
+        await _partagerLienPublicite(publicite['id'].toString());
+        await _charger();
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text('Publication impossible : ${texteErreur(error)}'),
+            ),
+          );
+        }
+      } finally {
+        if (mounted) setState(() => _occupe = false);
+      }
+      return;
+    }
+    if (action == _ActionPublication.partagerPhotos) {
+      await _reexporter(publicite);
+      return;
+    }
     setState(() => _occupe = true);
     try {
       final catalogue = await _catalogue();
@@ -397,65 +527,11 @@ class _PublicitesPageState extends State<PublicitesPage> {
         for (final code in _codes(publicite))
           produitsParCode[code] ?? Produit(code, code, 0, 0, '', 0),
       ];
-      final photosGenerees = await _genererPhotosPublicite(
+      if (!mounted) return;
+      await _enregistrerPhotosPublicite(
+        context,
         produits,
         photosSelectionnees: _photosPublicite(publicite),
-      );
-      if (!mounted) return;
-      if (photosGenerees.photos.isEmpty) {
-        final sansPhoto = photosGenerees.sansPhoto.isEmpty
-            ? ''
-            : ' : ${photosGenerees.sansPhoto.map((p) => p.nom).join(', ')}';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Aucune photo téléchargeable pour cette publicité$sansPhoto.',
-            ),
-          ),
-        );
-        return;
-      }
-
-      var telechargees = 0;
-      var annule = false;
-      for (var index = 0; index < photosGenerees.photos.length; index++) {
-        final photo = photosGenerees.photos[index];
-        final code = photo.produit.code.replaceAll(
-          RegExp(r'[^A-Za-z0-9_-]'),
-          '_',
-        );
-        final nomPhoto =
-            '${(index + 1).toString().padLeft(3, '0')}-'
-            '${code.isEmpty ? 'article' : code}.jpg';
-        final uri = await FilePicker.saveFile(
-          fileName: nomPhoto,
-          bytes: photo.bytes,
-          mimeType: 'image/jpeg',
-          dialogTitle: 'Télécharger $nomPhoto',
-        );
-        if (!mounted) return;
-        if (uri == null) {
-          annule = true;
-          break;
-        }
-        telechargees++;
-      }
-      if (!mounted) return;
-
-      final sansPhoto = photosGenerees.sansPhoto;
-      final resultatTelechargement = annule
-          ? telechargees == 0
-                ? 'Téléchargement annulé.'
-                : 'Téléchargement interrompu : $telechargees/'
-                      '${photosGenerees.photos.length} photo(s).'
-          : 'Téléchargement terminé : $telechargees photo(s).';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            '$resultatTelechargement'
-            '${sansPhoto.isEmpty ? '' : ' Photos indisponibles : ${sansPhoto.map((p) => p.nom).join(', ')}'}',
-          ),
-        ),
       );
     } catch (error) {
       if (!mounted) return;
@@ -594,6 +670,15 @@ class _PublicitesPageState extends State<PublicitesPage> {
         backgroundColor: rougeC,
         foregroundColor: Colors.white,
         actions: [
+          IconButton(
+            tooltip: 'Notifications des demandes clients',
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => const NotificationsDemandesPublicitairesPage(),
+              ),
+            ),
+            icon: const Icon(Icons.notifications_outlined),
+          ),
           if (desktop && (_chargement || _erreur != null))
             TextButton.icon(
               onPressed: _occupe ? null : _ouvrirEditeur,
@@ -652,8 +737,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
                       onAssigner: _assigner,
                       onDesassigner: _desassigner,
                       onCreerBonCommande: _creerBonCommande,
-                      onReexporter: _reexporter,
-                      onTelechargerPhotos: _telechargerPhotos,
+                      onPublier: _publier,
                       onSupprimer: _supprimer,
                       onOuvrirEditeur: _ouvrirEditeur,
                     );
@@ -673,8 +757,7 @@ class _PubliciteHistoriqueCard extends StatefulWidget {
   final Function(Map<String, dynamic>) onAssigner;
   final Function(Map<String, dynamic>) onDesassigner;
   final Function(Map<String, dynamic>) onCreerBonCommande;
-  final Function(Map<String, dynamic>) onReexporter;
-  final Function(Map<String, dynamic>) onTelechargerPhotos;
+  final Function(Map<String, dynamic>) onPublier;
   final Function(Map<String, dynamic>) onSupprimer;
   final Function(Map<String, dynamic>) onOuvrirEditeur;
 
@@ -687,8 +770,7 @@ class _PubliciteHistoriqueCard extends StatefulWidget {
     required this.onAssigner,
     required this.onDesassigner,
     required this.onCreerBonCommande,
-    required this.onReexporter,
-    required this.onTelechargerPhotos,
+    required this.onPublier,
     required this.onSupprimer,
     required this.onOuvrirEditeur,
   });
@@ -704,12 +786,20 @@ class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
   bool _chargementCommandes = false;
   int? _nombreCommandes;
   bool _erreurNombreCommandes = false;
+  bool _expandedDemandes = false;
+  bool _chargementDemandes = false;
+  String? _erreurDemandes;
+  List<Map<String, dynamic>>? _demandes;
+  Map<String, dynamic>? _lienRecu;
+  String? _erreurLienRecu;
   int _versionChargement = 0;
 
   @override
   void initState() {
     super.initState();
     unawaited(_chargerNombreCommandes());
+    unawaited(_chargerDemandes());
+    unawaited(_chargerLienRecu());
   }
 
   @override
@@ -721,8 +811,92 @@ class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
       _nombreCommandes = null;
       _erreurNombreCommandes = false;
       _chargementCommandes = false;
+      _demandes = null;
+      _erreurDemandes = null;
+      _chargementDemandes = false;
+      _lienRecu = null;
+      _erreurLienRecu = null;
       unawaited(_chargerNombreCommandes());
+      unawaited(_chargerDemandes());
+      unawaited(_chargerLienRecu());
       if (_expandedCommandes) unawaited(_chargerCommandes());
+    }
+  }
+
+  Future<void> _chargerLienRecu() async {
+    final version = _versionChargement;
+    try {
+      final lien = await Supa.getLienPubliciteRecu(
+        widget.publicite['id'].toString(),
+      );
+      if (mounted && version == _versionChargement) {
+        setState(() {
+          _lienRecu = lien;
+          _erreurLienRecu = null;
+        });
+      }
+    } catch (error) {
+      if (mounted && version == _versionChargement) {
+        setState(() => _erreurLienRecu = texteErreur(error));
+      }
+    }
+  }
+
+  Future<void> _revoquerLien() async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Désactiver le lien public ?'),
+        content: const Text('Le lien envoyé au client ne fonctionnera plus.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('RETOUR'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('DÉSACTIVER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return;
+    try {
+      await Supa.revoquerRecuPublic(widget.publicite['id'].toString());
+      await _chargerLienRecu();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Désactivation impossible : ${texteErreur(error)}'),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _chargerDemandes() async {
+    if (_chargementDemandes) return;
+    final version = _versionChargement;
+    if (mounted) setState(() => _chargementDemandes = true);
+    try {
+      final demandes = await Supa.listerDemandesPublicite(
+        widget.publicite['id'].toString(),
+      );
+      if (mounted && version == _versionChargement) {
+        setState(() {
+          _demandes = demandes;
+          _erreurDemandes = null;
+          _chargementDemandes = false;
+        });
+      }
+    } catch (error) {
+      if (mounted && version == _versionChargement) {
+        setState(() {
+          _erreurDemandes = texteErreur(error);
+          _chargementDemandes = false;
+        });
+      }
     }
   }
 
@@ -842,6 +1016,14 @@ class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
                           ? 'Jamais exportée'
                           : 'Exportée le ${_date(DateTime.parse(publicite['derniere_exportation'].toString()))}',
                     ),
+                    if (_lienRecu != null)
+                      Text(
+                        _lienRecu!['actif'] == true
+                            ? 'Lien public actif'
+                            : 'Lien public désactivé',
+                      ),
+                    if (_erreurLienRecu != null)
+                      Text('Lien public indisponible : $_erreurLienRecu'),
                   ],
                 ),
                 const SizedBox(height: 16),
@@ -860,7 +1042,7 @@ class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
                               icon: const Icon(Icons.ios_share),
                               onPressed: widget.occupe
                                   ? null
-                                  : () => widget.onReexporter(publicite),
+                                  : () => widget.onPublier(publicite),
                             ),
                           ),
                           Tooltip(
@@ -873,20 +1055,17 @@ class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
                               label: const Text('Modifier'),
                             ),
                           ),
-                          Tooltip(
-                            message: 'Télécharger les photos avec codes-barres',
-                            child: IconButton(
-                              onPressed: widget.occupe || codesLength == 0
-                                  ? null
-                                  : () => widget.onTelechargerPhotos(publicite),
-                              icon: const Icon(Icons.download_outlined),
-                            ),
-                          ),
                         ],
                       ),
                     ),
                     MenuAnchor(
                       menuChildren: [
+                        if (_lienRecu?['actif'] == true)
+                          MenuItemButton(
+                            leadingIcon: const Icon(Icons.link_off),
+                            onPressed: widget.occupe ? null : _revoquerLien,
+                            child: const Text('Désactiver le lien public'),
+                          ),
                         if (widget.userRole == 'PROPRIETAIRE')
                           MenuItemButton(
                             leadingIcon: Icon(
@@ -1068,6 +1247,80 @@ class _PubliciteHistoriqueCardState extends State<_PubliciteHistoriqueCard> {
                                         ],
                                       ),
                                     ),
+                                    const Divider(height: 1),
+                                    ListTile(
+                                      leading: Icon(
+                                        _demandes?.any(
+                                                  (d) =>
+                                                      d['statut'] == 'NOUVELLE',
+                                                ) ==
+                                                true
+                                            ? Icons.mark_email_unread
+                                            : Icons.mark_email_read_outlined,
+                                      ),
+                                      title: const Text(
+                                        'Nouvelles commandes du client',
+                                      ),
+                                      subtitle: Text(
+                                        _erreurDemandes != null
+                                            ? 'Demandes indisponibles : $_erreurDemandes'
+                                            : _demandes == null
+                                            ? 'Chargement…'
+                                            : '${_demandes!.where((d) => d['statut'] == 'NOUVELLE').length} nouvelle(s) · '
+                                                  '${_demandes!.where((d) => d['statut'] == 'CONVERTIE').length} convertie(s)',
+                                      ),
+                                      trailing: Icon(
+                                        _expandedDemandes
+                                            ? Icons.expand_less
+                                            : Icons.expand_more,
+                                      ),
+                                      onTap: () {
+                                        if (_erreurDemandes != null)
+                                          unawaited(_chargerDemandes());
+                                        setState(
+                                          () => _expandedDemandes =
+                                              !_expandedDemandes,
+                                        );
+                                      },
+                                    ),
+                                    if (_expandedDemandes)
+                                      if (_chargementDemandes)
+                                        const Center(
+                                          child: CircularProgressIndicator(),
+                                        )
+                                      else if (_demandes?.isEmpty == true)
+                                        const ListTile(
+                                          title: Text('Aucune demande client.'),
+                                        )
+                                      else if (_demandes != null)
+                                        for (final demande in _demandes!)
+                                          ListTile(
+                                            title: Text(
+                                              '${demande['reference']} · ${demande['statut']}',
+                                            ),
+                                            subtitle: Text(
+                                              '${_date(DateTime.parse(demande['cree_le'].toString()))} · '
+                                              '${demande['nombre_articles']} article(s) · ${demande['total']} FCFA',
+                                            ),
+                                            trailing: const Icon(
+                                              Icons.chevron_right,
+                                            ),
+                                            onTap: () async {
+                                              await Navigator.of(
+                                                context,
+                                              ).push<void>(
+                                                MaterialPageRoute(
+                                                  builder: (_) =>
+                                                      DemandePublicitairePage(
+                                                        demandeId: demande['id']
+                                                            .toString(),
+                                                      ),
+                                                ),
+                                              );
+                                              if (mounted)
+                                                await _chargerDemandes();
+                                            },
+                                          ),
                                     const SizedBox(width: 8),
                                     Column(
                                       crossAxisAlignment:
@@ -1183,6 +1436,7 @@ class PubliciteEditeurPage extends StatefulWidget {
 }
 
 class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
+  final _alertesArticles = ControleurAlertesArticles();
   final _nomCtrl = TextEditingController();
   final _nomClientCtrl = TextEditingController();
   final _rechercheCtrl = TextEditingController();
@@ -1205,6 +1459,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   @override
   void initState() {
     super.initState();
+    _alertesArticles.demarrer();
     _nomCtrl.text = widget.nomInitial;
     _nomClientCtrl.text = widget.nomClientInitial;
     _idPublicite = widget.id;
@@ -1221,6 +1476,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
 
   @override
   void dispose() {
+    _alertesArticles.dispose();
     _nomCtrl.dispose();
     _nomClientCtrl.dispose();
     _rechercheCtrl.dispose();
@@ -1566,7 +1822,13 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
       ..._catalogueComplet.where((produit) => produit.code == code),
   ];
 
-  Future<void> _enregistrer({required bool exporter}) async {
+  Future<void> _publier() async {
+    final action = await _choisirPublication(context);
+    if (!mounted || action == null) return;
+    await _enregistrer(publication: action);
+  }
+
+  Future<void> _enregistrer({_ActionPublication? publication}) async {
     if (_selection.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Sélectionnez au moins un article.')),
@@ -1579,7 +1841,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
       final nomClient = _nomClientCtrl.text.trim();
       final produits = _produitsSelectionnes;
       var exportee = false;
-      if (exporter) {
+      if (publication == _ActionPublication.partagerPhotos) {
         _elementsManquants.removeWhere(
           (element) => element.type == TypeElementManquant.photoNonExportee,
         );
@@ -1601,6 +1863,13 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
         );
         if (mounted) setState(() {});
         if (!exportee) return;
+      } else if (publication == _ActionPublication.enregistrerPhotos) {
+        final enregistrees = await _enregistrerPhotosPublicite(
+          context,
+          produits,
+          photosSelectionnees: _photosPubliciteSelectionnees,
+        );
+        if (!enregistrees) return;
       }
       Future<String> enregistrer({bool signalerPhotosEnAttente = false}) =>
           Supa.enregistrerPublicite(
@@ -1648,6 +1917,9 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
           _photosClientEnAttente.isNotEmpty) {
         await _televerserPhotosImportees(_idPublicite!);
         await enregistrer();
+      }
+      if (publication == _ActionPublication.partagerLien) {
+        await _partagerLienPublicite(_idPublicite!);
       }
       if (mounted) setState(() {});
       if (!mounted) return;
@@ -1869,57 +2141,77 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                         );
                       }
                       final produit = produits[index - 1];
-                      return Row(
+                      return Stack(
                         children: [
-                          const SizedBox(width: 16),
-                          ArticleImage(
-                            chemin:
-                                _photosPublicite[produit.code] ??
-                                produit.imageUrl,
-                            code: produit.code,
-                            taille: 44,
-                            nombrePhotos: _nombresPhotos[produit.code],
-                            onTap: _occupe
-                                ? null
-                                : () => _choisirPhotoPublicite(produit),
-                          ),
-                          Expanded(
-                            child: CheckboxListTile(
-                              value: _selection.contains(produit.code),
-                              title: Text(produit.nom),
-                              subtitle: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(produit.code),
-                                  DetailsArticle(
-                                    produit: produit,
-                                    role: widget.role,
-                                  ),
-                                ],
-                              ),
-                              onChanged: (valeur) => setState(() {
-                                if (valeur == true) {
-                                  _selection.add(produit.code);
-                                } else {
-                                  _selection.remove(produit.code);
-                                  _elementsManquants.removeWhere(
-                                    (element) => element.code == produit.code,
-                                  );
-                                }
-                              }),
-                            ),
-                          ),
-                          if (_photosPublicite.containsKey(produit.code))
-                            IconButton(
-                              tooltip: 'Utiliser la photo principale',
-                              onPressed: _occupe
-                                  ? null
-                                  : () => setState(
-                                      () =>
-                                          _photosPublicite.remove(produit.code),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 48),
+                            child: Row(
+                              children: [
+                                const SizedBox(width: 16),
+                                ArticleImage(
+                                  chemin:
+                                      _photosPublicite[produit.code] ??
+                                      produit.imageUrl,
+                                  code: produit.code,
+                                  taille: 44,
+                                  nombrePhotos: _nombresPhotos[produit.code],
+                                  onTap: _occupe
+                                      ? null
+                                      : () => _choisirPhotoPublicite(produit),
+                                ),
+                                Expanded(
+                                  child: CheckboxListTile(
+                                    value: _selection.contains(produit.code),
+                                    title: Text(produit.nom),
+                                    subtitle: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(produit.code),
+                                        DetailsArticle(
+                                          produit: produit,
+                                          role: widget.role,
+                                        ),
+                                      ],
                                     ),
-                              icon: const Icon(Icons.undo),
+                                    onChanged: (valeur) => setState(() {
+                                      if (valeur == true) {
+                                        _selection.add(produit.code);
+                                      } else {
+                                        _selection.remove(produit.code);
+                                        _elementsManquants.removeWhere(
+                                          (element) =>
+                                              element.code == produit.code,
+                                        );
+                                      }
+                                    }),
+                                  ),
+                                ),
+                                if (_photosPublicite.containsKey(produit.code))
+                                  IconButton(
+                                    tooltip: 'Utiliser la photo principale',
+                                    onPressed: _occupe
+                                        ? null
+                                        : () => setState(
+                                            () => _photosPublicite.remove(
+                                              produit.code,
+                                            ),
+                                          ),
+                                    icon: const Icon(Icons.undo),
+                                  ),
+                              ],
                             ),
+                          ),
+                          Positioned(
+                            top: 0,
+                            right: 0,
+                            child: AlertesArticle(
+                              stock: produit.stock,
+                              controleur: _alertesArticles,
+                              code: produit.code,
+                              role: widget.role,
+                            ),
+                          ),
                         ],
                       );
                     },
@@ -1933,9 +2225,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                         if (widget.id != null) ...[
                           Expanded(
                             child: OutlinedButton(
-                              onPressed: _occupe
-                                  ? null
-                                  : () => _enregistrer(exporter: false),
+                              onPressed: _occupe ? null : _enregistrer,
                               child: const Text('ENREGISTRER'),
                             ),
                           ),
@@ -1944,16 +2234,12 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                         Expanded(
                           child: widget.id == null
                               ? FilledButton.icon(
-                                  onPressed: _occupe
-                                      ? null
-                                      : () => _enregistrer(exporter: false),
+                                  onPressed: _occupe ? null : _enregistrer,
                                   icon: const Icon(Icons.save_outlined),
                                   label: const Text('ENREGISTRER'),
                                 )
                               : FilledButton.icon(
-                                  onPressed: _occupe
-                                      ? null
-                                      : () => _enregistrer(exporter: true),
+                                  onPressed: _occupe ? null : _publier,
                                   icon: const Icon(Icons.ios_share),
                                   label: Text('PUBLIER (${_selection.length})'),
                                 ),
@@ -2012,13 +2298,21 @@ class _PageBonCommande extends StatefulWidget {
 }
 
 class _PageBonCommandeState extends State<_PageBonCommande> {
+  final _alertesArticles = ControleurAlertesArticles();
   late Map<String, int> _quantites;
   bool _occupe = false;
 
   @override
   void initState() {
     super.initState();
+    _alertesArticles.demarrer();
     _quantites = {for (final p in widget.produits) p.code: 1};
+  }
+
+  @override
+  void dispose() {
+    _alertesArticles.dispose();
+    super.dispose();
   }
 
   /// Get articles sorted by their position in the ad's article list
@@ -2271,58 +2565,72 @@ class _PageBonCommandeState extends State<_PageBonCommande> {
                   articles: orderedArticles,
                   texteRecherche: (produit) => '${produit.nom} ${produit.code}',
                   construire: (context, produit) => Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(10),
-                      child: Row(
-                        children: [
-                          ArticleImage(
-                            chemin: produit.imageUrl,
-                            code: produit.code,
-                            taille: 60,
-                            conserverPhotoHistorique: true,
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  produit.nom,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
+                    child: Stack(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(10, 10, 58, 10),
+                          child: Row(
+                            children: [
+                              ArticleImage(
+                                chemin: produit.imageUrl,
+                                code: produit.code,
+                                taille: 60,
+                                conserverPhotoHistorique: true,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      produit.nom,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${produit.prixVente} FCFA',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                    DetailsArticle(
+                                      produit: produit,
+                                      role: widget.role,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(
+                                width: 70,
+                                child: TextField(
+                                  textAlign: TextAlign.center,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                  onChanged: (v) => setState(
+                                    () => _quantites[produit.code] =
+                                        int.tryParse(v) ?? 1,
+                                  ),
+                                  controller: TextEditingController(
+                                    text: '${_quantites[produit.code]}',
                                   ),
                                 ),
-                                Text(
-                                  '${produit.prixVente} FCFA',
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                                DetailsArticle(
-                                  produit: produit,
-                                  role: widget.role,
-                                ),
-                              ],
-                            ),
+                              ),
+                            ],
                           ),
-                          SizedBox(
-                            width: 70,
-                            child: TextField(
-                              textAlign: TextAlign.center,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                border: OutlineInputBorder(),
-                                isDense: true,
-                              ),
-                              onChanged: (v) => setState(
-                                () => _quantites[produit.code] =
-                                    int.tryParse(v) ?? 1,
-                              ),
-                              controller: TextEditingController(
-                                text: '${_quantites[produit.code]}',
-                              ),
-                            ),
+                        ),
+                        Positioned(
+                          top: 0,
+                          right: 0,
+                          child: AlertesArticle(
+                            stock: produit.stock,
+                            controleur: _alertesArticles,
+                            code: produit.code,
+                            role: widget.role,
                           ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ),
                 ),

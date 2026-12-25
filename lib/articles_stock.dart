@@ -178,6 +178,7 @@ Future<void> actualiserPrixArticles(
 }
 
 class _ArticlesStockPageState extends State<ArticlesStockPage> {
+  final _alertesArticles = ControleurAlertesArticles();
   bool _importEnCours = false;
   bool _exportEnCours = false;
   final Set<String> _archivagesEnCours = {};
@@ -199,6 +200,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
 
   @override
   void dispose() {
+    _alertesArticles.dispose();
     _prixMin.dispose();
     _prixMax.dispose();
     _recherche.dispose();
@@ -465,7 +467,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     final localisation = selection?.produit.localisationFournisseur;
     final devise = localisation == 'ETRANGER' ? 'USD' : 'FCFA';
     final prixAutorise =
-        widget.role == 'PROPRIETAIRE' &&
+        const {'PROPRIETAIRE', 'ADMINISTRATEUR'}.contains(widget.role) &&
         (localisation == 'CAMEROUN' || localisation == 'ETRANGER');
     return ExpansionTile(
       leading: const Icon(Icons.filter_list),
@@ -537,7 +539,10 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                       onChanged: (value) => setState(() => _sansPhoto = value),
                     ),
                   ],
-                  if (widget.role == 'PROPRIETAIRE') ...[
+                  if (const {
+                    'PROPRIETAIRE',
+                    'ADMINISTRATEUR',
+                  }.contains(widget.role)) ...[
                     if (!prixAutorise)
                       const Text(
                         'Sélectionnez un fournisseur avec une devise connue pour filtrer les prix.',
@@ -673,6 +678,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   }
 
   Widget _carteProduit(Produit produit, bool proprietaire) {
+    final achatVisible = proprietaire || widget.role == 'ADMINISTRATEUR';
     final mobile = MediaQuery.sizeOf(context).width < 600;
     return Card(
       key: ValueKey('article-row-${produit.code}'),
@@ -694,7 +700,10 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                         code: produit.code,
                         taille: mobile ? 92 : 108,
                         nombrePhotos: _nombresPhotos[produit.code],
-                        onTap: proprietaire || widget.role == 'GESTIONNAIRE'
+                        onTap:
+                            proprietaire ||
+                                widget.role == 'GESTIONNAIRE' ||
+                                widget.role == 'ADMINISTRATEUR'
                             ? () => _gererPhotos(produit)
                             : null,
                       ),
@@ -706,12 +715,28 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                   top: 8,
                   child: BadgeStockArticle(stock: produit.stock),
                 ),
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  child: AlertesArticle(
+                    stock: produit.stock,
+                    controleur: _alertesArticles,
+                    code: produit.code,
+                    role: widget.role,
+                    onCodeModifie: (nouveauCode) {
+                      _appliquerNouveauCode(produit, nouveauCode);
+                      if (_infos != null) unawaited(_chargerInfos());
+                    },
+                  ),
+                ),
               ],
             ),
           ),
           Expanded(
             child: InkWell(
-              onTap: proprietaire && widget.onEditArticle != null
+              onTap:
+                  widget.role == 'ADMINISTRATEUR' &&
+                      widget.onEditArticle != null
                   ? () => _modifier(produit)
                   : null,
               child: Padding(
@@ -789,7 +814,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                     const Spacer(),
                     Row(
                       children: [
-                        if (proprietaire)
+                        if (achatVisible)
                           Expanded(
                             child: Container(
                               padding: const EdgeInsets.symmetric(
@@ -812,7 +837,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                               ),
                             ),
                           ),
-                        if (proprietaire) const SizedBox(width: 8),
+                        if (achatVisible) const SizedBox(width: 8),
                         BadgePrixVenteArticle(prix: produit.prixVente),
                       ],
                     ),
@@ -821,13 +846,15 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
               ),
             ),
           ),
-          if (proprietaire) const Divider(height: 1),
-          if (proprietaire)
+          if (proprietaire || widget.role == 'ADMINISTRATEUR')
+            const Divider(height: 1),
+          if (proprietaire || widget.role == 'ADMINISTRATEUR')
             SizedBox(
               height: 38,
               child: Row(
                 children: [
-                  if (widget.onEditArticle != null)
+                  if (widget.role == 'ADMINISTRATEUR' &&
+                      widget.onEditArticle != null)
                     Expanded(
                       child: IconButton(
                         tooltip: 'Modifier l’article',
@@ -836,24 +863,26 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                         onPressed: () => _modifier(produit),
                       ),
                     ),
-                  Expanded(
-                    child: IconButton(
-                      tooltip: 'Générer un nouveau code-barres',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.qr_code),
-                      onPressed: () => _modifierCodeBarres(produit),
+                  if (widget.role == 'ADMINISTRATEUR')
+                    Expanded(
+                      child: IconButton(
+                        tooltip: 'Générer un nouveau code-barres',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.qr_code),
+                        onPressed: () => _modifierCodeBarres(produit),
+                      ),
                     ),
-                  ),
-                  Expanded(
-                    child: IconButton(
-                      tooltip: 'Supprimer l’article',
-                      visualDensity: VisualDensity.compact,
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: _archivagesEnCours.contains(produit.code)
-                          ? null
-                          : () => _archiver(produit),
+                  if (widget.role == 'ADMINISTRATEUR')
+                    Expanded(
+                      child: IconButton(
+                        tooltip: 'Supprimer l’article',
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: _archivagesEnCours.contains(produit.code)
+                            ? null
+                            : () => _archiver(produit),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
@@ -865,6 +894,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   @override
   void initState() {
     super.initState();
+    _alertesArticles.demarrer();
     if (Donnees.produits.isNotEmpty) _chargerNombresPhotos();
   }
 
@@ -927,7 +957,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
 
   Future<void> _modifier(Produit produit) async {
     final modifier = widget.onEditArticle;
-    if (widget.role != 'PROPRIETAIRE' || modifier == null) return;
+    if (widget.role != 'ADMINISTRATEUR' || modifier == null) return;
     await modifier(produit);
     if (mounted) {
       setState(() {});
@@ -963,6 +993,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   }
 
   Future<void> _modifierCodeBarres(Produit produit) async {
+    if (widget.role != 'ADMINISTRATEUR') return;
     final confirmer = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -987,11 +1018,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
       final ancienCode = produit.code;
       final nouveauCode = await Supa.regenererCodeBarresArticle(ancienCode);
       if (!mounted) return;
-      setState(() {
-        produit.code = nouveauCode;
-        final nombrePhotos = _nombresPhotos.remove(ancienCode);
-        if (nombrePhotos != null) _nombresPhotos[nouveauCode] = nombrePhotos;
-      });
+      _appliquerNouveauCode(produit, nouveauCode);
       if (_infos != null) await _chargerInfos();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1013,8 +1040,27 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     }
   }
 
+  void _appliquerNouveauCode(Produit produit, String nouveauCode) {
+    final ancienCode = produit.code;
+    setState(() {
+      for (final article in Donnees.produits) {
+        if (article.code == ancienCode) article.code = nouveauCode;
+      }
+      for (final info in _infos ?? <ArticleStockInfo>[]) {
+        if (info.produit.code == ancienCode) info.produit.code = nouveauCode;
+      }
+      produit.code = nouveauCode;
+      if (_codeRechercheExacte == ancienCode) {
+        _codeRechercheExacte = nouveauCode;
+        _recherche.text = nouveauCode;
+      }
+      final nombrePhotos = _nombresPhotos.remove(ancienCode);
+      if (nombrePhotos != null) _nombresPhotos[nouveauCode] = nombrePhotos;
+    });
+  }
+
   Future<void> _archiver(Produit produit) async {
-    if (widget.role != 'PROPRIETAIRE' ||
+    if (widget.role != 'ADMINISTRATEUR' ||
         _archivagesEnCours.contains(produit.code))
       return;
     final confirme = await showDialog<bool>(
@@ -1085,7 +1131,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
         backgroundColor: proprietaire ? rougeC : vertC,
         foregroundColor: Colors.white,
         actions: [
-          if (proprietaire && widget.onCreateArticle != null)
+          if (widget.role == 'ADMINISTRATEUR' && widget.onCreateArticle != null)
             if (MediaQuery.sizeOf(context).width > 650)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1133,7 +1179,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                 onPressed: _importEnCours ? null : _importer,
                 icon: const Icon(Icons.upload_file),
               ),
-          if (proprietaire)
+          if (widget.role == 'ADMINISTRATEUR')
             IconButton(
               tooltip: 'Archivage',
               onPressed: _ouvrirArchives,

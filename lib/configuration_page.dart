@@ -10,7 +10,14 @@ import 'supabase_service.dart';
 import 'ventes_directes.dart';
 
 class ConfigurationPage extends StatefulWidget {
-  const ConfigurationPage({super.key});
+  const ConfigurationPage({
+    super.key,
+    required this.administrateur,
+    this.groupeId,
+  });
+
+  final bool administrateur;
+  final String? groupeId;
 
   @override
   State<ConfigurationPage> createState() => _ConfigurationPageState();
@@ -19,9 +26,13 @@ class ConfigurationPage extends StatefulWidget {
 class _ConfigurationPageState extends State<ConfigurationPage> {
   bool _chargement = true;
   bool _enregistrement = false;
+  bool _chargementFormat = false;
+  bool _formatCharge = false;
   String? _erreur;
+  String? _groupeId;
+  List<Map<String, dynamic>> _groupes = [];
   PdfPageFormat? _formatEtiquette;
-  final _formatKey = GlobalKey<FormulaireFormatEtiquettesState>();
+  var _formatKey = GlobalKey<FormulaireFormatEtiquettesState>();
   final _validationKey = GlobalKey<FormulaireValidationVentesState>();
 
   final _tauxUsdCtrl = TextEditingController();
@@ -30,28 +41,53 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   @override
   void initState() {
     super.initState();
+    _groupeId = widget.groupeId;
     _chargerConfigurations();
   }
 
+  bool get _formatRequis => !widget.administrateur || _groupeId != null;
+
   Future<void> _chargerConfigurations() async {
     String? erreur;
-    try {
-      final taux = await Supa.getTauxChangeUsd();
-      if (mounted && taux != null) _tauxUsdCtrl.text = taux;
-    } catch (error) {
-      erreur = texteErreur(error);
+    if (widget.administrateur) {
+      if (widget.groupeId == null) {
+        try {
+          _groupes = await Supa.getGroupes();
+          if (_groupeId != null &&
+              !_groupes.any((groupe) => groupe['id'].toString() == _groupeId)) {
+            _groupeId = null;
+            _formatEtiquette = null;
+            _formatCharge = false;
+            erreur = 'Le groupe sélectionné n’est plus disponible.';
+          }
+        } catch (error) {
+          erreur = 'Impossible de charger les groupes : ${texteErreur(error)}';
+        }
+      }
+      try {
+        final taux = await Supa.getTauxChangeUsd();
+        if (mounted && taux != null) _tauxUsdCtrl.text = taux;
+      } catch (error) {
+        erreur ??= texteErreur(error);
+      }
+      try {
+        final coeff = await Supa.getCoefficientVente();
+        if (mounted && coeff != null) _coefficientVenteCtrl.text = coeff;
+      } catch (error) {
+        erreur ??= texteErreur(error);
+      }
     }
-    try {
-      final coeff = await Supa.getCoefficientVente();
-      if (mounted && coeff != null) _coefficientVenteCtrl.text = coeff;
-    } catch (error) {
-      erreur ??= texteErreur(error);
-    }
-    try {
-      final format = await chargerFormatEtiquettes();
-      if (mounted) _formatEtiquette = format;
-    } catch (error) {
-      erreur ??= texteErreur(error);
+    if (_formatRequis) {
+      try {
+        final format = await chargerFormatEtiquettes(groupeId: _groupeId);
+        if (mounted) {
+          _formatEtiquette = format;
+          _formatCharge = true;
+        }
+      } catch (error) {
+        _formatCharge = false;
+        erreur ??= texteErreur(error);
+      }
     }
     if (!mounted) return;
     setState(() {
@@ -60,14 +96,65 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
     });
   }
 
+  Future<void> _choisirGroupe(String? groupeId) async {
+    if (groupeId == null || groupeId == _groupeId) return;
+    if (_groupeId != null) {
+      final confirme = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Changer de groupe'),
+          content: const Text(
+            'Les modifications non enregistrées du format seront perdues.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('ANNULER'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('CHANGER'),
+            ),
+          ],
+        ),
+      );
+      if (confirme != true || !mounted) return;
+    }
+    setState(() {
+      _chargementFormat = true;
+      _erreur = null;
+    });
+    try {
+      final format = await chargerFormatEtiquettes(groupeId: groupeId);
+      if (!mounted) return;
+      setState(() {
+        _groupeId = groupeId;
+        _formatEtiquette = format;
+        _formatCharge = true;
+        _formatKey = GlobalKey<FormulaireFormatEtiquettesState>();
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _erreur =
+              'Impossible de charger le format : ${texteErreur(error)}',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _chargementFormat = false);
+    }
+  }
+
   Future<void> _enregistrerConfigurations() async {
     setState(() {
       _enregistrement = true;
       _erreur = null;
     });
     try {
-      final tauxSaisi = _tauxUsdCtrl.text.trim();
-      final coefficientSaisi = _coefficientVenteCtrl.text.trim();
+      final tauxSaisi = widget.administrateur ? _tauxUsdCtrl.text.trim() : '';
+      final coefficientSaisi = widget.administrateur
+          ? _coefficientVenteCtrl.text.trim()
+          : '';
       final taux = tauxSaisi.isEmpty
           ? null
           : normaliserDecimal(tauxSaisi, positif: true);
@@ -85,13 +172,14 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       }
 
       // Valider le format des étiquettes
-      var formatValide = false;
       PdfPageFormat? format;
-      formatValide =
-          _formatKey.currentState?.lireFormat((valeur) => format = valeur) ??
-          false;
-      if (!formatValide) {
-        throw StateError('Dimensions des étiquettes invalides.');
+      if (_formatRequis) {
+        final formatValide =
+            _formatKey.currentState?.lireFormat((valeur) => format = valeur) ??
+            false;
+        if (!formatValide) {
+          throw StateError('Dimensions des étiquettes invalides.');
+        }
       }
       await _validationKey.currentState?.enregistrer();
 
@@ -107,8 +195,10 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
 
       // Enregistrer le format des étiquettes
       final ancien = _formatEtiquette;
-      if (format?.width != ancien?.width || format?.height != ancien?.height) {
-        await enregistrerFormatEtiquettes(format);
+      if (_formatRequis &&
+          (format?.width != ancien?.width ||
+              format?.height != ancien?.height)) {
+        await enregistrerFormatEtiquettes(format, groupeId: _groupeId);
         _formatEtiquette = format;
       }
 
@@ -128,7 +218,10 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
         ),
       );
       // Recharger les configurations depuis Supabase pour sync
-      if (mounted) await _chargerConfigurations();
+      if (mounted) {
+        setState(() => _chargement = true);
+        await _chargerConfigurations();
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _erreur = texteErreur(error));
@@ -142,11 +235,11 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
     String coefficient,
   ) async {
     await Supa.actualiserPrixArticles(taux, coefficient);
-    await Supa.definirCoefficientVente(coefficient);
     Donnees.produits = await Supa.getArticles();
   }
 
   Future<void> _actualiserPrix() async {
+    if (!widget.administrateur) return;
     final taux = normaliserDecimal(_tauxUsdCtrl.text, positif: true);
     final coefficient = normaliserDecimal(
       _coefficientVenteCtrl.text,
@@ -223,7 +316,11 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
           if (MediaQuery.sizeOf(context).width < 520)
             IconButton(
               tooltip: 'ENREGISTRER',
-              onPressed: _chargement || _enregistrement
+              onPressed:
+                  _chargement ||
+                      _enregistrement ||
+                      _chargementFormat ||
+                      (_formatRequis && !_formatCharge)
                   ? null
                   : _enregistrerConfigurations,
               icon: _enregistrement
@@ -238,7 +335,11 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
             Padding(
               padding: const EdgeInsetsDirectional.only(end: 12),
               child: FilledButton.icon(
-                onPressed: _chargement || _enregistrement
+                onPressed:
+                    _chargement ||
+                        _enregistrement ||
+                        _chargementFormat ||
+                        (_formatRequis && !_formatCharge)
                     ? null
                     : _enregistrerConfigurations,
                 style: FilledButton.styleFrom(
@@ -307,179 +408,222 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                         ],
                       ),
                       const SizedBox(height: 16),
-                      _sectionFormulaire(
-                        titre: 'Actualiser les prix',
-                        icone: Icons.currency_exchange,
-                        enfants: [
-                          Text(
-                            'Pour les fournisseurs étrangers, l’achat en FCFA est recalculé depuis le prix USD. Pour les autres, le prix FCFA est conservé. Les articles étrangers sans prix USD sont ignorés.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: Colors.blueGrey.shade700,
-                              height: 1.4,
+                      if (widget.administrateur)
+                        _sectionFormulaire(
+                          titre: 'Actualiser les prix',
+                          icone: Icons.currency_exchange,
+                          enfants: [
+                            Text(
+                              'Pour les fournisseurs étrangers, l’achat en FCFA est recalculé depuis le prix USD. Pour les autres, le prix FCFA est conservé. Les articles étrangers sans prix USD sont ignorés.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Colors.blueGrey.shade700,
+                                height: 1.4,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: 16),
-                          LayoutBuilder(
-                            builder: (context, contraintes) {
-                              final coefficient = _champDecimal(
-                                label: 'Coefficient de vente',
-                                hint: 'Ex: 2',
-                                controller: _coefficientVenteCtrl,
-                              );
-                              final taux = _champDecimal(
-                                label: 'Taux : 1 USD en FCFA',
-                                hint: 'Ex: 600',
-                                controller: _tauxUsdCtrl,
-                                suffix: 'FCFA',
-                              );
-                              if (contraintes.maxWidth < 560) {
-                                return Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
+                            if (widget.administrateur)
+                              const SizedBox(height: 16),
+                            LayoutBuilder(
+                              builder: (context, contraintes) {
+                                final coefficient = _champDecimal(
+                                  label: 'Coefficient de vente',
+                                  hint: 'Ex: 2',
+                                  controller: _coefficientVenteCtrl,
+                                );
+                                final taux = _champDecimal(
+                                  label: 'Taux : 1 USD en FCFA',
+                                  hint: 'Ex: 600',
+                                  controller: _tauxUsdCtrl,
+                                  suffix: 'FCFA',
+                                );
+                                if (contraintes.maxWidth < 560) {
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      coefficient,
+                                      const SizedBox(height: 12),
+                                      taux,
+                                    ],
+                                  );
+                                }
+                                return Row(
                                   children: [
-                                    coefficient,
-                                    const SizedBox(height: 12),
-                                    taux,
+                                    Expanded(child: coefficient),
+                                    const SizedBox(width: 16),
+                                    Expanded(child: taux),
                                   ],
                                 );
-                              }
-                              return Row(
-                                children: [
-                                  Expanded(child: coefficient),
-                                  const SizedBox(width: 16),
-                                  Expanded(child: taux),
-                                ],
-                              );
-                            },
-                          ),
-                          const SizedBox(height: 12),
-                          LayoutBuilder(
-                            builder: (context, contraintes) {
-                              final bouton = OutlinedButton.icon(
-                                onPressed: _enregistrement
-                                    ? null
-                                    : _actualiserPrix,
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: const Color(0xFF475569),
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 10,
-                                  ),
-                                ),
-                                icon: const Icon(Icons.sync, size: 16),
-                                label: const Text('ACTUALISER LES PRIX'),
-                              );
-                              final apercu = Row(
-                                children: [
-                                  const Icon(
-                                    Icons.lightbulb_outline,
-                                    size: 18,
-                                    color: Color(0xFF2563EB),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      _apercuPrix(),
-                                      style: const TextStyle(
-                                        color: Color(0xFF1E3A5F),
-                                        fontSize: 13,
-                                      ),
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            LayoutBuilder(
+                              builder: (context, contraintes) {
+                                final bouton = OutlinedButton.icon(
+                                  onPressed: _enregistrement
+                                      ? null
+                                      : _actualiserPrix,
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: const Color(0xFF475569),
+                                    visualDensity: VisualDensity.compact,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 10,
                                     ),
                                   ),
-                                ],
-                              );
-                              return Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 8,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFEFF6FF),
-                                  borderRadius: BorderRadius.circular(9),
-                                  border: Border.all(
-                                    color: const Color(0xFFDBEAFE),
-                                  ),
-                                ),
-                                child: contraintes.maxWidth < 560
-                                    ? Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.stretch,
-                                        children: [
-                                          apercu,
-                                          const SizedBox(height: 8),
-                                          Align(
-                                            alignment: Alignment.centerRight,
-                                            child: bouton,
-                                          ),
-                                        ],
-                                      )
-                                    : Row(
-                                        children: [
-                                          Expanded(child: apercu),
-                                          const SizedBox(width: 12),
-                                          bouton,
-                                        ],
+                                  icon: const Icon(Icons.sync, size: 16),
+                                  label: const Text('ACTUALISER LES PRIX'),
+                                );
+                                final apercu = Row(
+                                  children: [
+                                    const Icon(
+                                      Icons.lightbulb_outline,
+                                      size: 18,
+                                      color: Color(0xFF2563EB),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _apercuPrix(),
+                                        style: const TextStyle(
+                                          color: Color(0xFF1E3A5F),
+                                          fontSize: 13,
+                                        ),
                                       ),
-                              );
-                            },
-                          ),
-                        ],
-                      ),
+                                    ),
+                                  ],
+                                );
+                                return Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFEFF6FF),
+                                    borderRadius: BorderRadius.circular(9),
+                                    border: Border.all(
+                                      color: const Color(0xFFDBEAFE),
+                                    ),
+                                  ),
+                                  child: contraintes.maxWidth < 560
+                                      ? Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            apercu,
+                                            const SizedBox(height: 8),
+                                            Align(
+                                              alignment: Alignment.centerRight,
+                                              child: bouton,
+                                            ),
+                                          ],
+                                        )
+                                      : Row(
+                                          children: [
+                                            Expanded(child: apercu),
+                                            const SizedBox(width: 12),
+                                            bouton,
+                                          ],
+                                        ),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
                       const SizedBox(height: 16),
                       _sectionFormulaire(
                         titre: 'Dimensions des étiquettes',
                         icone: Icons.straighten,
                         enfants: [
-                          LayoutBuilder(
-                            builder: (context, contraintes) {
-                              const description = Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Format d’étiquette par défaut',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                    ),
+                          if (widget.administrateur &&
+                              widget.groupeId == null) ...[
+                            DropdownButton<String>(
+                              key: const Key('configuration-groupe'),
+                              value: _groupeId,
+                              isExpanded: true,
+                              hint: const Text('Sélectionnez un groupe'),
+                              items: [
+                                for (final groupe in _groupes)
+                                  DropdownMenuItem(
+                                    value: groupe['id'].toString(),
+                                    child: Text(groupe['label'].toString()),
                                   ),
-                                  SizedBox(height: 4),
-                                  Text(
-                                    'Appliqué automatiquement lors de l’impression des étiquettes',
-                                    style: TextStyle(
-                                      color: Colors.black54,
-                                      fontSize: 12,
-                                    ),
-                                  ),
-                                ],
-                              );
-                              final selection = FormulaireFormatEtiquettes(
-                                key: _formatKey,
-                                avecBoutonEnregistrer: false,
-                                formatEnregistre: _formatEtiquette,
-                                onEnregistrerFormat: (_) async {},
-                                compact: true,
-                              );
-                              if (contraintes.maxWidth < 600) {
-                                return Column(
+                              ],
+                              onChanged: _enregistrement || _chargementFormat
+                                  ? null
+                                  : _choisirGroupe,
+                            ),
+                            const SizedBox(height: 12),
+                          ],
+                          if (_chargementFormat)
+                            const LinearProgressIndicator(),
+                          if (!_formatRequis)
+                            const Text(
+                              'Sélectionnez un groupe pour configurer ses étiquettes.',
+                            )
+                          else if (!_formatCharge) ...[
+                            const Text(
+                              'Le format des étiquettes est indisponible.',
+                            ),
+                            TextButton(
+                              onPressed: () {
+                                setState(() => _chargement = true);
+                                _chargerConfigurations();
+                              },
+                              child: const Text('RÉESSAYER'),
+                            ),
+                          ] else
+                            LayoutBuilder(
+                              builder: (context, contraintes) {
+                                const description = Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    description,
-                                    const SizedBox(height: 12),
-                                    selection,
+                                    Text(
+                                      'Format d’étiquette par défaut',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                    SizedBox(height: 4),
+                                    Text(
+                                      'Appliqué aux étiquettes du groupe concerné.',
+                                      style: TextStyle(
+                                        color: Colors.black54,
+                                        fontSize: 12,
+                                      ),
+                                    ),
                                   ],
                                 );
-                              }
-                              return Row(
-                                children: [
-                                  const Expanded(child: description),
-                                  const SizedBox(width: 20),
-                                  SizedBox(width: 240, child: selection),
-                                ],
-                              );
-                            },
-                          ),
+                                final selection = FormulaireFormatEtiquettes(
+                                  key: _formatKey,
+                                  avecBoutonEnregistrer: false,
+                                  formatEnregistre: _formatEtiquette,
+                                  onEnregistrerFormat: (_) async {},
+                                  indisponible:
+                                      _chargementFormat || _enregistrement,
+                                  compact: true,
+                                );
+                                if (contraintes.maxWidth < 600) {
+                                  return Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      description,
+                                      const SizedBox(height: 12),
+                                      selection,
+                                    ],
+                                  );
+                                }
+                                return Row(
+                                  children: [
+                                    const Expanded(child: description),
+                                    const SizedBox(width: 20),
+                                    SizedBox(width: 240, child: selection),
+                                  ],
+                                );
+                              },
+                            ),
                         ],
                       ),
                       const SizedBox(height: 20),

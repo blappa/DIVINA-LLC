@@ -96,6 +96,7 @@ class ApprovisionnementPage extends StatefulWidget {
 }
 
 class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
+  final _alertesArticles = ControleurAlertesArticles();
   Produit? produitChoisi;
   String recherche = '';
   final qteCtrl = TextEditingController();
@@ -127,6 +128,12 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   }
 
   bool get _proprietaire => widget.role == 'Propriétaire';
+  String get _roleAlertes => switch (widget.role) {
+    'Propriétaire' => 'PROPRIETAIRE',
+    'Gestionnaire' => 'GESTIONNAIRE',
+    'Vendeuse' => 'VENDEUR',
+    _ => widget.role,
+  };
 
   void _actualiserSaisie(VoidCallback changement) {
     setState(changement);
@@ -214,6 +221,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
   @override
   void initState() {
     super.initState();
+    _alertesArticles.demarrer();
     if (_proprietaire) _chargerFournisseurs();
     produitChoisi = widget.produitInitial;
     if (produitChoisi != null) {
@@ -226,6 +234,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
 
   @override
   void dispose() {
+    _alertesArticles.dispose();
     qteCtrl.dispose();
     _focusQuantite.dispose();
     prixAchatCtrl.dispose();
@@ -1020,134 +1029,151 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
             width: selectionne ? 2 : 1,
           ),
         ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => ouvrirSaisie(produit),
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ArticleImage(
-                        chemin: produit.imageUrl,
-                        code: produit.code,
-                        taille: 58,
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
+        child: Stack(
+          children: [
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => ouvrirSaisie(produit),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ArticleImage(
+                            chemin: produit.imageUrl,
+                            code: produit.code,
+                            taille: 58,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    produit.nom,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: _proprietaire
-                                          ? bleuNuit
-                                          : const Color(0xFF1F2937),
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 14,
-                                    ),
-                                  ),
-                                ),
-                                if (selectionne) ...[
-                                  const SizedBox(width: 4),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0xFFDCFCE7),
-                                      borderRadius: BorderRadius.circular(999),
-                                    ),
-                                    child: const Text(
-                                      'SÉLECTIONNÉ',
-                                      style: TextStyle(
-                                        color: Color(0xFF166534),
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w800,
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        produit.nom,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: _proprietaire
+                                              ? bleuNuit
+                                              : const Color(0xFF1F2937),
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 14,
+                                        ),
                                       ),
                                     ),
+                                    if (selectionne) ...[
+                                      const SizedBox(width: 4),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 4,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFDCFCE7),
+                                          borderRadius: BorderRadius.circular(
+                                            999,
+                                          ),
+                                        ),
+                                        child: const Text(
+                                          'SÉLECTIONNÉ',
+                                          style: TextStyle(
+                                            color: Color(0xFF166534),
+                                            fontSize: 9,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                    const SizedBox(width: 36),
+                                  ],
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  _proprietaire
+                                      ? 'Code ${produit.code}'
+                                      : 'Code : ${produit.code}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Color(0xFF6B7280),
+                                    fontSize: 11,
                                   ),
-                                ],
+                                ),
+                                const SizedBox(height: 5),
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: couleurStock,
+                                    borderRadius: BorderRadius.circular(999),
+                                  ),
+                                  child: Text(
+                                    'Stock : ${produit.stock}',
+                                    style: TextStyle(
+                                      color: couleurTexteStock,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
                               ],
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              _proprietaire
-                                  ? 'Code ${produit.code}'
-                                  : 'Code : ${produit.code}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Color(0xFF6B7280),
-                                fontSize: 11,
-                              ),
-                            ),
-                            const SizedBox(height: 5),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: couleurStock,
-                                borderRadius: BorderRadius.circular(999),
-                              ),
-                              child: Text(
-                                'Stock : ${produit.stock}',
-                                style: TextStyle(
-                                  color: couleurTexteStock,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF9FAFB),
+                        border: Border.all(color: const Color(0xFFF3F4F6)),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: _proprietaire
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                prix,
+                                if (!selectionne) boutonApprovisionner,
+                              ],
+                            )
+                          : Row(
+                              children: [
+                                Expanded(child: prix),
+                                if (!selectionne) boutonApprovisionner,
+                              ],
+                            ),
+                    ),
+                  ],
                 ),
-                const SizedBox(height: 10),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF9FAFB),
-                    border: Border.all(color: const Color(0xFFF3F4F6)),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: _proprietaire
-                      ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            prix,
-                            if (!selectionne) boutonApprovisionner,
-                          ],
-                        )
-                      : Row(
-                          children: [
-                            Expanded(child: prix),
-                            if (!selectionne) boutonApprovisionner,
-                          ],
-                        ),
-                ),
-              ],
+              ),
             ),
-          ),
+            Positioned(
+              top: 0,
+              right: 0,
+              child: AlertesArticle(
+                stock: produit.stock,
+                controleur: _alertesArticles,
+                code: produit.code,
+                role: _roleAlertes,
+              ),
+            ),
+          ],
         ),
       );
     }
@@ -1837,7 +1863,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
       final produit = await rechercherArticleParPhoto(
         context,
         Donnees.produits,
-        role: widget.role,
+        role: _roleAlertes,
       );
       if (produit != null && mounted) {
         await _selectionnerPourApprovisionnement(produit);
@@ -1924,6 +1950,12 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                         for (var p in resultats)
                           CarteArticle(
                             color: Colors.white,
+                            actionEnHautADroite: AlertesArticle(
+                              stock: p.stock,
+                              controleur: _alertesArticles,
+                              code: p.code,
+                              role: widget.role,
+                            ),
                             onTap: () => setState(() {
                               _selectionnerProduit(p);
                             }),
@@ -1963,6 +1995,7 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
                                         ],
                                       ),
                                     ),
+                                    const SizedBox(width: 48),
                                   ],
                                 ),
                                 const SizedBox(height: 12),

@@ -13,6 +13,13 @@ Content-Disposition = "attachment"
 Cache-Control = "public, max-age=0, must-revalidate"
 
 [[headers]]
+for = "/recu/*"
+[headers.values]
+X-Robots-Tag = "noindex, nofollow, noarchive"
+Referrer-Policy = "no-referrer"
+Cache-Control = "no-store"
+
+[[headers]]
 for = "/videos/*.mp4"
 [headers.values]
 Content-Type = "video/mp4"
@@ -25,6 +32,16 @@ for = "/*"
 Access-Control-Allow-Origin = "*"
 
 # Preserve previously published APK links without duplicating their files.
+[[redirects]]
+from = "/divina-1.0.27-arm64.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.27/divina-1.0.27-arm64.apk"
+status = 302
+
+[[redirects]]
+from = "/divina-1.0.27-arm32.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.27/divina-1.0.27-arm32.apk"
+status = 302
+
 [[redirects]]
 from = "/divina-1.0.26-arm64.apk"
 to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.26/divina-1.0.26-arm64.apk"
@@ -247,12 +264,12 @@ status = 302
 
 [[redirects]]
 from = "/divina.apk"
-to = "/divina-1.0.26-arm64.apk"
+to = "/divina-1.0.27-arm64.apk"
 status = 302
 
 [[redirects]]
 from = "/divina-arm32.apk"
-to = "/divina-1.0.26-arm32.apk"
+to = "/divina-1.0.27-arm32.apk"
 status = 302
 
 [[redirects]]

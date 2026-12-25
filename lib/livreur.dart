@@ -12,6 +12,7 @@ import 'article_image.dart';
 import 'heure_cameroun.dart';
 import 'ligne_copiable.dart';
 import 'notification_service.dart';
+import 'notifications_demandes_code_barres.dart';
 import 'push_service.dart';
 import 'recherche_article.dart';
 import 'retraits_livraison.dart';
@@ -296,6 +297,18 @@ class _LivreurPageState extends State<LivreurPage> {
         backgroundColor: bleuNuit,
         foregroundColor: Colors.white,
         actions: [
+          if (widget.role == 'LIVREUR')
+            IconButton(
+              tooltip: 'Demandes de code-barres',
+              icon: const Icon(Icons.notifications_outlined),
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute(
+                  builder: (_) => const NotificationsDemandesCodeBarresPage(
+                    role: 'LIVREUR',
+                  ),
+                ),
+              ),
+            ),
           if (widget.role == 'LIVREUR')
             IconButton(
               tooltip: 'Livraisons du jour',

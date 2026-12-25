@@ -121,6 +121,23 @@ begin
   if v_ligne_vendeur is null then
     raise exception 'Prix ou remise vendeur incorrects';
   end if;
+  v_resultat := public.creer_commande_avec_paiement(
+    'Client vendeur', null, 'Adresse test', 50,
+    jsonb_build_array(jsonb_build_object(
+      'code', v_code_a, 'quantite', 2, 'prix_recu_client', 700
+    )),
+    array[]::uuid[], null, null, '[]'::jsonb
+  );
+  v_attendu := round(700::numeric * (100 - greatest(v_global, 20)) / 100)::integer;
+  if (v_resultat ->> 'montant_marchandise')::integer <> v_attendu * 2
+    or (v_resultat ->> 'total')::integer <> v_attendu * 2 + 50
+    or not exists (
+      select 1 from public.commandes_vente_lignes
+      where commande_id = (v_resultat ->> 'id')::uuid
+        and prix_propose = 700 and prix_recu_client = v_attendu
+    ) then
+    raise exception 'Remise non appliquée au prix saisi par le vendeur';
+  end if;
   begin
     perform public.enregistrer_promotion_articles(null, array[a], 'Interdit',
       null, 10, null, null, true);

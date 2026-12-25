@@ -274,6 +274,144 @@ void main() {
     expect(find.text('Promotion : -20.0 % · 560 FCFA'), findsOneWidget);
   });
 
+  for (final role in ['VENDEUR', 'GESTIONNAIRE']) {
+    testWidgets('$role calcule immédiatement le total du prix proposé', (
+      tester,
+    ) async {
+      final anciensProduits = Donnees.produits;
+      addTearDown(() {
+        Donnees.produits = anciensProduits;
+        remises = [];
+      });
+      Donnees.produits = [
+        Produit('123', 'Article test', 1000, 10, 'Divers', 200),
+      ];
+      remises = [
+        {'code': '123', 'remise': 20},
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(
+            role: role,
+            quantitesInitiales: const {'123': 2},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final marchandise = find
+          .ancestor(of: find.text('Marchandise'), matching: find.byType(Row))
+          .first;
+      expect(
+        find.descendant(of: marchandise, matching: find.text('1600 FCFA')),
+        findsOneWidget,
+      );
+      await tester.enterText(_champsPrixVente(), '700');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: marchandise, matching: find.text('1120 FCFA')),
+        findsOneWidget,
+      );
+      await tester.enterText(_champsPrixVente(), '0');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: marchandise, matching: find.text('0 FCFA')),
+        findsOneWidget,
+      );
+      await tester.enterText(_champsPrixVente(), '');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: marchandise, matching: find.text('1600 FCFA')),
+        findsOneWidget,
+      );
+    });
+  }
+
+  for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE']) {
+    testWidgets('$role valide ou annule un prix saisi', (tester) async {
+      final anciensProduits = Donnees.produits;
+      addTearDown(() => Donnees.produits = anciensProduits);
+      await tester.binding.setSurfaceSize(const Size(1000, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      Donnees.produits = [
+        Produit('123', 'Article test', 1000, 10, 'Divers', 200),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(
+            role: role,
+            commandeExistante: const {
+              'id': 'commande-id',
+              'updated_at': '2026-12-07T10:00:00Z',
+              'client': 'Alice',
+              'adresse_livraison': 'Adresse',
+              'frais_livraison': 50,
+              'statut': 'A_VALIDER',
+            },
+            lignesExistantes: const [
+              {
+                'id': 'ligne-123',
+                'code': '123',
+                'produit': 'Article test',
+                'quantite': 1,
+                'prix_unitaire': 1000,
+              },
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Color couleur() =>
+          (tester
+                      .widget<TextField>(
+                        find.descendant(
+                          of: _champsPrixVente(),
+                          matching: find.byType(TextField),
+                        ),
+                      )
+                      .decoration!
+                      .enabledBorder!
+                  as OutlineInputBorder)
+              .borderSide
+              .color;
+      for (final essai in [
+        (prix: '1000', couleur: Colors.amber),
+        (prix: '900', couleur: rougeC),
+        (prix: '1100', couleur: vertC),
+      ]) {
+        await tester.enterText(_champsPrixVente(), essai.prix);
+        await tester.pump();
+        expect(couleur(), essai.couleur);
+        expect(find.byTooltip('Valider le prix saisi'), findsOneWidget);
+        expect(
+          find.byTooltip('Annuler la modification du prix'),
+          findsOneWidget,
+        );
+      }
+      await tester.ensureVisible(find.byTooltip('Valider le prix saisi'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Valider le prix saisi'));
+      await tester.enterText(_champsPrixVente(), '900');
+      await tester.ensureVisible(
+        find.byTooltip('Annuler la modification du prix'),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Annuler la modification du prix'));
+      await tester.pump();
+      expect(
+        tester
+            .widget<TextField>(
+              find.descendant(
+                of: _champsPrixVente(),
+                matching: find.byType(TextField),
+              ),
+            )
+            .controller!
+            .text,
+        '1100',
+      );
+    });
+  }
+
   testWidgets('recherche les articles du catalogue et de la commande', (
     tester,
   ) async {
@@ -395,6 +533,90 @@ void main() {
     ]);
   });
 
+  for (final role in ['VENDEUR', 'GESTIONNAIRE']) {
+    testWidgets('$role modifie une proposition avant validation', (
+      tester,
+    ) async {
+      final anciensProduits = Donnees.produits;
+      addTearDown(() {
+        Donnees.produits = anciensProduits;
+        remises = [];
+      });
+      modificationsCommandes.clear();
+      remises = [
+        {'code': '123', 'remise': 30},
+      ];
+      Donnees.produits = [
+        Produit('123', 'Article test', 1000, 10, 'Divers', 200),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NouvelleCommandeVentePage(
+            role: role,
+            commandeExistante: const {
+              'id': 'commande-id',
+              'updated_at': '2026-12-07T10:00:00Z',
+              'client': 'Alice',
+              'adresse_livraison': 'Adresse',
+              'frais_livraison': 50,
+              'statut': 'A_VALIDER',
+            },
+            lignesExistantes: const [
+              {
+                'id': 'ligne-123',
+                'code': '123',
+                'produit': 'Article test',
+                'quantite': 2,
+                'prix_unitaire': 800,
+                'prix_propose': 800,
+                'prix_recu_client': 640,
+              },
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final marchandise = find
+          .ancestor(of: find.text('Marchandise'), matching: find.byType(Row))
+          .first;
+      expect(
+        find.descendant(of: marchandise, matching: find.text('1280 FCFA')),
+        findsOneWidget,
+      );
+      expect(
+        tester.widget<TextFormField>(_champsPrixVente()).initialValue,
+        '800',
+      );
+      await tester.enterText(_champsPrixVente(), '750');
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: marchandise, matching: find.text('1050 FCFA')),
+        findsOneWidget,
+      );
+      await tester.scrollUntilVisible(
+        find.text('ENREGISTRER LES MODIFICATIONS'),
+        250,
+        scrollable: find
+            .descendant(
+              of: find.byType(SingleChildScrollView).first,
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      await tester.tap(find.text('ENREGISTRER LES MODIFICATIONS'));
+      await tester.pumpAndSettle();
+      expect(modificationsCommandes.single['p_lignes'], [
+        {
+          'id': 'ligne-123',
+          'code': '123',
+          'quantite': 2,
+          'prix_unitaire': 800,
+          'prix_recu_client': 750,
+        },
+      ]);
+    });
+  }
+
   testWidgets('le propriétaire modifie le prix d’une commande existante', (
     tester,
   ) async {
@@ -438,7 +660,7 @@ void main() {
       find.widgetWithText(TextFormField, 'Téléphone (facultatif)'),
       findsOneWidget,
     );
-    expect(find.text('Prix initial : 550 FCFA'), findsOneWidget);
+    expect(find.text('Prix initial : 550 FCFA'), findsNothing);
     expect(
       tester.widget<TextFormField>(_champsPrixVente()).initialValue,
       '650',

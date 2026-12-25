@@ -126,6 +126,8 @@ export async function traiterRequete(
                     title: "DIVINA LLC",
                     body: envoi.alerte === "A_ACCEPTER"
                       ? "Une livraison est proposée : acceptez-la sous 10 minutes."
+                      : envoi.alerte === "DEMANDE_PUBLICITAIRE"
+                      ? "Une nouvelle demande client vous attend."
                       : "Une nouvelle notification vous attend.",
                   },
                   data: { envoi_id: envoi.id, evenement_id: envoi.evenement_id },

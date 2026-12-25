@@ -14,6 +14,7 @@ class _GroupesPageState extends State<GroupesPage> {
   List<Map<String, dynamic>> _groupes = [];
   bool _chargement = true;
   String? _erreur;
+  final Set<String> _modificationsEnCours = {};
 
   @override
   void initState() {
@@ -37,10 +38,6 @@ class _GroupesPageState extends State<GroupesPage> {
         _chargement = false;
       });
     }
-  }
-
-  void _message(String texte) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(texte)));
   }
 
   Future<void> _editer([Map<String, dynamic>? groupe]) async {
@@ -132,30 +129,53 @@ class _GroupesPageState extends State<GroupesPage> {
     description.dispose();
   }
 
-  Future<void> _supprimer(Map<String, dynamic> groupe) async {
+  Future<void> _changerEtat(Map<String, dynamic> groupe) async {
+    final id = groupe['id'].toString();
+    final actif = groupe['actif'];
+    if (actif is! bool) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('État du groupe indisponible.')),
+      );
+      return;
+    }
     final confirme = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Supprimer le groupe'),
-        content: Text('Supprimer « ${groupe['label']} » ?'),
+      builder: (context) => AlertDialog(
+        title: Text(actif ? 'Désactiver le groupe' : 'Réactiver le groupe'),
+        content: Text(
+          actif
+              ? 'Confirmer la désactivation de ${groupe['label']} ? '
+                    'Les opérations existantes resteront accessibles.'
+              : 'Les nouvelles opérations de ${groupe['label']} seront à nouveau autorisées.',
+        ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
+            onPressed: () => Navigator.pop(context, false),
             child: const Text('ANNULER'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('SUPPRIMER'),
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(actif ? 'DÉSACTIVER' : 'RÉACTIVER'),
           ),
         ],
       ),
     );
-    if (confirme != true) return;
+    if (confirme != true || !mounted || !_modificationsEnCours.add(id)) return;
+    setState(() {});
     try {
-      await Supa.supprimerGroupe(groupe['id'].toString());
+      await Supa.definirGroupeActif(id, !actif);
       await _charger();
     } catch (error) {
-      if (mounted) _message(texteErreur(error));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de modifier le groupe : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _modificationsEnCours.remove(id));
     }
   }
 
@@ -180,6 +200,8 @@ class _GroupesPageState extends State<GroupesPage> {
               itemBuilder: (context, index) {
                 final groupe = _groupes[index];
                 final description = groupe['description']?.toString() ?? '';
+                final actif = groupe['actif'];
+                final id = groupe['id'].toString();
                 return Card(
                   child: ListTile(
                     leading: const Icon(Icons.groups),
@@ -187,7 +209,15 @@ class _GroupesPageState extends State<GroupesPage> {
                       groupe['label'].toString(),
                       style: const TextStyle(fontWeight: FontWeight.bold),
                     ),
-                    subtitle: description.isEmpty ? null : Text(description),
+                    subtitle: Text(
+                      [
+                        if (description.isNotEmpty) description,
+                        if (actif is bool)
+                          actif ? 'Actif' : 'Désactivé'
+                        else
+                          'État indisponible',
+                      ].join(' · '),
+                    ),
                     trailing: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
@@ -197,9 +227,19 @@ class _GroupesPageState extends State<GroupesPage> {
                           onPressed: () => _editer(groupe),
                         ),
                         IconButton(
-                          tooltip: 'Supprimer',
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () => _supprimer(groupe),
+                          tooltip: actif == true
+                              ? 'Désactiver le groupe'
+                              : 'Réactiver le groupe',
+                          icon: Icon(
+                            actif == true
+                                ? Icons.pause_circle_outline
+                                : Icons.play_circle_outline,
+                          ),
+                          onPressed:
+                              actif is! bool ||
+                                  _modificationsEnCours.contains(id)
+                              ? null
+                              : () => _changerEtat(groupe),
                         ),
                       ],
                     ),
@@ -211,14 +251,11 @@ class _GroupesPageState extends State<GroupesPage> {
   }
 }
 
-const String groupeFiltreAucun = '__aucun__';
-
 /// Vrai si une ligne de groupe [groupeId] passe le filtre [filtre]
-/// (null = tous, [groupeFiltreAucun] = sans groupe).
+/// (null = tous les groupes).
 bool correspondGroupe(String? filtre, Object? groupeId) {
   if (filtre == null) return true;
   final id = groupeId?.toString();
-  if (filtre == groupeFiltreAucun) return id == null || id.isEmpty;
   return id == filtre;
 }
 
@@ -278,9 +315,7 @@ class _FiltreGroupeState extends State<FiltreGroupe> {
     if (!widget.visible || _groupes.isEmpty) return const SizedBox.shrink();
     final valeur = widget.valeur;
     final connu =
-        valeur == null ||
-        valeur == groupeFiltreAucun ||
-        _groupes.any((g) => g['id'].toString() == valeur);
+        valeur == null || _groupes.any((g) => g['id'].toString() == valeur);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 6),
       child: DropdownButtonFormField<String?>(
@@ -304,10 +339,6 @@ class _FiltreGroupeState extends State<FiltreGroupe> {
               value: g['id'].toString(),
               child: Text(g['label'].toString()),
             ),
-          const DropdownMenuItem<String?>(
-            value: groupeFiltreAucun,
-            child: Text('Sans groupe'),
-          ),
         ],
         onChanged: widget.onChanged,
       ),

@@ -83,6 +83,7 @@ class VendeusePage extends StatefulWidget {
 }
 
 class _VendeusePageState extends State<VendeusePage> {
+  final _alertesArticles = ControleurAlertesArticles();
   String recherche = '';
   List<Map<String, dynamic>> panier = [];
   final Map<String, String> _photosSelectionnees = {};
@@ -134,6 +135,7 @@ class _VendeusePageState extends State<VendeusePage> {
   @override
   void initState() {
     super.initState();
+    _alertesArticles.demarrer();
     FocusManager.instance.addEarlyKeyEventHandler(_gestionnaireClavierUsb);
     unawaited(_actualiserProfil());
     unawaited(_chargerRemises());
@@ -158,6 +160,7 @@ class _VendeusePageState extends State<VendeusePage> {
 
   @override
   void dispose() {
+    _alertesArticles.dispose();
     FocusManager.instance.removeEarlyKeyEventHandler(_gestionnaireClavierUsb);
     unawaited(_connectivite?.cancel());
     unawaited(_suiviPanier?.cancel());
@@ -1579,6 +1582,7 @@ class _VendeusePageState extends State<VendeusePage> {
                   ],
                 ),
               ),
+              const SizedBox(width: 48),
             ],
           ),
           const SizedBox(height: 12),
@@ -1599,6 +1603,12 @@ class _VendeusePageState extends State<VendeusePage> {
     return CarteArticle(
       color: Colors.white,
       margin: enGrille ? EdgeInsets.zero : const EdgeInsets.only(bottom: 10),
+      actionEnHautADroite: AlertesArticle(
+        stock: produit.stock,
+        controleur: _alertesArticles,
+        code: produit.code,
+        role: widget.role,
+      ),
       child: contenu,
     );
   }

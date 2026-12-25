@@ -17,11 +17,14 @@ import 'police_pdf.dart';
 import 'recherche_article.dart';
 import 'supabase_service.dart';
 
-Future<void> enregistrerFormatEtiquettes(PdfPageFormat? format) =>
-    Supa.enregistrerFormatEtiquettes(
-      largeurMm: format == null ? null : format.width / PdfPageFormat.mm,
-      hauteurMm: format == null ? null : format.height / PdfPageFormat.mm,
-    );
+Future<void> enregistrerFormatEtiquettes(
+  PdfPageFormat? format, {
+  String? groupeId,
+}) => Supa.enregistrerFormatEtiquettes(
+  largeurMm: format == null ? null : format.width / PdfPageFormat.mm,
+  hauteurMm: format == null ? null : format.height / PdfPageFormat.mm,
+  groupeId: groupeId,
+);
 
 // Page simple pour configuration des dimensions d'étiquettes
 class DimensionsEtiquettesPageSimple extends StatefulWidget {
@@ -952,6 +955,7 @@ class FormulaireFormatEtiquettesState
               width: 170,
               child: TextFormField(
                 controller: _largeur,
+                enabled: !widget.indisponible && !_enregistrement,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -963,6 +967,7 @@ class FormulaireFormatEtiquettesState
               width: 170,
               child: TextFormField(
                 controller: _hauteur,
+                enabled: !widget.indisponible && !_enregistrement,
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -1056,7 +1061,7 @@ class FormulaireFormatEtiquettesState
                   ? null
                   : _enregistrer,
               icon: const Icon(Icons.save_outlined),
-              label: const Text('ENREGISTRER LE FORMAT POUR TOUS'),
+              label: const Text('ENREGISTRER LE FORMAT DU GROUPE'),
             ),
         ],
       );
@@ -1067,7 +1072,7 @@ class FormulaireFormatEtiquettesState
         SwitchListTile(
           title: const Text('Format d’étiquette personnalisé'),
           subtitle: const Text(
-            'Enregistrez pour appliquer à tous. Désactivé : PDF A4.',
+            'Enregistrez pour appliquer au groupe. Désactivé : PDF A4.',
           ),
           value: _formatPersonnalise,
           onChanged: widget.indisponible || _enregistrement
@@ -1084,7 +1089,7 @@ class FormulaireFormatEtiquettesState
                 ? null
                 : _enregistrer,
             icon: const Icon(Icons.save_outlined),
-            label: const Text('ENREGISTRER LE FORMAT POUR TOUS'),
+            label: const Text('ENREGISTRER LE FORMAT DU GROUPE'),
           ),
       ],
     );

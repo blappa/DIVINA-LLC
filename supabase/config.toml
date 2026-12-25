@@ -15,6 +15,11 @@ enabled = true
 verify_jwt = true
 entrypoint = "./functions/create-employee/index.ts"
 
+[functions.recu-public]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/recu-public/index.ts"
+
 [remotes.production]
 project_id = "vwptkubdxljzrvzmqfgf"
 

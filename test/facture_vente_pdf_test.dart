@@ -76,6 +76,87 @@ void main() {
   });
 
   test(
+    'le reçu public ne reprend que les données utiles et les prix payés',
+    () async {
+      final emission = DateTime.utc(2026, 12, 10);
+      final commandePublique = {
+        ...commande,
+        'montant_reel_encaisse': 60,
+        'total_reel_encaisse': 110,
+      };
+      final lignePublique = {
+        ...ligne,
+        'prix_recu_client': 30,
+        'total_recu_client': 60,
+      };
+      Future<String> contenuPage(
+        Map<String, dynamic> commande,
+        Map<String, dynamic> ligne, {
+        String statut = 'Livrée',
+      }) async {
+        final pdf = await genererRecuPublicPdf(
+          commande: commande,
+          lignes: [ligne],
+          statutAffiche: statut,
+          emission: emission,
+        );
+        final texte = latin1.decode(pdf);
+        final debut = texte.indexOf('stream\n');
+        final fin = texte.indexOf('\nendstream', debut);
+        expect(debut, greaterThanOrEqualTo(0));
+        expect(fin, greaterThan(debut));
+        return texte.substring(debut, fin);
+      }
+
+      final contenu = await contenuPage(commandePublique, lignePublique);
+      expect(
+        await contenuPage(
+          {
+            ...commandePublique,
+            'client': 'Autre client',
+            'adresse_livraison': 'Autre adresse',
+            'client_telephone': '237612345678',
+            'paiement': 'MOMO',
+            'montant_marchandise': 800,
+            'total': 850,
+          },
+          {
+            ...lignePublique,
+            'code': 'REF-SECRET',
+            'prix_unitaire': 400,
+            'total': 800,
+          },
+        ),
+        contenu,
+      );
+      expect(
+        await contenuPage(commandePublique, lignePublique, statut: 'Annulée'),
+        isNot(contenu),
+      );
+      expect(
+        await contenuPage(
+          {
+            ...commandePublique,
+            'montant_reel_encaisse': 80,
+            'total_reel_encaisse': 130,
+          },
+          {...lignePublique, 'prix_recu_client': 40, 'total_recu_client': 80},
+        ),
+        isNot(contenu),
+      );
+      await expectLater(
+        genererRecuPublicPdf(
+          commande: commande,
+          lignes: [ligne],
+          statutAffiche: 'Livrée',
+          emission: emission,
+        ),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
     'le reçu masque le téléphone sauf si son affichage est autorisé',
     () async {
       final emission = DateTime.utc(2026, 12, 10);
@@ -137,6 +218,33 @@ void main() {
     expect(
       RegExp(r'/Subtype\s*/Image').allMatches(latin1.decode(pdf)).length,
       2,
+    );
+  });
+
+  test('le reçu public conserve les photos des articles achetés', () async {
+    final pixels = image.Image(width: 2, height: 2);
+    image.fill(pixels, color: image.ColorRgb8(100, 0, 0));
+    final pdf = await genererRecuPublicPdf(
+      commande: {
+        ...commande,
+        'montant_reel_encaisse': 60,
+        'total_reel_encaisse': 110,
+      },
+      lignes: [
+        {
+          ...ligne,
+          'prix_recu_client': 30,
+          'total_recu_client': 60,
+          'image_produit_url': 'photo',
+        },
+      ],
+      statutAffiche: 'Livrée',
+      emission: DateTime.utc(2026, 12, 10),
+      photos: {'photo': pw.MemoryImage(image.encodeJpg(pixels))},
+    );
+    expect(
+      RegExp(r'/Subtype\s*/Image').allMatches(latin1.decode(pdf)).length,
+      1,
     );
   });
 }

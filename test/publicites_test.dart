@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/commandes_vente.dart';
@@ -10,12 +11,14 @@ import 'package:divina_shopping/photo_commande.dart';
 import 'package:divina_shopping/publicites.dart';
 import 'package:divina_shopping/supabase_service.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
+import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class _StockageTest extends GotrueAsyncStorage {
@@ -41,6 +44,7 @@ class _EnregistreurPhotosTest extends FilePickerPlatform {
   final nomsFichiers = <String>[];
   final typesMimes = <String>[];
   final photos = <Uint8List>[];
+  bool retournerNull = false;
 
   @override
   Future<Uri?> saveFile({
@@ -57,7 +61,17 @@ class _EnregistreurPhotosTest extends FilePickerPlatform {
     nomsFichiers.add(fileName);
     typesMimes.add(mimeType);
     photos.add(bytes);
-    return Uri.parse('file:///downloads/$fileName');
+    return retournerNull ? null : Uri.parse('file:///downloads/$fileName');
+  }
+}
+
+class _PartagePubliciteTest extends SharePlatform {
+  ShareParams? params;
+
+  @override
+  Future<ShareResult> share(ShareParams params) async {
+    this.params = params;
+    return ShareResult.unavailable;
   }
 }
 
@@ -75,6 +89,7 @@ void main() {
   final creations = <Map<String, dynamic>>[];
   final enregistrements = <Map<String, dynamic>>[];
   final photosImportees = <String>[];
+  final demandesCodes = <Map<String, dynamic>>[];
   var refuserEnregistrement = false;
   var nombreCommandes = 7;
   var refuserComptage = false;
@@ -178,6 +193,8 @@ void main() {
             response = [];
           case '/rest/v1/rpc/get_remises_articles':
             response = [];
+          case '/rest/v1/rpc/get_demandes_code_barres_articles':
+            response = demandesCodes;
           case '/rest/v1/rpc/get_photos_article':
             response = [
               {'chemin': 'https://example.invalid/1.jpg', 'principale': true},
@@ -293,6 +310,8 @@ void main() {
             assignations.add(params);
             assignee = params['p_gestionnaire_id'] as String;
             response = null;
+          case '/rest/v1/rpc/marquer_publicite_exportee':
+            response = null;
           case '/rest/v1/rpc/enregistrer_publicite':
             enregistrements.add(
               jsonDecode(request.body) as Map<String, dynamic>,
@@ -385,6 +404,7 @@ void main() {
 
   setUp(() {
     photosImportees.clear();
+    demandesCodes.clear();
     role = 'PROPRIETAIRE';
     supprimee = false;
     autoriserSuppression = true;
@@ -401,6 +421,64 @@ void main() {
     codesPublicite = ['A'];
     cheminPhotoSelectionneePublicite = null;
     GestionEmployes.liste = [];
+  });
+
+  testWidgets('les articles publicitaires affichent leurs alertes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('A', 'Article test', 900, 2, 'Divers', 400)];
+    demandesCodes.add({
+      'article_code': 'A',
+      'demande_id': 'demande-1',
+      'demandeur_nom': 'Alice',
+    });
+
+    await tester.pumpWidget(
+      const MaterialApp(home: PubliciteEditeurPage(role: 'GESTIONNAIRE')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock faible : 2 article(s)'), findsOneWidget);
+    expect(find.text('Nouveau code-barres demandé par Alice'), findsOneWidget);
+    expect(
+      tester.widget<CheckboxListTile>(find.byType(CheckboxListTile)).value,
+      isFalse,
+    );
+  });
+
+  testWidgets('le bon publicitaire affiche les alertes des articles', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('A', 'Article test', 900, 2, 'Divers', 400)];
+    demandesCodes.add({
+      'article_code': 'A',
+      'demande_id': 'demande-1',
+      'demandeur_nom': 'Alice',
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Plus d’actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Commande'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock faible : 2 article(s)'), findsOneWidget);
+    expect(find.text('Nouveau code-barres demandé par Alice'), findsOneWidget);
   });
 
   testWidgets('la commande reçoit les éléments non importés de la publicité', (
@@ -1162,6 +1240,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('PUBLIER (1)'), findsOneWidget);
     expect(find.textContaining('EXPORTER ('), findsNothing);
+    await tester.tap(find.text('PUBLIER (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Le lien public'), findsOneWidget);
+    await tester.tap(find.text('Les photos de la publicité'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enregistrer les photos'), findsOneWidget);
+    expect(find.text('Partager les photos'), findsOneWidget);
   });
 
   testWidgets('enregistre avant de proposer la publication', (tester) async {
@@ -1198,7 +1283,7 @@ void main() {
     expect(find.text('Publier'), findsOneWidget);
   });
 
-  testWidgets('télécharge chaque photo séparément avec code-barres', (
+  testWidgets('enregistre les photos avec codes-barres dans un seul fichier', (
     tester,
   ) async {
     final anciensProduits = Donnees.produits;
@@ -1219,30 +1304,139 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
     await tester.pumpAndSettle();
-    final bouton = find.byTooltip('Télécharger les photos avec codes-barres');
-    expect(bouton, findsOneWidget);
-    await tester.ensureVisible(bouton);
-    await tester.tap(bouton);
+    expect(
+      find.byTooltip('Télécharger les photos avec codes-barres'),
+      findsNothing,
+    );
+    await tester.tap(find.text('Publier'));
+    await tester.pumpAndSettle();
+    expect(find.text('Le lien public'), findsOneWidget);
+    await tester.tap(find.text('Les photos de la publicité'));
+    await tester.pumpAndSettle();
+    expect(find.text('Partager les photos'), findsOneWidget);
+    await tester.tap(find.text('Enregistrer les photos'));
     await tester.pumpAndSettle();
 
-    expect(enregistreur.nomsFichiers, ['001-A.jpg', '002-B.jpg']);
-    expect(enregistreur.typesMimes, ['image/jpeg', 'image/jpeg']);
-    expect(enregistreur.photos, hasLength(2));
+    expect(enregistreur.nomsFichiers, ['photos-publicite.zip']);
+    expect(enregistreur.typesMimes, ['application/zip']);
+    expect(enregistreur.photos, hasLength(1));
+    final archive = ZipDecoder().decodeBytes(enregistreur.photos.single);
+    expect(archive.files.map((file) => file.name), ['001-A.jpg', '002-B.jpg']);
     expect(
-      enregistreur.photos[0],
+      archive.files[0].content,
       photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'A'),
     );
     expect(
-      enregistreur.photos[1],
+      archive.files[1].content,
       photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'B'),
     );
-    expect(
-      find.textContaining('Téléchargement terminé : 2 photo(s).'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Photos enregistrées : 2.'), findsOneWidget);
     expect(find.text('Jamais exportée'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('partage les photos avec codes-barres depuis Publier', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    final anciennePlateforme = SharePlatform.instance;
+    final partage = _PartagePubliciteTest();
+    Donnees.produits = [Produit('A', 'Article test A', 900, 2, 'Divers', 400)];
+    cheminPhotoSelectionneePublicite = 'photo-publicite-test.jpg';
+    SharePlatform.instance = partage;
+    addTearDown(() {
+      Donnees.produits = anciensProduits;
+      cheminPhotoSelectionneePublicite = null;
+      SharePlatform.instance = anciennePlateforme;
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Publier'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Les photos de la publicité'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Partager les photos'));
+    await tester.pumpAndSettle();
+
+    expect(partage.params?.fileNameOverrides, ['A.jpg']);
+    expect(
+      await partage.params!.files!.single.readAsBytes(),
+      photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'A'),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('enregistre les photos depuis la page de modification', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    final ancienSelecteur = FilePickerPlatform.instance;
+    final enregistreur = _EnregistreurPhotosTest();
+    Donnees.produits = [Produit('A', 'Article test', 900, 2, 'Divers', 400)];
+    cheminPhotoSelectionneePublicite = 'photo-publicite-test.jpg';
+    FilePickerPlatform.instance = enregistreur;
+    addTearDown(() {
+      Donnees.produits = anciensProduits;
+      cheminPhotoSelectionneePublicite = null;
+      FilePickerPlatform.instance = ancienSelecteur;
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Voir / Modifier'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PUBLIER (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Les photos de la publicité'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enregistrer les photos'));
+    await tester.pumpAndSettle();
+
+    expect(enregistreur.nomsFichiers, ['photos-publicite.zip']);
+    final archive = ZipDecoder().decodeBytes(enregistreur.photos.single);
+    expect(archive.files.single.name, '001-A.jpg');
+    expect(
+      archive.files.single.content,
+      photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'A'),
+    );
+    expect(enregistrements.single['p_exportee'], isFalse);
+    expect(find.byType(PublicitesPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sur le web un téléchargement sans URI est pris en compte', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    final ancienSelecteur = FilePickerPlatform.instance;
+    final enregistreur = _EnregistreurPhotosTest()..retournerNull = true;
+    Donnees.produits = [Produit('A', 'Article test', 900, 2, 'Divers', 400)];
+    cheminPhotoSelectionneePublicite = 'photo-publicite-test.jpg';
+    FilePickerPlatform.instance = enregistreur;
+    addTearDown(() {
+      Donnees.produits = anciensProduits;
+      cheminPhotoSelectionneePublicite = null;
+      FilePickerPlatform.instance = ancienSelecteur;
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Voir / Modifier'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('PUBLIER (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Les photos de la publicité'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Enregistrer les photos'));
+    await tester.pumpAndSettle();
+
+    expect(enregistreur.nomsFichiers, ['photos-publicite.zip']);
+    expect(enregistrements.single['p_exportee'], isFalse);
+    expect(find.byType(PublicitesPage), findsOneWidget);
+    expect(find.textContaining('Téléchargement lancé : 1.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  }, skip: !kIsWeb);
 
   testWidgets('propose Publier dans la liste des publicités', (tester) async {
     tester.view.physicalSize = const Size(320, 640);

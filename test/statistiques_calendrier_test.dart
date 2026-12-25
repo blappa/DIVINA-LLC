@@ -672,6 +672,7 @@ void main() {
       300,
       scrollable: find.byType(Scrollable).first,
     );
+    expect(find.text('1 cmd'), findsOneWidget);
     expect(find.text('6 articles'), findsOneWidget);
     await tester.ensureVisible(find.text('C.A. 87k FCFA'));
     await tester.pumpAndSettle();
@@ -680,6 +681,56 @@ void main() {
     expect(find.text('CV-TEST'), findsOneWidget);
     expect(find.text('Alice · 6 articles'), findsOneWidget);
     expect(find.text('87000 FCFA'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('compte chaque commande une seule fois par jour', (tester) async {
+    tester.view.physicalSize = const Size(320, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final anciennesVentes = Donnees.ventesJour;
+    final anciensMouvements = Donnees.mouvementsCa;
+    addTearDown(() {
+      Donnees.ventesJour = anciennesVentes;
+      Donnees.mouvementsCa = anciensMouvements;
+      mouvementsCaTest.clear();
+    });
+    final maintenant = heureCameroun(DateTime.now());
+    final date = DateTime.utc(maintenant.year, maintenant.month, 1, 12);
+    final autreJour = DateTime.utc(maintenant.year, maintenant.month, 2, 12);
+    Donnees.ventesJour = [
+      for (final (id, commande) in [
+        ('ligne-1', 'commande-1'),
+        ('ligne-2', 'commande-1'),
+        ('ligne-3', 'commande-2'),
+      ])
+        {
+          'id': id,
+          'commande_vente_id': commande,
+          'qte': 1,
+          'total': 0,
+          'created_at': date.toIso8601String(),
+        },
+      {
+        'id': 'autre-jour',
+        'commande_vente_id': 'commande-3',
+        'qte': 1,
+        'total': 0,
+        'created_at': autreJour.toIso8601String(),
+      },
+    ];
+    await tester.pumpWidget(const MaterialApp(home: StatistiquesPage()));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('2 cmd'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('2 cmd'), findsOneWidget);
+    expect(find.text('1 cmd'), findsOneWidget);
+    expect(find.text('3 articles'), findsOneWidget);
+    expect(find.text('0 cmd'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

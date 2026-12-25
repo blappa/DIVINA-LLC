@@ -256,7 +256,32 @@ Future<Produit?> scannerArticleCatalogue(
     );
     return null;
   }
-  return correspondances.first;
+  try {
+    final article = await Supa.rechercherArticleParCode(code);
+    if (!context.mounted) return null;
+    if (article == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Article introuvable pour le code $code. Actualisez le catalogue.',
+          ),
+        ),
+      );
+      return null;
+    }
+    return correspondances.first;
+  } catch (error) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de vérifier le code : ${texteErreur(error)}',
+          ),
+        ),
+      );
+    }
+    return null;
+  }
 }
 
 /// Prend ou importe une photo puis propose les articles les plus proches.

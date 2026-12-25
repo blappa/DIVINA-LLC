@@ -1,0 +1,1 @@
+grant select (groupe_id) on public.employes to authenticated;

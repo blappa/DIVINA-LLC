@@ -404,6 +404,13 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('Placer une commande'), findsOneWidget);
       expect(find.text('Placer une commande'), findsNothing);
+      expect(find.byTooltip('Retraits à confirmer'), findsOneWidget);
+      expect(
+        tester.getTopLeft(find.byTooltip('Retraits à confirmer')).dx,
+        greaterThan(
+          tester.getTopLeft(find.byTooltip('Placer une commande')).dx,
+        ),
+      );
       await tester.tap(find.byTooltip('Placer une commande'));
       await tester.pumpAndSettle();
       expect(
@@ -422,6 +429,30 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('les retraits ne sont pas affichés dans les archives', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: CommandesVentePage(role: 'VENDEUR', archives: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Retraits à confirmer'), findsNothing);
+  });
+
+  testWidgets('les retraits sont visibles dans la liste intégrée du livreur', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: CommandesVentePage(role: 'LIVREUR', integre: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Retraits à confirmer'), findsOneWidget);
+  });
 
   for (final largeur in [320.0, 390.0, 900.0, 1800.0]) {
     testWidgets('liste responsive avec et sans étoile à $largeur', (
@@ -913,6 +944,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Supprimer définitivement'), findsNothing);
   });
+
+  for (final statut in ['A_VALIDER', 'ANNULEE', 'EN_ATTENTE']) {
+    testWidgets('archives vendeur : suppression pour $statut', (tester) async {
+      final initiales = List<Map<String, dynamic>>.from(commandes);
+      addTearDown(() {
+        commandes
+          ..clear()
+          ..addAll(initiales);
+        suppressions.clear();
+      });
+      commandes
+        ..clear()
+        ..add({
+          'id': 'archive',
+          'reference': 'CV-ARCHIVE',
+          'client': 'Client',
+          'statut': statut,
+          'cree_le': maintenant.toIso8601String(),
+          'archive_le': maintenant.toIso8601String(),
+          'total': 100,
+        });
+      suppressions.clear();
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: CommandesVentePage(role: 'VENDEUR', archives: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Options de la commande'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Supprimer définitivement'));
+      await tester.pumpAndSettle();
+      if (statut == 'EN_ATTENTE') {
+        expect(find.textContaining('Suppression interdite'), findsOneWidget);
+        expect(suppressions, isEmpty);
+      } else {
+        await tester.tap(find.text('SUPPRIMER'));
+        await tester.pumpAndSettle();
+        expect(suppressions, ['archive']);
+      }
+    });
+  }
 
   testWidgets('archives : restauration rend la commande ancienne active', (
     tester,

@@ -19,6 +19,8 @@ class _StockageTest extends GotrueAsyncStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final profils = <Map<String, dynamic>>[];
+  final demandesReinitialisation = <Map<String, dynamic>>[];
+  var confirmationReinitialisation = true;
 
   setUpAll(() async {
     await Supabase.initialize(
@@ -27,6 +29,17 @@ void main() {
       accessToken: () async => 'test-token',
       authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _StockageTest()),
       httpClient: MockClient((request) async {
+        if (request.url.path == '/functions/v1/generate-employee-reset-link') {
+          demandesReinitialisation.add(
+            jsonDecode(request.body) as Map<String, dynamic>,
+          );
+          return http.Response(
+            jsonEncode({'sent': confirmationReinitialisation}),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path == '/functions/v1/create-employee') {
           return http.Response(
             jsonEncode({
@@ -64,6 +77,8 @@ void main() {
   });
 
   setUp(() {
+    demandesReinitialisation.clear();
+    confirmationReinitialisation = true;
     profils
       ..clear()
       ..addAll([
@@ -116,6 +131,22 @@ void main() {
           contains('Cette adresse e-mail est déjà associée à un compte'),
         ),
       ),
+    );
+  });
+
+  test('demande au serveur autorisé l’envoi du lien employé', () async {
+    await Supa.envoyerLienReinitialisationEmploye('owner');
+    expect(demandesReinitialisation.single, {
+      'employe_id': 'owner',
+      'mode': 'email',
+    });
+  });
+
+  test('signale une confirmation d’envoi invalide', () async {
+    confirmationReinitialisation = false;
+    await expectLater(
+      Supa.envoyerLienReinitialisationEmploye('owner'),
+      throwsStateError,
     );
   });
 }

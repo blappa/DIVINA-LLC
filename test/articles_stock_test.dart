@@ -9,6 +9,7 @@ import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/cadre_liste_vide.dart';
 import 'package:divina_shopping/export_articles_stock.dart';
 import 'package:divina_shopping/galerie_articles.dart';
+import 'package:divina_shopping/indicateurs_article.dart';
 import 'package:divina_shopping/photo_commande.dart';
 import 'package:divina_shopping/supabase_service.dart';
 import 'package:divina_shopping/vendeuse.dart' show ScannerPage;
@@ -88,20 +89,30 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   var archivages = 0;
   var refuserArchivage = false;
+  var erreurDemandesCodes = false;
   final infos = <Map<String, dynamic>>[];
   final archives = <Map<String, dynamic>>[];
   final actionsArchives = <String>[];
   final codesRegeneres = <String>[];
+  final demandesCodes = <Map<String, dynamic>>[];
+  final codesDemandes = <String>[];
+  final demandesValidees = <String>[];
+  final demandesRefusees = <String>[];
   Uri? requeteCatalogue;
   Uri? requeteStock;
   Uri? requetePromotions;
   setUp(() {
     archivages = 0;
     refuserArchivage = false;
+    erreurDemandesCodes = false;
     infos.clear();
     archives.clear();
     actionsArchives.clear();
     codesRegeneres.clear();
+    demandesCodes.clear();
+    codesDemandes.clear();
+    demandesValidees.clear();
+    demandesRefusees.clear();
     requeteCatalogue = null;
     requeteStock = null;
     requetePromotions = null;
@@ -116,6 +127,55 @@ void main() {
         detectSessionInUri: false,
       ),
       httpClient: MockClient((request) async {
+        if (request.url.path ==
+            '/rest/v1/rpc/get_demandes_code_barres_articles') {
+          if (erreurDemandesCodes) {
+            return http.Response(
+              jsonEncode({'message': 'Chargement indisponible'}),
+              503,
+              request: request,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response(
+            jsonEncode(demandesCodes),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/demander_nouveau_code_barres') {
+          final code =
+              (jsonDecode(request.body) as Map<String, dynamic>)['p_code']
+                  as String;
+          codesDemandes.add(code);
+          demandesCodes.add({
+            'demande_id': 'demande-test',
+            'article_code': code,
+            'demandeur_nom': 'Employé test',
+          });
+          return http.Response(
+            jsonEncode('demande-test'),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/rest/v1/rpc/valider_demande_code_barres' ||
+            request.url.path == '/rest/v1/rpc/refuser_demande_code_barres') {
+          final id =
+              (jsonDecode(request.body) as Map<String, dynamic>)['p_demande_id']
+                  as String;
+          final valide = request.url.path.contains('/valider_');
+          (valide ? demandesValidees : demandesRefusees).add(id);
+          demandesCodes.removeWhere((demande) => demande['demande_id'] == id);
+          return http.Response(
+            jsonEncode(valide ? '002' : null),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path == '/rest/v1/rpc/regenerer_code_barres_article') {
           codesRegeneres.add(
             (jsonDecode(request.body) as Map<String, dynamic>)['p_code_actuel']
@@ -700,53 +760,222 @@ void main() {
     },
   );
 
-  testWidgets('régénère le code entre modifier et supprimer', (tester) async {
-    tester.view.physicalSize = const Size(320, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
-    final anciensProduits = Donnees.produits;
-    addTearDown(() => Donnees.produits = anciensProduits);
-    Donnees.produits = [Produit('001', 'Article', 900, 2, 'Divers', 400)];
+  testWidgets('affiche et actualise l’alerte de stock sous cinq', (
+    tester,
+  ) async {
+    Widget page(int stock, {List<String> alertes = const []}) => MaterialApp(
+      home: Scaffold(
+        body: AlertesArticle(stock: stock, autresAlertes: alertes),
+      ),
+    );
+
+    await tester.pumpWidget(page(5));
+    expect(find.text('1'), findsNothing);
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Aucune alerte'), findsOneWidget);
+    await tester.tapAt(const Offset(700, 500));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(page(4));
+    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock faible : 4 article(s)'), findsOneWidget);
+    await tester.tapAt(const Offset(700, 500));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(
+      page(4, alertes: ['Demande de nouveau code-barres']),
+    );
+    expect(find.text('2'), findsOneWidget);
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock faible : 4 article(s)'), findsOneWidget);
+    expect(find.text('Demande de nouveau code-barres'), findsOneWidget);
+    await tester.tapAt(const Offset(700, 500));
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(page(0));
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rupture de stock'), findsOneWidget);
+  });
+
+  testWidgets('les alertes indiquent une erreur et permettent de réessayer', (
+    tester,
+  ) async {
+    final controleur = ControleurAlertesArticles();
+    addTearDown(controleur.dispose);
+    erreurDemandesCodes = true;
+    await controleur.actualiser();
     await tester.pumpWidget(
       MaterialApp(
-        home: ArticlesStockPage(
-          role: 'PROPRIETAIRE',
-          onEditArticle: (_) async {},
+        home: Scaffold(
+          body: AlertesArticle(
+            stock: 5,
+            controleur: controleur,
+            code: '001',
+            role: 'LIVREUR',
+          ),
         ),
       ),
     );
+    expect(find.text('!'), findsOneWidget);
+    await tester.tap(find.byTooltip('Alertes de l’article'));
     await tester.pumpAndSettle();
-    final modifier = find.byTooltip('Modifier l’article');
-    final generer = find.byTooltip('Générer un nouveau code-barres');
-    final supprimer = find.byTooltip('Supprimer l’article');
+    expect(find.text('Alertes indisponibles — réessayer'), findsOneWidget);
+    expect(find.text('Demander un nouveau code-barres'), findsNothing);
+    erreurDemandesCodes = false;
+    await tester.tap(find.text('Alertes indisponibles — réessayer'));
+    await tester.pumpAndSettle();
+    expect(find.text('!'), findsNothing);
+  });
+
+  testWidgets('actualise le compteur après une nouvelle demande', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('001', 'Article', 900, 5, 'Divers', 400)];
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'GESTIONNAIRE')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsNothing);
+    demandesCodes.add({
+      'demande_id': 'nouvelle',
+      'article_code': '001',
+      'demandeur_nom': 'Collègue',
+    });
+    await tester.pump(const Duration(seconds: 30));
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
     expect(
-      find.descendant(of: generer, matching: find.byIcon(Icons.qr_code)),
+      find.text('Nouveau code-barres demandé par Collègue'),
       findsOneWidget,
     );
-    expect(
-      find.descendant(of: generer, matching: find.byIcon(Icons.print_outlined)),
-      findsNothing,
+  });
+
+  testWidgets('place les alertes en haut à droite de chaque article', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [
+      Produit('001', 'Article faible', 900, 4, 'Divers', 400),
+      Produit('002', 'Article disponible', 900, 5, 'Divers', 400),
+    ];
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'GESTIONNAIRE')),
     );
-    await tester.ensureVisible(generer);
     await tester.pumpAndSettle();
-    expect(
-      tester.getTopLeft(modifier).dx,
-      lessThan(tester.getTopLeft(generer).dx),
-    );
-    expect(
-      tester.getTopLeft(generer).dx,
-      lessThan(tester.getTopLeft(supprimer).dx),
-    );
-    await tester.tap(generer);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('GÉNÉRER'));
-    await tester.pumpAndSettle();
-    expect(codesRegeneres, ['001']);
-    expect(find.text('Code-barres : 002'), findsOneWidget);
+    for (final code in ['001', '002']) {
+      final carte = find.byKey(ValueKey('article-row-$code'));
+      final alerte = find.descendant(
+        of: carte,
+        matching: find.byTooltip('Alertes de l’article'),
+      );
+      expect(alerte, findsOneWidget);
+      expect(
+        tester.getTopRight(alerte).dx,
+        closeTo(tester.getTopRight(carte).dx, 8),
+      );
+    }
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'le propriétaire demande un code, seul l’administrateur le régénère',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+      final anciensProduits = Donnees.produits;
+      addTearDown(() => Donnees.produits = anciensProduits);
+      Donnees.produits = [Produit('001', 'Article', 900, 2, 'Divers', 400)];
+      demandesCodes.add({
+        'demande_id': 'demande-autre',
+        'article_code': '001',
+        'demandeur_nom': 'Autre employé',
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ArticlesStockPage(
+            role: 'PROPRIETAIRE',
+            onEditArticle: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final generer = find.byTooltip('Générer un nouveau code-barres');
+      expect(generer, findsNothing);
+      expect(find.text('2'), findsOneWidget);
+      await tester.tap(find.byTooltip('Alertes de l’article'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Nouveau code-barres demandé par Autre employé'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Demander un nouveau code-barres'));
+      await tester.pumpAndSettle();
+      expect(codesDemandes, ['001']);
+      expect(find.text('3'), findsOneWidget);
+
+      await tester.pumpWidget(
+        const MaterialApp(home: ArticlesStockPage(role: 'ADMINISTRATEUR')),
+      );
+      await tester.pumpAndSettle();
+      expect(generer, findsOneWidget);
+      await tester.ensureVisible(generer);
+      await tester.pumpAndSettle();
+      await tester.tap(generer);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('GÉNÉRER'));
+      await tester.pumpAndSettle();
+      expect(codesRegeneres, ['001']);
+      expect(find.text('Code-barres : 002'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('administrateur refuse ou valide une demande depuis la carte', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('001', 'Article', 900, 5, 'Divers', 400)];
+    demandesCodes.addAll([
+      {'demande_id': 'refus', 'article_code': '001', 'demandeur_nom': 'A'},
+      {'demande_id': 'accord', 'article_code': '001', 'demandeur_nom': 'B'},
+    ]);
+    await tester.pumpWidget(
+      const MaterialApp(home: ArticlesStockPage(role: 'ADMINISTRATEUR')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2'), findsOneWidget);
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nouveau code-barres demandé par A'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('REFUSER'));
+    await tester.pumpAndSettle();
+    expect(demandesRefusees, ['refus']);
+    expect(Donnees.produits.single.code, '001');
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Nouveau code-barres demandé par B'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VALIDER'));
+    await tester.pumpAndSettle();
+    expect(demandesValidees, ['accord']);
+    expect(Donnees.produits.single.code, '002');
+    expect(find.text('Code-barres : 002'), findsOneWidget);
   });
 
   testWidgets('regroupe les filtres rapides dans Filtres sur téléphone', (
@@ -889,7 +1118,7 @@ void main() {
     expect(find.text('Stock : 24'), findsOneWidget);
     expect(find.text('19149 FCFA'), findsOneWidget);
     expect(find.byTooltip('Modifier l’article'), findsOneWidget);
-    expect(find.byTooltip('Générer un nouveau code-barres'), findsOneWidget);
+    expect(find.byTooltip('Générer un nouveau code-barres'), findsNothing);
     expect(find.byTooltip('Supprimer l’article'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

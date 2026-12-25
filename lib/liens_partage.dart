@@ -5,6 +5,24 @@ final _identifiantUuid = RegExp(
   caseSensitive: false,
 );
 
+final _jetonRecu = RegExp(r'^[0-9a-f]{64}$');
+
+Uri lienRecuPublic(String jeton) {
+  if (!_jetonRecu.hasMatch(jeton)) {
+    throw const FormatException('Lien de reçu invalide.');
+  }
+  return Uri.https(_hotePartage, '/recu/$jeton');
+}
+
+String? lireJetonRecuPublic(Uri uri) {
+  if (uri.hasAuthority && (uri.scheme != 'https' || uri.host != _hotePartage)) {
+    return null;
+  }
+  final segments = uri.pathSegments;
+  if (segments.length != 2 || segments.first != 'recu') return null;
+  return _jetonRecu.hasMatch(segments.last) ? segments.last : null;
+}
+
 enum TypeLienPartage { commande, depense, simulation, bonFournisseur }
 
 String _cheminPartage(TypeLienPartage type) => switch (type) {

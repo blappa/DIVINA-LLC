@@ -21,6 +21,7 @@ import 'notification_service.dart';
 import 'navigation_notifications.dart';
 import 'liens_partage.dart';
 import 'reception_collaborative.dart';
+import 'recu_public.dart';
 
 const _supabaseUrl = 'https://vwptkubdxljzrvzmqfgf.supabase.co';
 const _supabasePublishableKey =
@@ -74,6 +75,16 @@ String _messageErreurMiseAJourMotDePasse(
 }
 
 Future<void> chargerDonneesDivina(String role) async {
+  if (role == 'ADMINISTRATEUR') {
+    Donnees.produits = await Supa.getArticles();
+    GestionEmployes.liste = await Supa.getEmployes();
+    Donnees.ventesJour = [];
+    Donnees.depenses = [];
+    Donnees.approvisionnements = [];
+    Donnees.caMois = [];
+    Donnees.mouvementsCa = [];
+    return;
+  }
   if (role == 'LIVREUR') {
     Donnees.produits = [];
     Donnees.ventesJour = [];
@@ -126,6 +137,12 @@ Future<void> actualiserCaNet() async {
 }
 
 Widget pagePourRole(String role) {
+  if (role == 'ADMINISTRATEUR') {
+    return const NavigationNotifications(
+      role: 'ADMINISTRATEUR',
+      child: ProprietairePage(administrateur: true),
+    );
+  }
   if (role == 'PROPRIETAIRE' || role == 'GESTIONNAIRE') {
     final proprietaire = role == 'PROPRIETAIRE';
     return Builder(
@@ -240,6 +257,9 @@ class DivinaApp extends StatefulWidget {
 }
 
 class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
+  final _navigatorKey = GlobalKey<NavigatorState>();
+  String? _jetonInitial;
+
   @override
   void initState() {
     super.initState();
@@ -247,6 +267,9 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
     final initial = Uri.tryParse(
       WidgetsBinding.instance.platformDispatcher.defaultRouteName,
     );
+    _jetonInitial =
+        (initial == null ? null : lireJetonRecuPublic(initial)) ??
+        (kIsWeb ? lireJetonRecuPublic(Uri.base) : null);
     final lien =
         (initial == null ? null : lireLienPartage(initial)) ??
         (kIsWeb ? lireLienPartage(Uri.base) : null);
@@ -263,6 +286,13 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
   Future<bool> didPushRouteInformation(
     RouteInformation routeInformation,
   ) async {
+    final jeton = lireJetonRecuPublic(routeInformation.uri);
+    if (jeton != null) {
+      _navigatorKey.currentState?.push<void>(
+        MaterialPageRoute(builder: (_) => RecuPublicPage(jeton: jeton)),
+      );
+      return true;
+    }
     final lien = lireLienPartage(routeInformation.uri);
     if (lien == null) return false;
     _ouvrirLien(lien);
@@ -278,6 +308,7 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       navigatorObservers: [routeObserverReception],
       debugShowCheckedModeBanner: false,
       title: 'DIVINA LLC',
@@ -290,7 +321,11 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
       initialRoute: '/',
       routes: {'/': (_) => const DivinaEntryPage()},
       onGenerateInitialRoutes: (_) => [
-        MaterialPageRoute<void>(builder: (_) => const DivinaEntryPage()),
+        MaterialPageRoute<void>(
+          builder: (_) => _jetonInitial == null
+              ? const DivinaEntryPage()
+              : RecuPublicPage(jeton: _jetonInitial!),
+        ),
       ],
     );
   }
@@ -1019,6 +1054,7 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
       }
       final roleEmploye = employe.role.trim().toUpperCase();
       if (!const {
+        'ADMINISTRATEUR',
         'PROPRIETAIRE',
         'GESTIONNAIRE',
         'VENDEUR',

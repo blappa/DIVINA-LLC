@@ -104,8 +104,8 @@ pw.Widget contenuCodeBarresAvecPhoto(
   ),
 );
 
-Future<PdfPageFormat?> chargerFormatEtiquettes() async {
-  final valeurs = await Supa.getFormatEtiquettes();
+Future<PdfPageFormat?> chargerFormatEtiquettes({String? groupeId}) async {
+  final valeurs = await Supa.getFormatEtiquettes(groupeId: groupeId);
   final largeur = valeurs['largeur_mm'];
   final hauteur = valeurs['hauteur_mm'];
   if (largeur == null && hauteur == null) return null;

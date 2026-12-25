@@ -40,6 +40,7 @@ void main() {
   final selecteur = _SelecteurTest();
   var echecAjout = 0;
   var nombreAjouts = 0;
+  var chargementsGalerie = 0;
   setUpAll(() async {
     ImagePickerPlatform.instance = selecteur;
     await Supabase.initialize(
@@ -50,6 +51,7 @@ void main() {
       httpClient: MockClient((request) async {
         Object? response;
         if (request.url.path == '/rest/v1/rpc/get_photos_article') {
+          chargementsGalerie++;
           response = photos
               .map(
                 (photo) => {
@@ -126,6 +128,7 @@ void main() {
     selecteur.selection = [];
     echecAjout = 0;
     nombreAjouts = 0;
+    chargementsGalerie = 0;
   });
 
   testWidgets('la vignette ouvre une galerie consultable sans gestion', (
@@ -362,5 +365,186 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('1 / 3 · Pincez pour zoomer'), findsOneWidget);
+  });
+
+  testWidgets('la galerie publique conserve les choix sans accès interne', (
+    tester,
+  ) async {
+    const premiere = 'photo-1';
+    const deuxieme = 'photo-2';
+    var selection = <String>[premiere];
+    var versionUrl = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                versionUrl++;
+                final resultat = await Navigator.push<List<String>>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => GalerieArticlePage(
+                      code: null,
+                      photoInitiale: premiere,
+                      selectionCommande: true,
+                      selectionMultipleCommande: true,
+                      confirmerSelectionCommande: true,
+                      photosPubliques: [
+                        PhotoPubliqueGalerie(
+                          id: premiere,
+                          url:
+                              'https://example.invalid/1.jpg?token=$versionUrl',
+                        ),
+                        PhotoPubliqueGalerie(
+                          id: deuxieme,
+                          url:
+                              'https://example.invalid/2.jpg?token=$versionUrl',
+                        ),
+                        PhotoPubliqueGalerie(
+                          id: premiere,
+                          url:
+                              'https://example.invalid/1.jpg?token=$versionUrl',
+                        ),
+                      ],
+                      selectionPubliqueInitiale: selection,
+                    ),
+                  ),
+                );
+                if (resultat != null) selection = resultat;
+              },
+              child: const Text('Ouvrir'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Ouvrir'));
+    await tester.pumpAndSettle();
+    expect(chargementsGalerie, 0);
+    expect(
+      find.text('1 / 2 · Touchez la photo pour la choisir'),
+      findsOneWidget,
+    );
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+    await tester.tap(find.byType(Checkbox));
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isFalse);
+    await tester.tap(find.byType(Checkbox));
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    expect(selection, [deuxieme]);
+
+    await tester.tap(find.text('Ouvrir'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Photo suivante'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, isTrue);
+    await tester.tap(find.byType(Checkbox));
+    await tester.tap(find.text('VALIDER LA SÉLECTION'));
+    await tester.pumpAndSettle();
+    expect(selection, isEmpty);
+
+    await tester.tap(find.text('Ouvrir'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(Checkbox));
+    await tester.tap(find.byTooltip('Fermer la galerie'));
+    await tester.pumpAndSettle();
+    expect(selection, isEmpty);
+    expect(chargementsGalerie, 0);
+  });
+
+  testWidgets('la galerie publique signale une photo sélectionnée absente', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: GalerieArticlePage(
+          code: null,
+          photoInitiale: 'photo-1',
+          selectionCommande: true,
+          selectionMultipleCommande: true,
+          confirmerSelectionCommande: true,
+          photosPubliques: [
+            PhotoPubliqueGalerie(
+              id: 'photo-1',
+              url: 'https://example.invalid/1.jpg',
+            ),
+          ],
+          selectionPubliqueInitiale: ['photo-supprimee'],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Une photo sélectionnée n’est plus disponible.'),
+      findsOneWidget,
+    );
+    expect(find.text('VALIDER LA SÉLECTION'), findsNothing);
+    expect(chargementsGalerie, 0);
+  });
+
+  testWidgets('la galerie publique refuse les identifiants ambigus', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: GalerieArticlePage(
+          code: null,
+          photoInitiale: 'photo-1',
+          selectionCommande: true,
+          selectionMultipleCommande: true,
+          confirmerSelectionCommande: true,
+          photosPubliques: [
+            PhotoPubliqueGalerie(
+              id: 'photo-1',
+              url: 'https://example.invalid/1.jpg',
+            ),
+            PhotoPubliqueGalerie(
+              id: 'photo-1',
+              url: 'https://example.invalid/2.jpg',
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Photo publique de galerie invalide.'),
+      findsOneWidget,
+    );
+    expect(find.text('VALIDER LA SÉLECTION'), findsNothing);
+    expect(chargementsGalerie, 0);
+  });
+
+  testWidgets('la galerie publique refuse les chemins de stockage internes', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: GalerieArticlePage(
+          code: null,
+          photoInitiale: 'photo-1',
+          selectionCommande: true,
+          selectionMultipleCommande: true,
+          confirmerSelectionCommande: true,
+          photosPubliques: [
+            PhotoPubliqueGalerie(
+              id: 'photo-1',
+              url: 'articles/prive/photo.jpg',
+            ),
+          ],
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Photo publique de galerie invalide.'),
+      findsOneWidget,
+    );
+    expect(find.text('VALIDER LA SÉLECTION'), findsNothing);
+    expect(chargementsGalerie, 0);
   });
 }

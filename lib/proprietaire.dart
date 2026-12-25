@@ -45,6 +45,8 @@ import 'configuration_page.dart';
 import 'promotions.dart';
 import 'employes_page.dart';
 import 'groupes.dart';
+import 'journal_audit_page.dart';
+import 'tableau_administrateur_groupes.dart';
 import 'xlsx_import.dart';
 
 int _entier(Object? valeur) => valeur is num ? valeur.toInt() : 0;
@@ -100,6 +102,7 @@ class ProprietairePage extends StatefulWidget {
     this.ouvrirScanner,
     this.cleCadre,
     this.integreAuCadre = false,
+    this.administrateur = false,
   });
 
   final ReconnaissancePhoto? reconnaissance;
@@ -107,6 +110,7 @@ class ProprietairePage extends StatefulWidget {
   final Future<String?> Function(BuildContext context)? ouvrirScanner;
   final GlobalKey<ScaffoldState>? cleCadre;
   final bool integreAuCadre;
+  final bool administrateur;
   @override
   State<ProprietairePage> createState() => _P();
 }
@@ -136,10 +140,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   Produit? _produitAlerteSelectionne;
   String derniereSynchro = '29/11/2026 - 14:32';
   int navIndex = 0; // 0=Dashboard, 1=Statistiques, 2=Employes
+  int _revisionGroupesAdministrateur = 0;
 
   @override
   void initState() {
     super.initState();
+    if (widget.administrateur) return;
     _dashboardScrollController.addListener(_actualiserEnteteAlertes);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_actualiserNotifications());
@@ -1446,7 +1452,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     if (_dansCadre) Navigator.of(context, rootNavigator: true).pop();
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => const ConfigurationPage()),
+      MaterialPageRoute(
+        builder: (_) => const ConfigurationPage(administrateur: false),
+      ),
     );
   }
 
@@ -1604,25 +1612,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           ),
         );
         return;
-      case 'Créer un profil / Utilisateurs':
+      case 'Mes employés':
         await _ouvrirEmployes();
-        return;
-      case 'Groupe':
-        await Navigator.push(
-          context,
-          MaterialPageRoute<void>(builder: (_) => const GroupesPage()),
-        );
-        try {
-          final groupes = await Supa.getGroupes();
-          if (mounted) {
-            setState(
-              () => _libellesGroupes = {
-                for (final g in groupes)
-                  g['id'].toString(): g['label'].toString(),
-              },
-            );
-          }
-        } catch (_) {}
         return;
       case 'Validation des ventes':
         await Navigator.push(
@@ -1712,7 +1703,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     if (action == null) return;
     try {
       if (action == 'email') {
-        await Supa.demanderLienReinitialisation(personne.email);
+        await Supa.envoyerLienReinitialisationEmploye(personne.id);
       } else {
         final lien = await Supa.creerLienReinitialisationEmploye(personne.id);
         await SharePlus.instance.share(
@@ -1748,32 +1739,57 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       final qualification = await Supa.getQualificationLivraison(personne.id);
       if (!mounted) return;
       final suspendu = qualification['suspendu'] == true;
-      final reactiver = await showDialog<bool>(
+      var desactive = suspendu;
+      final confirmer = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: Text('Livraisons · ${personne.prenom}'),
-          content: Text(
-            'Rejets depuis la dernière réactivation : ${qualification['rejets']}.\n'
-            '${suspendu ? 'Accès aux livraisons suspendu.' : 'Accès aux livraisons autorisé.'}',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('FERMER'),
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, actualiser) => AlertDialog(
+            title: Text('Livraisons · ${personne.prenom}'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Rejets depuis la dernière réactivation : ${qualification['rejets']}.',
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Désactiver l’accès aux livraisons'),
+                  value: desactive,
+                  onChanged: (valeur) =>
+                      actualiser(() => desactive = valeur ?? false),
+                ),
+              ],
             ),
-            if (suspendu)
-              FilledButton(
-                onPressed: () => Navigator.pop(context, true),
-                child: const Text('RÉACTIVER LES LIVRAISONS'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('ANNULER'),
               ),
-          ],
+              FilledButton(
+                onPressed: desactive == suspendu
+                    ? null
+                    : () => Navigator.pop(dialogContext, true),
+                child: const Text('ENREGISTRER'),
+              ),
+            ],
+          ),
         ),
       );
-      if (reactiver != true) return;
-      await Supa.reactiverQualificationLivraison(personne.id);
+      if (confirmer != true) return;
+      if (desactive) {
+        await Supa.suspendreQualificationLivraison(personne.id);
+      } else {
+        await Supa.reactiverQualificationLivraison(personne.id);
+      }
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Accès aux livraisons réactivé.')),
+        SnackBar(
+          content: Text(
+            desactive
+                ? 'Accès aux livraisons désactivé.'
+                : 'Accès aux livraisons réactivé.',
+          ),
+        ),
       );
     } catch (error) {
       if (!mounted) return;
@@ -1803,7 +1819,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         personne.actif = ancien;
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Impossible de modifier l’accès : ')),
+          SnackBar(
+            content: Text(
+              'Impossible de modifier l’accès : ${texteErreur(error)}',
+            ),
+          ),
         );
       }
       if (!mounted) return;
@@ -1817,7 +1837,18 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     List<Map<String, dynamic>> groupes = [];
     try {
       groupes = await Supa.getGroupes();
-    } catch (_) {}
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible de charger les groupes : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+      return;
+    }
     if (!mounted) return;
     String? groupeId = e?.groupeId;
     if (!groupes.any((g) => g['id'].toString() == groupeId)) groupeId = null;
@@ -1831,7 +1862,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     bool enregistrement = false;
     bool enregistrementReussi = false;
     ({Employe employe, String? lien, String? erreur})? invitation;
-    bool groupeEnErreur = false;
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -1884,31 +1914,43 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   DropdownButton<String>(
                     value: role,
                     isExpanded: true,
-                    items: const [
-                      DropdownMenuItem(
+                    items: [
+                      const DropdownMenuItem(
                         value: 'VENDEUR',
                         child: Text('VENDEUR'),
                       ),
-                      DropdownMenuItem(
+                      const DropdownMenuItem(
                         value: 'GESTIONNAIRE',
                         child: Text('GESTIONNAIRE'),
                       ),
-                      DropdownMenuItem(
+                      const DropdownMenuItem(
                         value: 'PROPRIETAIRE',
                         child: Text('PROPRIETAIRE'),
                       ),
-                      DropdownMenuItem(
+                      const DropdownMenuItem(
                         value: 'LIVREUR',
                         child: Text('LIVREUR'),
                       ),
+                      if (e?.role == 'ADMINISTRATEUR')
+                        const DropdownMenuItem(
+                          value: 'ADMINISTRATEUR',
+                          child: Text('ADMINISTRATEUR'),
+                        ),
                     ],
-                    onChanged: enregistrement || invitation != null
+                    onChanged:
+                        enregistrement ||
+                            invitation != null ||
+                            e?.role == 'ADMINISTRATEUR'
                         ? null
                         : (value) => sd(() {
                             role = value ?? 'VENDEUR';
                           }),
                   ),
-                  if (groupes.isNotEmpty)
+                  if (role != 'ADMINISTRATEUR' && groupes.isEmpty)
+                    const Text(
+                      'Aucun groupe disponible. Créez d’abord un groupe.',
+                    ),
+                  if (role != 'ADMINISTRATEUR' && groupes.isNotEmpty)
                     DropdownButtonFormField<String?>(
                       key: const Key('employe-groupe'),
                       initialValue: groupeId,
@@ -1924,7 +1966,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         for (final g in groupes)
                           DropdownMenuItem<String?>(
                             value: g['id'].toString(),
-                            child: Text(g['label'].toString()),
+                            enabled:
+                                g['actif'] == true ||
+                                g['id'].toString() == e?.groupeId,
+                            child: Text(
+                              '${g['label']}${g['actif'] == false ? ' (désactivé)' : ''}',
+                            ),
                           ),
                       ],
                       onChanged: enregistrement || invitation != null
@@ -1953,10 +2000,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                           );
                           return;
                         }
-                        if (role == 'GESTIONNAIRE' && groupeId == null) {
+                        if (role != 'ADMINISTRATEUR' && groupeId == null) {
                           sd(
                             () => erreurFormulaire =
-                                'Un groupe est obligatoire pour un gestionnaire.',
+                                'Un groupe est obligatoire pour cet employé.',
                           );
                           return;
                         }
@@ -1966,7 +2013,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         });
                         try {
                           if (authentificationAcreer) {
-                            // Une reprise de l’affectation ne doit pas recréer le compte.
                             if (invitation?.lien == null) {
                               invitation = await Supa.inviterEmploye(
                                 Employe(
@@ -1976,9 +2022,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                                   email: email.text.trim().toLowerCase(),
                                   role: role,
                                   actif: e?.actif ?? true,
-                                  groupeId: role == 'GESTIONNAIRE'
-                                      ? groupeId
-                                      : null,
+                                  groupeId: groupeId,
                                   dateEntree: e == null || e.dateEntree.isEmpty
                                       ? heureCameroun(
                                           DateTime.now(),
@@ -1987,16 +2031,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                                 ),
                               );
                             }
-                            final employeInvite = invitation!.employe;
-                            if (role != 'GESTIONNAIRE' &&
-                                groupeId != e?.groupeId) {
-                              await Supa.definirGroupeEmploye(
-                                employeInvite.id,
-                                groupeId,
-                              );
-                            }
-                            groupeEnErreur = false;
-                            employeInvite.groupeId = groupeId;
                             if (invitation!.lien == null) {
                               if (!mounted || !x.mounted) return;
                               sd(
@@ -2037,12 +2071,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                           enregistrementReussi = true;
                           Navigator.pop(x);
                         } catch (error) {
-                          groupeEnErreur = invitation?.lien != null;
                           if (!mounted || !x.mounted) return;
                           sd(
-                            () => erreurFormulaire = groupeEnErreur
-                                ? 'Compte créé. Réessayez pour terminer l’affectation du groupe.'
-                                : 'Impossible d’enregistrer l’employé : ${texteErreur(error)}',
+                            () => erreurFormulaire =
+                                'Impossible d’enregistrer l’employé : ${texteErreur(error)}',
                           );
                         } finally {
                           if (mounted && x.mounted)
@@ -2050,9 +2082,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         }
                       },
                 child: Text(
-                  groupeEnErreur
-                      ? 'RÉESSAYER'
-                      : invitation?.lien == null && invitation != null
+                  invitation?.lien == null && invitation != null
                       ? 'RÉESSAYER L’INVITATION'
                       : 'ENREGISTRER',
                 ),
@@ -2116,11 +2146,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ),
                 ),
                 const SizedBox(height: 8),
-                if (groupeEnErreur)
-                  Text(
-                    'Groupe non enregistré. Corrige le groupe avant de transmettre le lien.',
-                    style: TextStyle(color: Theme.of(dialog).colorScheme.error),
-                  ),
                 const Text(
                   'Transmets ce lien à usage unique en privé à cet employé pour qu’il choisisse son mot de passe. Aucun e-mail n’a été envoyé.',
                 ),
@@ -2425,7 +2450,20 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   );
 
   Future<void> _ouvrirEmployes() async {
+    String? groupeProprietaire;
     try {
+      final profil = await Supa.getEmployeConnecte();
+      final groupe = profil?.groupeId;
+      if (widget.administrateur && profil?.role != 'ADMINISTRATEUR') {
+        throw StateError('Un administrateur actif est requis.');
+      }
+      if (!widget.administrateur &&
+          (profil?.role != 'PROPRIETAIRE' ||
+              groupe == null ||
+              groupe.isEmpty)) {
+        throw StateError('Le propriétaire doit appartenir à un groupe.');
+      }
+      groupeProprietaire = groupe;
       final employes = await Supa.getEmployes();
       final groupes = await Supa.getGroupes();
       if (!mounted) return;
@@ -2449,6 +2487,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       context,
       MaterialPageRoute<void>(
         builder: (_) => PageEmployes(
+          administrateur: widget.administrateur,
+          groupeProprietaire: groupeProprietaire,
           employes: () => GestionEmployes.liste,
           libellesGroupes: () => _libellesGroupes,
           onNouveau: () => employe(null),
@@ -2459,6 +2499,85 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     );
     if (!mounted) return;
     setState(() => navIndex = 0);
+  }
+
+  Widget _interfaceAdministrateur() {
+    Future<void> ouvrir(Widget page) async {
+      await Navigator.of(
+        context,
+      ).push<void>(MaterialPageRoute<void>(builder: (_) => page));
+    }
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F6F8),
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        title: const Text('Administration globale'),
+        actions: [
+          const AvatarProfil(),
+          IconButton(
+            icon: const Icon(Icons.logout),
+            tooltip: 'Déconnexion',
+            onPressed: () => fermerSession(context),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          TableauAdministrateurGroupes(
+            key: ValueKey(_revisionGroupesAdministrateur),
+          ),
+          ListTile(
+            leading: const Icon(Icons.groups_outlined),
+            title: const Text('Groupes'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              await ouvrir(const GroupesPage());
+              if (mounted) setState(() => _revisionGroupesAdministrateur++);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.badge_outlined),
+            title: const Text('Employés'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _ouvrirEmployes,
+          ),
+          ListTile(
+            leading: const Icon(Icons.inventory_2_outlined),
+            title: const Text('Articles et stock'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => ouvrir(
+              ArticlesStockPage(
+                role: 'ADMINISTRATEUR',
+                onCreateArticle: creerArticle,
+                onEditArticle: modifierArticle,
+              ),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.settings_outlined),
+            title: const Text('Configuration'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => ouvrir(const ConfigurationPage(administrateur: true)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.history),
+            title: const Text('Journal d’audit'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => ouvrir(const JournalAuditPage()),
+          ),
+          ListTile(
+            leading: const Icon(Icons.notifications_outlined),
+            title: const Text('Notifications'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () =>
+                ouvrir(const NotificationsEmployePage(role: 'ADMINISTRATEUR')),
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _metriqueMois({
@@ -2566,6 +2685,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.administrateur) return _interfaceAdministrateur();
     final ventesAujourdhui = ventesProduitsDuJour(Donnees.ventesJour);
     final depensesAujourdhui = depensesDuJour(Donnees.depenses);
     final vendeursAvecVentes = GestionEmployes.liste.where(
@@ -2771,29 +2891,16 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               PopupMenuButton(
                 itemBuilder: (BuildContext context) => [
                   PopupMenuItem(
-                    value: 'Créer un profil / Utilisateurs',
+                    value: 'Mes employés',
                     child: const Row(
                       children: [
                         Icon(Icons.person_add),
                         SizedBox(width: 8),
-                        Expanded(child: Text('Créer un profil / Utilisateurs')),
+                        Expanded(child: Text('Mes employés')),
                       ],
                     ),
                     onTap: () {
-                      ouvrirMenuAdmin('Créer un profil / Utilisateurs');
-                    },
-                  ),
-                  PopupMenuItem(
-                    value: 'Groupe',
-                    child: const Row(
-                      children: [
-                        Icon(Icons.groups),
-                        SizedBox(width: 8),
-                        Expanded(child: Text('Groupe')),
-                      ],
-                    ),
-                    onTap: () {
-                      ouvrirMenuAdmin('Groupe');
+                      ouvrirMenuAdmin('Mes employés');
                     },
                   ),
                   PopupMenuItem(

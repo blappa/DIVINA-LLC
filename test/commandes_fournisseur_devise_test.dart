@@ -477,8 +477,8 @@ void main() {
                 ],
               },
             ];
-          case '/rest/v1/format_etiquettes':
-            result = [formatEtiquettes];
+          case '/rest/v1/rpc/get_format_etiquettes_groupe':
+            result = formatEtiquettes;
           case '/rest/v1/rpc/get_photos_article':
             result = [
               {'chemin': 'https://example.invalid/1.jpg', 'principale': true},

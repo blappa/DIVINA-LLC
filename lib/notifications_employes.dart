@@ -12,6 +12,7 @@ import 'app.dart';
 import 'cadre_liste_vide.dart';
 import 'etiquettes_pdf.dart';
 import 'notification_service.dart';
+import 'notifications_demandes_code_barres.dart';
 import 'push_service.dart';
 import 'police_pdf.dart';
 import 'supabase_service.dart';
@@ -387,6 +388,18 @@ class _NotificationsEmployePageState extends State<NotificationsEmployePage> {
             child: ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                ListTile(
+                  leading: const Icon(Icons.notifications_outlined),
+                  title: const Text('Demandes de code-barres'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => NotificationsDemandesCodeBarresPage(
+                        role: widget.role,
+                      ),
+                    ),
+                  ),
+                ),
                 if (_notifications.isEmpty)
                   const Padding(
                     padding: EdgeInsets.only(top: 16),

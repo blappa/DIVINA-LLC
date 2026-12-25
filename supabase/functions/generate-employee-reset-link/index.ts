@@ -65,17 +65,24 @@ deno.serve(async (request) => {
     return jsonResponse(401, { error: "Session invalide" });
   }
 
-  const { data: owner, error: ownerError } = await adminClient
+  const { data: administrator, error: administratorError } = await adminClient
     .from("employes")
     .select("role, actif")
     .eq("auth_user_id", caller.id)
     .maybeSingle();
-  if (ownerError) {
-    console.error("Could not verify employee role:", ownerError.message);
+  if (administratorError) {
+    console.error(
+      "Could not verify employee role:",
+      administratorError.message,
+    );
     return jsonResponse(500, { error: "Vérification du rôle impossible" });
   }
-  if (owner?.role !== "PROPRIETAIRE" || owner.actif !== true) {
-    return jsonResponse(403, { error: "Action réservée au propriétaire" });
+  if (
+    administrator?.role !== "ADMINISTRATEUR" || administrator.actif !== true
+  ) {
+    return jsonResponse(403, {
+      error: "Action réservée à l’administrateur actif",
+    });
   }
 
   let body: unknown;
@@ -88,8 +95,12 @@ deno.serve(async (request) => {
     return jsonResponse(400, { error: "Corps JSON invalide" });
   }
   const employeId = (body as Record<string, unknown>).employe_id;
+  const mode = (body as Record<string, unknown>).mode ?? "lien";
   if (typeof employeId !== "string" || employeId.trim().length === 0) {
     return jsonResponse(400, { error: "Identifiant employé invalide" });
+  }
+  if (mode !== "lien" && mode !== "email") {
+    return jsonResponse(400, { error: "Mode de transmission invalide" });
   }
 
   const { data: employe, error: employeError } = await adminClient
@@ -115,8 +126,21 @@ deno.serve(async (request) => {
     });
   }
 
-  const { data: recovery, error: recoveryError } =
-    await adminClient.auth.admin.generateLink({
+  if (mode === "email") {
+    const { error } = await adminClient.auth.resetPasswordForEmail(
+      employe.email.trim().toLowerCase(),
+    );
+    if (error) {
+      console.error("Could not send recovery email:", error.message);
+      return jsonResponse(500, {
+        error: "Envoi du lien de réinitialisation impossible",
+      });
+    }
+    return jsonResponse(200, { sent: true });
+  }
+
+  const { data: recovery, error: recoveryError } = await adminClient.auth.admin
+    .generateLink({
       type: "recovery",
       email: employe.email.trim().toLowerCase(),
     });

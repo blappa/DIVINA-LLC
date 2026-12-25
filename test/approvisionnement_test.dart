@@ -45,12 +45,14 @@ void main() {
   final receptions = <Map<String, dynamic>>[];
   final associations = <Map<String, dynamic>>[];
   final demandes = <Map<String, dynamic>>[];
+  final demandesCodes = <Map<String, dynamic>>[];
   final demandesEnvoyees = <Map<String, dynamic>>[];
   final archives = <Map<String, dynamic>>[];
   final actionsDemandes = <String>[];
   setUp(() {
     associations.clear();
     demandes.clear();
+    demandesCodes.clear();
     demandesEnvoyees.clear();
     archives.clear();
     actionsDemandes.clear();
@@ -64,6 +66,8 @@ void main() {
       httpClient: MockClient((request) async {
         Object? response;
         switch (request.url.path) {
+          case '/rest/v1/rpc/get_demandes_code_barres_articles':
+            response = demandesCodes;
           case '/rest/v1/fournisseurs':
             response = [
               {'id': 'f1', 'nom': 'Local', 'localisation': 'CAMEROUN'},
@@ -176,6 +180,11 @@ void main() {
       Donnees.produits = anciensProduits;
     });
     Donnees.produits = [Produit('B01', 'Article bureau', 900, 2, 'Test', 400)];
+    demandesCodes.add({
+      'demande_id': 'demande',
+      'article_code': 'B01',
+      'demandeur_nom': 'Collègue',
+    });
     await tester.pumpWidget(
       const MaterialApp(home: ApprovisionnementPage(role: 'Propriétaire')),
     );
@@ -192,6 +201,19 @@ void main() {
           .first,
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock faible : 2 article(s)'), findsOneWidget);
+    expect(
+      find.text('Nouveau code-barres demandé par Collègue'),
+      findsOneWidget,
+    );
+    expect(find.text('Demander un nouveau code-barres'), findsOneWidget);
+    Navigator.of(
+      tester.element(find.text('Stock faible : 2 article(s)')),
+    ).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Aucun article sélectionné'), findsOneWidget);
     await tester.tap(find.text('Article bureau').first);
     await tester.pumpAndSettle();
     expect(find.text('Article bureau'), findsNWidgets(2));

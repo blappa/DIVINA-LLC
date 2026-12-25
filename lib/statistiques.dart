@@ -362,6 +362,27 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     return resultats;
   }
 
+  Map<DateTime, int> _commandesParJourDansPeriode(
+    DateTime debut,
+    DateTime fin,
+  ) {
+    final debutJour = DateTime(debut.year, debut.month, debut.day);
+    final finExclusive = DateTime(fin.year, fin.month, fin.day + 1);
+    final commandes = <DateTime, Set<String>>{};
+    for (final vente in ventesComptables) {
+      if (vente['is_delivery_fee'] == true) continue;
+      final id = vente['commande_vente_id']?.toString();
+      final date = lireHeureCameroun(
+        vente['date_comptable'] ?? vente['created_at'],
+      );
+      if (id == null || id.isEmpty || date == null) continue;
+      final jour = DateTime(date.year, date.month, date.day);
+      if (jour.isBefore(debutJour) || !jour.isBefore(finExclusive)) continue;
+      commandes.putIfAbsent(jour, () => <String>{}).add(id);
+    }
+    return commandes.map((jour, ids) => MapEntry(jour, ids.length));
+  }
+
   void _afficherVentesDuJour(DateTime jour) {
     final groupes = <String, List<Map<String, dynamic>>>{};
     var index = 0;
@@ -1300,6 +1321,10 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       premierDuMois,
       dernierDuMois,
     );
+    final commandesParJourMois = _commandesParJourDansPeriode(
+      premierDuMois,
+      dernierDuMois,
+    );
 
     // Formater le mois/année
     final moisNom = [
@@ -1458,7 +1483,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: 7,
-            childAspectRatio: 0.68,
+            childAspectRatio: 0.56,
           ),
           itemCount: joursAvant + nbreJours,
           itemBuilder: (context, index) {
@@ -1470,12 +1495,13 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
             final dateCell = DateTime(annee, mois, jour);
             final ca = caParJourMois[dateCell] ?? 0;
             final quantite = quantitesParJourMois[dateCell] ?? 0;
+            final nombreCommandes = commandesParJourMois[dateCell] ?? 0;
             final estAujourdhui =
                 dateCell.year == heureCameroun(DateTime.now()).year &&
                 dateCell.month == heureCameroun(DateTime.now()).month &&
                 dateCell.day == heureCameroun(DateTime.now()).day;
 
-            final aDesVentes = quantite > 0;
+            final aDesVentes = nombreCommandes > 0 || ca != 0;
             final couleurTexte = estAujourdhui ? Colors.white : bleuNuit;
             return Container(
               margin: const EdgeInsets.all(3),
@@ -1510,6 +1536,16 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                             color: couleurTexte,
                           ),
                         ),
+                        if (aDesVentes)
+                          FittedBox(
+                            child: Text(
+                              '$nombreCommandes cmd',
+                              style: TextStyle(
+                                fontSize: 8,
+                                color: couleurTexte,
+                              ),
+                            ),
+                          ),
                         if (aDesVentes)
                           FittedBox(
                             child: Text(

@@ -49,6 +49,7 @@ void main() {
   var createurPanierPartage = true;
   String? panierRejoint;
   var perdreReponse = false;
+  final demandesCodes = <Map<String, dynamic>>[];
   final operationsPartagees = <String>{};
   Map<String, dynamic> etatPanier() => {
     'revision': revisionPartagee,
@@ -78,6 +79,14 @@ void main() {
       ),
       httpClient: MockClient((request) async {
         final chemin = request.url.path;
+        if (chemin.endsWith('/get_demandes_code_barres_articles')) {
+          return http.Response(
+            jsonEncode(demandesCodes),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (chemin.endsWith('/creer_panier_partage')) {
           return http.Response(
             jsonEncode({
@@ -211,6 +220,43 @@ void main() {
   const connectivity = MethodChannel(
     'dev.fluttercommunity.plus/connectivity_status',
   );
+
+  testWidgets('affiche les alertes sur une carte article du vendeur', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    demandesCodes.add({
+      'demande_id': 'demande-collegue',
+      'article_code': '001',
+      'demandeur_nom': 'Collègue',
+    });
+    Donnees.produits = [Produit('001', 'Article test', 500, 4, 'Divers', 200)];
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      connectivity,
+      (_) async => null,
+    );
+    addTearDown(() {
+      Donnees.produits = anciensProduits;
+      demandesCodes.clear();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        connectivity,
+        null,
+      );
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: VendeusePage()));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Alertes de l’article'), findsOneWidget);
+    await tester.tap(find.byTooltip('Alertes de l’article'));
+    await tester.pumpAndSettle();
+    expect(find.text('Stock faible : 4 article(s)'), findsOneWidget);
+    expect(
+      find.text('Nouveau code-barres demandé par Collègue'),
+      findsOneWidget,
+    );
+    expect(find.text('Demander un nouveau code-barres'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('le cadre global évite le doublon dans la page Vendre', (
     tester,

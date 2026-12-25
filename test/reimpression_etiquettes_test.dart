@@ -107,10 +107,8 @@ void main() {
             };
             demandes.add(demande);
             result = demande;
-          case '/rest/v1/format_etiquettes':
-            result = [
-              {'largeur_mm': null, 'hauteur_mm': null},
-            ];
+          case '/rest/v1/rpc/get_format_etiquettes_groupe':
+            result = {'largeur_mm': null, 'hauteur_mm': null};
           case '/rest/v1/rpc/valider_demande_reimpression':
             validations.add(jsonDecode(request.body) as Map<String, dynamic>);
             result = null;
@@ -770,7 +768,7 @@ void main() {
     );
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('ENREGISTRER LE FORMAT POUR TOUS'));
+    await tester.tap(find.text('ENREGISTRER LE FORMAT DU GROUPE'));
     await tester.pumpAndSettle();
     expect(enregistrements, 0);
     expect(find.text('Entrez une valeur supérieure à 2 mm.'), findsNWidgets(2));
@@ -782,14 +780,14 @@ void main() {
       find.widgetWithText(TextFormField, 'Hauteur (mm)'),
       '40,5',
     );
-    await tester.tap(find.text('ENREGISTRER LE FORMAT POUR TOUS'));
+    await tester.tap(find.text('ENREGISTRER LE FORMAT DU GROUPE'));
     await tester.pumpAndSettle();
     expect(enregistrements, 1);
     expect(format!.width, closeTo(20 * PdfPageFormat.mm, 0.001));
     expect(format!.height, closeTo(40.5 * PdfPageFormat.mm, 0.001));
     await tester.tap(find.byType(Switch));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('ENREGISTRER LE FORMAT POUR TOUS'));
+    await tester.tap(find.text('ENREGISTRER LE FORMAT DU GROUPE'));
     await tester.pumpAndSettle();
     expect(enregistrements, 2);
     expect(format, isNull);

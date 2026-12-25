@@ -21,6 +21,13 @@ String nouveauCheminPhotoGalerie(String extension) {
   return 'articles/galerie/$identifiant.$extension';
 }
 
+class PhotoPubliqueGalerie {
+  const PhotoPubliqueGalerie({required this.id, required this.url});
+
+  final String id;
+  final String url;
+}
+
 class GalerieArticlePage extends StatefulWidget {
   const GalerieArticlePage({
     super.key,
@@ -33,8 +40,18 @@ class GalerieArticlePage extends StatefulWidget {
     this.confirmerSelectionCommande = false,
     this.utiliserPhotoAffichee = false,
     this.titreSelection,
+    this.photosPubliques,
+    this.selectionPubliqueInitiale,
   }) : assert(!selectionMultipleCommande || selectionCommande),
        assert(!confirmerSelectionCommande || selectionCommande),
+       assert(
+         photosPubliques == null ||
+             (code == null &&
+                 !gestion &&
+                 selectionMultipleCommande &&
+                 confirmerSelectionCommande),
+       ),
+       assert(photosPubliques != null || selectionPubliqueInitiale == null),
        assert(
          !utiliserPhotoAffichee ||
              (selectionCommande &&
@@ -51,6 +68,8 @@ class GalerieArticlePage extends StatefulWidget {
   final bool confirmerSelectionCommande;
   final bool utiliserPhotoAffichee;
   final String? titreSelection;
+  final List<PhotoPubliqueGalerie>? photosPubliques;
+  final List<String>? selectionPubliqueInitiale;
 
   @override
   State<GalerieArticlePage> createState() => _GalerieArticlePageState();
@@ -58,6 +77,7 @@ class GalerieArticlePage extends StatefulWidget {
 
 class _GalerieArticlePageState extends State<GalerieArticlePage> {
   List<String> _photos = [];
+  Map<String, String> _urlsPhotosPubliques = {};
   String? _principale;
   String? _erreur;
   bool _chargement = true;
@@ -87,12 +107,39 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
     });
     try {
       final code = widget.code;
-      final resultats = code == null
+      final resultats = code == null || widget.photosPubliques != null
           ? <({String chemin, bool principale})>[]
           : await Supa.getPhotosArticle(code);
-      final photos = resultats.map((photo) => photo.chemin).toList();
+      final urlsPhotosPubliques = <String, String>{};
+      for (final photo in widget.photosPubliques ?? <PhotoPubliqueGalerie>[]) {
+        final url = Uri.tryParse(photo.url);
+        if (photo.id.trim().isEmpty ||
+            url == null ||
+            !url.hasAuthority ||
+            !const {'http', 'https'}.contains(url.scheme) ||
+            (urlsPhotosPubliques.containsKey(photo.id) &&
+                urlsPhotosPubliques[photo.id] != photo.url)) {
+          throw const FormatException('Photo publique de galerie invalide.');
+        }
+        urlsPhotosPubliques[photo.id] = photo.url;
+      }
+      final photos = widget.photosPubliques == null
+          ? resultats.map((photo) => photo.chemin).toList()
+          : urlsPhotosPubliques.keys.toList();
+      if (photos.any((photo) => photo.trim().isEmpty)) {
+        throw const FormatException('Photo de galerie invalide.');
+      }
+      if (widget.photosPubliques != null &&
+          (widget.selectionPubliqueInitiale ?? const <String>[]).any(
+            (id) => !urlsPhotosPubliques.containsKey(id),
+          )) {
+        throw const FormatException(
+          'Une photo sélectionnée n’est plus disponible.',
+        );
+      }
       final initiale = widget.photoInitiale;
       if (!widget.gestion &&
+          widget.photosPubliques == null &&
           (code == null || widget.conserverPhotoHistorique) &&
           initiale != null &&
           initiale.isNotEmpty &&
@@ -102,6 +149,12 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
       if (!mounted) return;
       setState(() {
         _photos = photos;
+        _urlsPhotosPubliques = urlsPhotosPubliques;
+        if (widget.photosPubliques != null) {
+          _photosSelectionnees
+            ..clear()
+            ..addAll(widget.selectionPubliqueInitiale ?? const <String>[]);
+        }
         if (code != null) {
           final principale = resultats
               .where((photo) => photo.principale)
@@ -278,6 +331,13 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
       canPop: !_operation,
       child: Scaffold(
         appBar: AppBar(
+          leading: widget.photosPubliques == null
+              ? null
+              : IconButton(
+                  tooltip: 'Fermer la galerie',
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.close),
+                ),
           title: Text(
             widget.titreSelection ??
                 (widget.selectionCommande
@@ -346,8 +406,37 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
                                 child: Stack(
                                   fit: StackFit.expand,
                                   children: [
-                                    _PhotoZoom(chemin: photo),
-                                    if (selectionnee)
+                                    _PhotoZoom(
+                                      chemin: widget.photosPubliques == null
+                                          ? photo
+                                          : _urlsPhotosPubliques[photo]!,
+                                    ),
+                                    if (widget.photosPubliques != null)
+                                      Positioned(
+                                        top: 16,
+                                        right: 16,
+                                        child: Material(
+                                          color: Colors.white,
+                                          borderRadius: BorderRadius.circular(
+                                            8,
+                                          ),
+                                          child: Checkbox(
+                                            value: selectionnee,
+                                            semanticLabel:
+                                                'Sélectionner cette photo',
+                                            onChanged: (valeur) => setState(() {
+                                              if (valeur == true) {
+                                                _photosSelectionnees.add(photo);
+                                              } else {
+                                                _photosSelectionnees.remove(
+                                                  photo,
+                                                );
+                                              }
+                                            }),
+                                          ),
+                                        ),
+                                      )
+                                    else if (selectionnee)
                                       const Positioned(
                                         top: 16,
                                         right: 16,
@@ -405,7 +494,9 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
                     ),
                   if (widget.confirmerSelectionCommande && _photos.isNotEmpty)
                     FilledButton(
-                      onPressed: _photosSelectionnees.isEmpty
+                      onPressed:
+                          _photosSelectionnees.isEmpty &&
+                              widget.photosPubliques == null
                           ? null
                           : () {
                               if (widget.selectionMultipleCommande) {
