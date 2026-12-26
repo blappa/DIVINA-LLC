@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 import 'messages_erreur.dart';
+import 'cadre_navigation.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:file_picker/file_picker.dart';
@@ -1450,7 +1451,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   }
 
   Future<void> _ouvrirConfiguration() async {
-    if (_dansCadre) Navigator.of(context, rootNavigator: true).pop();
+    if (_dansCadre) CadreNavigation.fermerMenu(context, dansCadre: true);
     await Navigator.push(
       context,
       MaterialPageRoute(
@@ -1461,18 +1462,14 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
 
   Future<void> _ouvrirSimulationObjectif() async {
     final navigator = Navigator.of(context);
-    if (_dansCadre) {
-      Navigator.of(context, rootNavigator: true).pop();
-    } else {
-      navigator.pop();
-    }
+    CadreNavigation.fermerMenu(context, dansCadre: _dansCadre);
     await navigator.push(
       MaterialPageRoute<void>(builder: (_) => const SimulationObjectifPage()),
     );
   }
 
   Future<void> ouvrirMenuAdmin(String entree) async {
-    Navigator.of(context, rootNavigator: _dansCadre).pop();
+    CadreNavigation.fermerMenu(context, dansCadre: _dansCadre);
     switch (entree) {
       case 'Tableau de bord':
         if (_dansCadre && ModalRoute.of(context)?.isCurrent == false) {
@@ -2536,7 +2533,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     };
 
     void choisir(String entree) {
-      Navigator.of(context, rootNavigator: _dansCadre).pop();
+      CadreNavigation.fermerMenu(context, dansCadre: _dansCadre);
       if (entree == 'Tableau de bord') {
         Navigator.of(context).popUntil((route) => route.isFirst);
         return;

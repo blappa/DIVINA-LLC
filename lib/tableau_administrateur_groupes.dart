@@ -33,6 +33,10 @@ class _TableauAdministrateurGroupesState
     )) {
       throw const FormatException('Liste des groupes invalide.');
     }
+    // Le premier groupe est affiché d'emblée.
+    if (mounted && _groupeId == null && groupes.isNotEmpty) {
+      _choisirGroupe(groupes.first['id'] as String);
+    }
     return groupes;
   }
 

@@ -151,13 +151,15 @@ Widget pagePourRole(String role) {
           backgroundColor: couleur,
           foregroundColor: Colors.white,
           centerTitle: true,
-          leading: Builder(
-            builder: (context) => IconButton(
-              icon: const Icon(Icons.menu),
-              tooltip: menu,
-              onPressed: () => Scaffold.of(context).openDrawer(),
-            ),
-          ),
+          leading: CadreNavigation.menuFixe(context)
+              ? null
+              : Builder(
+                  builder: (context) => IconButton(
+                    icon: const Icon(Icons.menu),
+                    tooltip: menu,
+                    onPressed: () => Scaffold.of(context).openDrawer(),
+                  ),
+                ),
           title: BandeauRole(role),
           actions: [
             const AvatarProfil(),

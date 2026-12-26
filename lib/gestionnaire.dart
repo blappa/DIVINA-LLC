@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'messages_erreur.dart';
+import 'cadre_navigation.dart';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
@@ -328,7 +329,9 @@ class _GestionnairePageState extends State<GestionnairePage> {
     String entree, {
     bool depuisMenu = true,
   }) async {
-    if (depuisMenu) Navigator.of(context, rootNavigator: _dansCadre).pop();
+    if (depuisMenu) {
+      CadreNavigation.fermerMenu(context, dansCadre: _dansCadre);
+    }
     switch (entree) {
       case 'Tableau de bord':
         if (_dansCadre && ModalRoute.of(context)?.isCurrent == false) {
