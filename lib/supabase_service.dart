@@ -4182,12 +4182,12 @@ class Supa {
 
   /// Obtient l'historique des mouvements de trésorerie
   static Future<List<Map<String, dynamic>>> getHistoriqueMouvements({
-    int limite = 50,
+    int limite = 5000,
   }) async {
     try {
       final result = await client.rpc(
-        'obtenir_historique_mouvements_comptable',
-        params: {'p_limite': limite},
+        'obtenir_historique_tresorerie',
+        params: {'p_limite': limite, 'p_source': 'TOUTES'},
       );
       return _ajouterGroupeId(
         List<Map<String, dynamic>>.from(result as List),
@@ -4196,6 +4196,223 @@ class Supa {
     } catch (e) {
       rethrow;
     }
+  }
+
+  static Future<List<Map<String, dynamic>>>
+  getImmobilierProprietairesAccessibles() async {
+    final result = await client.rpc('immobilier_proprietaires_accessibles');
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<void> definirAccesImmobilier({
+    required String proprietaireId,
+    required bool actif,
+  }) async {
+    await client.rpc(
+      'definir_acces_immobilier',
+      params: {'p_proprietaire_id': proprietaireId, 'p_actif': actif},
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>>
+  getResumeImmobilierGestionnaire() async {
+    final result = await client.rpc('immobilier_resume_gestionnaire');
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<int> genererEcheancesImmobilier(String proprietaireId) async {
+    final result = await client.rpc(
+      'generer_echeances_immobilier',
+      params: {'p_proprietaire_id': proprietaireId},
+    );
+    return (result as num?)?.toInt() ?? 0;
+  }
+
+  static Future<List<Map<String, dynamic>>> _getImmobilierRows(
+    String table,
+    String proprietaireId,
+  ) async {
+    const tables = {
+      'immobilier_immeubles',
+      'immobilier_logements',
+      'immobilier_locataires',
+      'immobilier_contrats',
+      'immobilier_echeances',
+      'immobilier_v_echeances',
+      'immobilier_factures',
+      'immobilier_v_factures',
+      'immobilier_paiements',
+      'immobilier_depenses',
+    };
+    if (!tables.contains(table))
+      throw ArgumentError('Table immobilière inconnue.');
+    final result = await client
+        .from(table)
+        .select()
+        .eq('proprietaire_id', proprietaireId);
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<List<Map<String, dynamic>>> getImmobilierImmeubles(
+    String proprietaireId,
+  ) => _getImmobilierRows('immobilier_immeubles', proprietaireId);
+
+  static Future<List<Map<String, dynamic>>> getImmobilierLogements(
+    String proprietaireId,
+  ) => _getImmobilierRows('immobilier_logements', proprietaireId);
+
+  static Future<List<Map<String, dynamic>>> getImmobilierLocataires(
+    String proprietaireId,
+  ) => _getImmobilierRows('immobilier_locataires', proprietaireId);
+
+  static Future<List<Map<String, dynamic>>> getImmobilierContrats(
+    String proprietaireId,
+  ) => _getImmobilierRows('immobilier_contrats', proprietaireId);
+
+  static Future<List<Map<String, dynamic>>> getImmobilierEcheances(
+    String proprietaireId,
+  ) => _getImmobilierRows('immobilier_v_echeances', proprietaireId);
+
+  static Future<List<Map<String, dynamic>>> getImmobilierFactures(
+    String proprietaireId,
+  ) => _getImmobilierRows('immobilier_v_factures', proprietaireId);
+
+  static Future<List<Map<String, dynamic>>> getImmobilierPaiements(
+    String proprietaireId,
+  ) => _getImmobilierRows('immobilier_paiements', proprietaireId);
+
+  static Future<List<Map<String, dynamic>>> getImmobilierDepenses(
+    String proprietaireId,
+  ) => _getImmobilierRows('immobilier_depenses', proprietaireId);
+
+  static Future<String> televerserDocumentImmobilier({
+    required String proprietaireId,
+    required String nomFichier,
+    required Uint8List contenu,
+    required String typeContenu,
+  }) async {
+    final nomNettoye = nomFichier.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final chemin =
+        '$proprietaireId/${DateTime.now().toUtc().microsecondsSinceEpoch}-$nomNettoye';
+    await client.storage
+        .from('immobilier-documents')
+        .uploadBinary(
+          chemin,
+          contenu,
+          fileOptions: FileOptions(contentType: typeContenu, upsert: false),
+        );
+    return chemin;
+  }
+
+  static Future<String> urlDocumentImmobilier(String chemin) =>
+      client.storage.from('immobilier-documents').createSignedUrl(chemin, 900);
+
+  static Future<void> creerImmeubleImmobilier(
+    Map<String, dynamic> valeurs,
+  ) async {
+    await client.from('immobilier_immeubles').insert(valeurs);
+  }
+
+  static Future<void> creerLogementImmobilier(
+    Map<String, dynamic> valeurs,
+  ) async {
+    await client.from('immobilier_logements').insert(valeurs);
+  }
+
+  static Future<void> creerLocataireImmobilier(
+    Map<String, dynamic> valeurs,
+  ) async {
+    await client.from('immobilier_locataires').insert(valeurs);
+  }
+
+  static Future<void> creerContratImmobilier(
+    Map<String, dynamic> valeurs,
+  ) async {
+    await client.from('immobilier_contrats').insert(valeurs);
+  }
+
+  static Future<void> creerFactureImmobiliere(
+    Map<String, dynamic> valeurs,
+  ) async {
+    await client.from('immobilier_factures').insert(valeurs);
+  }
+
+  static Future<String> enregistrerPaiementImmobilier({
+    required String cleOperation,
+    required String proprietaireId,
+    required String locataireId,
+    required String logementId,
+    String? echeanceId,
+    String? factureId,
+    required String nature,
+    required String sens,
+    required int montant,
+    required DateTime datePaiement,
+    DateTime? periodeDebut,
+    DateTime? periodeFin,
+    required String modePaiement,
+    String? referenceTransaction,
+    String? justificatifPath,
+    String? observations,
+    String? remboursementDe,
+  }) async {
+    final result = await client.rpc(
+      'enregistrer_paiement_immobilier',
+      params: {
+        'p_cle_operation': cleOperation,
+        'p_proprietaire_id': proprietaireId,
+        'p_locataire_id': locataireId,
+        'p_logement_id': logementId,
+        'p_echeance_id': echeanceId,
+        'p_facture_id': factureId,
+        'p_nature': nature,
+        'p_sens': sens,
+        'p_montant': montant,
+        'p_date_paiement': datePaiement.toIso8601String().split('T').first,
+        'p_periode_debut': periodeDebut?.toIso8601String().split('T').first,
+        'p_periode_fin': periodeFin?.toIso8601String().split('T').first,
+        'p_mode_paiement': modePaiement,
+        'p_reference_transaction': referenceTransaction,
+        'p_justificatif_path': justificatifPath,
+        'p_observations': observations,
+        'p_remboursement_de': remboursementDe,
+      },
+    );
+    return result.toString();
+  }
+
+  static Future<String> enregistrerDepenseImmobiliere({
+    required String cleOperation,
+    required String proprietaireId,
+    String? immeubleId,
+    String? logementId,
+    required String categorie,
+    required String description,
+    required int montant,
+    required DateTime dateDepense,
+    required String modePaiement,
+    String? referenceTransaction,
+    String? justificatifPath,
+    String? observations,
+  }) async {
+    final result = await client.rpc(
+      'enregistrer_depense_immobiliere',
+      params: {
+        'p_cle_operation': cleOperation,
+        'p_proprietaire_id': proprietaireId,
+        'p_immeuble_id': immeubleId,
+        'p_logement_id': logementId,
+        'p_categorie': categorie,
+        'p_description': description,
+        'p_montant': montant,
+        'p_date_depense': dateDepense.toIso8601String().split('T').first,
+        'p_mode_paiement': modePaiement,
+        'p_reference_transaction': referenceTransaction,
+        'p_justificatif_path': justificatifPath,
+        'p_observations': observations,
+      },
+    );
+    return result.toString();
   }
 
   // ===== CONFIGURATION ET COEFFICIENT =====

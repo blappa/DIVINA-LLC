@@ -3872,6 +3872,8 @@ class _CommandesVentePageState extends State<CommandesVentePage>
   int _requeteBrouillons = 0;
   Timer? _timerBrouillons;
   Timer? _timerRetraits;
+  Timer? _timerSurbrillanceRetour;
+  String? _commandeEnSurbrillance;
   int? _nombreRetraits;
   bool _erreurNombreRetraits = false;
   int _requeteRetraits = 0;
@@ -3905,6 +3907,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     WidgetsBinding.instance.removeObserver(this);
     _timerBrouillons?.cancel();
     _timerRetraits?.cancel();
+    _timerSurbrillanceRetour?.cancel();
     _rechercheCommande.dispose();
     _positionCommandes.dispose();
     super.dispose();
@@ -4017,6 +4020,16 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     await _charger();
     if (mounted && _erreur == null)
       await _positionCommandes.restaurer(position);
+    if (mounted) _surbrillerCommandeAuRetour(commande['id'].toString());
+  }
+
+  void _surbrillerCommandeAuRetour(String id) {
+    _timerSurbrillanceRetour?.cancel();
+    setState(() => _commandeEnSurbrillance = id);
+    _timerSurbrillanceRetour = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      setState(() => _commandeEnSurbrillance = null);
+    });
   }
 
   Future<void> _nouvelleCommande() async {
@@ -4352,6 +4365,9 @@ class _CommandesVentePageState extends State<CommandesVentePage>
             rows: [
               for (final commande in commandes)
                 DataRow(
+                  color: _commandeEnSurbrillance == commande['id'].toString()
+                      ? const WidgetStatePropertyAll(Color(0xFFEAF8EE))
+                      : null,
                   onSelectChanged: (selected) {
                     if (selected == true) _ouvrirCommande(commande);
                   },
@@ -4457,7 +4473,9 @@ class _CommandesVentePageState extends State<CommandesVentePage>
         for (final commande in commandes)
           Card(
             key: _positionCommandes.cle(commande['id'].toString()),
-            color: const Color(0xFFFFFBFD),
+            color: _commandeEnSurbrillance == commande['id'].toString()
+                ? const Color(0xFFEAF8EE)
+                : const Color(0xFFFFFBFD),
             margin: const EdgeInsets.only(bottom: 8),
             child: InkWell(
               onTap: () => _ouvrirCommande(commande),

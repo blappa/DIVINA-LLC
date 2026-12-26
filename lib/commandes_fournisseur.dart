@@ -2004,6 +2004,8 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   bool afficherArchives = false;
   final Set<String> _autorisationsEnCours = {};
   Timer? _actualisationGestionnaire;
+  Timer? _timerSurbrillanceRetour;
+  String? _bonEnSurbrillance;
   bool _actualisationGestionnaireEnCours = false;
   String? _erreurActualisation;
 
@@ -2022,6 +2024,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   @override
   void dispose() {
     _actualisationGestionnaire?.cancel();
+    _timerSurbrillanceRetour?.cancel();
     _positionBons.dispose();
     _tableauController.dispose();
     _rechercheController.dispose();
@@ -3435,7 +3438,18 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   ) async {
     final position = _positionBons.capturer(commande['id'].toString());
     await ouvrir();
-    if (mounted) await _positionBons.restaurer(position);
+    if (!mounted) return;
+    await _positionBons.restaurer(position);
+    if (mounted) _surbrillerBonAuRetour(commande['id'].toString());
+  }
+
+  void _surbrillerBonAuRetour(String id) {
+    _timerSurbrillanceRetour?.cancel();
+    setState(() => _bonEnSurbrillance = id);
+    _timerSurbrillanceRetour = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      setState(() => _bonEnSurbrillance = null);
+    });
   }
 
   Future<void> _ouvrirDepuisListe(Map<String, dynamic> commande) =>
@@ -3693,6 +3707,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         _livraisonDepassee(commande);
     return Card(
       key: _positionBons.cle(commande['id'].toString()),
+      color: _bonEnSurbrillance == commande['id'].toString()
+          ? const Color(0xFFEAF8EE)
+          : null,
       margin: const EdgeInsets.only(bottom: 8),
       child: InkWell(
         onTap: _peutOuvrirBon(commande)
@@ -4111,6 +4128,13 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                           for (final commande
                                               in commandesFiltrees)
                                             DataRow(
+                                              color:
+                                                  _bonEnSurbrillance ==
+                                                      commande['id'].toString()
+                                                  ? const WidgetStatePropertyAll(
+                                                      Color(0xFFEAF8EE),
+                                                    )
+                                                  : null,
                                               onSelectChanged:
                                                   _peutOuvrirBon(commande)
                                                   ? (_) => _ouvrirDepuisListe(

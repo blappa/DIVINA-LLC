@@ -294,7 +294,8 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
         .where(
           (champ) =>
               champ != ChampExportArticle.prixAchat ||
-              widget.role == 'PROPRIETAIRE',
+              widget.role == 'PROPRIETAIRE' ||
+              widget.role == 'ADMINISTRATEUR',
         )
         .toList();
     final confirmer = await showDialog<bool>(
@@ -1125,6 +1126,8 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   @override
   Widget build(BuildContext context) {
     final proprietaire = widget.role == 'PROPRIETAIRE';
+    final peutImporterExporter =
+        proprietaire || widget.role == 'ADMINISTRATEUR';
     final mobile = MediaQuery.sizeOf(context).width < 600;
     final echelleTexte = MediaQuery.textScalerOf(context).scale(1);
     final filtres = _filtrer(Donnees.produits);
@@ -1154,7 +1157,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                 onPressed: _creer,
                 icon: const Icon(Icons.add),
               ),
-          if (proprietaire && widget.onImportProducts != null)
+          if (peutImporterExporter && widget.onImportProducts != null)
             if (MediaQuery.sizeOf(context).width > 650)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
@@ -1248,7 +1251,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
-                if (proprietaire)
+                if (peutImporterExporter)
                   IconButton(
                     tooltip: 'Exporter les articles en Excel',
                     onPressed: _exportEnCours || produits.isEmpty

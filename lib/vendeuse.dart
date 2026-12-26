@@ -1794,10 +1794,14 @@ class _VendeusePageState extends State<VendeusePage> {
     return Scaffold(
       backgroundColor: const Color(0xFFF5F6F8),
       appBar: AppBar(
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        foregroundColor: bleuNuit,
         centerTitle: true,
-        title: BandeauRole(widget.role),
+        title: Text(switch (onglet) {
+          0 => 'Vendre',
+          1 => 'Mes ventes',
+          _ => 'Menu',
+        }),
         actions: [
           if (onglet == 0)
             IconButton(

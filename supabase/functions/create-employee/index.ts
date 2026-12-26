@@ -156,42 +156,21 @@ deno.serve(async (request) => {
     .select("id, auth_user_id, groupe_id");
   const { data: existingEmployee, error: identifierCheckError } = employeeId
     ? await employeeLookup.eq("id", employeeId).maybeSingle()
-    : await employeeLookup.eq("nom", nom).maybeSingle();
+    : { data: null, error: null };
   if (identifierCheckError) {
     console.error(
-      "Could not check employee name:",
+      "Could not check employee profile:",
       identifierCheckError.message,
     );
     return jsonResponse(500, {
-      error: "Vérification du nom impossible",
+      error: "Vérification du profil impossible",
     });
   }
   if (employeeId && !existingEmployee) {
     return jsonResponse(404, { error: "Employé introuvable" });
   }
-  if (employeeId) {
-    const { data: duplicateIdentifier, error: duplicateIdentifierError } =
-      await adminClient
-        .from("employes")
-        .select("id")
-        .eq("nom", nom)
-        .neq("id", employeeId)
-        .maybeSingle();
-    if (duplicateIdentifierError) {
-      console.error(
-        "Could not check employee name:",
-        duplicateIdentifierError.message,
-      );
-      return jsonResponse(500, {
-        error: "Vérification du nom impossible",
-      });
-    }
-    if (duplicateIdentifier) {
-      return jsonResponse(409, { error: "Ce nom est déjà utilisé" });
-    }
-  }
   if (existingEmployee?.auth_user_id) {
-    return jsonResponse(409, { error: "Ce nom est déjà associé à un compte" });
+    return jsonResponse(409, { error: "Ce profil est déjà associé à un compte" });
   }
   const { data: groupe, error: groupeError } = await adminClient
     .from("groupes")

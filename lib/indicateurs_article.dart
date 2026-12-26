@@ -397,6 +397,12 @@ class _PanneauAlertesState extends State<_PanneauAlertes> {
             ))
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                leading: Checkbox(
+                  value: demande.confirmee,
+                  onChanged: demande.confirmee || _traitement
+                      ? null
+                      : (_) => _confirmer(demande.id),
+                ),
                 title: Text(
                   demande.statut == 'VALIDEE'
                       ? 'Demande de code-barres validée'
@@ -404,12 +410,7 @@ class _PanneauAlertesState extends State<_PanneauAlertes> {
                 ),
                 subtitle: demande.confirmee
                     ? const Text('Décision confirmée')
-                    : TextButton(
-                        onPressed: _traitement
-                            ? null
-                            : () => _confirmer(demande.id),
-                        child: const Text('CONFIRMER LA DÉCISION'),
-                      ),
+                    : const Text('Cochez pour confirmer la décision'),
               ),
           if (peutDemander) _boutonGenerer(demandes),
           if (_message != null) Text(_message!, style: rougeGras),
@@ -421,7 +422,9 @@ class _PanneauAlertesState extends State<_PanneauAlertes> {
   Widget _boutonGenerer(List<DemandeCodeBarres> demandes) {
     final envoye =
         widget.alerte.controleur!.demandeEnCours(_code!) ||
-        demandes.any((demande) => demande.enAttente);
+        demandes.any(
+          (demande) => demande.enAttente || demande.decisionAConfirmer,
+        );
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: FilledButton(

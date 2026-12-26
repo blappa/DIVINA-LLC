@@ -380,13 +380,25 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
         _envoiEnAttente = null;
         _selection.clear();
       });
+      await ecrireSurWhatsApp(
+        context,
+        '+237692153110',
+        message:
+            'Bonjour DIVINA LLC, ma commande ${confirmation['reference']} '
+            'est déjà enregistrée. Merci de la prendre en compte le plus '
+            'rapidement possible. Je vous écris aussi sur WhatsApp pour '
+            'accélérer votre réponse. Merci.',
+      );
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
           title: const Text('Merci !'),
           content: Text(
-            'Votre sélection a bien été transmise à notre équipe DIVINA LLC. '
-            'Nous vous contacterons pour confirmer votre commande.\n\n'
+            'Votre commande a bien été enregistrée en brouillon et transmise '
+            'à notre équipe DIVINA LLC. '
+            'Un message WhatsApp prérempli s’ouvre pour demander à la boutique '
+            'de prendre votre commande en compte au plus vite. Appuyez sur '
+            'Envoyer dans WhatsApp pour transmettre ce message.\n\n'
             'Référence : ${confirmation['reference']}\n'
             'Total estimé : ${confirmation['total']} FCFA',
           ),

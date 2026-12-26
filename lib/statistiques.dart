@@ -21,6 +21,8 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' show PostgrestException;
+import 'package:share_plus/share_plus.dart';
+import 'xlsx_export.dart';
 
 typedef TopProduit = ({
   String nom,
@@ -2391,6 +2393,14 @@ class HistoriqueMouvementsTresorerie extends StatefulWidget {
 class _HistoriqueMouvementsTresorierieState
     extends State<HistoriqueMouvementsTresorerie> {
   String periodeFiltrage = 'Tout'; // Tout, Aujourd'hui, Cette semaine, Ce mois
+  String _sourceFiltrage = 'TOUTES';
+  String? _typeFiltrage;
+  String? _compteFiltrage;
+  String? _modePaiementFiltrage;
+  String? _immeubleFiltrage;
+  String? _logementFiltrage;
+  String? _locataireFiltrage;
+  String? _natureFiltrage;
   bool _ouvertureCommande = false;
   bool _rapportRetraits = false;
   bool _chargementRetraits = false;
@@ -3324,13 +3334,42 @@ class _HistoriqueMouvementsTresorierieState
       .toList();
 
   List<Map<String, dynamic>> _filtrerParPeriodeBrute() {
-    if (periodeFiltrage == 'Tout') return widget.mouvements;
-
     final maintenant = heureCameroun(DateTime.now());
     final mouvementsFiltres = <Map<String, dynamic>>[];
 
     for (final mv in widget.mouvements) {
-      final dateStr = (mv['date_comptable'] ?? mv['created_at']) as String;
+      final source = (mv['source_transaction'] ?? 'COMMERCE').toString();
+      if (_sourceFiltrage != 'TOUTES' && source != _sourceFiltrage) continue;
+      if (_typeFiltrage != null && mv['type'] != _typeFiltrage) continue;
+      if (_compteFiltrage != null &&
+          mv['compte_source_type'] != _compteFiltrage &&
+          mv['compte_dest_type'] != _compteFiltrage) {
+        continue;
+      }
+      if (_modePaiementFiltrage != null &&
+          mv['mode_paiement'] != _modePaiementFiltrage)
+        continue;
+      if (_sourceFiltrage == 'IMMOBILIER') {
+        if (_immeubleFiltrage != null &&
+            mv['immeuble_id']?.toString() != _immeubleFiltrage)
+          continue;
+        if (_logementFiltrage != null &&
+            mv['logement_id']?.toString() != _logementFiltrage)
+          continue;
+        if (_locataireFiltrage != null &&
+            mv['locataire_id']?.toString() != _locataireFiltrage)
+          continue;
+        if (_natureFiltrage != null &&
+            mv['nature_versement'] != _natureFiltrage) {
+          continue;
+        }
+      }
+      if (periodeFiltrage == 'Tout') {
+        mouvementsFiltres.add(mv);
+        continue;
+      }
+      final dateStr = (mv['date_comptable'] ?? mv['created_at'])?.toString();
+      if (dateStr == null) continue;
       final date = lireHeureCameroun(dateStr);
       if (date == null) continue;
 
@@ -3356,6 +3395,337 @@ class _HistoriqueMouvementsTresorierieState
     }
 
     return mouvementsFiltres;
+  }
+
+  int _total(
+    List<Map<String, dynamic>> mouvements,
+    bool Function(Map<String, dynamic>) filtre,
+  ) => mouvements
+      .where(filtre)
+      .fold<int>(
+        0,
+        (somme, mv) => somme + ((mv['montant'] as num?)?.toInt() ?? 0),
+      );
+
+  List<Map<String, dynamic>> _optionsImmobilier(
+    String idField,
+    String labelField,
+  ) {
+    final uniques = <String, Map<String, dynamic>>{};
+    for (final mv in widget.mouvements.where(
+      (m) => (m['source_transaction'] ?? 'COMMERCE') == 'IMMOBILIER',
+    )) {
+      final id = mv[idField]?.toString();
+      if (id != null && id.isNotEmpty) uniques[id] = mv;
+    }
+    return uniques.values.toList();
+  }
+
+  String _nomSource(Map<String, dynamic> mv) =>
+      (mv['source_transaction'] ?? 'COMMERCE') == 'IMMOBILIER'
+      ? 'Immobilier'
+      : 'Commerce';
+
+  bool _estRemboursement(Map<String, dynamic> mv) {
+    if (mv['nature_versement'] == 'REMBOURSEMENT') return true;
+    final description = mv['description']?.toString().toLowerCase() ?? '';
+    return mv['type'] == 'RETRAIT' &&
+        (description.startsWith('retour commande ') ||
+            description.startsWith('remboursement ') ||
+            description.startsWith('retour de commande '));
+  }
+
+  Future<void> _ouvrirDetailMouvement(Map<String, dynamic> mv) async {
+    final reference = mv['numero_commande']?.toString().trim();
+    if (_nomSource(mv) == 'Commerce' &&
+        reference != null &&
+        reference.isNotEmpty) {
+      await _ouvrirCommande(reference);
+      return;
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Détail du mouvement'),
+        content: SizedBox(
+          width: 440,
+          child: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _ligneDetail('Source', _nomSource(mv)),
+                _ligneDetail('Type', mv['type']?.toString() ?? '—'),
+                _ligneDetail('Montant', '${mv['montant'] ?? 0} FCFA'),
+                _ligneDetail(
+                  'Date',
+                  (mv['date_comptable'] ?? mv['created_at'])?.toString() ?? '—',
+                ),
+                _ligneDetail(
+                  'Référence',
+                  (mv['reference_transaction'] ??
+                              mv['numero_commande'] ??
+                              mv['numero_depense'])
+                          ?.toString() ??
+                      '—',
+                ),
+                _ligneDetail('Locataire', mv['locataire']?.toString() ?? '—'),
+                _ligneDetail('Immeuble', mv['immeuble']?.toString() ?? '—'),
+                _ligneDetail('Logement', mv['logement']?.toString() ?? '—'),
+                _ligneDetail(
+                  'Nature',
+                  mv['nature_versement']?.toString() ?? '—',
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  mv['description']?.toString() ?? '',
+                  style: const TextStyle(color: Colors.black54),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('FERMER'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _ligneDetail(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      children: [
+        SizedBox(
+          width: 100,
+          child: Text(
+            label,
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+        ),
+        Expanded(child: Text(value)),
+      ],
+    ),
+  );
+
+  Widget _filtreSelect({
+    required String label,
+    required String? value,
+    required List<(String, String)> options,
+    required ValueChanged<String?> onChanged,
+  }) => SizedBox(
+    width: 190,
+    child: DropdownButtonFormField<String>(
+      initialValue: value ?? '',
+      isExpanded: true,
+      decoration: InputDecoration(labelText: label, isDense: true),
+      items: [
+        const DropdownMenuItem(value: '', child: Text('Tous')),
+        for (final (id, text) in options)
+          DropdownMenuItem(
+            value: id,
+            child: Text(text, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (v) => onChanged(v == null || v.isEmpty ? null : v),
+    ),
+  );
+
+  Widget _resumeMouvements(List<Map<String, dynamic>> mouvements) {
+    final entrees = _total(mouvements, (m) => m['type'] == 'VERSEMENT');
+    final sorties = _total(mouvements, (m) => m['type'] == 'RETRAIT');
+    final indicateurs = <(String, String, IconData, Color)>[
+      ('Total des entrées', '$entrees FCFA', Icons.south_west, vertC),
+      ('Total des sorties', '$sorties FCFA', Icons.north_east, rougeC),
+      (
+        'Solde net',
+        '${entrees - sorties} FCFA',
+        Icons.account_balance,
+        bleuNuit,
+      ),
+      (
+        'Transactions',
+        '${mouvements.length}',
+        Icons.receipt_long,
+        Colors.blueGrey,
+      ),
+      (
+        'Encaissements commerciaux',
+        '${_total(mouvements, (m) => _nomSource(m) == 'Commerce' && m['type'] == 'VERSEMENT')} FCFA',
+        Icons.storefront,
+        Colors.blue,
+      ),
+      (
+        'Encaissements immobiliers',
+        '${_total(mouvements, (m) => _nomSource(m) == 'Immobilier' && m['type'] == 'VERSEMENT')} FCFA',
+        Icons.apartment,
+        Colors.deepPurple,
+      ),
+      (
+        'Remboursements',
+        '${_total(mouvements, _estRemboursement)} FCFA',
+        Icons.keyboard_return,
+        Colors.orange,
+      ),
+      (
+        'Dépenses',
+        '${_total(mouvements, (m) => m['type'] == 'RETRAIT' && (m['numero_depense'] != null || m['immobilier_depense_id'] != null))} FCFA',
+        Icons.money_off,
+        Colors.redAccent,
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = constraints.maxWidth >= 1000
+            ? 4
+            : constraints.maxWidth >= 560
+            ? 2
+            : 1;
+        return GridView.count(
+          crossAxisCount: columns,
+          crossAxisSpacing: 8,
+          mainAxisSpacing: 8,
+          childAspectRatio: columns == 1 ? 3.4 : 2.15,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          children: [
+            for (final (label, value, icon, color) in indicateurs)
+              Card(
+                margin: EdgeInsets.zero,
+                elevation: 0,
+                color: color.withValues(alpha: .06),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                  side: BorderSide(color: color.withValues(alpha: .2)),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    children: [
+                      Icon(icon, color: color),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(label, style: const TextStyle(fontSize: 12)),
+                            Text(
+                              value,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _exporterExcelMouvements() async {
+    try {
+      final mouvements = _filtrerParPeriode();
+      final entrees = _total(mouvements, (m) => m['type'] == 'VERSEMENT');
+      final sorties = _total(mouvements, (m) => m['type'] == 'RETRAIT');
+      final rows = <List<Object?>>[
+        for (final mv in mouvements)
+          [
+            mv['date_comptable'] ?? mv['created_at'],
+            _nomSource(mv),
+            mv['type'],
+            mv['montant'],
+            mv['description'],
+            mv['reference_transaction'] ??
+                mv['numero_commande'] ??
+                mv['numero_depense'],
+            mv['locataire'],
+            mv['immeuble'],
+            mv['logement'],
+            mv['nature_versement'],
+          ],
+        for (final (label, total) in <(String, int)>[
+          ('TOTAL ENTRÉES', entrees),
+          ('TOTAL SORTIES', sorties),
+          ('SOLDE NET', entrees - sorties),
+          ('NOMBRE DE TRANSACTIONS', mouvements.length),
+          (
+            'ENCAISSEMENTS COMMERCIAUX',
+            _total(
+              mouvements,
+              (m) => _nomSource(m) == 'Commerce' && m['type'] == 'VERSEMENT',
+            ),
+          ),
+          (
+            'ENCAISSEMENTS IMMOBILIERS',
+            _total(
+              mouvements,
+              (m) => _nomSource(m) == 'Immobilier' && m['type'] == 'VERSEMENT',
+            ),
+          ),
+          ('REMBOURSEMENTS', _total(mouvements, _estRemboursement)),
+          (
+            'DÉPENSES',
+            _total(
+              mouvements,
+              (m) =>
+                  m['type'] == 'RETRAIT' &&
+                  (m['numero_depense'] != null ||
+                      m['immobilier_depense_id'] != null),
+            ),
+          ),
+        ])
+          [label, '', '', total, '', '', '', '', '', ''],
+      ];
+      final bytes = creerClasseurExcel(
+        headers: const [
+          'Date',
+          'Source',
+          'Type',
+          'Montant FCFA',
+          'Description',
+          'Référence',
+          'Locataire',
+          'Immeuble',
+          'Logement',
+          'Nature',
+        ],
+        rows: rows,
+        nomFeuille: 'Mouvements trésorerie',
+      );
+      const nom = 'historique-tresorerie.xlsx';
+      await SharePlus.instance.share(
+        ShareParams(
+          title: 'Historique des mouvements',
+          files: [
+            XFile.fromData(
+              bytes,
+              name: nom,
+              mimeType:
+                  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            ),
+          ],
+          fileNameOverrides: const [nom],
+        ),
+      );
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Export Excel impossible : ${texteErreur(error)}'),
+          ),
+        );
+    }
   }
 
   Future<void> _exporterPDF() async {
@@ -3428,6 +3798,13 @@ class _HistoriqueMouvementsTresorierieState
             style: const pw.TextStyle(fontSize: 12),
           ),
           pw.Text(
+            'Source: ${switch (_sourceFiltrage) {
+              'COMMERCE' => 'Commerce / Ventes',
+              'IMMOBILIER' => 'Immobilier',
+              _ => 'Toutes les transactions',
+            }}',
+          ),
+          pw.Text(
             'Généré le ${formatter.format(now)} à ${DateFormat('HH:mm:ss').format(now)}',
             style: const pw.TextStyle(fontSize: 10),
           ),
@@ -3435,11 +3812,12 @@ class _HistoriqueMouvementsTresorierieState
           pw.Table(
             border: pw.TableBorder.all(),
             columnWidths: {
-              0: const pw.FlexColumnWidth(2),
-              1: const pw.FlexColumnWidth(3),
-              2: const pw.FlexColumnWidth(1.5),
+              0: const pw.FlexColumnWidth(1.6),
+              1: const pw.FlexColumnWidth(1.5),
+              2: const pw.FlexColumnWidth(3.2),
               3: const pw.FlexColumnWidth(1.5),
-              4: const pw.FlexColumnWidth(2),
+              4: const pw.FlexColumnWidth(1.5),
+              5: const pw.FlexColumnWidth(1.8),
             },
             children: [
               pw.TableRow(
@@ -3449,6 +3827,16 @@ class _HistoriqueMouvementsTresorierieState
                     padding: const pw.EdgeInsets.all(8),
                     child: pw.Text(
                       'Date',
+                      style: pw.TextStyle(
+                        color: PdfColor(1, 1, 1),
+                        fontWeight: pw.FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.all(8),
+                    child: pw.Text(
+                      'Source',
                       style: pw.TextStyle(
                         color: PdfColor(1, 1, 1),
                         fontWeight: pw.FontWeight.bold,
@@ -3523,7 +3911,25 @@ class _HistoriqueMouvementsTresorierieState
                     pw.Padding(
                       padding: const pw.EdgeInsets.all(8),
                       child: pw.Text(
-                        mv['description'] as String? ?? 'N/A',
+                        _nomSource(mv),
+                        style: const pw.TextStyle(fontSize: 9),
+                      ),
+                    ),
+                    pw.Padding(
+                      padding: const pw.EdgeInsets.all(8),
+                      child: pw.Text(
+                        [
+                              mv['description'],
+                              mv['locataire'],
+                              mv['immeuble'],
+                              mv['logement'],
+                              mv['nature_versement'],
+                            ]
+                            .where(
+                              (v) =>
+                                  v != null && v.toString().trim().isNotEmpty,
+                            )
+                            .join(' · '),
                         style: const pw.TextStyle(fontSize: 10),
                       ),
                     ),
@@ -3560,6 +3966,19 @@ class _HistoriqueMouvementsTresorierieState
             style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
           ),
           pw.SizedBox(height: 8),
+          pw.Text('Nombre de transactions : ${mouvementsFiltres.length}'),
+          pw.Text(
+            'Encaissements commerciaux : ${_total(mouvementsFiltres, (m) => _nomSource(m) == 'Commerce' && m['type'] == 'VERSEMENT')} FCFA',
+          ),
+          pw.Text(
+            'Encaissements immobiliers : ${_total(mouvementsFiltres, (m) => _nomSource(m) == 'Immobilier' && m['type'] == 'VERSEMENT')} FCFA',
+          ),
+          pw.Text(
+            'Remboursements : ${_total(mouvementsFiltres, _estRemboursement)} FCFA',
+          ),
+          pw.Text(
+            'Dépenses : ${_total(mouvementsFiltres, (m) => m['type'] == 'RETRAIT' && (m['numero_depense'] != null || m['immobilier_depense_id'] != null))} FCFA',
+          ),
           pw.Row(
             children: [
               pw.Expanded(
@@ -3639,6 +4058,14 @@ class _HistoriqueMouvementsTresorierieState
                   ),
                 ),
               ),
+              OutlinedButton.icon(
+                onPressed:
+                    _rapportRetraits || _rapportDepenses || _rapportRecompenses
+                    ? null
+                    : _exporterExcelMouvements,
+                icon: const Icon(Icons.table_view, size: 18),
+                label: const Text('EXPORTER EXCEL'),
+              ),
             ],
           ),
           const SizedBox(height: 12),
@@ -3668,6 +4095,139 @@ class _HistoriqueMouvementsTresorierieState
                             )
                             .toList(),
                   ),
+                ),
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    _filtreSelect(
+                      label: 'Source de transaction',
+                      value: _sourceFiltrage,
+                      options: const [
+                        ('TOUTES', 'Toutes les transactions'),
+                        ('COMMERCE', 'Commerce / Ventes'),
+                        ('IMMOBILIER', 'Immobilier'),
+                      ],
+                      onChanged: (v) => setState(() {
+                        _sourceFiltrage = v ?? 'TOUTES';
+                        if (_sourceFiltrage != 'IMMOBILIER') {
+                          _immeubleFiltrage = null;
+                          _logementFiltrage = null;
+                          _locataireFiltrage = null;
+                          _natureFiltrage = null;
+                        }
+                      }),
+                    ),
+                    _filtreSelect(
+                      label: 'Type de mouvement',
+                      value: _typeFiltrage,
+                      options: const [
+                        ('VERSEMENT', 'Encaissement'),
+                        ('RETRAIT', 'Sortie / remboursement'),
+                        ('TRANSFERT', 'Transfert'),
+                      ],
+                      onChanged: (v) => setState(() => _typeFiltrage = v),
+                    ),
+                    _filtreSelect(
+                      label: 'Compte de trésorerie',
+                      value: _compteFiltrage,
+                      options: [
+                        for (final value
+                            in widget.mouvements
+                                .expand(
+                                  (m) => [
+                                    m['compte_source_type'],
+                                    m['compte_dest_type'],
+                                  ],
+                                )
+                                .whereType<String>()
+                                .where((v) => v.isNotEmpty)
+                                .toSet()
+                                .toList()
+                              ..sort())
+                          (value, value),
+                      ],
+                      onChanged: (v) => setState(() => _compteFiltrage = v),
+                    ),
+                    _filtreSelect(
+                      label: 'Mode de paiement',
+                      value: _modePaiementFiltrage,
+                      options: [
+                        for (final value
+                            in widget.mouvements
+                                .map((m) => m['mode_paiement']?.toString())
+                                .whereType<String>()
+                                .where((v) => v.isNotEmpty)
+                                .toSet()
+                                .toList()
+                              ..sort())
+                          (value, value.replaceAll('_', ' ')),
+                      ],
+                      onChanged: (v) =>
+                          setState(() => _modePaiementFiltrage = v),
+                    ),
+                    if (_sourceFiltrage == 'IMMOBILIER') ...[
+                      _filtreSelect(
+                        label: 'Immeuble',
+                        value: _immeubleFiltrage,
+                        options: [
+                          for (final row in _optionsImmobilier(
+                            'immeuble_id',
+                            'immeuble',
+                          ))
+                            (
+                              row['immeuble_id'].toString(),
+                              row['immeuble']?.toString() ?? 'Immeuble',
+                            ),
+                        ],
+                        onChanged: (v) => setState(() => _immeubleFiltrage = v),
+                      ),
+                      _filtreSelect(
+                        label: 'Logement',
+                        value: _logementFiltrage,
+                        options: [
+                          for (final row in _optionsImmobilier(
+                            'logement_id',
+                            'logement',
+                          ))
+                            (
+                              row['logement_id'].toString(),
+                              row['logement']?.toString() ?? 'Logement',
+                            ),
+                        ],
+                        onChanged: (v) => setState(() => _logementFiltrage = v),
+                      ),
+                      _filtreSelect(
+                        label: 'Locataire',
+                        value: _locataireFiltrage,
+                        options: [
+                          for (final row in _optionsImmobilier(
+                            'locataire_id',
+                            'locataire',
+                          ))
+                            (
+                              row['locataire_id'].toString(),
+                              row['locataire']?.toString() ?? 'Locataire',
+                            ),
+                        ],
+                        onChanged: (v) =>
+                            setState(() => _locataireFiltrage = v),
+                      ),
+                      _filtreSelect(
+                        label: 'Nature du versement',
+                        value: _natureFiltrage,
+                        options: const [
+                          ('LOYER', 'Loyer'),
+                          ('CAUTION', 'Caution'),
+                          ('EAU', 'Eau'),
+                          ('ELECTRICITE', 'Électricité'),
+                          ('AUTRE_CHARGE', 'Autres charges'),
+                          ('REMBOURSEMENT', 'Remboursement'),
+                        ],
+                        onChanged: (v) => setState(() => _natureFiltrage = v),
+                      ),
+                    ],
+                  ],
                 ),
                 if (widget.filtreGroupe &&
                     !_rapportRetraits &&
@@ -3725,6 +4285,13 @@ class _HistoriqueMouvementsTresorierieState
             ),
           ),
           const SizedBox(height: 12),
+          if (!widget.enChargement &&
+              !_rapportRetraits &&
+              !_rapportDepenses &&
+              !_rapportRecompenses) ...[
+            _resumeMouvements(mouvementsFiltres),
+            const SizedBox(height: 12),
+          ],
           if (widget.enChargement)
             const Center(child: CircularProgressIndicator())
           else if (_rapportRetraits || _rapportDepenses || _rapportRecompenses)
@@ -3772,87 +4339,141 @@ class _HistoriqueMouvementsTresorierieState
                     final referenceDepense = mv['numero_depense']
                         ?.toString()
                         .trim();
-                    return ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: CircleAvatar(
-                        backgroundColor: couleur.withOpacity(0.2),
-                        child: Icon(icone, color: couleur),
-                      ),
-                      title: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: () {
-                          final fullDesc = mv['description'] as String? ?? type;
-                          final lines = fullDesc.split('\n');
-                          final suffixeReference = reference == null
-                              ? ''
-                              : ' $reference';
-                          var titre = lines[0];
-                          if (reference != null && reference.isNotEmpty) {
-                            if (titre.trim() == reference) {
-                              titre = '';
-                            } else if (titre.endsWith(suffixeReference)) {
-                              titre = titre
-                                  .substring(
-                                    0,
-                                    titre.length - suffixeReference.length,
-                                  )
-                                  .trimRight();
+                    return Material(
+                      color: Colors.transparent,
+                      child: ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        onTap: () => _ouvrirDetailMouvement(mv),
+                        leading: CircleAvatar(
+                          backgroundColor: couleur.withOpacity(0.2),
+                          child: Icon(icone, color: couleur),
+                        ),
+                        title: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: () {
+                            final fullDesc =
+                                mv['description'] as String? ?? type;
+                            final lines = fullDesc.split('\n');
+                            final suffixeReference = reference == null
+                                ? ''
+                                : ' $reference';
+                            var titre = lines[0];
+                            if (reference != null && reference.isNotEmpty) {
+                              if (titre.trim() == reference) {
+                                titre = '';
+                              } else if (titre.endsWith(suffixeReference)) {
+                                titre = titre
+                                    .substring(
+                                      0,
+                                      titre.length - suffixeReference.length,
+                                    )
+                                    .trimRight();
+                              }
                             }
-                          }
-                          return [
-                            if (titre.isNotEmpty)
-                              Text(
-                                titre,
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
+                            return [
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: _nomSource(mv) == 'Immobilier'
+                                        ? Colors.deepPurple.withValues(
+                                            alpha: .10,
+                                          )
+                                        : Colors.blue.withValues(alpha: .10),
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                  child: Text(
+                                    _nomSource(mv),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700,
+                                      color: _nomSource(mv) == 'Immobilier'
+                                          ? Colors.deepPurple
+                                          : Colors.blue.shade800,
+                                    ),
+                                  ),
                                 ),
                               ),
-                            if (reference != null && reference.isNotEmpty)
-                              TextButton(
-                                onPressed: _ouvertureCommande
-                                    ? null
-                                    : () => _ouvrirCommande(reference),
-                                child: Text(reference),
-                              ),
-                            if (referenceDepense != null &&
-                                referenceDepense.isNotEmpty)
-                              Text('Ref Transaction : $referenceDepense'),
-                            if (lines.length > 1) ...[
-                              const SizedBox(height: 4),
-                              Text(
-                                lines.sublist(1).join('\n'),
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey,
-                                  fontStyle: FontStyle.italic,
+                              const SizedBox(height: 3),
+                              if (titre.isNotEmpty)
+                                Text(
+                                  titre,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
-                              ),
-                            ],
-                          ];
-                        }(),
-                      ),
-                      subtitle: Text(() {
-                        final dateTimeStr =
-                            (mv['date_comptable'] ?? mv['created_at'])
-                                as String;
-                        final parts = dateTimeStr.split('T');
-                        final date = parts[0];
-                        final time = parts.length > 1
-                            ? parts[1].split('.')[0]
-                            : '00:00:00';
-                        final timeFormatted = time.substring(0, 5);
-                        return '$date $timeFormatted';
-                      }(), style: const TextStyle(fontSize: 11)),
-                      trailing: Text(
-                        '${type == 'RETRAIT'
-                            ? '-'
-                            : type == 'VERSEMENT'
-                            ? '+'
-                            : ''}${mv['montant']} FCFA',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          color: couleur,
+                              if (reference != null && reference.isNotEmpty)
+                                TextButton(
+                                  onPressed: _ouvertureCommande
+                                      ? null
+                                      : () => _ouvrirCommande(reference),
+                                  child: Text(reference),
+                                ),
+                              if (referenceDepense != null &&
+                                  referenceDepense.isNotEmpty)
+                                Text('Ref Transaction : $referenceDepense'),
+                              if (lines.length > 1) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  lines.sublist(1).join('\n'),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              ],
+                              if (_nomSource(mv) == 'Immobilier') ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  [
+                                        mv['locataire'],
+                                        mv['immeuble'],
+                                        mv['logement'],
+                                        mv['nature_versement'],
+                                      ]
+                                      .where(
+                                        (value) =>
+                                            value != null &&
+                                            value.toString().trim().isNotEmpty,
+                                      )
+                                      .join(' · '),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.deepPurple,
+                                  ),
+                                ),
+                              ],
+                            ];
+                          }(),
+                        ),
+                        subtitle: Text(() {
+                          final dateTimeStr =
+                              (mv['date_comptable'] ?? mv['created_at'])
+                                  as String;
+                          final parts = dateTimeStr.split('T');
+                          final date = parts[0];
+                          final time = parts.length > 1
+                              ? parts[1].split('.')[0]
+                              : '00:00:00';
+                          final timeFormatted = time.substring(0, 5);
+                          return '$date $timeFormatted';
+                        }(), style: const TextStyle(fontSize: 11)),
+                        trailing: Text(
+                          '${type == 'RETRAIT'
+                              ? '-'
+                              : type == 'VERSEMENT'
+                              ? '+'
+                              : ''}${mv['montant']} FCFA',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w900,
+                            color: couleur,
+                          ),
                         ),
                       ),
                     );

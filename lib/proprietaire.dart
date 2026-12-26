@@ -50,6 +50,7 @@ import 'groupes.dart';
 import 'journal_audit_page.dart';
 import 'tableau_administrateur_groupes.dart';
 import 'xlsx_import.dart';
+import 'immobilier.dart';
 
 int _entier(Object? valeur) => valeur is num ? valeur.toInt() : 0;
 
@@ -143,11 +144,13 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   String derniereSynchro = '29/11/2026 - 14:32';
   int navIndex = 0; // 0=Dashboard, 1=Statistiques, 2=Employes
   int _revisionGroupesAdministrateur = 0;
+  bool _immobilierActif = false;
 
   @override
   void initState() {
     super.initState();
     if (widget.administrateur) return;
+    unawaited(_verifierAccesImmobilier());
     _dashboardScrollController.addListener(_actualiserEnteteAlertes);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_actualiserNotifications());
@@ -163,6 +166,20 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         unawaited(_actualiserNotifications());
       }
     });
+  }
+
+  Future<void> _verifierAccesImmobilier() async {
+    try {
+      final accessibles = await Supa.getImmobilierProprietairesAccessibles();
+      final actif = accessibles.isNotEmpty;
+      if (mounted && _immobilierActif != actif) {
+        setState(() => _immobilierActif = actif);
+      }
+    } catch (_) {
+      if (mounted && _immobilierActif) {
+        setState(() => _immobilierActif = false);
+      }
+    }
   }
 
   @override
@@ -288,6 +305,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       setState(() {});
       _programmerActualisationJour();
       unawaited(_actualiserNotifications());
+      unawaited(_verifierAccesImmobilier());
     }
   }
 
@@ -1488,7 +1506,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           context,
           MaterialPageRoute(
             builder: (_) => ArticlesStockPage(
-              role: 'PROPRIETAIRE',
+              role: widget.administrateur ? 'ADMINISTRATEUR' : 'PROPRIETAIRE',
               onCreateArticle: creerArticle,
               onImportProducts: importerArticlesExcel,
               onEditArticle: modifierArticle,
@@ -1501,6 +1519,28 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         await Navigator.push(
           context,
           MaterialPageRoute<void>(builder: (_) => const ImportsArticlesPage()),
+        );
+        return;
+      case 'Immobilier':
+      case 'Tableau de bord immobilier':
+      case 'Immeubles et logements':
+      case 'Locataires':
+      case 'Contrats de location':
+      case 'Échéances de paiement':
+      case 'Paiements':
+      case 'Factures et charges':
+      case 'Dépenses immobilières':
+      case 'Statistiques immobilières':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => ImmobilierPage(
+              role: widget.administrateur ? 'ADMINISTRATEUR' : 'PROPRIETAIRE',
+              section: entree == 'Immobilier'
+                  ? 'Tableau de bord immobilier'
+                  : entree,
+            ),
+          ),
         );
         return;
       case 'Fournisseurs':
@@ -1645,6 +1685,46 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         );
     }
   }
+
+  Widget _menuImmobilierProprietaire() => Row(
+    children: [
+      Expanded(
+        child: ListTile(
+          leading: const Icon(Icons.apartment),
+          title: const Text('Immobilier'),
+          onTap: () => ouvrirMenuAdmin('Tableau de bord immobilier'),
+        ),
+      ),
+      PopupMenuButton<String>(
+        tooltip: 'Sous-menus Immobilier',
+        icon: const Icon(Icons.expand_more),
+        onSelected: ouvrirMenuAdmin,
+        itemBuilder: (_) => [
+          for (final (label, icon) in const [
+            ('Tableau de bord immobilier', Icons.dashboard_outlined),
+            ('Immeubles et logements', Icons.apartment_outlined),
+            ('Locataires', Icons.people_alt_outlined),
+            ('Contrats de location', Icons.description_outlined),
+            ('Échéances de paiement', Icons.event_outlined),
+            ('Paiements', Icons.account_balance_wallet_outlined),
+            ('Factures et charges', Icons.receipt_long_outlined),
+            ('Dépenses immobilières', Icons.money_off_csred_outlined),
+            ('Statistiques immobilières', Icons.query_stats_outlined),
+          ])
+            PopupMenuItem<String>(
+              value: label,
+              child: Row(
+                children: [
+                  Icon(icon, size: 19),
+                  const SizedBox(width: 8),
+                  Text(label),
+                ],
+              ),
+            ),
+        ],
+      ),
+    ],
+  );
 
   void rapport() {
     showDialog(
@@ -1903,9 +1983,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     keyboardType: TextInputType.emailAddress,
                     decoration: InputDecoration(
                       labelText: 'E-mail',
-                      helperMaxLines: 2,
+                      helperMaxLines: 3,
                       helperText: authentificationAcreer
-                          ? 'Un lien à copier sera créé, sans envoi d’e-mail.'
+                          ? e == null
+                                ? 'Une même personne peut avoir plusieurs profils, chacun avec un e-mail différent. Un lien à copier sera créé, sans envoi d’e-mail.'
+                                : 'Un lien à copier sera créé, sans envoi d’e-mail.'
                           : 'L’e-mail du compte Auth ne se modifie pas ici.',
                     ),
                   ),
@@ -2465,7 +2547,26 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         ArticlesStockPage(
           role: 'ADMINISTRATEUR',
           onCreateArticle: creerArticle,
+          onImportProducts: importerArticlesExcel,
           onEditArticle: modifierArticle,
+        ),
+      ),
+      'Imports en attente' => ouvrir(const ImportsArticlesPage()),
+      'Immobilier' ||
+      'Tableau de bord immobilier' ||
+      'Immeubles et logements' ||
+      'Locataires' ||
+      'Contrats de location' ||
+      'Échéances de paiement' ||
+      'Paiements' ||
+      'Factures et charges' ||
+      'Dépenses immobilières' ||
+      'Statistiques immobilières' => ouvrir(
+        ImmobilierPage(
+          role: 'ADMINISTRATEUR',
+          section: entree == 'Immobilier'
+              ? 'Tableau de bord immobilier'
+              : entree,
         ),
       ),
       'Groupes' => ouvrirGroupes(),
@@ -2494,6 +2595,46 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       leading: Icon(icone),
       title: Text(titre),
       onTap: () => choisir(titre),
+    );
+
+    Widget menuImmobilier() => Row(
+      children: [
+        Expanded(
+          child: ListTile(
+            leading: const Icon(Icons.apartment),
+            title: const Text('Immobilier'),
+            onTap: () => choisir('Tableau de bord immobilier'),
+          ),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'Sous-menus Immobilier',
+          icon: const Icon(Icons.expand_more),
+          onSelected: choisir,
+          itemBuilder: (_) => [
+            for (final (label, icon) in const [
+              ('Tableau de bord immobilier', Icons.dashboard_outlined),
+              ('Immeubles et logements', Icons.apartment_outlined),
+              ('Locataires', Icons.people_alt_outlined),
+              ('Contrats de location', Icons.description_outlined),
+              ('Échéances de paiement', Icons.event_outlined),
+              ('Paiements', Icons.account_balance_wallet_outlined),
+              ('Factures et charges', Icons.receipt_long_outlined),
+              ('Dépenses immobilières', Icons.money_off_csred_outlined),
+              ('Statistiques immobilières', Icons.query_stats_outlined),
+            ])
+              PopupMenuItem<String>(
+                value: label,
+                child: Row(
+                  children: [
+                    Icon(icon, size: 19),
+                    const SizedBox(width: 8),
+                    Text(label),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ],
     );
 
     return Scaffold(
@@ -2538,6 +2679,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               entree('Tableau de bord', Icons.dashboard),
               const Divider(),
               entree('Articles & stock', Icons.inventory),
+              menuImmobilier(),
+              entree('Imports en attente', Icons.pending_actions),
               entree('Groupes', Icons.groups_outlined),
               entree('Employés', Icons.people),
               entree('Demandes de code-barres', Icons.qr_code_2),
@@ -2858,6 +3001,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   trailing: const Icon(Icons.arrow_right),
                 ),
               ),
+              if (_immobilierActif) _menuImmobilierProprietaire(),
               ListTile(
                 leading: const Icon(Icons.local_printshop),
                 title: const Text('Réimprimer étiquette'),

@@ -22,6 +22,7 @@ import 'reimpression_etiquettes.dart';
 import 'publicites.dart';
 import 'promotions.dart';
 import 'recherche_article.dart';
+import 'immobilier.dart';
 
 class GestionnairePage extends StatefulWidget {
   const GestionnairePage({
@@ -44,6 +45,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
   String _rechercheAlertes = '';
   int livraisonsEnAttente = 0;
   int commandesFournisseursEnAttente = 0;
+  bool _immobilierDisponible = false;
   List<Map<String, dynamic>> _ventesGroupe = [];
   List<Map<String, dynamic>> _depensesGroupe = [];
   bool _chargementIndicateurs = true;
@@ -59,11 +61,13 @@ class _GestionnairePageState extends State<GestionnairePage> {
   void initState() {
     super.initState();
     unawaited(_actualiserNotifications());
+    unawaited(_verifierAccesImmobilier());
     unawaited(_actualiserEtatConnexion());
     unawaited(_chargerIndicateurs());
     _notificationsTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       unawaited(verifierNotificationsTelephone());
       unawaited(_chargerIndicateurs());
+      unawaited(_verifierAccesImmobilier());
     });
     _connectivite = Connectivity().onConnectivityChanged.listen((resultats) {
       final disponible = resultats.any(
@@ -75,8 +79,24 @@ class _GestionnairePageState extends State<GestionnairePage> {
       if (resultats.any((resultat) => resultat != ConnectivityResult.none)) {
         unawaited(_actualiserNotifications());
         unawaited(_chargerIndicateurs());
+        unawaited(_verifierAccesImmobilier());
       }
     });
+  }
+
+  Future<void> _verifierAccesImmobilier() async {
+    try {
+      final accessibles = await Supa.getImmobilierProprietairesAccessibles();
+      if (!mounted) return;
+      final disponible = accessibles.any((row) => row['actif_module'] == true);
+      if (_immobilierDisponible != disponible) {
+        setState(() => _immobilierDisponible = disponible);
+      }
+    } catch (_) {
+      if (mounted && _immobilierDisponible) {
+        setState(() => _immobilierDisponible = false);
+      }
+    }
   }
 
   @override
@@ -377,6 +397,28 @@ class _GestionnairePageState extends State<GestionnairePage> {
           ),
         );
         return;
+      case 'Immobilier':
+      case 'Tableau de bord immobilier':
+      case 'Immeubles et logements':
+      case 'Locataires':
+      case 'Contrats de location':
+      case 'Échéances de paiement':
+      case 'Paiements':
+      case 'Factures et charges':
+      case 'Dépenses immobilières':
+      case 'Statistiques immobilières':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => ImmobilierPage(
+              role: 'GESTIONNAIRE',
+              section: entree == 'Immobilier'
+                  ? 'Tableau de bord immobilier'
+                  : entree,
+            ),
+          ),
+        );
+        return;
       case 'Ventes du jour':
         await ouvrirVentesJour();
         return;
@@ -604,6 +646,57 @@ class _GestionnairePageState extends State<GestionnairePage> {
                   trailing: const Icon(Icons.arrow_right),
                 ),
               ),
+              if (_immobilierDisponible)
+                Row(
+                  children: [
+                    Expanded(
+                      child: ListTile(
+                        leading: const Icon(Icons.apartment),
+                        title: const Text('Immobilier'),
+                        onTap: () => ouvrirMenuGestionnaire(
+                          'Tableau de bord immobilier',
+                        ),
+                      ),
+                    ),
+                    PopupMenuButton<String>(
+                      tooltip: 'Sous-menus Immobilier',
+                      icon: const Icon(Icons.expand_more),
+                      onSelected: (value) => ouvrirMenuGestionnaire(value),
+                      itemBuilder: (_) => [
+                        for (final (label, icon) in const [
+                          (
+                            'Tableau de bord immobilier',
+                            Icons.dashboard_outlined,
+                          ),
+                          ('Immeubles et logements', Icons.apartment_outlined),
+                          ('Locataires', Icons.people_alt_outlined),
+                          ('Contrats de location', Icons.description_outlined),
+                          ('Échéances de paiement', Icons.event_outlined),
+                          ('Paiements', Icons.account_balance_wallet_outlined),
+                          ('Factures et charges', Icons.receipt_long_outlined),
+                          (
+                            'Dépenses immobilières',
+                            Icons.money_off_csred_outlined,
+                          ),
+                          (
+                            'Statistiques immobilières',
+                            Icons.query_stats_outlined,
+                          ),
+                        ])
+                          PopupMenuItem<String>(
+                            value: label,
+                            child: Row(
+                              children: [
+                                Icon(icon, size: 19),
+                                const SizedBox(width: 8),
+                                Text(label),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
               ListTile(
                 leading: const Icon(Icons.local_printshop),
                 title: const Text('Réimprimer étiquette'),

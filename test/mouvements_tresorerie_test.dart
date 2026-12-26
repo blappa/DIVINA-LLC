@@ -181,6 +181,8 @@ void main() {
                   ];
           case '/rest/v1/rpc/obtenir_historique_mouvements_comptable':
             response = historique;
+          case '/rest/v1/rpc/obtenir_historique_tresorerie':
+            response = historique;
           case '/rest/v1/rpc/obtenir_ventes_comptables':
             response = Donnees.ventesJour
                 .where((vente) => vente['is_delivery_fee'] != true)

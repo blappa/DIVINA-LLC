@@ -26,6 +26,16 @@ class CadreNavigation extends StatefulWidget {
     Navigator.of(context, rootNavigator: dansCadre).pop();
   }
 
+  /// Ouvre une page dans le contenu du cadre, sous son menu et son en-tête.
+  static Future<T?> ouvrirPage<T>(BuildContext context, Widget page) {
+    final cadre = context
+        .getInheritedWidgetOfExactType<_CadreNavigationScope>();
+    final navigateur = cadre?.navigationKey.currentState;
+    final route = MaterialPageRoute<T>(builder: (_) => page);
+    if (navigateur != null) return navigateur.push<T>(route);
+    return Navigator.of(context).push<T>(route);
+  }
+
   @override
   State<CadreNavigation> createState() => _CadreNavigationState();
 }
@@ -50,27 +60,28 @@ class _CadreNavigationState extends State<CadreNavigation> {
     final media = MediaQuery.of(context);
     const largeurMenu = 260.0;
     final afficherMenu = fixe && menu != null;
-    return Scaffold(
-      key: _cleCadre,
-      appBar: widget.barre,
-      drawer: fixe ? null : menu,
-      body: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (afficherMenu) SizedBox(width: largeurMenu, child: menu),
-          Expanded(
-            // Les pages adaptent leur mise en page à la largeur restante.
-            child: MediaQuery(
-              data: afficherMenu
-                  ? media.copyWith(
-                      size: Size(
-                        media.size.width - largeurMenu,
-                        media.size.height,
-                      ),
-                    )
-                  : media,
-              child: _CadreNavigationScope(
-                menuFixe: fixe,
+    return _CadreNavigationScope(
+      menuFixe: fixe,
+      navigationKey: _navigation,
+      child: Scaffold(
+        key: _cleCadre,
+        appBar: widget.barre,
+        drawer: fixe ? null : menu,
+        body: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (afficherMenu) SizedBox(width: largeurMenu, child: menu),
+            Expanded(
+              // Les pages adaptent leur mise en page à la largeur restante.
+              child: MediaQuery(
+                data: afficherMenu
+                    ? media.copyWith(
+                        size: Size(
+                          media.size.width - largeurMenu,
+                          media.size.height,
+                        ),
+                      )
+                    : media,
                 child: NavigatorPopHandler<Object?>(
                   onPopWithResult: (result) {
                     if (_cleCadre.currentState?.isDrawerOpen == true) {
@@ -88,17 +99,22 @@ class _CadreNavigationState extends State<CadreNavigation> {
                 ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 }
 
 class _CadreNavigationScope extends InheritedWidget {
-  const _CadreNavigationScope({required this.menuFixe, required super.child});
+  const _CadreNavigationScope({
+    required this.menuFixe,
+    required this.navigationKey,
+    required super.child,
+  });
 
   final bool menuFixe;
+  final GlobalKey<NavigatorState> navigationKey;
 
   @override
   bool updateShouldNotify(_CadreNavigationScope oldWidget) => false;
