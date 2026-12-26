@@ -142,8 +142,6 @@ class _VentesJourPageState extends State<VentesJourPage> {
         title: Text(
           widget.role == 'LIVREUR' ? 'Livraisons du jour' : 'Ventes du jour',
         ),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         actions: widget.onRapport == null
             ? []
             : [
@@ -1435,8 +1433,6 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
               ? 'Dépenses du jour'
               : 'Dépenses',
         ),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         actions: [
           if (!widget.archives &&
               !widget.modeJour &&

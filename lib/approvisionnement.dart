@@ -1867,8 +1867,6 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         centerTitle: true,
         title: Text(
           'Approvisionnement - ${widget.role}',

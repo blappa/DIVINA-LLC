@@ -97,6 +97,7 @@ class AvatarProfil extends StatefulWidget {
 
 class _AvatarProfilState extends State<AvatarProfil> {
   late Future<Employe?> _profil;
+  final _ancre = GlobalKey();
   int _version = 0;
 
   @override
@@ -106,12 +107,39 @@ class _AvatarProfilState extends State<AvatarProfil> {
   }
 
   Future<void> _ouvrirProfil() async {
-    await showModalBottomSheet<void>(
+    final boite = _ancre.currentContext?.findRenderObject() as RenderBox?;
+    if (boite == null || !boite.hasSize) return;
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final position = boite.localToGlobal(Offset.zero, ancestor: overlay);
+    final largeurEcran = overlay.size.width;
+    final largeur = (largeurEcran - 16).clamp(0.0, 360.0);
+    final droite = (largeurEcran - position.dx - boite.size.width).clamp(
+      8.0,
+      largeurEcran - largeur - 8,
+    );
+    final haut = position.dy + boite.size.height + 16;
+    await showGeneralDialog<void>(
       context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      clipBehavior: Clip.antiAlias,
-      builder: (_) => const ProfilPage(),
+      barrierDismissible: true,
+      barrierLabel: 'Fermer le profil',
+      barrierColor: Colors.transparent,
+      transitionDuration: Duration.zero,
+      pageBuilder: (context, animation, secondaryAnimation) => Stack(
+        children: [
+          Positioned(
+            top: haut,
+            right: droite,
+            width: largeur,
+            height: (overlay.size.height - haut - 8).clamp(0.0, 440.0),
+            child: Material(
+              elevation: 12,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: const ProfilPage(),
+            ),
+          ),
+        ],
+      ),
     );
     if (!mounted) return;
     setState(() {
@@ -130,11 +158,16 @@ class _AvatarProfilState extends State<AvatarProfil> {
             ? 'Profil indisponible'
             : 'Profil utilisateur',
         onPressed: _ouvrirProfil,
-        icon: AvatarEmploye(
-          key: ValueKey(_version),
-          employeId: resultat.data?.id,
-          prenom: resultat.data?.prenom,
-          rayon: 16,
+        icon: SizedBox(
+          key: _ancre,
+          width: 32,
+          height: 32,
+          child: AvatarEmploye(
+            key: ValueKey(_version),
+            employeId: resultat.data?.id,
+            prenom: resultat.data?.prenom,
+            rayon: 16,
+          ),
         ),
       ),
     ),

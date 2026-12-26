@@ -48,7 +48,9 @@ class _NotificationsDemandesCodeBarresPageState
           throw StateError('Notification introuvable ou inaccessible.');
         }
         await Supa.marquerNotificationDemandeCodeBarres(id, lue: true);
-        notifications.single['lue_le'] = DateTime.now().toIso8601String();
+        if (notifications.single['doit_confirmer'] != true) {
+          notifications.single['lue_le'] = DateTime.now().toIso8601String();
+        }
         if (mounted && widget.role == 'ADMINISTRATEUR') {
           unawaited(_ouvrirArticle(notifications.single));
         }
@@ -69,7 +71,11 @@ class _NotificationsDemandesCodeBarresPageState
     try {
       await Supa.marquerNotificationDemandeCodeBarres(id, lue: true);
       if (!mounted) return;
-      setState(() => notification['lue_le'] = DateTime.now().toIso8601String());
+      if (notification['doit_confirmer'] != true) {
+        setState(
+          () => notification['lue_le'] = DateTime.now().toIso8601String(),
+        );
+      }
       if (widget.role == 'ADMINISTRATEUR') {
         await _ouvrirArticle(notification);
         if (mounted) await _charger();
@@ -87,6 +93,33 @@ class _NotificationsDemandesCodeBarresPageState
             '${notification['nouveau_code'] == null ? '' : '\nNouveau code : ${notification['nouveau_code']}'}',
           ),
           actions: [
+            if (notification['doit_confirmer'] == true)
+              TextButton(
+                onPressed: () async {
+                  try {
+                    await Supa.confirmerDecisionCodeBarres(
+                      notification['demande_id'] as String,
+                    );
+                    if (!mounted || !context.mounted) return;
+                    setState(() {
+                      notification['doit_confirmer'] = false;
+                      notification['lue_le'] = DateTime.now().toIso8601String();
+                    });
+                    Navigator.of(context).pop();
+                  } catch (error) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(this.context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Impossible de confirmer la décision : '
+                          '${texteErreur(error)}',
+                        ),
+                      ),
+                    );
+                  }
+                },
+                child: const Text('CONFIRMER LA DÉCISION'),
+              ),
             TextButton(
               onPressed: () => Navigator.pop(context),
               child: const Text('FERMER'),

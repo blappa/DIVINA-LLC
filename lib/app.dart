@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'biometric_service.dart';
 import 'avatar_profil.dart';
 import 'cadre_navigation.dart';
+import 'cloche_alertes.dart';
 import 'heure_cameroun.dart';
 import 'proprietaire.dart';
 import 'gestionnaire.dart';
@@ -162,6 +163,7 @@ Widget pagePourRole(String role) {
                 ),
           title: BandeauRole(role),
           actions: [
+            ClocheAlertes(role: role),
             const AvatarProfil(),
             IconButton(
               icon: const Icon(Icons.logout),
@@ -190,6 +192,17 @@ Widget pagePourRole(String role) {
     },
   );
 }
+
+/// Style des barres de page : blanc, comme « Mes employés ». Les barres de
+/// profil gardent leur couleur.
+const themeBarrePage = AppBarThemeData(
+  backgroundColor: Colors.white,
+  foregroundColor: bleuNuit,
+  elevation: 0,
+  scrolledUnderElevation: 0,
+  surfaceTintColor: Colors.transparent,
+  shape: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+);
 
 /// Titre de bandeau affiché selon le rôle connecté.
 class BandeauRole extends StatelessWidget {
@@ -312,6 +325,7 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
         fontFamily: 'Roboto',
         scaffoldBackgroundColor: fond,
         useMaterial3: true,
+        appBarTheme: themeBarrePage,
       ),
       builder: cadreApplication,
       initialRoute: '/',
@@ -525,8 +539,6 @@ class _PasswordResetRequestPageState extends State<PasswordResetRequestPage> {
       backgroundColor: fond,
       appBar: AppBar(
         title: const Text('Lien expiré'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
       ),
       body: Center(
         child: ConstrainedBox(
@@ -679,8 +691,6 @@ class _PasswordRecoveryPageState extends State<PasswordRecoveryPage> {
       backgroundColor: fond,
       appBar: AppBar(
         title: const Text('Réinitialiser le mot de passe'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
       ),
       body: Center(
         child: ConstrainedBox(
@@ -820,8 +830,6 @@ class _PasswordSetupPageState extends State<PasswordSetupPage> {
       backgroundColor: fond,
       appBar: AppBar(
         title: const Text('Activer le compte'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
       ),
       body: Center(
         child: ConstrainedBox(

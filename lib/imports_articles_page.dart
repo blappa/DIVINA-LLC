@@ -493,8 +493,6 @@ class _ImportsArticlesPageState extends State<ImportsArticlesPage> {
     return Scaffold(
       appBar: widget.importId == null
           ? AppBar(
-              backgroundColor: bleuNuit,
-              foregroundColor: Colors.white,
               leading: IconButton(
                 onPressed: () => Navigator.maybePop(context),
                 tooltip: 'Retour',
@@ -517,7 +515,7 @@ class _ImportsArticlesPageState extends State<ImportsArticlesPage> {
                       vertical: 3,
                     ),
                     decoration: BoxDecoration(
-                      color: Colors.white24,
+                      color: const Color(0xFFE5E7EB),
                       borderRadius: BorderRadius.circular(20),
                     ),
                     child: Text('${sessions.length}'),
@@ -532,8 +530,6 @@ class _ImportsArticlesPageState extends State<ImportsArticlesPage> {
             )
           : AppBar(
               title: const Text('Rapport d’import'),
-              backgroundColor: rougeC,
-              foregroundColor: Colors.white,
               actions: [
                 IconButton(
                   onPressed: _chargement ? null : _charger,

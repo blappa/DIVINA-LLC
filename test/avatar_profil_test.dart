@@ -164,7 +164,13 @@ void main() {
     expect(employe?.prenom, 'Alice');
   });
 
-  for (final profil in ['PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR', 'LIVREUR']) {
+  for (final profil in [
+    'ADMINISTRATEUR',
+    'PROPRIETAIRE',
+    'GESTIONNAIRE',
+    'VENDEUR',
+    'LIVREUR',
+  ]) {
     testWidgets('ouvre le profil $profil depuis son avatar', (tester) async {
       role = profil;
       await tester.pumpWidget(
@@ -186,6 +192,30 @@ void main() {
       expect(find.text('Importer une photo'), findsOneWidget);
     });
   }
+
+  testWidgets('affiche le profil sous l’avatar et ferme au clic extérieur', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          appBar: AppBar(actions: const [AvatarProfil()]),
+          body: const SizedBox.expand(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final avatar = tester.getRect(find.byType(AvatarEmploye).first);
+    await tester.tap(find.byTooltip('Profil utilisateur'));
+    await tester.pumpAndSettle();
+    final profil = tester.getRect(find.byType(ProfilPage));
+    expect(profil.right, closeTo(avatar.right, 0.1));
+    expect(profil.top, greaterThan(avatar.bottom));
+    expect(profil.width, lessThanOrEqualTo(360));
+    await tester.tapAt(const Offset(10, 500));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfilPage), findsNothing);
+  });
 
   testWidgets('importe et affiche une photo personnelle', (tester) async {
     final ancienSelecteur = ImagePickerPlatform.instance;

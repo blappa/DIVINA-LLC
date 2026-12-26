@@ -2551,8 +2551,6 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
               ? 'NOUVELLE COMMANDE DE VENTE'
               : 'MODIFIER LE CATALOGUE',
         ),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         actions: [
           if (_brouillonsActifs && !_editionCommande)
             _NotificationBrouillons(role: widget.role),
@@ -4689,8 +4687,8 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     final placerCommande = MediaQuery.sizeOf(context).width >= 900
         ? FilledButton.icon(
             style: FilledButton.styleFrom(
-              backgroundColor: Colors.white,
-              foregroundColor: bleuNuit,
+              backgroundColor: bleuNuit,
+              foregroundColor: Colors.white,
               shape: const StadiumBorder(),
               visualDensity: VisualDensity.compact,
               padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -4909,8 +4907,6 @@ class _CommandesVentePageState extends State<CommandesVentePage>
           ? null
           : AppBar(
               title: Text(titrePage),
-              backgroundColor: bleuNuit,
-              foregroundColor: Colors.white,
               actions: [
                 if (creationAutorisee) placerCommande,
                 if (!widget.archives && !widget.livraisonsSeulement) retraits,
@@ -5324,8 +5320,6 @@ class _BrouillonsVentePageState extends State<BrouillonsVentePage> {
       backgroundColor: fond,
       appBar: AppBar(
         title: const Text('CATALOGUES DE VENTE'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         actions: [
           IconButton(
             tooltip: 'Actualiser',
@@ -5690,14 +5684,10 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     final id = ligne['id'].toString();
     final controleur = _prixControllers[id]!;
     final saisi = int.tryParse(controleur.text.trim());
-    final modifie = saisi != ligne['prix_unitaire'];
-    final valide = modifie && saisi != null && _prixValides[id] == saisi;
+    final modifie = saisi != null && saisi != ligne['prix_unitaire'];
+    final valide = modifie && _prixValides[id] == saisi;
     final verrouille = modifie && _prixEnSaisie != id;
-    final couleur = !modifie
-        ? Colors.amber
-        : valide
-        ? vertC
-        : rougeC;
+    final couleur = valide ? vertC : rougeC;
     final bordure = OutlineInputBorder(
       borderSide: BorderSide(color: couleur, width: 2),
     );
@@ -5735,35 +5725,36 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
                     ? 'Prix validé'
                     : 'Validation obligatoire (✓) ou rejet (✕)',
                 filled: verrouille,
-                fillColor: couleur.withValues(alpha: 0.08),
-                enabledBorder: bordure,
-                focusedBorder: bordure,
-                disabledBorder: bordure,
+                fillColor: modifie ? couleur.withValues(alpha: 0.08) : null,
+                enabledBorder: modifie ? bordure : null,
+                focusedBorder: modifie ? bordure : null,
+                disabledBorder: modifie ? bordure : null,
                 isDense: true,
               ),
             ),
           ),
-          Wrap(
-            spacing: 8,
-            children: [
-              IconButton(
-                tooltip: 'Valider le prix saisi',
-                onPressed: actif && modifie && !valide && saisi != null
-                    ? () => _deciderPrix(ligne, accepte: true)
-                    : null,
-                icon: const Icon(Icons.check_circle),
-                color: vertC,
-              ),
-              IconButton(
-                tooltip: 'Rejeter le prix saisi',
-                onPressed: actif && modifie
-                    ? () => _deciderPrix(ligne, accepte: false)
-                    : null,
-                icon: const Icon(Icons.cancel),
-                color: rougeC,
-              ),
-            ],
-          ),
+          if (modifie)
+            Wrap(
+              spacing: 8,
+              children: [
+                IconButton(
+                  tooltip: 'Valider le prix saisi',
+                  onPressed: actif && !valide
+                      ? () => _deciderPrix(ligne, accepte: true)
+                      : null,
+                  icon: const Icon(Icons.check_circle),
+                  color: vertC,
+                ),
+                IconButton(
+                  tooltip: 'Rejeter le prix saisi',
+                  onPressed: actif
+                      ? () => _deciderPrix(ligne, accepte: false)
+                      : null,
+                  icon: const Icon(Icons.cancel),
+                  color: rougeC,
+                ),
+              ],
+            ),
         ],
       ),
     );
@@ -8644,8 +8635,6 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
             overflow: TextOverflow.ellipsis,
           ),
         ),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         actions: [if (aMenu) menu],
       ),
       body: _chargement

@@ -12,6 +12,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:divina_shopping/app.dart';
 import 'avatar_profil.dart';
 import 'cadre_navigation.dart';
+import 'cloche_alertes.dart';
 import 'article_image.dart';
 import 'details_article.dart';
 import 'galerie_articles.dart';
@@ -1809,6 +1810,7 @@ class _VendeusePageState extends State<VendeusePage> {
               ),
             ),
           if (afficherActionsCompte) ...[
+            ClocheAlertes(role: widget.role),
             const AvatarProfil(),
             IconButton(
               icon: const Icon(Icons.logout),

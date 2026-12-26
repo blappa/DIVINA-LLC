@@ -2210,63 +2210,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     required String sousTitre,
     required IconData icone,
     required Color couleur,
-  }) => Container(
-    padding: const EdgeInsets.all(16),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      border: Border.all(color: const Color(0xFFE5E7EB)),
-      borderRadius: BorderRadius.circular(14),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x0A111827),
-          blurRadius: 12,
-          offset: Offset(0, 3),
-        ),
-      ],
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: 44,
-          height: 44,
-          decoration: BoxDecoration(
-            color: couleur.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(icone, color: couleur, size: 22),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          titre,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Color(0xFF374151),
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 5),
-        Text(
-          valeur,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            color: Color(0xFF111827),
-            fontSize: 21,
-            fontWeight: FontWeight.w900,
-          ),
-        ),
-        const SizedBox(height: 3),
-        Text(
-          sousTitre,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(color: Color(0xFF6B7280), fontSize: 12),
-        ),
-      ],
-    ),
+  }) => carteIndicateurDashboard(
+    titre: titre,
+    valeur: valeur,
+    sousTitre: sousTitre,
+    icone: icone,
+    couleur: couleur,
   );
 
   Widget _carteAction({

@@ -3845,8 +3845,8 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                 FilledButton.icon(
                   onPressed: nouvelleCommande,
                   style: FilledButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: bleuNuit,
+                    backgroundColor: bleuNuit,
+                    foregroundColor: Colors.white,
                     shape: const StadiumBorder(),
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -3863,8 +3863,6 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
             ],
           ),
         ),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         actions: [
           IconButton(
             tooltip: afficherArchives
@@ -6923,8 +6921,6 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
       backgroundColor: fond,
       appBar: AppBar(
         title: const Text('NOUVEAU BON DE COMMANDE'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
       ),
       body: chargement
           ? const Center(child: CircularProgressIndicator())

@@ -12,14 +12,17 @@ class DemandeCodeBarres {
     required this.nom,
     required this.statut,
     required this.aMoi,
+    required this.confirmee,
   });
 
   final String id;
   final String nom;
   final String statut;
   final bool aMoi;
+  final bool confirmee;
 
   bool get enAttente => statut == 'A_VALIDER';
+  bool get decisionAConfirmer => aMoi && !enAttente && !confirmee;
 }
 
 class ControleurAlertesArticles extends ChangeNotifier {
@@ -62,6 +65,7 @@ class ControleurAlertesArticles extends ChangeNotifier {
                 nom: demande['demandeur_nom'] as String,
                 statut: demande['statut'] as String,
                 aMoi: demande['a_moi'] == true,
+                confirmee: demande['confirme_le'] != null,
               ),
             );
       }
@@ -101,6 +105,11 @@ class ControleurAlertesArticles extends ChangeNotifier {
 
   Future<void> refuser(String id) async {
     await Supa.refuserDemandeCodeBarres(id);
+    await _actualiserApresMutation();
+  }
+
+  Future<void> confirmer(String id) async {
+    await Supa.confirmerDecisionCodeBarres(id);
     await _actualiserApresMutation();
   }
 
@@ -194,7 +203,8 @@ class AlertesArticle extends StatelessWidget {
         ? controleur.demandesPour(code)
         : const <DemandeCodeBarres>[];
     final nombre =
-        _textesAlertes().length + demandes.where((d) => d.enAttente).length;
+        _textesAlertes().length +
+        demandes.where((d) => d.enAttente || d.decisionAConfirmer).length;
     final erreur = controleur?.erreur;
     return PopupMenuButton<void>(
       tooltip: 'Alertes de l’article',
@@ -274,6 +284,25 @@ class _PanneauAlertesState extends State<_PanneauAlertes> {
               'Impossible d’envoyer la demande : ${texteErreur(error)}',
         );
       }
+    }
+  }
+
+  Future<void> _confirmer(String id) async {
+    setState(() {
+      _traitement = true;
+      _message = null;
+    });
+    try {
+      await widget.alerte.controleur!.confirmer(id);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _message =
+              'Impossible de confirmer la décision : ${texteErreur(error)}',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _traitement = false);
     }
   }
 
@@ -362,6 +391,26 @@ class _PanneauAlertesState extends State<_PanneauAlertes> {
                   ],
                 ),
               ),
+          if (peutDemander)
+            for (final demande in demandes.where(
+              (demande) => demande.aMoi && !demande.enAttente,
+            ))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  demande.statut == 'VALIDEE'
+                      ? 'Demande de code-barres validée'
+                      : 'Demande de code-barres rejetée',
+                ),
+                subtitle: demande.confirmee
+                    ? const Text('Décision confirmée')
+                    : TextButton(
+                        onPressed: _traitement
+                            ? null
+                            : () => _confirmer(demande.id),
+                        child: const Text('CONFIRMER LA DÉCISION'),
+                      ),
+              ),
           if (peutDemander) _boutonGenerer(demandes),
           if (_message != null) Text(_message!, style: rougeGras),
         ],
@@ -373,14 +422,6 @@ class _PanneauAlertesState extends State<_PanneauAlertes> {
     final envoye =
         widget.alerte.controleur!.demandeEnCours(_code!) ||
         demandes.any((demande) => demande.enAttente);
-    final decision = demandes.where((demande) => demande.aMoi).lastOrNull;
-    final libelle = envoye
-        ? 'Générer'
-        : switch (decision?.statut) {
-            'VALIDEE' => 'Demandé ✔️',
-            'REFUSEE' => 'Rejeté ❌',
-            _ => 'Générer',
-          };
     return Padding(
       padding: const EdgeInsets.only(top: 8),
       child: FilledButton(
@@ -388,7 +429,7 @@ class _PanneauAlertesState extends State<_PanneauAlertes> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(libelle),
+            const Text('Générer'),
             const SizedBox(width: 6),
             const Icon(Icons.qr_code_2, size: 18),
             if (envoye) const Text(' envoyé'),

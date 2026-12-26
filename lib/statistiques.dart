@@ -187,6 +187,86 @@ double _tailleMontantCa(int montant) {
   return 40;
 }
 
+class SoldesComptesTresorerie extends StatelessWidget {
+  const SoldesComptesTresorerie({
+    super.key,
+    required this.soldes,
+    this.chargement = false,
+    this.erreur,
+  });
+
+  final Map<String, int> soldes;
+  final bool chargement;
+  final String? erreur;
+
+  Widget _compte(String libelle, int montant, Color couleur) => Expanded(
+    child: Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: couleur.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            libelle,
+            style: const TextStyle(
+              fontSize: 12,
+              color: Colors.grey,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            '${montant.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]} ')} FCFA',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w900,
+              color: couleur,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    padding: const EdgeInsets.all(16),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(12),
+      border: Border.all(color: Colors.grey.shade200),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Soldes des comptes',
+          style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+        ),
+        const SizedBox(height: 12),
+        if (chargement)
+          const Center(child: CircularProgressIndicator())
+        else if (erreur != null)
+          Text('Soldes indisponibles : $erreur')
+        else if (soldes.isEmpty)
+          const CadreListeVide('Aucune donnée de solde.')
+        else
+          Row(
+            children: [
+              _compte('Espèce', soldes['ESPECE'] ?? 0, bleuNuit),
+              const SizedBox(width: 10),
+              _compte('MoMo', soldes['MOMO'] ?? 0, dore),
+            ],
+          ),
+      ],
+    ),
+  );
+}
+
 class StatistiquesPage extends StatefulWidget {
   const StatistiquesPage({super.key});
   @override
@@ -586,8 +666,6 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     return Scaffold(
       backgroundColor: fond,
       appBar: AppBar(
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         centerTitle: true,
         title: const Text(
           'Statistiques - PROPRIÉTAIRE',
@@ -603,109 +681,14 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 // ===== SOLDES COMPTES =====
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(16),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade200),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Soldes des comptes',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 16,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      if (chargementSoldes)
-                        const Center(child: CircularProgressIndicator())
-                      else if (erreurTresorerie != null)
-                        Text('Soldes indisponibles : $erreurTresorerie')
-                      else if (soldesComptes.isEmpty)
-                        const CadreListeVide('Aucune donnée de solde.')
-                      else
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: bleuNuit.withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'Espèce',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.grey,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      _formatMontant(
-                                        soldesComptes['ESPECE'] ?? 0,
-                                      ),
-                                      style: const TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w900,
-                                        color: bleuNuit,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: dore.withOpacity(0.1),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text(
-                                      'MoMo',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        color: Colors.grey,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Text(
-                                      _formatMontant(
-                                        soldesComptes['MOMO'] ?? 0,
-                                      ),
-                                      style: const TextStyle(
-                                        fontSize: 20,
-                                        fontWeight: FontWeight.w900,
-                                        color: dore,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                    ],
-                  ),
+                SoldesComptesTresorerie(
+                  soldes: soldesComptes,
+                  chargement: chargementSoldes,
+                  erreur: erreurTresorerie,
                 ),
                 const SizedBox(height: 16),
                 // ===== FORMULAIRE MOUVEMENT =====
-                _FormulaireMovementTresorerie(
+                FormulaireMouvementTresorerie(
                   onMouvementComplete: _chargerDonneesTresorerie,
                 ),
                 const SizedBox(height: 16),
@@ -713,7 +696,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 if (erreurTresorerie != null)
                   Text('Historique indisponible : $erreurTresorerie')
                 else
-                  _HistoriqueMouvementsTresorerie(
+                  HistoriqueMouvementsTresorerie(
                     mouvements: historiqueMouvements,
                     enChargement: chargementHistorique,
                   ),
@@ -1980,18 +1963,37 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
   }
 }
 
-class _FormulaireMovementTresorerie extends StatefulWidget {
+class FormulaireMouvementTresorerie extends StatefulWidget {
   final VoidCallback onMouvementComplete;
 
-  const _FormulaireMovementTresorerie({required this.onMouvementComplete});
+  /// Remplace l'enregistrement propriétaire (ex. administrateur pour un groupe).
+  final Future<void> Function({
+    required String cleOperation,
+    required String type,
+    required int montant,
+    String? compteSourceType,
+    String? compteDestType,
+    required String description,
+  })?
+  enregistrer;
+
+  /// Isole l'opération en attente par périmètre (ex. identifiant de groupe).
+  final String? suffixeStockage;
+
+  const FormulaireMouvementTresorerie({
+    super.key,
+    required this.onMouvementComplete,
+    this.enregistrer,
+    this.suffixeStockage,
+  });
 
   @override
-  State<_FormulaireMovementTresorerie> createState() =>
+  State<FormulaireMouvementTresorerie> createState() =>
       _FormulaireMovementTresorierieState();
 }
 
 class _FormulaireMovementTresorierieState
-    extends State<_FormulaireMovementTresorerie> {
+    extends State<FormulaireMouvementTresorerie> {
   String typeMouvement = 'TRANSFERT';
   int montant = 0;
   final ctrlMontant = TextEditingController();
@@ -2017,7 +2019,9 @@ class _FormulaireMovementTresorierieState
       if (utilisateur == null) {
         throw StateError('Session utilisateur indisponible.');
       }
-      _cleStockage = 'divina.mouvement.en_attente.$utilisateur';
+      _cleStockage =
+          'divina.mouvement.en_attente.$utilisateur'
+          '${widget.suffixeStockage == null ? '' : '.${widget.suffixeStockage}'}';
       final enregistre = await _stockage.read(key: _cleStockage!);
       if (!mounted) return;
       if (enregistre != null) {
@@ -2112,7 +2116,7 @@ class _FormulaireMovementTresorierieState
 
       final desc = motif.isNotEmpty ? '$templateDesc\n$motif' : templateDesc;
 
-      await Supa.enregistrerMouvementTresorerie(
+      await (widget.enregistrer ?? Supa.enregistrerMouvementTresorerie)(
         cleOperation: operation['cle'] as String,
         type: type,
         montant: operation['montant'] as int,
@@ -2134,7 +2138,7 @@ class _FormulaireMovementTresorierieState
         widget.onMouvementComplete();
       }
     } on PostgrestException catch (error) {
-      if (const {'22023', '42501', 'P0002'}.contains(error.code)) {
+      if (const {'22023', '42501', 'P0002', '55000'}.contains(error.code)) {
         try {
           await _stockage.delete(key: _cleStockage!);
           _operationEnAttente = null;
@@ -2357,22 +2361,35 @@ class _FormulaireMovementTresorierieState
   }
 }
 
-class _HistoriqueMouvementsTresorerie extends StatefulWidget {
+class HistoriqueMouvementsTresorerie extends StatefulWidget {
   final List<Map<String, dynamic>> mouvements;
   final bool enChargement;
 
-  const _HistoriqueMouvementsTresorerie({
+  /// Sources des rapports ; par défaut, celles du propriétaire connecté.
+  final Future<List<Map<String, dynamic>>> Function()? chargerRetraits;
+  final Future<List<Map<String, dynamic>>> Function()? chargerDepenses;
+  final Future<List<Map<String, dynamic>>> Function()? chargerRecompenses;
+  final bool filtreGroupe;
+  final String roleCommande;
+
+  const HistoriqueMouvementsTresorerie({
+    super.key,
     required this.mouvements,
     required this.enChargement,
+    this.chargerRetraits,
+    this.chargerDepenses,
+    this.chargerRecompenses,
+    this.filtreGroupe = true,
+    this.roleCommande = 'PROPRIETAIRE',
   });
 
   @override
-  State<_HistoriqueMouvementsTresorerie> createState() =>
+  State<HistoriqueMouvementsTresorerie> createState() =>
       _HistoriqueMouvementsTresorierieState();
 }
 
 class _HistoriqueMouvementsTresorierieState
-    extends State<_HistoriqueMouvementsTresorerie> {
+    extends State<HistoriqueMouvementsTresorerie> {
   String periodeFiltrage = 'Tout'; // Tout, Aujourd'hui, Cette semaine, Ce mois
   bool _ouvertureCommande = false;
   bool _rapportRetraits = false;
@@ -2439,7 +2456,8 @@ class _HistoriqueMouvementsTresorierieState
       _erreurRetraits = null;
     });
     try {
-      final retraits = await Supa.getRetraitsCommandes();
+      final retraits =
+          await (widget.chargerRetraits ?? Supa.getRetraitsCommandes)();
       if (!mounted) return;
       setState(() {
         _retraits = retraits;
@@ -2796,7 +2814,8 @@ class _HistoriqueMouvementsTresorierieState
       _erreurDepenses = null;
     });
     try {
-      final depenses = await Supa.getDepensesEmployes();
+      final depenses =
+          await (widget.chargerDepenses ?? Supa.getDepensesEmployes)();
       if (!mounted) return;
       setState(() {
         _depenses = depenses;
@@ -2829,7 +2848,8 @@ class _HistoriqueMouvementsTresorierieState
       _erreurRecompenses = null;
     });
     try {
-      final recompenses = await Supa.getDepensesRecompensees();
+      final recompenses =
+          await (widget.chargerRecompenses ?? Supa.getDepensesRecompensees)();
       if (!mounted) return;
       setState(() {
         _recompenses = recompenses;
@@ -3279,8 +3299,10 @@ class _HistoriqueMouvementsTresorierieState
       if (!mounted) return;
       await Navigator.of(context).push(
         MaterialPageRoute<void>(
-          builder: (_) =>
-              DetailCommandeVentePage(commande: commande, role: 'PROPRIETAIRE'),
+          builder: (_) => DetailCommandeVentePage(
+            commande: commande,
+            role: widget.roleCommande,
+          ),
         ),
       );
     } catch (error) {
@@ -3647,7 +3669,8 @@ class _HistoriqueMouvementsTresorierieState
                             .toList(),
                   ),
                 ),
-                if (!_rapportRetraits &&
+                if (widget.filtreGroupe &&
+                    !_rapportRetraits &&
                     !_rapportDepenses &&
                     !_rapportRecompenses)
                   FiltreGroupe(

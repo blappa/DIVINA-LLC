@@ -22,6 +22,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final modifications = <Map<String, dynamic>>[];
   final validations = <Map<String, dynamic>>[];
+  final decisionsPrix = <Map<String, dynamic>>[];
   final routesValidation = <String>[];
   final historique = <Map<String, dynamic>>[];
   final rejets = <Map<String, dynamic>>[];
@@ -136,6 +137,9 @@ void main() {
             routesValidation.add(request.url.path);
             validations.add(jsonDecode(request.body) as Map<String, dynamic>);
             result = {};
+          case '/rest/v1/rpc/decider_prix_ligne_vente':
+            decisionsPrix.add(jsonDecode(request.body) as Map<String, dynamic>);
+            result = '2026-01-01T00:00:00Z';
           case '/rest/v1/rpc/rejeter_commande_vente_a_valider':
             rejets.add(jsonDecode(request.body) as Map<String, dynamic>);
             result = null;
@@ -173,6 +177,7 @@ void main() {
   setUp(() {
     modifications.clear();
     validations.clear();
+    decisionsPrix.clear();
     routesValidation.clear();
     historique.clear();
     rejets.clear();
@@ -311,7 +316,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       final champ = find.byKey(const ValueKey('prix-validation-ligne'));
+      await tester.tap(find.byTooltip('Rejeter le prix saisi'));
+      await tester.pumpAndSettle();
       await tester.enterText(champ, '475');
+      await tester.pump();
       await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
       await tester.pumpAndSettle();
       expect(find.text('Sélectionnez un mode de paiement.'), findsOneWidget);
@@ -321,6 +329,8 @@ void main() {
       );
       expect(find.text('CONFIRMER LA VALIDATION'), findsNothing);
       expect(validations, isEmpty);
+      await tester.tap(find.byTooltip('Valider le prix saisi'));
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(DropdownButtonFormField<String>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Espèces').last);
@@ -348,14 +358,13 @@ void main() {
     final champ = find.byKey(const ValueKey('prix-validation-ligne'));
     expect(tester.widget<TextFormField>(champ).controller!.text, '450');
     expect(find.text('550 FCFA'), findsOneWidget);
-    await tester.enterText(champ, '500');
-    await tester.tap(find.byTooltip('Annuler la modification du prix'));
-    await tester.pump();
-    expect(tester.widget<TextFormField>(champ).controller!.text, '450');
-    await tester.tap(find.byTooltip('Valider le prix saisi'));
-    await tester.pump();
+    await tester.tap(find.byTooltip('Rejeter le prix saisi'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextFormField>(champ).controller!.text, '500');
     await tester.enterText(champ, '475');
     await tester.pump();
+    await tester.tap(find.byTooltip('Valider le prix saisi'));
+    await tester.pumpAndSettle();
     expect(find.text('575 FCFA'), findsOneWidget);
     expect(find.text('Prix initial : 450 FCFA'), findsNothing);
     await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
@@ -367,6 +376,84 @@ void main() {
     expect(ligne['prix_unitaire'], 475);
     expect(ligne.containsKey('prix_recu_client'), isFalse);
   });
+
+  for (final taille in [const Size(390, 844), const Size(1000, 1800)]) {
+    testWidgets('prix inchangé libre et sans validation à $taille', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(taille);
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      avecEmployeEtLigne = true;
+      await tester.pumpWidget(page('PROPRIETAIRE', 'A_VALIDER'));
+      await tester.pumpAndSettle();
+      final champ = find.byKey(const ValueKey('prix-validation-ligne'));
+      await tester.ensureVisible(champ);
+      await tester.pumpAndSettle();
+
+      void verifierInchange() {
+        final widget = tester.widget<TextField>(
+          find.descendant(of: champ, matching: find.byType(TextField)),
+        );
+        expect(widget.controller!.text, '500');
+        expect(widget.readOnly, isFalse);
+        expect(widget.decoration!.enabledBorder, isNull);
+        expect(widget.decoration!.focusedBorder, isNull);
+        expect(find.byTooltip('Valider le prix saisi'), findsNothing);
+        expect(find.byTooltip('Rejeter le prix saisi'), findsNothing);
+      }
+
+      verifierInchange();
+      for (final prix in ['450', '600']) {
+        await tester.enterText(champ, prix);
+        await tester.pump();
+        expect(find.byTooltip('Valider le prix saisi'), findsOneWidget);
+        expect(find.byTooltip('Rejeter le prix saisi'), findsOneWidget);
+        expect(
+          (tester
+                      .widget<TextField>(
+                        find.descendant(
+                          of: champ,
+                          matching: find.byType(TextField),
+                        ),
+                      )
+                      .decoration!
+                      .enabledBorder!
+                  as OutlineInputBorder)
+              .borderSide
+              .color,
+          rougeC,
+        );
+        await tester.enterText(champ, '500');
+        await tester.pump();
+        verifierInchange();
+      }
+    });
+  }
+
+  for (final prix in ['450', '600']) {
+    testWidgets('le prix modifié à $prix exige une décision', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1000, 1800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      avecEmployeEtLigne = true;
+      avecAffectation = true;
+      await tester.pumpWidget(page('PROPRIETAIRE', 'A_VALIDER'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('prix-validation-ligne')),
+        prix,
+      );
+      await tester.ensureVisible(
+        find.text('VALIDER ET ENVOYER POUR LIVRAISON'),
+      );
+      await tester.tap(find.text('VALIDER ET ENVOYER POUR LIVRAISON'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Validez (✓) ou rejetez (✕) le prix de Article.'),
+        findsOneWidget,
+      );
+      expect(validations, isEmpty);
+    });
+  }
 
   for (final taille in [const Size(390, 844), const Size(1000, 1800)]) {
     testWidgets('couleur et actions du prix proposé à $taille', (tester) async {
@@ -399,19 +486,16 @@ void main() {
       expect(find.text('Prix initial : 450 FCFA'), findsNothing);
       expect(find.text('Prix de vente : 450 FCFA'), findsNothing);
       expect(find.text('Sous-total : 450 FCFA'), findsNothing);
-      for (final essai in [
-        (prix: '500', couleur: Colors.amber),
-        (prix: '600', couleur: vertC),
-        (prix: '400', couleur: rougeC),
-      ]) {
-        await tester.enterText(champ, essai.prix);
+      await tester.tap(find.byTooltip('Rejeter le prix saisi'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextFormField>(champ).controller!.text, '500');
+      expect(find.byTooltip('Valider le prix saisi'), findsNothing);
+      for (final prix in ['600', '400']) {
+        await tester.enterText(champ, prix);
         await tester.pump();
-        expect(couleurBordure(), essai.couleur);
+        expect(couleurBordure(), rougeC);
         expect(find.byTooltip('Valider le prix saisi'), findsOneWidget);
-        expect(
-          find.byTooltip('Annuler la modification du prix'),
-          findsOneWidget,
-        );
+        expect(find.byTooltip('Rejeter le prix saisi'), findsOneWidget);
       }
       tester.testTextInput.hide();
       await tester.pumpAndSettle();
@@ -421,17 +505,16 @@ void main() {
       );
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Valider le prix saisi'));
-      await tester.enterText(champ, '300');
-      tester.testTextInput.hide();
       await tester.pumpAndSettle();
+      expect(couleurBordure(), vertC);
       await Scrollable.ensureVisible(
-        tester.element(find.byTooltip('Annuler la modification du prix')),
+        tester.element(find.byTooltip('Rejeter le prix saisi')),
         alignment: 0.5,
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Annuler la modification du prix'));
-      await tester.pump();
-      expect(tester.widget<TextFormField>(champ).controller!.text, '400');
+      await tester.tap(find.byTooltip('Rejeter le prix saisi'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextFormField>(champ).controller!.text, '500');
     });
   }
 

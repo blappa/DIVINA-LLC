@@ -333,8 +333,6 @@ class _VentesDirectesPageState extends State<VentesDirectesPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('Validation des ventes'),
-      backgroundColor: bleuNuit,
-      foregroundColor: Colors.white,
     ),
     body: _chargement
         ? const Center(child: CircularProgressIndicator())

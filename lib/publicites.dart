@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
@@ -121,7 +120,7 @@ class _PhotosPubliciteGenerees {
   final List<Produit> sansPhoto;
 }
 
-enum _ActionPartage { enregistrer, partager }
+enum _ActionPartage { enregistrer, partagerPhotos, partagerLien }
 
 /// Active le lien public de la publicité et renvoie ses informations.
 Future<Map<String, dynamic>> _publierLienPublicite(String publiciteId) async {
@@ -150,8 +149,50 @@ Future<void> _copierLien(BuildContext context, String adresse) async {
   ).showSnackBar(const SnackBar(content: Text('Lien copié.')));
 }
 
-/// Volet de partage : photos avec code-barres ou partage natif. Sans lien, seuls
-/// les visuels sont partagés. Retourne true quand les photos ont été exportées.
+Future<void> _posterLien(
+  BuildContext context,
+  String adresse,
+  String nom,
+) async {
+  var message = nom.isEmpty
+      ? 'Découvrez notre sélection DIVINA LLC !'
+      : 'Découvrez $nom chez DIVINA LLC !';
+  final texte = await showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Poster la publicité'),
+      content: TextFormField(
+        initialValue: message,
+        minLines: 2,
+        maxLines: 5,
+        decoration: const InputDecoration(labelText: 'Message de publication'),
+        onChanged: (valeur) => message = valeur,
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Annuler'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, message.trim()),
+          child: const Text('Choisir une application'),
+        ),
+      ],
+    ),
+  );
+  if (texte == null || !context.mounted) return;
+  try {
+    await SharePlus.instance.share(
+      ShareParams(text: texte.isEmpty ? adresse : '$texte\n\n$adresse'),
+    );
+  } catch (error) {
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Partage impossible : ${texteErreur(error)}')),
+    );
+  }
+}
+
 Future<bool> _partagerPublicite(
   BuildContext context, {
   required String nom,
@@ -169,14 +210,25 @@ Future<bool> _partagerPublicite(
         ListTile(
           leading: const Icon(Icons.download_outlined),
           title: const Text('Enregistrer les photos'),
-          subtitle: const Text('Toutes les photos avec leur code-barres'),
+          subtitle: const Text('Photos sélectionnées avec leur code-barres'),
           onTap: () => Navigator.pop(context, _ActionPartage.enregistrer),
         ),
         ListTile(
           leading: const Icon(Icons.share_outlined),
-          title: const Text('Partager'),
-          subtitle: Text(lien == null ? 'Les photos' : 'Le lien public'),
-          onTap: () => Navigator.pop(context, _ActionPartage.partager),
+          title: const Text('Partager les photos'),
+          subtitle: const Text('WhatsApp, Messenger et autres applications'),
+          onTap: () => Navigator.pop(context, _ActionPartage.partagerPhotos),
+        ),
+        ListTile(
+          leading: const Icon(Icons.link),
+          title: const Text('Partager le lien public'),
+          subtitle: lien == null
+              ? const Text('Publiez la publicité pour activer le lien')
+              : null,
+          enabled: lien != null,
+          onTap: lien == null
+              ? null
+              : () => Navigator.pop(context, _ActionPartage.partagerLien),
         ),
         TextButton(
           onPressed: () => Navigator.pop(context),
@@ -187,13 +239,13 @@ Future<bool> _partagerPublicite(
   );
   if (action == null || !context.mounted) return false;
   if (action == _ActionPartage.enregistrer) {
-    return _enregistrerPhotosPublicite(
+    return _enregistrerPhotosIndividuelles(
       context,
       produits,
       photosSelectionnees: photos,
     );
   }
-  if (lien != null) {
+  if (action == _ActionPartage.partagerLien && lien != null) {
     await SharePlus.instance.share(ShareParams(text: lien));
     return false;
   }
@@ -204,6 +256,54 @@ Future<bool> _partagerPublicite(
     photosSelectionnees: photos,
     surEchecs: surEchecs,
   );
+}
+
+Future<bool> _enregistrerPhotosIndividuelles(
+  BuildContext context,
+  List<Produit> produits, {
+  required Map<String, String> photosSelectionnees,
+}) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final photos = await _genererPhotosPublicite(
+    produits,
+    photosSelectionnees: photosSelectionnees,
+  );
+  if (!context.mounted) return false;
+  if (photos.photos.isEmpty) {
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Aucune photo téléchargeable.')),
+    );
+    return false;
+  }
+  var enregistrees = 0;
+  for (final photo in photos.photos) {
+    final code = photo.produit.code.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+    final uri = await FilePicker.saveFile(
+      fileName: '${code.isEmpty ? 'article' : code}.jpg',
+      bytes: photo.bytes,
+      mimeType: 'image/jpeg',
+      dialogTitle: 'Enregistrer la photo de ${photo.produit.nom}',
+    );
+    if (!context.mounted) return false;
+    if (!kIsWeb && uri == null) {
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Enregistrement annulé : $enregistrees photo(s).'),
+        ),
+      );
+      return false;
+    }
+    enregistrees++;
+  }
+  messenger.showSnackBar(
+    SnackBar(
+      content: Text(
+        '${kIsWeb ? 'Téléchargement lancé' : 'Photos enregistrées'} : $enregistrees.'
+        '${photos.sansPhoto.isEmpty ? '' : ' Photos indisponibles : ${photos.sansPhoto.map((p) => p.nom).join(', ')}'}',
+      ),
+    ),
+  );
+  return true;
 }
 
 PubliciteEditeurPage _editeurPublicite(
@@ -376,50 +476,6 @@ Future<bool> exporterPublicite(
   return true;
 }
 
-Future<bool> _enregistrerPhotosPublicite(
-  BuildContext context,
-  List<Produit> produits, {
-  Map<String, String> photosSelectionnees = const {},
-}) async {
-  final messenger = ScaffoldMessenger.of(context);
-  final photos = await _genererPhotosPublicite(
-    produits,
-    photosSelectionnees: photosSelectionnees,
-  );
-  if (!context.mounted) return false;
-  if (photos.photos.isEmpty) {
-    messenger.showSnackBar(
-      const SnackBar(content: Text('Aucune photo téléchargeable.')),
-    );
-    return false;
-  }
-  final archive = Archive();
-  for (var index = 0; index < photos.photos.length; index++) {
-    final photo = photos.photos[index];
-    final code = photo.produit.code.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
-    final nom =
-        '${(index + 1).toString().padLeft(3, '0')}-'
-        '${code.isEmpty ? 'article' : code}.jpg';
-    archive.addFile(ArchiveFile(nom, photo.bytes.length, photo.bytes));
-  }
-  final uri = await FilePicker.saveFile(
-    fileName: 'photos-publicite.zip',
-    bytes: Uint8List.fromList(ZipEncoder().encode(archive)),
-    mimeType: 'application/zip',
-    dialogTitle: 'Enregistrer les photos de la publicité',
-  );
-  if ((!kIsWeb && uri == null) || !context.mounted) return false;
-  messenger.showSnackBar(
-    SnackBar(
-      content: Text(
-        '${kIsWeb ? 'Téléchargement lancé' : 'Photos enregistrées'} : ${photos.photos.length}.'
-        '${photos.sansPhoto.isEmpty ? '' : ' Photos indisponibles : ${photos.sansPhoto.map((p) => p.nom).join(', ')}'}',
-      ),
-    ),
-  );
-  return true;
-}
-
 class PublicitesPage extends StatefulWidget {
   const PublicitesPage({super.key, this.publiciteSurbrillance});
 
@@ -482,10 +538,11 @@ class _PublicitesPageState extends State<PublicitesPage> {
     }
   }
 
-  Future<void> _ouvrirNotifications() async {
+  Future<void> _ouvrirNotifications(String publiciteId) async {
     final notification = await Navigator.of(context).push<Map<String, dynamic>>(
       MaterialPageRoute(
-        builder: (_) => const NotificationsDemandesPublicitairesPage(),
+        builder: (_) =>
+            NotificationsDemandesPublicitairesPage(publiciteId: publiciteId),
       ),
     );
     if (!mounted) return;
@@ -781,24 +838,12 @@ class _PublicitesPageState extends State<PublicitesPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Publicité'),
-        backgroundColor: rougeC,
-        foregroundColor: Colors.white,
         actions: [
-          IconButton(
-            tooltip: 'Notifications des demandes clients',
-            onPressed: _ouvrirNotifications,
-            icon: Badge(
-              isLabelVisible: _nonLues > 0,
-              label: Text('$_nonLues'),
-              child: const Icon(Icons.notifications_outlined),
-            ),
-          ),
           if (desktop && (_chargement || _erreur != null))
             TextButton.icon(
               onPressed: _occupe ? null : _ouvrirEditeur,
               icon: const Icon(Icons.add),
               label: const Text('Créer une publicité'),
-              style: TextButton.styleFrom(foregroundColor: Colors.white),
             ),
         ],
       ),
@@ -852,7 +897,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
                       resume: _resume[id],
                       revisionResume: _revisionResume,
                       surbrillance: id == _surbrillance,
-                      onAlerte: _ouvrirNotifications,
+                      onAlerte: () => _ouvrirNotifications(id),
                       onAssigner: _assigner,
                       onDesassigner: _desassigner,
                       onPublier: _publier,
@@ -2224,14 +2269,14 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
     final page = Scaffold(
       appBar: AppBar(
         title: Text(widget.id == null ? 'Créer une publicité' : 'Modifier'),
-        backgroundColor: rougeC,
-        foregroundColor: Colors.white,
         actions: [
           if (adresse != null)
             IconButton(
-              tooltip: 'Copier le lien',
-              onPressed: () => _copierLien(context, adresse),
-              icon: const Icon(Icons.copy),
+              tooltip: 'Poster',
+              onPressed: _occupe
+                  ? null
+                  : () => _posterLien(context, adresse, _nomCtrl.text.trim()),
+              icon: const Icon(Icons.campaign_outlined),
             ),
           if (adresse != null || widget.id != null)
             IconButton(

@@ -120,8 +120,6 @@ class _RetraitsLivraisonPageState extends State<RetraitsLivraisonPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('RETRAITS À LA BOUTIQUE'),
-      backgroundColor: bleuNuit,
-      foregroundColor: Colors.white,
       actions: [
         IconButton(
           tooltip: 'Actualiser',
@@ -380,8 +378,6 @@ class _RetraitLivraisonPageState extends State<RetraitLivraisonPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('VÉRIFICATION DU RETRAIT'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         actions: [
           IconButton(
             onPressed: _charger,

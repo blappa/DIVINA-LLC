@@ -8,11 +8,11 @@ import 'app.dart';
 import 'avatar_profil.dart';
 import 'cadre_navigation.dart';
 import 'cadre_liste_vide.dart';
+import 'cloche_alertes.dart';
 import 'article_image.dart';
 import 'heure_cameroun.dart';
 import 'ligne_copiable.dart';
 import 'notification_service.dart';
-import 'notifications_demandes_code_barres.dart';
 import 'push_service.dart';
 import 'recherche_article.dart';
 import 'retraits_livraison.dart';
@@ -296,21 +296,11 @@ class _LivreurPageState extends State<LivreurPage> {
         title: widget.role == 'LIVREUR'
             ? const BandeauRole('LIVREUR')
             : const Text('LIVRAISONS'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
+        backgroundColor: widget.role == 'LIVREUR' ? bleuNuit : null,
+        foregroundColor: widget.role == 'LIVREUR' ? Colors.white : null,
         actions: [
-          if (widget.role == 'LIVREUR')
-            IconButton(
-              tooltip: 'Demandes de code-barres',
-              icon: const Icon(Icons.notifications_outlined),
-              onPressed: () => Navigator.of(context).push<void>(
-                MaterialPageRoute(
-                  builder: (_) => const NotificationsDemandesCodeBarresPage(
-                    role: 'LIVREUR',
-                  ),
-                ),
-              ),
-            ),
+          if (widget.role == 'LIVREUR' && afficherActionsCompte)
+            const ClocheAlertes(role: 'LIVREUR'),
           if (widget.role == 'LIVREUR')
             IconButton(
               tooltip: 'Livraisons du jour',

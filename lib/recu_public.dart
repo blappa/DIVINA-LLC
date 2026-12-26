@@ -863,10 +863,12 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
           if (!publicite && telephone.isNotEmpty)
             Text(telephone, style: const TextStyle(color: Colors.white)),
           const SizedBox(height: 6),
-          const Text(
-            'Choisissez vos styles et transmettez-nous vos envies.',
+          Text(
+            publicite
+                ? 'Choisissez vos styles et transmettez-nous vos envies.'
+                : 'Voici le récapitulatif de votre facture. Découvrez également notre catalogue d\'articles juste en bas !',
             textAlign: TextAlign.center,
-            style: TextStyle(color: Colors.white70),
+            style: const TextStyle(color: Colors.white70),
           ),
         ],
       ),
@@ -1037,14 +1039,34 @@ class _CarteVitrineState extends State<_CarteVitrine> {
                 left: 4,
                 top: 4,
                 child: Material(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(6),
-                  child: Checkbox(
-                    value: choisie,
-                    activeColor: _accent,
-                    onChanged: widget.bloque
-                        ? null
-                        : (valeur) => widget.onChoisir(photo, valeur == true),
+                  color: Colors.transparent,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Container(
+                        width: 18,
+                        height: 18,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(2),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Colors.black54,
+                              blurRadius: 3,
+                              offset: Offset(0, 1),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Checkbox(
+                        value: choisie,
+                        activeColor: _accent,
+                        side: const BorderSide(color: Colors.white, width: 2),
+                        onChanged: widget.bloque
+                            ? null
+                            : (valeur) =>
+                                  widget.onChoisir(photo, valeur == true),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -1097,34 +1119,46 @@ class _CarteVitrineState extends State<_CarteVitrine> {
                   Positioned(
                     right: 8,
                     top: 12,
-                    child: Chip(
-                      backgroundColor: _accent,
-                      label: Text(
-                        '-${article.remise.toStringAsFixed(0)} %',
-                        style: const TextStyle(color: Colors.white),
-                      ),
+                    child: _BadgePromotion(
+                      texte: '-${article.remise.toStringAsFixed(0)}%',
                     ),
                   ),
                 if (courante > 0)
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    child: IconButton.filledTonal(
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: IconButton(
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(32, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                       tooltip: 'Photo précédente',
                       onPressed: () => _aller(courante - 1),
-                      icon: const Icon(Icons.chevron_left),
+                      icon: const Icon(
+                        Icons.chevron_left,
+                        color: Colors.white,
+                        shadows: [Shadow(color: Colors.black, blurRadius: 5)],
+                      ),
                     ),
                   ),
                 if (courante < article.photos.length - 1)
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    bottom: 0,
-                    child: IconButton.filledTonal(
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: IconButton(
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.transparent,
+                        padding: EdgeInsets.zero,
+                        minimumSize: const Size(32, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
                       tooltip: 'Photo suivante',
                       onPressed: () => _aller(courante + 1),
-                      icon: const Icon(Icons.chevron_right),
+                      icon: const Icon(
+                        Icons.chevron_right,
+                        color: Colors.white,
+                        shadows: [Shadow(color: Colors.black, blurRadius: 5)],
+                      ),
                     ),
                   ),
               ],
@@ -1207,6 +1241,42 @@ class _CarteVitrineState extends State<_CarteVitrine> {
   }
 }
 
+class _BadgePromotion extends StatelessWidget {
+  const _BadgePromotion({required this.texte});
+
+  final String texte;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+    decoration: BoxDecoration(
+      gradient: const LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [Color(0xFF9B1B30), Color(0xFFD81B60)],
+      ),
+      borderRadius: BorderRadius.circular(999),
+      boxShadow: const [
+        BoxShadow(
+          color: Color(0x40000000),
+          blurRadius: 6,
+          offset: Offset(0, 2),
+        ),
+      ],
+    ),
+    child: Text(
+      texte,
+      softWrap: false,
+      maxLines: 1,
+      style: const TextStyle(
+        color: Colors.white,
+        fontWeight: FontWeight.w700,
+        fontSize: 11,
+      ),
+    ),
+  );
+}
+
 /// Bannière défilante tirée des articles (promotions d'abord) et messages flash.
 class _Banniere extends StatefulWidget {
   const _Banniere({required this.articles, required this.promotion});
@@ -1283,7 +1353,7 @@ class _BanniereState extends State<_Banniere> {
                   const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        colors: [Color(0xCC000000), Color(0x11000000)],
+                        colors: [Color(0x99000000), Color(0x00000000)],
                       ),
                     ),
                   ),
@@ -1293,16 +1363,20 @@ class _BanniereState extends State<_Banniere> {
                       mainAxisAlignment: MainAxisAlignment.center,
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          article.remise > 0
-                              ? '-${article.remise.toStringAsFixed(0)} %'
-                              : 'Coup de cœur',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 30,
-                            fontWeight: FontWeight.w900,
+                        if (article.remise > 0)
+                          _BadgePromotion(
+                            texte:
+                                'OFFRE SPÉCIALE -${article.remise.toStringAsFixed(0)}%',
+                          )
+                        else
+                          const Text(
+                            'Coup de cœur',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 30,
+                              fontWeight: FontWeight.w900,
+                            ),
                           ),
-                        ),
                         Text(
                           article.nom,
                           maxLines: 1,

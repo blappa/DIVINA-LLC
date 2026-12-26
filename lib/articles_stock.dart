@@ -1136,8 +1136,6 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Articles & stock'),
-        backgroundColor: proprietaire ? rougeC : vertC,
-        foregroundColor: Colors.white,
         actions: [
           if (widget.role == 'ADMINISTRATEUR' && widget.onCreateArticle != null)
             if (MediaQuery.sizeOf(context).width > 650)
@@ -1147,10 +1145,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                   onPressed: _creer,
                   icon: const Icon(Icons.add, size: 18),
                   label: const Text('NOUVEL ARTICLE'),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white70),
-                  ),
+                  style: OutlinedButton.styleFrom(foregroundColor: bleuNuit),
                 ),
               )
             else
@@ -1175,10 +1170,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                   label: Text(
                     _importEnCours ? 'IMPORTATION...' : 'IMPORTER EXCEL',
                   ),
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white70),
-                  ),
+                  style: OutlinedButton.styleFrom(foregroundColor: bleuNuit),
                 ),
               )
             else
@@ -1445,8 +1437,6 @@ class _ArticlesArchivesPageState extends State<ArticlesArchivesPage> {
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('Archivage'),
-      backgroundColor: rougeC,
-      foregroundColor: Colors.white,
       actions: [
         IconButton(
           tooltip: 'Actualiser',

@@ -49,8 +49,6 @@ class _DimensionsEtiquettesPageSimpleState
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('Dimensions des étiquettes'),
-      backgroundColor: rougeC,
-      foregroundColor: Colors.white,
     ),
     body: FutureBuilder<PdfPageFormat?>(
       future: _format,
@@ -692,8 +690,6 @@ class _ReimpressionEtiquettesPageState
     return Scaffold(
       appBar: AppBar(
         title: const Text('Réimprimer étiquette'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
         actions: [
           IconButton(
             tooltip: 'Notifications de codes-barres',

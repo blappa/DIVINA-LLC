@@ -6,7 +6,9 @@ import 'messages_erreur.dart';
 import 'supabase_service.dart';
 
 class NotificationsDemandesPublicitairesPage extends StatefulWidget {
-  const NotificationsDemandesPublicitairesPage({super.key});
+  const NotificationsDemandesPublicitairesPage({super.key, this.publiciteId});
+
+  final String? publiciteId;
 
   @override
   State<NotificationsDemandesPublicitairesPage> createState() =>
@@ -75,7 +77,14 @@ class _NotificationsDemandesPublicitairesPageState
             ),
           );
         }
-        final notifications = snapshot.data!;
+        final notifications = snapshot.data!
+            .where(
+              (notification) =>
+                  widget.publiciteId == null ||
+                  notification['publicite_id']?.toString() ==
+                      widget.publiciteId,
+            )
+            .toList();
         if (notifications.isEmpty) {
           return const Center(child: Text('Aucune notification.'));
         }
@@ -88,18 +97,45 @@ class _NotificationsDemandesPublicitairesPageState
             itemCount: notifications.length,
             itemBuilder: (context, index) {
               final notification = notifications[index];
+              final nonLue = notification['lue_le'] == null;
               return ListTile(
+                tileColor: nonLue ? const Color(0xFFFFFBEB) : Colors.white,
                 leading: Icon(
-                  notification['lue_le'] == null
+                  nonLue
                       ? Icons.notifications_active_outlined
                       : Icons.notifications_none,
                 ),
-                title: Text(notification['message'].toString()),
+                title: Text(
+                  notification['message'].toString(),
+                  style: TextStyle(
+                    fontWeight: nonLue ? FontWeight.bold : FontWeight.normal,
+                  ),
+                ),
                 subtitle: Text(
                   '${notification['publicite_nom'] ?? 'Publicité'} · '
                   '${notification['reference']}',
                 ),
-                trailing: const Icon(Icons.chevron_right),
+                trailing: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: nonLue
+                        ? const Color(0xFFFEF3C7)
+                        : const Color(0xFFF3F4F6),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    nonLue ? '● Non lu' : 'Lu',
+                    style: TextStyle(
+                      color: nonLue
+                          ? const Color(0xFFB45309)
+                          : const Color(0xFF6B7280),
+                      fontWeight: nonLue ? FontWeight.bold : FontWeight.normal,
+                    ),
+                  ),
+                ),
                 onTap: _operation ? null : () => _ouvrir(notification),
               );
             },

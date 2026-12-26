@@ -1468,6 +1468,115 @@ class Supa {
     return {for (final champ in champs) champ: (result[champ] as num).toInt()};
   }
 
+  static Future<({int semaine, int mois, int annee, Map<DateTime, int> jours})>
+  getCaAdministrateurGroupe(String groupeId, DateTime mois) async {
+    final debut = DateTime(mois.year, mois.month);
+    final date =
+        '${debut.year.toString().padLeft(4, '0')}-'
+        '${debut.month.toString().padLeft(2, '0')}-01';
+    final result = await client.rpc(
+      'dashboard_ca_administrateur_groupe',
+      params: {'p_groupe_id': groupeId, 'p_mois': date},
+    );
+    bool entier(Object? valeur) =>
+        valeur is num && valeur.isFinite && valeur == valeur.truncateToDouble();
+    if (result is! Map ||
+        !entier(result['ca_semaine']) ||
+        !entier(result['ca_mois']) ||
+        !entier(result['ca_annee']) ||
+        result['jours'] is! List) {
+      throw const FormatException('Chiffre d’affaires du groupe invalide.');
+    }
+    final jours = <DateTime, int>{};
+    for (final ligne in result['jours'] as List) {
+      if (ligne is! Map ||
+          ligne['date'] is! String ||
+          !entier(ligne['total'])) {
+        throw const FormatException('Calendrier du groupe invalide.');
+      }
+      final jour = DateTime.tryParse(ligne['date'] as String);
+      if (jour == null ||
+          jour.year != debut.year ||
+          jour.month != debut.month ||
+          jours.containsKey(jour)) {
+        throw const FormatException('Date du calendrier invalide.');
+      }
+      jours[jour] = (ligne['total'] as num).toInt();
+    }
+    return (
+      semaine: (result['ca_semaine'] as num).toInt(),
+      mois: (result['ca_mois'] as num).toInt(),
+      annee: (result['ca_annee'] as num).toInt(),
+      jours: jours,
+    );
+  }
+
+  static Future<
+    ({
+      Map<String, int> soldes,
+      List<Map<String, dynamic>> mouvements,
+      List<Map<String, dynamic>> retraits,
+      List<Map<String, dynamic>> depenses,
+      List<Map<String, dynamic>> recompenses,
+    })
+  >
+  getTresorerieAdministrateurGroupe(String groupeId) async {
+    final result = await client.rpc(
+      'tresorerie_administrateur_groupe',
+      params: {'p_groupe_id': groupeId},
+    );
+    final soldes = result is Map ? result['soldes'] : null;
+    if (result is! Map ||
+        soldes is! Map ||
+        soldes['ESPECE'] is! num ||
+        soldes['MOMO'] is! num ||
+        const [
+          'mouvements',
+          'retraits',
+          'depenses',
+          'recompenses',
+        ].any((champ) => result[champ] is! List)) {
+      throw const FormatException('Trésorerie du groupe invalide.');
+    }
+    List<Map<String, dynamic>> lignes(String champ) => [
+      for (final ligne in result[champ] as List)
+        Map<String, dynamic>.from(ligne as Map),
+    ];
+    return (
+      soldes: {
+        'ESPECE': (soldes['ESPECE'] as num).toInt(),
+        'MOMO': (soldes['MOMO'] as num).toInt(),
+      },
+      mouvements: lignes('mouvements'),
+      retraits: lignes('retraits'),
+      depenses: lignes('depenses'),
+      recompenses: lignes('recompenses'),
+    );
+  }
+
+  static Future<void> enregistrerMouvementAdministrateurGroupe({
+    required String groupeId,
+    required String cleOperation,
+    required String type,
+    required int montant,
+    String? compteSourceType,
+    String? compteDestType,
+    required String description,
+  }) async {
+    await client.rpc(
+      'enregistrer_mouvement_administrateur_groupe',
+      params: {
+        'p_groupe_id': groupeId,
+        'p_cle_operation': cleOperation,
+        'p_type': type,
+        'p_montant': montant,
+        'p_compte_source_type': compteSourceType,
+        'p_compte_dest_type': compteDestType,
+        'p_description': description,
+      },
+    );
+  }
+
   static Future<List<Map<String, dynamic>>> getMouvementsCa() async {
     return _lirePages((debut, fin) async {
       final result = await client
@@ -2607,6 +2716,13 @@ class Supa {
   static Future<void> refuserDemandeCodeBarres(String demandeId) async {
     await client.rpc(
       'refuser_demande_code_barres',
+      params: {'p_demande_id': demandeId},
+    );
+  }
+
+  static Future<void> confirmerDecisionCodeBarres(String demandeId) async {
+    await client.rpc(
+      'confirmer_decision_code_barres',
       params: {'p_demande_id': demandeId},
     );
   }

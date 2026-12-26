@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:divina_shopping/app.dart';
 import 'package:divina_shopping/article_image.dart';
 import 'package:divina_shopping/commandes_vente.dart';
@@ -77,6 +76,8 @@ class _PartagePubliciteTest extends SharePlatform {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final partage = _PartagePubliciteTest();
+  late SharePlatform anciennePlateforme;
   final photoPubliciteTest = img.Image(width: 64, height: 64);
   img.fill(photoPubliciteTest, color: img.ColorRgb8(90, 120, 160));
   final octetsPhotoPubliciteTest = Uint8List.fromList(
@@ -101,6 +102,7 @@ void main() {
   var nomGestionnaire = 'Test';
   var elementsManquants = <Map<String, dynamic>>[];
   String? cheminPhotoSelectionneePublicite;
+  var lienPublicActif = false;
   final employe = {
     'id': employeId,
     'prenom': 'Alice',
@@ -112,6 +114,8 @@ void main() {
   };
 
   setUpAll(() async {
+    anciennePlateforme = SharePlatform.instance;
+    SharePlatform.instance = partage;
     await Supabase.initialize(
       url: 'https://example.invalid',
       publishableKey: 'test-key',
@@ -312,6 +316,12 @@ void main() {
             response = null;
           case '/rest/v1/rpc/marquer_publicite_exportee':
             response = null;
+          case '/rest/v1/rpc/get_lien_publicite_recu':
+            response = lienPublicActif
+                ? {'actif': true, 'jeton': 'a' * 64}
+                : null;
+          case '/rest/v1/rpc/resume_demandes_publicites':
+            response = [];
           case '/rest/v1/rpc/enregistrer_publicite':
             enregistrements.add(
               jsonDecode(request.body) as Map<String, dynamic>,
@@ -403,6 +413,7 @@ void main() {
   });
 
   setUp(() {
+    partage.params = null;
     photosImportees.clear();
     demandesCodes.clear();
     role = 'PROPRIETAIRE';
@@ -420,8 +431,11 @@ void main() {
     refuserComptage = false;
     codesPublicite = ['A'];
     cheminPhotoSelectionneePublicite = null;
+    lienPublicActif = false;
     GestionEmployes.liste = [];
   });
+
+  tearDownAll(() => SharePlatform.instance = anciennePlateforme);
 
   testWidgets('les articles publicitaires affichent leurs alertes', (
     tester,
@@ -1283,7 +1297,102 @@ void main() {
     expect(find.text('Publier'), findsOneWidget);
   });
 
-  testWidgets('enregistre les photos avec codes-barres dans un seul fichier', (
+  testWidgets('partage les photos sélectionnées ou le lien séparément', (
+    tester,
+  ) async {
+    final anciensProduits = Donnees.produits;
+    final ancienSelecteur = FilePickerPlatform.instance;
+    final enregistreur = _EnregistreurPhotosTest();
+    Donnees.produits = [
+      Produit('A', 'Article A', 900, 2, 'Divers', 400),
+      Produit('B', 'Article B', 900, 2, 'Divers', 400),
+      Produit('C', 'Article hors publicité', 900, 2, 'Divers', 400),
+    ];
+    codesPublicite = ['A', 'B'];
+    cheminPhotoSelectionneePublicite = 'photo-publicite-test.jpg';
+    lienPublicActif = true;
+    FilePickerPlatform.instance = enregistreur;
+    addTearDown(() {
+      Donnees.produits = anciensProduits;
+      FilePickerPlatform.instance = ancienSelecteur;
+    });
+
+    await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Partager'));
+    await tester.pumpAndSettle();
+    expect(find.text('Enregistrer les photos'), findsOneWidget);
+    expect(find.text('Partager les photos'), findsOneWidget);
+    expect(find.text('Partager le lien public'), findsOneWidget);
+    await tester.tap(find.text('Enregistrer les photos'));
+    await tester.pumpAndSettle();
+    expect(enregistreur.nomsFichiers, ['A.jpg', 'B.jpg']);
+    expect(enregistreur.typesMimes, ['image/jpeg', 'image/jpeg']);
+    expect(enregistreur.photos, [
+      photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'A'),
+      photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'B'),
+    ]);
+
+    await tester.tap(find.byTooltip('Partager'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Partager les photos'));
+    await tester.pumpAndSettle();
+    expect(partage.params?.fileNameOverrides, ['A.jpg', 'B.jpg']);
+    expect(partage.params?.files, hasLength(2));
+
+    await tester.tap(find.byTooltip('Partager'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Partager le lien public'));
+    await tester.pumpAndSettle();
+    expect(partage.params?.text, contains('a' * 64));
+    expect(partage.params?.files, isNull);
+  });
+
+  testWidgets('désactive le partage du lien non publié', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Partager'));
+    await tester.pumpAndSettle();
+    final option = tester.widget<ListTile>(
+      find.ancestor(
+        of: find.text('Partager le lien public'),
+        matching: find.byType(ListTile),
+      ),
+    );
+    expect(option.enabled, isFalse);
+    expect(
+      find.text('Publiez la publicité pour activer le lien'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('poste le lien avec un message modifiable', (tester) async {
+    lienPublicActif = true;
+
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: PubliciteEditeurPage(
+          id: 'pub1',
+          nomInitial: 'Sélection',
+          role: 'PROPRIETAIRE',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Poster'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byType(TextFormField),
+      'Découvrez nos nouveautés !',
+    );
+    await tester.tap(find.text('Choisir une application'));
+    await tester.pumpAndSettle();
+    expect(partage.params?.text, contains('Découvrez nos nouveautés !'));
+    expect(partage.params?.text, contains('a' * 64));
+    expect(partage.params?.files, isNull);
+  });
+
+  testWidgets('enregistre séparément les photos avec codes-barres', (
     tester,
   ) async {
     final anciensProduits = Donnees.produits;
@@ -1304,30 +1413,21 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
     await tester.pumpAndSettle();
-    expect(
-      find.byTooltip('Télécharger les photos avec codes-barres'),
-      findsNothing,
-    );
-    await tester.tap(find.text('Publier'));
-    await tester.pumpAndSettle();
-    expect(find.text('Le lien public'), findsOneWidget);
-    await tester.tap(find.text('Les photos de la publicité'));
+    await tester.tap(find.byTooltip('Partager'));
     await tester.pumpAndSettle();
     expect(find.text('Partager les photos'), findsOneWidget);
     await tester.tap(find.text('Enregistrer les photos'));
     await tester.pumpAndSettle();
 
-    expect(enregistreur.nomsFichiers, ['photos-publicite.zip']);
-    expect(enregistreur.typesMimes, ['application/zip']);
-    expect(enregistreur.photos, hasLength(1));
-    final archive = ZipDecoder().decodeBytes(enregistreur.photos.single);
-    expect(archive.files.map((file) => file.name), ['001-A.jpg', '002-B.jpg']);
+    expect(enregistreur.nomsFichiers, ['A.jpg', 'B.jpg']);
+    expect(enregistreur.typesMimes, ['image/jpeg', 'image/jpeg']);
+    expect(enregistreur.photos, hasLength(2));
     expect(
-      archive.files[0].content,
+      enregistreur.photos[0],
       photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'A'),
     );
     expect(
-      archive.files[1].content,
+      enregistreur.photos[1],
       photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'B'),
     );
     expect(find.textContaining('Photos enregistrées : 2.'), findsOneWidget);
@@ -1335,26 +1435,18 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('partage les photos avec codes-barres depuis Publier', (
-    tester,
-  ) async {
+  testWidgets('partage les photos avec codes-barres', (tester) async {
     final anciensProduits = Donnees.produits;
-    final anciennePlateforme = SharePlatform.instance;
-    final partage = _PartagePubliciteTest();
     Donnees.produits = [Produit('A', 'Article test A', 900, 2, 'Divers', 400)];
     cheminPhotoSelectionneePublicite = 'photo-publicite-test.jpg';
-    SharePlatform.instance = partage;
     addTearDown(() {
       Donnees.produits = anciensProduits;
       cheminPhotoSelectionneePublicite = null;
-      SharePlatform.instance = anciennePlateforme;
     });
 
     await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Publier'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Les photos de la publicité'));
+    await tester.tap(find.byTooltip('Partager'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Partager les photos'));
     await tester.pumpAndSettle();
@@ -1384,24 +1476,20 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Voir / Modifier'));
+    await tester.tap(find.text('Modifier'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('PUBLIER (1)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Les photos de la publicité'));
+    await tester.tap(find.byTooltip('Partager'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Enregistrer les photos'));
     await tester.pumpAndSettle();
 
-    expect(enregistreur.nomsFichiers, ['photos-publicite.zip']);
-    final archive = ZipDecoder().decodeBytes(enregistreur.photos.single);
-    expect(archive.files.single.name, '001-A.jpg');
+    expect(enregistreur.nomsFichiers, ['A.jpg']);
     expect(
-      archive.files.single.content,
+      enregistreur.photos.single,
       photoPubliciteAvecCodeBarres(octetsPhotoPubliciteTest, 'A'),
     );
-    expect(enregistrements.single['p_exportee'], isFalse);
-    expect(find.byType(PublicitesPage), findsOneWidget);
+    expect(enregistrements, isEmpty);
+    expect(find.byType(PubliciteEditeurPage), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -1422,18 +1510,16 @@ void main() {
 
     await tester.pumpWidget(const MaterialApp(home: PublicitesPage()));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Voir / Modifier'));
+    await tester.tap(find.text('Modifier'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('PUBLIER (1)'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Les photos de la publicité'));
+    await tester.tap(find.byTooltip('Partager'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Enregistrer les photos'));
     await tester.pumpAndSettle();
 
-    expect(enregistreur.nomsFichiers, ['photos-publicite.zip']);
-    expect(enregistrements.single['p_exportee'], isFalse);
-    expect(find.byType(PublicitesPage), findsOneWidget);
+    expect(enregistreur.nomsFichiers, ['A.jpg']);
+    expect(enregistrements, isEmpty);
+    expect(find.byType(PubliciteEditeurPage), findsOneWidget);
     expect(find.textContaining('Téléchargement lancé : 1.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   }, skip: !kIsWeb);

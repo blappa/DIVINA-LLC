@@ -217,8 +217,6 @@ class _FournisseursPageState extends State<FournisseursPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Fournisseurs'),
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
       ),
       body: chargement
           ? const Center(child: CircularProgressIndicator())

@@ -38,7 +38,6 @@ class NavigationNotifications extends StatefulWidget {
 class _NavigationNotificationsState extends State<NavigationNotifications>
     with WidgetsBindingObserver {
   late final void Function(String) _gestionnaire;
-  final _demandesSignalees = <String>{};
   final _publicitesSignalees = <String>{};
   Timer? _timerDemandes;
   bool _synchronisationDemandesEnCours = false;
@@ -140,34 +139,7 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           !kIsWeb &&
           (defaultTargetPlatform == TargetPlatform.android ||
               defaultTargetPlatform == TargetPlatform.iOS);
-      if (!mobile) {
-        final nouvelles = notifications
-            .where(
-              (n) =>
-                  n['lue_le'] == null && !_demandesSignalees.contains(n['id']),
-            )
-            .toList();
-        if (nouvelles.isNotEmpty) {
-          _demandesSignalees.addAll(nouvelles.map((n) => n['id'] as String));
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                '${nouvelles.length} demande(s) de code-barres non lue(s).',
-              ),
-              action: SnackBarAction(
-                label: 'VOIR',
-                onPressed: () => Navigator.of(context).push<void>(
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        NotificationsDemandesCodeBarresPage(role: widget.role),
-                  ),
-                ),
-              ),
-            ),
-          );
-        }
-        return;
-      }
+      if (!mobile) return;
       for (final notification in notifications) {
         if (!mounted) return;
         if (notification['notifie_le'] != null ||

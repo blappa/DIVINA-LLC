@@ -579,8 +579,6 @@ class _PromotionsPageState extends State<PromotionsPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('PROMOTIONS'),
-        backgroundColor: const Color(0xFF2D343C),
-        foregroundColor: Colors.white,
         actions: [
           IconButton(
             tooltip: 'Actualiser',

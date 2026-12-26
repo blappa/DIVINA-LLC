@@ -364,8 +364,6 @@ class _NotificationsEmployePageState extends State<NotificationsEmployePage> {
     backgroundColor: fond,
     appBar: AppBar(
       title: Text('ÉTIQUETTES À IMPRIMER · ${widget.role}'),
-      backgroundColor: bleuNuit,
-      foregroundColor: Colors.white,
     ),
     body: _chargement
         ? const Center(child: CircularProgressIndicator())
