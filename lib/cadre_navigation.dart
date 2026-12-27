@@ -18,6 +18,13 @@ class CadreNavigation extends StatefulWidget {
   static bool menuFixe(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= 1000;
 
+  /// Actualise la copie du menu lorsque la page initiale change ses entrées.
+  static void actualiserMenu(BuildContext context) {
+    context
+        .getInheritedWidgetOfExactType<_CadreNavigationScope>()
+        ?.actualiserMenu();
+  }
+
   /// Referme le menu latéral après un choix. Un menu fixe reste ouvert.
   static void fermerMenu(BuildContext context, {required bool dansCadre}) {
     final cadre = context
@@ -45,6 +52,12 @@ class _CadreNavigationState extends State<CadreNavigation> {
   final _cleTableau = GlobalKey<ScaffoldState>();
   final _navigation = GlobalKey<NavigatorState>();
 
+  void _actualiserMenu() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -63,6 +76,7 @@ class _CadreNavigationState extends State<CadreNavigation> {
     return _CadreNavigationScope(
       menuFixe: fixe,
       navigationKey: _navigation,
+      actualiserMenu: _actualiserMenu,
       child: Scaffold(
         key: _cleCadre,
         appBar: widget.barre,
@@ -110,11 +124,13 @@ class _CadreNavigationScope extends InheritedWidget {
   const _CadreNavigationScope({
     required this.menuFixe,
     required this.navigationKey,
+    required this.actualiserMenu,
     required super.child,
   });
 
   final bool menuFixe;
   final GlobalKey<NavigatorState> navigationKey;
+  final VoidCallback actualiserMenu;
 
   @override
   bool updateShouldNotify(_CadreNavigationScope oldWidget) => false;

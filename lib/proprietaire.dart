@@ -179,6 +179,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       final actif = accessibles.isNotEmpty;
       if (mounted && _immobilierActif != actif) {
         setState(() => _immobilierActif = actif);
+        CadreNavigation.actualiserMenu(context);
       }
     } catch (_) {}
   }
@@ -1637,9 +1638,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => SimulationObjectifPage(
-              administrateur: widget.administrateur,
-            ),
+            builder: (_) =>
+                SimulationObjectifPage(administrateur: widget.administrateur),
           ),
         );
         return;

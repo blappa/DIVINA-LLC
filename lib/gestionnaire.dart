@@ -91,6 +91,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
       final disponible = accessibles.any((row) => row['actif_module'] == true);
       if (_immobilierDisponible != disponible) {
         setState(() => _immobilierDisponible = disponible);
+        CadreNavigation.actualiserMenu(context);
       }
     } catch (_) {
       // Garder le dernier état confirmé et réessayer au prochain cycle.
