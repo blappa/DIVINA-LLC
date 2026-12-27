@@ -4335,6 +4335,7 @@ class Supa {
       'immobilier_logements',
       'immobilier_locataires',
       'immobilier_contrats',
+      'immobilier_v_contrats_resume',
       'immobilier_echeances',
       'immobilier_v_echeances',
       'immobilier_factures',
