@@ -34,12 +34,15 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   List<Map<String, dynamic>> _gestionnairesImmobilier = [];
   String? _gestionnaireImmobilierEnCours;
   bool _moduleImmobilierActif = false;
+  bool _proprietaireActif = false;
+  bool _affiliationActive = false;
   PdfPageFormat? _formatEtiquette;
   var _formatKey = GlobalKey<FormulaireFormatEtiquettesState>();
   final _validationKey = GlobalKey<FormulaireValidationVentesState>();
 
   final _tauxUsdCtrl = TextEditingController();
   final _coefficientVenteCtrl = TextEditingController();
+  final _tauxAffiliationCtrl = TextEditingController(text: '0');
 
   @override
   void initState() {
@@ -56,6 +59,10 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       try {
         final employe = await Supa.getEmployeConnecte();
         if (employe?.role == 'PROPRIETAIRE') {
+          _proprietaireActif = true;
+          final configuration = await Supa.getConfigurationAffiliation();
+          _affiliationActive = configuration['actif'] == true;
+          _tauxAffiliationCtrl.text = configuration['taux']?.toString() ?? '0';
           final accessibles =
               await Supa.getImmobilierProprietairesAccessibles();
           _moduleImmobilierActif = accessibles.any(
@@ -242,6 +249,21 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       }
       await _validationKey.currentState?.enregistrer();
 
+      if (_proprietaireActif) {
+        final tauxAffiliation = double.tryParse(
+          _tauxAffiliationCtrl.text.trim().replaceAll(',', '.'),
+        );
+        if (tauxAffiliation == null ||
+            tauxAffiliation < 0 ||
+            tauxAffiliation > 100) {
+          throw StateError('Le taux de commission doit être entre 0 et 100 %.');
+        }
+        await Supa.definirConfigurationAffiliation(
+          actif: _affiliationActive,
+          taux: tauxAffiliation,
+        );
+      }
+
       if (taux != null) {
         if (coefficient != null) {
           await _actualiserPrixEtEnregistrerCoefficient(taux, coefficient);
@@ -352,6 +374,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   void dispose() {
     _tauxUsdCtrl.dispose();
     _coefficientVenteCtrl.dispose();
+    _tauxAffiliationCtrl.dispose();
     super.dispose();
   }
 
@@ -461,6 +484,41 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                       ],
                       // Réglages propres à un groupe : absents pour l'administrateur.
                       if (!widget.administrateur) ...[
+                        if (_proprietaireActif) ...[
+                          _sectionFormulaire(
+                            titre: 'Commissions d’affiliation',
+                            icone: Icons.campaign_outlined,
+                            enfants: [
+                              SwitchListTile.adaptive(
+                                contentPadding: EdgeInsets.zero,
+                                value: _affiliationActive,
+                                title: const Text('Activer les liens affiliés'),
+                                subtitle: const Text(
+                                  'Les affiliés pourront partager les publicités et consulter leurs commissions.',
+                                ),
+                                onChanged: (value) =>
+                                    setState(() => _affiliationActive = value),
+                              ),
+                              const SizedBox(height: 8),
+                              TextField(
+                                controller: _tauxAffiliationCtrl,
+                                enabled: _affiliationActive,
+                                keyboardType:
+                                    const TextInputType.numberWithOptions(
+                                      decimal: true,
+                                    ),
+                                decoration: const InputDecoration(
+                                  labelText: 'Pourcentage de commission',
+                                  suffixText: '%',
+                                  helperText:
+                                      'Calculé sur le montant payé, livraison comprise.',
+                                  border: OutlineInputBorder(),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                         _sectionFormulaire(
                           titre: 'Validation des ventes & Permissions',
                           icone: Icons.verified_user_outlined,

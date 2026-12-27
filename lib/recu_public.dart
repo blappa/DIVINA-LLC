@@ -19,9 +19,22 @@ import 'supabase_service.dart';
 import 'whatsapp.dart';
 
 class RecuPublicPage extends StatefulWidget {
-  const RecuPublicPage({super.key, required this.jeton});
+  const RecuPublicPage({
+    super.key,
+    required this.jeton,
+    this.codeAffiliation,
+    this.jetonAccesAffiliation,
+    this.telephoneAffiliateur,
+    this.commissionDisponible = 0,
+    this.achatPourSoi = false,
+  });
 
   final String jeton;
+  final String? codeAffiliation;
+  final String? jetonAccesAffiliation;
+  final String? telephoneAffiliateur;
+  final int commissionDisponible;
+  final bool achatPourSoi;
 
   @override
   State<RecuPublicPage> createState() => _RecuPublicPageState();
@@ -41,6 +54,7 @@ class _Article {
     required this.prixInitial,
     required this.remise,
     required this.photos,
+    required this.codeBarres,
     this.selection = false,
   });
 
@@ -50,6 +64,7 @@ class _Article {
   final int prixInitial;
   final double remise;
   final List<_Photo> photos;
+  final String codeBarres;
 
   /// Article choisi lors de la création de la publicité.
   final bool selection;
@@ -61,6 +76,7 @@ class _Article {
     final initial = json['prix_initial'];
     final remise = json['remise_pourcentage'];
     final donneesPhotos = json['photos'];
+    final codeBarres = json['code_barres'];
     if (id is! String ||
         id.isEmpty ||
         nom is! String ||
@@ -72,6 +88,8 @@ class _Article {
         remise is! num ||
         remise < 0 ||
         remise > 100 ||
+        codeBarres is! String ||
+        codeBarres.trim().isEmpty ||
         donneesPhotos is! List ||
         donneesPhotos.isEmpty) {
       throw const FormatException('Article public invalide.');
@@ -96,6 +114,7 @@ class _Article {
       prixInitial: initial,
       remise: remise.toDouble(),
       photos: photos,
+      codeBarres: codeBarres,
       selection: json['selection'] == true,
     );
   }
@@ -109,7 +128,7 @@ class _Selection {
   String? taille;
 }
 
-const _tailles = ['S', 'M', 'L', 'X', 'XL', '2XL', '3XL', '4XL', '5XL'];
+const _tailles = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL'];
 const _accent = Color(0xFF8A2452);
 
 Widget _image(String? url, {double? height, BoxFit fit = BoxFit.cover}) =>
@@ -140,6 +159,8 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
   bool _rafraichissement = false;
   String? _erreurPhotos;
   Timer? _timerPhotos;
+  Timer? _timerMessagesAffiliation;
+  int _messageAffiliation = 0;
   DateTime? _dernierRafraichissement;
   int _page = 0;
 
@@ -159,11 +180,19 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
         unawaited(_rafraichirPhotos());
       }
     });
+    if (widget.codeAffiliation != null) {
+      _timerMessagesAffiliation = Timer.periodic(const Duration(seconds: 5), (
+        _,
+      ) {
+        if (mounted) setState(() => _messageAffiliation++);
+      });
+    }
   }
 
   @override
   void dispose() {
     _timerPhotos?.cancel();
+    _timerMessagesAffiliation?.cancel();
     super.dispose();
   }
 
@@ -318,6 +347,7 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
           selectionMultipleCommande: true,
           confirmerSelectionCommande: true,
           selectionPubliqueInitiale: initiales,
+          codeBarresPublic: article.codeBarres,
         ),
       ),
     );
@@ -368,6 +398,10 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
       final confirmation = await Supa.requeteRecuPublic({
         'action': 'envoyer',
         'jeton': widget.jeton,
+        if (widget.codeAffiliation != null)
+          'code_affiliation': widget.codeAffiliation,
+        if (widget.jetonAccesAffiliation != null)
+          'jeton_acces_affiliation': widget.jetonAccesAffiliation,
         ...envoi,
       });
       if (confirmation['reference'] is! String ||
@@ -411,6 +445,12 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
         ),
       );
     } catch (error) {
+      if (error.toString().toLowerCase().contains(
+        'commission disponible insuffisante',
+      )) {
+        await _stockage.delete(key: _cleStockage);
+        _envoiEnAttente = null;
+      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Envoi non confirmé : ${texteErreur(error)}')),
@@ -423,14 +463,19 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
 
   /// Récapitulatif avant confirmation. Un lien de publicité demande le contact ;
   /// le client d'un reçu est déjà identifié. Retourne null si annulé.
-  Future<Map<String, String>?> _ouvrirPanier() async {
+  Future<Map<String, dynamic>?> _ouvrirPanier() async {
     final formulaire = GlobalKey<FormState>();
     final publicite = _recu?['type'] == 'publicite';
     final client = TextEditingController();
     final telephone = TextEditingController();
     final note = TextEditingController();
+    final commission = TextEditingController(text: '0');
+    if (widget.achatPourSoi) {
+      telephone.text = widget.telephoneAffiliateur ?? '';
+      client.text = 'Affilié';
+    }
     try {
-      return await showModalBottomSheet<Map<String, String>>(
+      return await showModalBottomSheet<Map<String, dynamic>>(
         context: context,
         isScrollControlled: true,
         useSafeArea: true,
@@ -474,6 +519,55 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
                           fontSize: 17,
                         ),
                       ),
+                      if (widget.jetonAccesAffiliation != null) ...[
+                        const SizedBox(height: 8),
+                        Card(
+                          color: const Color(0xFFF2F8F3),
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Commission disponible : '
+                                  '${widget.commissionDisponible} FCFA',
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                const Text(
+                                  'Saisissez le montant à appliquer. Il sera '
+                                  'réservé dès la confirmation ; le solde suivra '
+                                  'le paiement habituel.',
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        TextFormField(
+                          controller: commission,
+                          maxLength: 10,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Commission à utiliser (FCFA)',
+                            helperText: 'Saisissez 0 pour ne pas en utiliser.',
+                          ),
+                          validator: (value) {
+                            final montant = int.tryParse(value?.trim() ?? '');
+                            if (montant == null || montant < 0) {
+                              return 'Saisissez un montant valide.';
+                            }
+                            if (montant > widget.commissionDisponible) {
+                              return 'Le montant dépasse la commission disponible.';
+                            }
+                            if (montant > total) {
+                              return 'Le montant dépasse le total des articles.';
+                            }
+                            return null;
+                          },
+                        ),
+                      ],
                       if (publicite) ...[
                         TextFormField(
                           controller: telephone,
@@ -516,12 +610,16 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
                                     true) {
                                   return;
                                 }
-                                Navigator.pop(context, <String, String>{
+                                Navigator.pop(context, <String, dynamic>{
                                   if (publicite) ...{
                                     'client': client.text.trim(),
                                     'telephone': telephone.text.trim(),
                                     'note': note.text.trim(),
                                   },
+                                  if (widget.jetonAccesAffiliation != null)
+                                    'commission_montant': int.parse(
+                                      commission.text.trim(),
+                                    ),
                                 });
                               },
                         child: const Text('Confirmer'),
@@ -542,6 +640,7 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
       client.dispose();
       telephone.dispose();
       note.dispose();
+      commission.dispose();
     }
   }
 
@@ -887,6 +986,70 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
     );
   }
 
+  Widget _banniereAffiliation() {
+    const messages = [
+      'On gère ça vite hein ! Choisis ton article et passe ta commande.',
+      'Un coup de cœur ? Réserve-le maintenant, ça peut vite partir.',
+      'Petit prix, grand style : découvre les articles et envoie ta commande.',
+      'Tu es à deux clics de ton prochain look. On attend ta commande !',
+    ];
+    final message = messages[_messageAffiliation % messages.length];
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        gradient: const LinearGradient(
+          colors: [Color(0xFFFFF0D9), Color(0xFFFFE3E8)],
+        ),
+        border: Border.all(color: const Color(0xFFF3C3CB)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.bolt_rounded, color: Color(0xFFB42335), size: 25),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'LE BON PLAN DU MOMENT',
+                  style: TextStyle(
+                    color: Color(0xFF9F2336),
+                    fontWeight: FontWeight.w900,
+                    fontSize: 11,
+                    letterSpacing: .7,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 400),
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: const Offset(0, .12),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: Text(
+                    message,
+                    key: ValueKey(_messageAffiliation),
+                    style: const TextStyle(
+                      color: Color(0xFF4B2630),
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final erreurInitiale = _erreur != null && _recu == null;
@@ -925,6 +1088,10 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _enTete(),
+                        if (widget.codeAffiliation != null) ...[
+                          const SizedBox(height: 10),
+                          _banniereAffiliation(),
+                        ],
                         const SizedBox(height: 12),
                         if (_erreur != null)
                           Text(
@@ -1326,10 +1493,10 @@ class _BanniereState extends State<_Banniere> {
         .toList();
     final article = vedettes[_index % vedettes.length];
     final messages = [
-      if (widget.promotion) '🔥 Promotions en cours : profitez-en !',
-      '✨ Nouveautés disponibles en boutique',
-      '💬 Commandez en quelques clics, nous vous rappelons',
-      '🎀 Choisissez vos styles et vos tailles préférés',
+      if (widget.promotion) '🔥 Promotions en cours : les prix doux sont là !',
+      '✨ Mon frère, ma sœur, viens choisir ton coup de cœur.',
+      '💬 Commande en quelques clics, la boutique te répond rapidement.',
+      '🎀 Choisis ton style et ta taille avant que ça ne file.',
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -489,6 +489,7 @@ class PublicitesPage extends StatefulWidget {
 class _PublicitesPageState extends State<PublicitesPage> {
   bool _chargement = true;
   bool _occupe = false;
+  bool _afficherArchives = false;
   String? _erreur;
   List<Map<String, dynamic>> _publicites = [];
   Map<String, Map<String, dynamic>> _resume = {};
@@ -497,6 +498,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
   Timer? _timerResume;
   String? _userId;
   String? _userRole;
+  bool _affiliationActive = false;
 
   @override
   void initState() {
@@ -578,6 +580,14 @@ class _PublicitesPageState extends State<PublicitesPage> {
       }
       _userId = employe.id;
       _userRole = employe.role;
+      if (employe.role == 'PROPRIETAIRE') {
+        try {
+          final configuration = await Supa.getConfigurationAffiliation();
+          _affiliationActive = configuration['actif'] == true;
+        } catch (error) {
+          debugPrint('Configuration des affiliés indisponible : $error');
+        }
+      }
       await _charger();
     } catch (error) {
       if (!mounted) return;
@@ -591,7 +601,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
   Future<void> _charger() async {
     unawaited(_chargerResume());
     try {
-      final publicites = await Supa.getPublicites();
+      final publicites = await Supa.getPublicites(archives: _afficherArchives);
       if (!mounted) return;
       setState(() {
         _publicites = publicites;
@@ -789,7 +799,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
         title: const Text('Supprimer la publicité ?'),
         content: Text(
           '${_titre(publicite)}\n\nLes commandes et catalogues liés seront '
-          'conservés, mais ne seront plus associés à cette publicité.',
+          'conservés, mais ne seront plus associés à cette publicité. Les demandes clients et les liens publics associés seront supprimés.',
         ),
         actions: [
           TextButton(
@@ -821,6 +831,66 @@ class _PublicitesPageState extends State<PublicitesPage> {
     }
   }
 
+  Future<void> _definirArchive(
+    Map<String, dynamic> publicite, {
+    required bool archive,
+  }) async {
+    final action = archive ? 'archiver' : 'restaurer';
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          archive ? 'Archiver la publicité ?' : 'Restaurer la publicité ?',
+        ),
+        content: Text(
+          archive
+              ? '« ${_titre(publicite)} » sera déplacée dans les archives.'
+              : '« ${_titre(publicite)} » réapparaîtra dans les publicités actives.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(archive ? 'ARCHIVER' : 'RESTAURER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return;
+    setState(() => _occupe = true);
+    try {
+      await Supa.definirArchivePublicite(
+        publicite['id'].toString(),
+        archive: archive,
+      );
+      await _charger();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              archive ? 'Publicité archivée.' : 'Publicité restaurée.',
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '${action[0].toUpperCase()}${action.substring(1)} impossible : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _occupe = false);
+    }
+  }
+
   /// La publicité visée par une notification apparaît en premier.
   List<Map<String, dynamic>> get _publicitesTriees => [
     ..._publicites.where((p) => p['id'].toString() == _surbrillance),
@@ -839,7 +909,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
       appBar: AppBar(
         title: const Text('Publicité'),
         actions: [
-          if (desktop && (_chargement || _erreur != null))
+          if (desktop && !_afficherArchives && (_chargement || _erreur != null))
             TextButton.icon(
               onPressed: _occupe ? null : _ouvrirEditeur,
               icon: const Icon(Icons.add),
@@ -847,7 +917,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
             ),
         ],
       ),
-      floatingActionButton: desktop ? null : creer,
+      floatingActionButton: desktop || _afficherArchives ? null : creer,
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
           : _erreur != null
@@ -863,15 +933,41 @@ class _PublicitesPageState extends State<PublicitesPage> {
                     if (index == 0) {
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: Row(
+                        child: Wrap(
+                          spacing: 10,
+                          runSpacing: 8,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          alignment: WrapAlignment.spaceBetween,
                           children: [
-                            const Expanded(
-                              child: Text(
-                                'HISTORIQUE',
-                                style: TextStyle(fontWeight: FontWeight.bold),
-                              ),
+                            const Text(
+                              'PUBLICITÉS',
+                              style: TextStyle(fontWeight: FontWeight.bold),
                             ),
-                            if (desktop)
+                            SegmentedButton<bool>(
+                              segments: const [
+                                ButtonSegment<bool>(
+                                  value: false,
+                                  label: Text('Actives'),
+                                  icon: Icon(Icons.campaign_outlined),
+                                ),
+                                ButtonSegment<bool>(
+                                  value: true,
+                                  label: Text('Archives'),
+                                  icon: Icon(Icons.archive_outlined),
+                                ),
+                              ],
+                              selected: {_afficherArchives},
+                              onSelectionChanged: _occupe
+                                  ? null
+                                  : (selection) {
+                                      setState(() {
+                                        _afficherArchives = selection.single;
+                                        _chargement = true;
+                                      });
+                                      unawaited(_charger());
+                                    },
+                            ),
+                            if (desktop && !_afficherArchives)
                               FilledButton.icon(
                                 onPressed: _occupe ? null : _ouvrirEditeur,
                                 icon: const Icon(Icons.add),
@@ -882,8 +978,10 @@ class _PublicitesPageState extends State<PublicitesPage> {
                       );
                     }
                     if (_publicites.isEmpty) {
-                      return const CadreListeVide(
-                        'Aucune publicité. Créez-en une.',
+                      return CadreListeVide(
+                        _afficherArchives
+                            ? 'Aucune publicité archivée.'
+                            : 'Aucune publicité. Créez-en une.',
                       );
                     }
                     final publicite = _publicitesTriees[index - 1];
@@ -891,6 +989,8 @@ class _PublicitesPageState extends State<PublicitesPage> {
                     return _CartePublicite(
                       key: ValueKey(publicite['id']),
                       publicite: publicite,
+                      archivee: _afficherArchives,
+                      affiliationActive: _affiliationActive,
                       userRole: _userRole,
                       userId: _userId,
                       occupe: _occupe,
@@ -903,6 +1003,7 @@ class _PublicitesPageState extends State<PublicitesPage> {
                       onPublier: _publier,
                       onPartager: _partager,
                       onSupprimer: _supprimer,
+                      onDefinirArchive: _definirArchive,
                       onOuvrirEditeur: _ouvrirEditeur,
                     );
                   },
@@ -917,6 +1018,8 @@ class _CartePublicite extends StatefulWidget {
   const _CartePublicite({
     super.key,
     required this.publicite,
+    required this.archivee,
+    required this.affiliationActive,
     required this.userRole,
     required this.userId,
     required this.occupe,
@@ -929,10 +1032,13 @@ class _CartePublicite extends StatefulWidget {
     required this.onPublier,
     required this.onPartager,
     required this.onSupprimer,
+    required this.onDefinirArchive,
     required this.onOuvrirEditeur,
   });
 
   final Map<String, dynamic> publicite;
+  final bool archivee;
+  final bool affiliationActive;
   final String? userRole;
   final String? userId;
   final bool occupe;
@@ -945,6 +1051,8 @@ class _CartePublicite extends StatefulWidget {
   final Future<void> Function(Map<String, dynamic>) onPublier;
   final Future<void> Function(Map<String, dynamic>, String?) onPartager;
   final Future<void> Function(Map<String, dynamic>) onSupprimer;
+  final Future<void> Function(Map<String, dynamic>, {required bool archive})
+  onDefinirArchive;
   final Future<void> Function([Map<String, dynamic>?, String?]) onOuvrirEditeur;
 
   @override
@@ -960,6 +1068,9 @@ class _CartePubliciteState extends State<_CartePublicite> {
   String? _erreur;
   int _version = 0;
   bool _action = false;
+  bool? _peutSupprimer;
+  bool _affiliationsOuvertes = false;
+  List<Map<String, dynamic>>? _affiliations;
 
   String get _id => widget.publicite['id'].toString();
 
@@ -975,7 +1086,8 @@ class _CartePubliciteState extends State<_CartePublicite> {
     if (widget.surbrillance && !oldWidget.surbrillance) {
       _ouvert = true;
       _charger();
-    } else if (oldWidget.publicite != widget.publicite) {
+    } else if (oldWidget.publicite != widget.publicite ||
+        oldWidget.archivee != widget.archivee) {
       _charger();
     } else if (oldWidget.revisionResume != widget.revisionResume) {
       unawaited(_chargerDemandes(_version));
@@ -987,6 +1099,23 @@ class _CartePubliciteState extends State<_CartePublicite> {
     unawaited(_chargerDemandes(version));
     unawaited(_chargerVentes(version));
     unawaited(_chargerLien(version));
+    if (widget.archivee) unawaited(_verifierSuppression(version));
+  }
+
+  Future<void> _verifierSuppression(int version) async {
+    try {
+      final autorisee = await Supa.publiciteSuppressionAutorisee(_id);
+      if (mounted && version == _version) {
+        setState(() => _peutSupprimer = autorisee);
+      }
+    } catch (error) {
+      if (mounted && version == _version) {
+        setState(() {
+          _peutSupprimer = false;
+          _erreur = texteErreur(error);
+        });
+      }
+    }
   }
 
   Future<void> _chargerDemandes(int version) async {
@@ -1006,6 +1135,13 @@ class _CartePubliciteState extends State<_CartePublicite> {
     try {
       if (_ouvert) {
         final commandes = await _commandesPublicite(_id);
+        if (widget.userRole == 'PROPRIETAIRE') {
+          final affiliations = await Supa.getCommissionsCommandesPublicite(_id);
+          for (final commande in commandes) {
+            final details = affiliations[commande['id']?.toString()];
+            if (details != null) commande['affiliation'] = details;
+          }
+        }
         if (mounted && version == _version) {
           setState(() {
             _commandes = commandes;
@@ -1026,6 +1162,216 @@ class _CartePubliciteState extends State<_CartePublicite> {
         setState(() => _erreur = texteErreur(error));
       }
     }
+  }
+
+  Future<void> _chargerAffiliations() async {
+    try {
+      final result = await Supa.getAffiliationsPublicite(_id);
+      if (mounted) setState(() => _affiliations = result);
+    } catch (error) {
+      if (mounted) setState(() => _erreur = texteErreur(error));
+    }
+  }
+
+  Future<void> _copierInvitationAffiliation() async {
+    if (_action || widget.archivee || !widget.affiliationActive) return;
+    setState(() => _action = true);
+    try {
+      if (_lien == null || _lien?['jeton'] is! String) {
+        throw StateError('Publiez d’abord le lien de cette publicité.');
+      }
+      final jeton = await Supa.creerInvitationAffiliationPublicite(_id);
+      final invitation = lienInvitationAffiliation(jeton).toString();
+      await Clipboard.setData(ClipboardData(text: invitation));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Lien d’inscription affilié copié. À usage unique.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible de créer le lien : ${texteErreur(error)}'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _action = false);
+    }
+  }
+
+  Future<void> _payerAffiliation(Map<String, dynamic> affiliation) async {
+    final id = affiliation['id']?.toString();
+    if (id == null || _action) return;
+    final restant = (affiliation['commission_restante'] as num?)?.toInt() ?? 0;
+    if (restant <= 0) return;
+    final montantController = TextEditingController(text: '$restant');
+    String? erreurMontant;
+    final resultat = await showDialog<({String mode, int montant})>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          void confirmer(String mode) {
+            final montant = int.tryParse(montantController.text.trim());
+            if (montant == null || montant <= 0 || montant > restant) {
+              setDialogState(
+                () => erreurMontant =
+                    'Saisissez un montant entre 1 et $restant FCFA.',
+              );
+              return;
+            }
+            Navigator.pop(context, (mode: mode, montant: montant));
+          }
+
+          return AlertDialog(
+            title: const Text('Régler la commission'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Reste à payer : $restant FCFA à ${affiliation['telephone'] ?? 'l’affilié'}.',
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: montantController,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'Montant à verser (FCFA)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (erreurMontant != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    erreurMontant!,
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('ANNULER'),
+              ),
+              TextButton(
+                onPressed: () => confirmer('ESPECE'),
+                child: const Text('ESPÈCES'),
+              ),
+              FilledButton(
+                onPressed: () => confirmer('MOMO'),
+                child: const Text('MOMO'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    montantController.dispose();
+    if (resultat == null || !mounted) return;
+    setState(() => _action = true);
+    try {
+      await Supa.payerCommissionAffiliation(
+        affiliationId: id,
+        modeRetrait: resultat.mode,
+        montant: resultat.montant,
+      );
+      await _chargerAffiliations();
+      await _chargerVentes(_version);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Versement enregistré en trésorerie.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Paiement impossible : ${texteErreur(error)}'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _action = false);
+    }
+  }
+
+  Widget _blocAffiliation(Map<String, dynamic> affiliation) {
+    final telephone = affiliation['telephone']?.toString() ?? '';
+    final jetonAcces = affiliation['jeton_acces']?.toString();
+    final code = affiliation['code']?.toString() ?? '';
+    final lienEspace = jetonAcces == null
+        ? null
+        : lienCommissionAffiliation(jetonAcces).toString();
+    final reste = (affiliation['commission_restante'] as num?)?.toInt() ?? 0;
+    return Container(
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8F7FC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE3DDF2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Code $code',
+                  style: const TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              Text(
+                '${affiliation['commandes_placees'] ?? 0} placées · '
+                '${affiliation['commandes_vendues'] ?? 0} vendues',
+              ),
+            ],
+          ),
+          TextButton.icon(
+            onPressed: lienWhatsApp(telephone) == null
+                ? null
+                : () => ecrireSurWhatsApp(
+                    context,
+                    telephone,
+                    message:
+                        'Bonjour, votre affiliation DIVINA LLC ($code) compte ${affiliation['commandes_vendues'] ?? 0} commande(s) livrée(s).',
+                  ),
+            icon: const Icon(Icons.chat, color: Color(0xFF25D366)),
+            label: Text(
+              telephone.isEmpty ? 'Téléphone indisponible' : telephone,
+            ),
+          ),
+          Text(
+            'Commission gagnée : ${affiliation['commission_initiale'] ?? 0} FCFA · '
+            'payée : ${affiliation['commission_payee'] ?? 0} FCFA · reste : $reste FCFA',
+            style: const TextStyle(fontSize: 12),
+          ),
+          if (lienEspace != null)
+            TextButton.icon(
+              onPressed: () => _copierLien(context, lienEspace),
+              icon: const Icon(Icons.dashboard_outlined, size: 16),
+              label: Text('Accès affilié · $code · $telephone'),
+            ),
+          if (reste > 0)
+            Align(
+              alignment: Alignment.centerRight,
+              child: OutlinedButton.icon(
+                onPressed: _action
+                    ? null
+                    : () => _payerAffiliation(affiliation),
+                icon: const Icon(Icons.payments_outlined, size: 17),
+                label: const Text('Payer la commission'),
+              ),
+            ),
+        ],
+      ),
+    );
   }
 
   Future<void> _chargerLien(int version) async {
@@ -1151,19 +1497,27 @@ class _CartePubliciteState extends State<_CartePublicite> {
     Object? telephone,
     Object? date,
     required Widget etiquette,
-  }) => Wrap(
-    spacing: 10,
-    runSpacing: 4,
-    crossAxisAlignment: WrapCrossAlignment.center,
+    Widget? details,
+  }) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Text(reference, style: const TextStyle(fontWeight: FontWeight.w700)),
-      if ((client?.toString() ?? '').isNotEmpty) Text(client.toString()),
-      if ((telephone?.toString() ?? '').isNotEmpty) Text(telephone.toString()),
-      Text(
-        _date(date),
-        style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+      Wrap(
+        spacing: 10,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Text(reference, style: const TextStyle(fontWeight: FontWeight.w700)),
+          if ((client?.toString() ?? '').isNotEmpty) Text(client.toString()),
+          if ((telephone?.toString() ?? '').isNotEmpty)
+            Text(telephone.toString()),
+          Text(
+            _date(date),
+            style: TextStyle(color: Colors.grey.shade600, fontSize: 12),
+          ),
+          etiquette,
+        ],
       ),
-      etiquette,
+      if (details != null) ...[const SizedBox(height: 6), details],
     ],
   );
 
@@ -1263,6 +1617,63 @@ class _CartePubliciteState extends State<_CartePublicite> {
     );
   }
 
+  Widget _detailsCommissionCommande(Map<String, dynamic> affiliation) {
+    final telephone = affiliation['telephone']?.toString() ?? '';
+    final code = affiliation['code']?.toString() ?? '';
+    final jeton = affiliation['jeton_public']?.toString();
+    final jetonAcces = affiliation['jeton_acces']?.toString();
+    final lienEspace = jetonAcces == null
+        ? null
+        : lienCommissionAffiliation(jetonAcces).toString();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextButton.icon(
+          onPressed: lienWhatsApp(telephone) == null
+              ? null
+              : () => ecrireSurWhatsApp(
+                  context,
+                  telephone,
+                  message:
+                      'Bonjour, au sujet de votre affiliation DIVINA LLC ($code).',
+                ),
+          icon: const Icon(Icons.chat, color: Color(0xFF25D366)),
+          label: Text(telephone.isEmpty ? 'Affilié' : telephone),
+        ),
+        Wrap(
+          spacing: 10,
+          runSpacing: 4,
+          children: [
+            Text('Code affiliation : $code'),
+            Text(
+              'Commission : ${affiliation['commission'] ?? 0} FCFA'
+              '${affiliation['commission_active'] == true ? '' : ' · en attente de livraison'}',
+            ),
+            Text('Déjà payée : ${affiliation['commission_payee'] ?? 0} FCFA'),
+          ],
+        ),
+        Wrap(
+          spacing: 4,
+          children: [
+            if (lienEspace != null)
+              TextButton.icon(
+                onPressed: () => _copierLien(context, lienEspace),
+                icon: const Icon(Icons.dashboard_outlined, size: 16),
+                label: const Text('Espace affilié'),
+              ),
+            if (jeton != null)
+              TextButton.icon(
+                onPressed: () =>
+                    _copierLien(context, lienRecuPublic(jeton).toString()),
+                icon: const Icon(Icons.campaign_outlined, size: 16),
+                label: const Text('Publicité'),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _vente(Map<String, dynamic> commande) => _cadreCommande(
     onTap: () => _ouvrirCommandePublicite(context, commande['id'].toString()),
     child: _enteteCommande(
@@ -1270,6 +1681,11 @@ class _CartePubliciteState extends State<_CartePublicite> {
       client: commande['client_nom'],
       telephone: commande['client_telephone'],
       date: commande['cree_le'],
+      details: commande['affiliation'] is Map
+          ? _detailsCommissionCommande(
+              Map<String, dynamic>.from(commande['affiliation'] as Map),
+            )
+          : null,
       etiquette: _etiquette(
         '${commande['statut'] ?? '?'} · ${commande['total'] ?? 0} FCFA',
         switch (commande['statut']) {
@@ -1320,7 +1736,9 @@ class _CartePubliciteState extends State<_CartePublicite> {
               children: [
                 Expanded(
                   child: InkWell(
-                    onTap: () => widget.onOuvrirEditeur(publicite),
+                    onTap: widget.archivee
+                        ? null
+                        : () => widget.onOuvrirEditeur(publicite),
                     child: Text(
                       nom.isEmpty ? '(Publicité sans titre)' : nom,
                       style: Theme.of(context).textTheme.titleLarge?.copyWith(
@@ -1368,7 +1786,7 @@ class _CartePubliciteState extends State<_CartePublicite> {
             ),
             if (_erreur != null)
               Text(_erreur!, style: const TextStyle(color: rougeC)),
-            if (adresse != null)
+            if (adresse != null && !widget.archivee)
               Row(
                 children: [
                   const Icon(Icons.link, size: 18),
@@ -1386,6 +1804,15 @@ class _CartePubliciteState extends State<_CartePublicite> {
                     onPressed: () => _copierLien(context, adresse),
                     icon: const Icon(Icons.copy),
                   ),
+                  if (widget.userRole == 'PROPRIETAIRE' &&
+                      widget.affiliationActive)
+                    IconButton(
+                      tooltip: 'Créer une invitation affiliée',
+                      onPressed: widget.occupe
+                          ? null
+                          : _copierInvitationAffiliation,
+                      icon: const Icon(Icons.person_add_alt_1),
+                    ),
                   IconButton(
                     tooltip: 'Partager',
                     onPressed: widget.occupe
@@ -1403,7 +1830,7 @@ class _CartePubliciteState extends State<_CartePublicite> {
                     spacing: 8,
                     runSpacing: 8,
                     children: [
-                      if (!origineRecu && adresse == null)
+                      if (!widget.archivee && !origineRecu && adresse == null)
                         FilledButton.icon(
                           onPressed: widget.occupe
                               ? null
@@ -1411,17 +1838,18 @@ class _CartePubliciteState extends State<_CartePublicite> {
                           icon: const Icon(Icons.public),
                           label: const Text('Publier'),
                         ),
-                      OutlinedButton.icon(
-                        onPressed: widget.occupe
-                            ? null
-                            : () => widget.onOuvrirEditeur(publicite),
-                        icon: const Icon(Icons.edit_outlined),
-                        label: const Text('Modifier'),
-                      ),
+                      if (!widget.archivee)
+                        OutlinedButton.icon(
+                          onPressed: widget.occupe
+                              ? null
+                              : () => widget.onOuvrirEditeur(publicite),
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Modifier'),
+                        ),
                     ],
                   ),
                 ),
-                if (adresse == null)
+                if (adresse == null && !widget.archivee)
                   IconButton(
                     tooltip: 'Partager',
                     onPressed: widget.occupe
@@ -1431,34 +1859,66 @@ class _CartePubliciteState extends State<_CartePublicite> {
                   ),
                 MenuAnchor(
                   menuChildren: [
-                    if (adresse != null)
+                    if (widget.archivee)
                       MenuItemButton(
-                        leadingIcon: const Icon(Icons.link_off),
-                        onPressed: widget.occupe ? null : _revoquerLien,
-                        child: const Text('Désactiver le lien public'),
-                      ),
-                    if (widget.userRole == 'PROPRIETAIRE' ||
-                        widget.userRole == 'ADMINISTRATEUR')
-                      MenuItemButton(
-                        leadingIcon: Icon(
-                          publicite['assigned_to'] == null
-                              ? Icons.person_add
-                              : Icons.person_remove,
-                        ),
+                        leadingIcon: const Icon(Icons.unarchive_outlined),
                         onPressed: widget.occupe
                             ? null
-                            : () => publicite['assigned_to'] == null
-                                  ? widget.onAssigner(publicite)
-                                  : widget.onDesassigner(publicite),
-                        child: Text(
-                          publicite['assigned_to'] == null
-                              ? 'Assigner'
-                              : 'Désassigner',
-                        ),
+                            : () => widget.onDefinirArchive(
+                                publicite,
+                                archive: false,
+                              ),
+                        child: const Text('Restaurer'),
+                      )
+                    else ...[
+                      MenuItemButton(
+                        leadingIcon: const Icon(Icons.archive_outlined),
+                        onPressed: widget.occupe
+                            ? null
+                            : () => widget.onDefinirArchive(
+                                publicite,
+                                archive: true,
+                              ),
+                        child: const Text('Archiver'),
                       ),
-                    if (widget.userRole == 'PROPRIETAIRE' ||
-                        (widget.userRole == 'GESTIONNAIRE' &&
-                            publicite['cree_par'] == widget.userId))
+                      if (adresse != null && !widget.archivee)
+                        MenuItemButton(
+                          leadingIcon: const Icon(Icons.link_off),
+                          onPressed: widget.occupe ? null : _revoquerLien,
+                          child: const Text('Désactiver le lien public'),
+                        ),
+                      if (widget.userRole == 'PROPRIETAIRE' ||
+                          widget.userRole == 'ADMINISTRATEUR')
+                        MenuItemButton(
+                          leadingIcon: Icon(
+                            publicite['assigned_to'] == null
+                                ? Icons.person_add
+                                : Icons.person_remove,
+                          ),
+                          onPressed: widget.occupe
+                              ? null
+                              : () => publicite['assigned_to'] == null
+                                    ? widget.onAssigner(publicite)
+                                    : widget.onDesassigner(publicite),
+                          child: Text(
+                            publicite['assigned_to'] == null
+                                ? 'Assigner'
+                                : 'Désassigner',
+                          ),
+                        ),
+                    ],
+                    if (widget.archivee && _peutSupprimer == false)
+                      const MenuItemButton(
+                        leadingIcon: Icon(Icons.lock_outline),
+                        onPressed: null,
+                        child: Text('Commande payée et confirmée'),
+                      ),
+                    if (widget.archivee &&
+                        _peutSupprimer == true &&
+                        (widget.userRole == 'PROPRIETAIRE' ||
+                            widget.userRole == 'ADMINISTRATEUR' ||
+                            (widget.userRole == 'GESTIONNAIRE' &&
+                                publicite['cree_par'] == widget.userId)))
                       MenuItemButton(
                         leadingIcon: const Icon(
                           Icons.delete_outline,
@@ -1485,6 +1945,59 @@ class _CartePubliciteState extends State<_CartePublicite> {
                 ),
               ],
             ),
+            if (widget.userRole == 'PROPRIETAIRE' && !widget.archivee) ...[
+              const Divider(),
+              InkWell(
+                onTap: () {
+                  setState(
+                    () => _affiliationsOuvertes = !_affiliationsOuvertes,
+                  );
+                  if (_affiliationsOuvertes && _affiliations == null) {
+                    unawaited(_chargerAffiliations());
+                  }
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 4),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Affiliés associés (${_affiliations?.length ?? 0})',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            color: bleuNuit,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        _affiliationsOuvertes
+                            ? Icons.expand_less
+                            : Icons.expand_more,
+                        color: bleuNuit,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_affiliationsOuvertes) ...[
+                const SizedBox(height: 4),
+                if (_affiliations == null)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(10),
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                else if (_affiliations!.isEmpty)
+                  const Text(
+                    'Aucun affilié associé. Copiez l’icône de lien affilié pour en inviter un.',
+                    style: TextStyle(color: Colors.black54),
+                  )
+                else
+                  for (final affiliation in _affiliations!)
+                    _blocAffiliation(affiliation),
+              ],
+            ],
             const Divider(),
             InkWell(
               onTap: () {
@@ -1566,17 +2079,7 @@ class PubliciteEditeurPage extends StatefulWidget {
 }
 
 class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
-  static const _tailles = [
-    'S',
-    'M',
-    'L',
-    'X',
-    'XL',
-    '2XL',
-    '3XL',
-    '4XL',
-    '5XL',
-  ];
+  static const _tailles = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL'];
 
   final _telephoneCtrl = TextEditingController();
   final _nomDemandeCtrl = TextEditingController();
@@ -2267,6 +2770,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
     final produits = filtrerArticles(_catalogueComplet, _recherche);
     final adresse = widget.origineRecu ? null : _adresseLien(_lien);
     final page = Scaffold(
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: Text(widget.id == null ? 'Créer une publicité' : 'Modifier'),
         actions: [
@@ -2460,6 +2964,8 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                 ),
                 Expanded(
                   child: ListView.builder(
+                    keyboardDismissBehavior:
+                        ScrollViewKeyboardDismissBehavior.onDrag,
                     itemCount: produits.length + 1,
                     itemBuilder: (context, index) {
                       if (index == 0) {

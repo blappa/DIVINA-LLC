@@ -7,6 +7,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'biometric_service.dart';
 import 'avatar_profil.dart';
 import 'cadre_navigation.dart';
@@ -24,6 +25,7 @@ import 'liens_partage.dart';
 import 'reception_collaborative.dart';
 import 'recu_public.dart';
 import 'catalogue_public_editor.dart';
+import 'affiliation_public.dart';
 
 const _supabaseUrl = 'https://vwptkubdxljzrvzmqfgf.supabase.co';
 const _supabasePublishableKey =
@@ -283,6 +285,11 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
   final _navigatorKey = GlobalKey<NavigatorState>();
   String? _jetonInitial;
   String? _partageCatalogueInitial;
+  String? _jetonInvitationAffiliationInitial;
+  String? _jetonCommissionAffiliationInitial;
+  String? _jetonBoutiqueAffilieInitial;
+  String? _codeAffiliationInitial;
+  bool _proposerInstallationApk = false;
 
   @override
   void initState() {
@@ -291,6 +298,10 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
     final initial = Uri.tryParse(
       WidgetsBinding.instance.platformDispatcher.defaultRouteName,
     );
+    _proposerInstallationApk =
+        kIsWeb &&
+        defaultTargetPlatform == TargetPlatform.android &&
+        estLienPublicPartage(Uri.base);
     _jetonInitial =
         (initial == null ? null : lireJetonRecuPublic(initial)) ??
         (kIsWeb ? lireJetonRecuPublic(Uri.base) : null);
@@ -299,6 +310,18 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
             ? null
             : lireIdentifiantCatalogueEditeurPublic(initial)) ??
         (kIsWeb ? lireIdentifiantCatalogueEditeurPublic(Uri.base) : null);
+    _jetonInvitationAffiliationInitial =
+        (initial == null ? null : lireJetonInvitationAffiliation(initial)) ??
+        (kIsWeb ? lireJetonInvitationAffiliation(Uri.base) : null);
+    _jetonCommissionAffiliationInitial =
+        (initial == null ? null : lireJetonCommissionAffiliation(initial)) ??
+        (kIsWeb ? lireJetonCommissionAffiliation(Uri.base) : null);
+    _jetonBoutiqueAffilieInitial =
+        (initial == null ? null : lireJetonBoutiqueAffilie(initial)) ??
+        (kIsWeb ? lireJetonBoutiqueAffilie(Uri.base) : null);
+    _codeAffiliationInitial =
+        (initial == null ? null : lireCodeAffiliation(initial)) ??
+        (kIsWeb ? lireCodeAffiliation(Uri.base) : null);
     final lien =
         (initial == null ? null : lireLienPartage(initial)) ??
         (kIsWeb ? lireLienPartage(Uri.base) : null);
@@ -315,6 +338,37 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
   Future<bool> didPushRouteInformation(
     RouteInformation routeInformation,
   ) async {
+    final jetonInvitation = lireJetonInvitationAffiliation(
+      routeInformation.uri,
+    );
+    if (jetonInvitation != null) {
+      _navigatorKey.currentState?.push<void>(
+        MaterialPageRoute(
+          builder: (_) => InscriptionAffiliationPage(jeton: jetonInvitation),
+        ),
+      );
+      return true;
+    }
+    final jetonCommission = lireJetonCommissionAffiliation(
+      routeInformation.uri,
+    );
+    if (jetonCommission != null) {
+      _navigatorKey.currentState?.push<void>(
+        MaterialPageRoute(
+          builder: (_) => CommissionAffiliationPage(jeton: jetonCommission),
+        ),
+      );
+      return true;
+    }
+    final jetonBoutique = lireJetonBoutiqueAffilie(routeInformation.uri);
+    if (jetonBoutique != null) {
+      _navigatorKey.currentState?.push<void>(
+        MaterialPageRoute(
+          builder: (_) => BoutiqueAffiliationPage(jeton: jetonBoutique),
+        ),
+      );
+      return true;
+    }
     final partageCatalogue = lireIdentifiantCatalogueEditeurPublic(
       routeInformation.uri,
     );
@@ -330,7 +384,12 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
     final jeton = lireJetonRecuPublic(routeInformation.uri);
     if (jeton != null) {
       _navigatorKey.currentState?.push<void>(
-        MaterialPageRoute(builder: (_) => RecuPublicPage(jeton: jeton)),
+        MaterialPageRoute(
+          builder: (_) => RecuPublicPage(
+            jeton: jeton,
+            codeAffiliation: lireCodeAffiliation(routeInformation.uri),
+          ),
+        ),
       );
       return true;
     }
@@ -359,16 +418,69 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
         useMaterial3: true,
         appBarTheme: themeBarrePage,
       ),
-      builder: cadreApplication,
+      builder: (context, child) {
+        final contenu = cadreApplication(context, child);
+        if (!_proposerInstallationApk) return contenu;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            contenu,
+            const ModalBarrier(dismissible: false, color: Color(0x990A1F44)),
+            Center(
+              child: AlertDialog(
+                icon: const Icon(Icons.install_mobile, color: rougeC, size: 34),
+                title: const Text('Ouvrir avec DIVINA LLC'),
+                content: const Text(
+                  'Installez l’application Android pour ouvrir ce lien directement '
+                  'dans DIVINA LLC. Vous pouvez aussi continuer sur le site dans '
+                  'votre navigateur.',
+                  textAlign: TextAlign.center,
+                ),
+                actionsAlignment: MainAxisAlignment.center,
+                actions: [
+                  TextButton(
+                    onPressed: () =>
+                        setState(() => _proposerInstallationApk = false),
+                    child: const Text('Continuer sur le navigateur'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () async {
+                      await launchUrl(
+                        lienTelechargementApplication(),
+                        mode: LaunchMode.externalApplication,
+                      );
+                    },
+                    icon: const Icon(Icons.download),
+                    label: const Text('Installer l’application'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
       initialRoute: '/',
       routes: {'/': (_) => const DivinaEntryPage()},
       onGenerateInitialRoutes: (_) => [
         MaterialPageRoute<void>(
-          builder: (_) => _partageCatalogueInitial != null
+          builder: (_) => _jetonInvitationAffiliationInitial != null
+              ? InscriptionAffiliationPage(
+                  jeton: _jetonInvitationAffiliationInitial!,
+                )
+              : _jetonCommissionAffiliationInitial != null
+              ? CommissionAffiliationPage(
+                  jeton: _jetonCommissionAffiliationInitial!,
+                )
+              : _jetonBoutiqueAffilieInitial != null
+              ? BoutiqueAffiliationPage(jeton: _jetonBoutiqueAffilieInitial!)
+              : _partageCatalogueInitial != null
               ? CataloguePublicEditorPage(partageId: _partageCatalogueInitial!)
               : _jetonInitial == null
               ? const DivinaEntryPage()
-              : RecuPublicPage(jeton: _jetonInitial!),
+              : RecuPublicPage(
+                  jeton: _jetonInitial!,
+                  codeAffiliation: _codeAffiliationInitial,
+                ),
         ),
       ],
     );

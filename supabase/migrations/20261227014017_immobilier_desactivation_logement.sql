@@ -10,7 +10,9 @@ alter table public.immobilier_immeubles
   add column if not exists supprime_le timestamptz,
   add column if not exists supprime_par uuid references public.employes(id) on delete set null;
 alter table public.immobilier_locataires
-  add column if not exists date_sortie date;
+  add column if not exists date_sortie date,
+  add column if not exists cree_par uuid
+    references public.employes(id) on delete set null;
 
 alter table public.immobilier_notifications
   add column if not exists suspendue boolean not null default false;

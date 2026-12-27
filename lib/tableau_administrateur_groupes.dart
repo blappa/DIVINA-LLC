@@ -392,6 +392,8 @@ typedef _CaGroupe = ({
   int mois,
   int annee,
   Map<DateTime, int> jours,
+  Map<DateTime, int> commandes,
+  Map<DateTime, int> quantites,
 });
 
 class _ChiffreAffairesGroupe extends StatefulWidget {
@@ -565,13 +567,15 @@ class _ChiffreAffairesGroupeState extends State<_ChiffreAffairesGroupe> {
                   itemCount: decalage + nombreJours,
                   gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                     crossAxisCount: 7,
-                    mainAxisExtent: 52,
+                    mainAxisExtent: 78,
                   ),
                   itemBuilder: (context, index) {
                     final numero = index - decalage + 1;
                     if (numero < 1) return const SizedBox.shrink();
                     final date = DateTime(_mois.year, _mois.month, numero);
                     final total = ca.jours[date];
+                    final commandes = ca.commandes[date] ?? 0;
+                    final quantite = ca.quantites[date] ?? 0;
                     return Column(
                       children: [
                         Text('$numero'),
@@ -581,6 +585,17 @@ class _ChiffreAffairesGroupeState extends State<_ChiffreAffairesGroupe> {
                             child: Text(
                               widget.montant(total),
                               style: const TextStyle(fontSize: 10),
+                            ),
+                          ),
+                        if (commandes > 0)
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              '$commandes cmd · $quantite art.',
+                              style: const TextStyle(
+                                fontSize: 8,
+                                color: Color(0xFF64748B),
+                              ),
                             ),
                           ),
                       ],

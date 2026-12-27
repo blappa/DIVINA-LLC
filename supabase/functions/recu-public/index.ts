@@ -117,19 +117,46 @@ deno.serve(async (request) => {
   });
 
   if (input.action === "envoyer") {
+    if (input.code_affiliation !== undefined &&
+        (typeof input.code_affiliation !== "string" ||
+          !/^[A-F0-9]{10}$/.test(input.code_affiliation))) {
+      return response(400, { error: "Code d’affiliation invalide." });
+    }
+    if (input.jeton_acces_affiliation !== undefined &&
+        (typeof input.jeton_acces_affiliation !== "string" ||
+          !/^[0-9a-f]{64}$/.test(input.jeton_acces_affiliation))) {
+      return response(400, { error: "Accès affilié invalide." });
+    }
+    if (input.commission_montant !== undefined &&
+        (!Number.isInteger(input.commission_montant) ||
+          (input.commission_montant as number) < 0 ||
+          (input.commission_montant as number) > 2147483647)) {
+      return response(400, { error: "Montant de commission invalide." });
+    }
     if (typeof input.cle_soumission !== "string" || !Array.isArray(input.lignes) ||
         (input.client !== undefined && typeof input.client !== "string") ||
         (input.telephone !== undefined && typeof input.telephone !== "string") ||
         (input.note !== undefined && typeof input.note !== "string")) {
       return response(400, { error: "Sélection invalide." });
     }
-    const { data, error } = await client.rpc("envoyer_demande_publicitaire", {
+    const { data, error } = await client.rpc("envoyer_demande_publicitaire_affilie", {
       p_jeton: input.jeton,
       p_cle_soumission: input.cle_soumission,
       p_lignes: input.lignes,
       p_client: input.client ?? null,
       p_telephone: input.telephone ?? null,
       p_note: input.note ?? null,
+      p_code_affiliation: typeof input.code_affiliation === "string"
+        ? input.code_affiliation
+        : null,
+      p_jeton_acces_affiliation:
+        typeof input.jeton_acces_affiliation === "string"
+          ? input.jeton_acces_affiliation
+          : null,
+      p_commission_montant:
+        typeof input.commission_montant === "number"
+          ? input.commission_montant
+          : 0,
     });
     if (error) {
       if (error.code === "P0002") return response(404, { error: "Lien ou article indisponible." });
@@ -173,6 +200,29 @@ deno.serve(async (request) => {
   if (lignes.some((ligne) => !ligne) || articles.some((article) => !article) ||
       articles.some((article) => !Array.isArray(article?.photos))) {
     return response(500, { error: "Données des articles invalides." });
+  }
+  const articleIds = articles.map((article) => String(article!.id));
+  const codesParArticle = new Map<string, string>();
+  if (articleIds.length) {
+    const { data: codes, error: codesError } = await client
+      .from("articles")
+      .select("id, code")
+      .in("id", articleIds);
+    if (codesError || !codes) {
+      console.error("Échec de lecture des codes-barres publics");
+      return response(500, { error: "Impossible de préparer les photos." });
+    }
+    for (const row of codes as Record<string, unknown>[]) {
+      if (typeof row.id === "string" && typeof row.code === "string" && row.code) {
+        codesParArticle.set(row.id, row.code);
+      }
+    }
+    if (articleIds.some((id) => !codesParArticle.has(id))) {
+      return response(409, { error: "Un code-barres d’article est indisponible." });
+    }
+  }
+  for (const article of articles) {
+    article!.code_barres = codesParArticle.get(String(article!.id));
   }
   const photos = articles.flatMap((article) => (article!.photos as unknown[]).map(object));
   if (photos.some((photo) => !photo)) {

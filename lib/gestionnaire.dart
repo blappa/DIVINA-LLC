@@ -126,8 +126,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
       _titreSectionMenu('IMMOBILIER'),
       for (final (libelle, icone) in sectionsNavigationImmobilier)
         ListTile(
-          dense: true,
-          leading: Icon(icone, size: 20),
+          leading: Icon(icone),
           title: Text(libelle),
           onTap: () => unawaited(ouvrirMenuGestionnaire(libelle)),
         ),

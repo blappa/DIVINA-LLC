@@ -37,6 +37,11 @@
                 <data android:scheme="https" android:host="beautiful-sundae-68aea7.netlify.app" android:pathPrefix="/depense/"/>
                 <data android:scheme="https" android:host="beautiful-sundae-68aea7.netlify.app" android:pathPrefix="/simulation/"/>
                 <data android:scheme="https" android:host="beautiful-sundae-68aea7.netlify.app" android:pathPrefix="/bon-fournisseur/"/>
+                <data android:scheme="https" android:host="beautiful-sundae-68aea7.netlify.app" android:pathPrefix="/recu/"/>
+                <data android:scheme="https" android:host="beautiful-sundae-68aea7.netlify.app" android:pathPrefix="/catalogue-edit/"/>
+                <data android:scheme="https" android:host="beautiful-sundae-68aea7.netlify.app" android:pathPrefix="/affiliation/"/>
+                <data android:scheme="https" android:host="beautiful-sundae-68aea7.netlify.app" android:pathPrefix="/commission/"/>
+                <data android:scheme="https" android:host="beautiful-sundae-68aea7.netlify.app" android:pathPrefix="/boutique-affilie/"/>
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

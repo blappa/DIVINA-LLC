@@ -6,8 +6,11 @@ import 'package:flutter/material.dart';
 import 'app.dart';
 import 'articles_stock.dart';
 import 'cadre_navigation.dart';
+import 'commandes_vente.dart';
+import 'demandes_publicitaires.dart';
 import 'messages_erreur.dart';
 import 'notifications_demandes_code_barres.dart';
+import 'notifications_employes.dart';
 import 'supabase_service.dart';
 
 /// Cloche de la barre de profil : demandes de code-barres non lues.
@@ -27,6 +30,8 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
   final _groupeTap = Object();
 
   List<Map<String, dynamic>> _notifications = [];
+  List<Map<String, dynamic>> _demandesPublicitaires = [];
+  List<Map<String, dynamic>> _notificationsVente = [];
   Map<String, dynamic>? _selection;
   Timer? _timer;
   bool _erreur = false;
@@ -55,6 +60,19 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
 
   Future<void> _charger() async {
     try {
+      _demandesPublicitaires = await Supa.getNotificationsDemandesPublicitaires(
+        nonLues: true,
+      );
+    } catch (error) {
+      debugPrint('Demandes clients indisponibles dans les alertes : $error');
+    }
+    try {
+      _notificationsVente =
+          await Supa.getNotificationsCommandesVenteNonNotifiees();
+    } catch (error) {
+      debugPrint('Alertes de commandes indisponibles : $error');
+    }
+    try {
       final notifications = await Supa.getNotificationsDemandesCodeBarres();
       if (!mounted) return;
       setState(() {
@@ -76,7 +94,12 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
   }
 
   List<Map<String, dynamic>> get _nonLues =>
-      _notifications.where((n) => n['lue_le'] == null).toList();
+      _notifications.where((n) => n['lue_le'] == null).toList()
+        ..addAll(_demandesPublicitaires)
+        ..addAll(_notificationsVente);
+
+  int get _articlesStockBas =>
+      Donnees.produits.where((p) => p.stock < 5).length;
 
   List<Map<String, dynamic>> get _lignesFenetre {
     final idSelection = _selection?['id'];
@@ -165,6 +188,12 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
     if (_selection == null) return;
     _positionner(avecDetail: false);
     setState(() => _selection = null);
+  }
+
+  Future<void> _ouvrirPageAlerte(Widget page) async {
+    _fermer();
+    await CadreNavigation.ouvrirPage<void>(context, page);
+    if (mounted) await _charger();
   }
 
   Future<void> _selectionner(Map<String, dynamic> notification) async {
@@ -359,10 +388,140 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
           ),
         Expanded(
           child: _lignesFenetre.isEmpty
-              ? const Center(child: Text('Aucune nouvelle alerte'))
+              ? (_demandesPublicitaires.isEmpty &&
+                        _notificationsVente.isEmpty &&
+                        _articlesStockBas == 0
+                    ? const Center(child: Text('Aucune nouvelle alerte'))
+                    : ListView(
+                        padding: const EdgeInsets.all(8),
+                        children: [
+                          if (_demandesPublicitaires.isNotEmpty)
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(
+                                Icons.shopping_bag_outlined,
+                                color: bleuNuit,
+                              ),
+                              title: const Text('Commandes de clients'),
+                              subtitle: Text(
+                                '${_demandesPublicitaires.length} nouvelle(s) demande(s)',
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => unawaited(
+                                _ouvrirPageAlerte(
+                                  const NotificationsDemandesPublicitairesPage(),
+                                ),
+                              ),
+                            ),
+                          if (_notificationsVente.isNotEmpty)
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(
+                                Icons.receipt_long_outlined,
+                                color: bleuNuit,
+                              ),
+                              title: const Text('Commandes de vente'),
+                              subtitle: Text(
+                                '${_notificationsVente.length} notification(s)',
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => unawaited(
+                                _ouvrirPageAlerte(
+                                  CommandesVentePage(role: widget.role),
+                                ),
+                              ),
+                            ),
+                          if (_articlesStockBas > 0)
+                            ListTile(
+                              dense: true,
+                              leading: const Icon(
+                                Icons.inventory_2_outlined,
+                                color: Colors.deepOrange,
+                              ),
+                              title: const Text('Rupture ou stock faible'),
+                              subtitle: Text(
+                                '${_articlesStockBas} article(s) à surveiller',
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => unawaited(
+                                _ouvrirPageAlerte(
+                                  ArticlesStockPage(role: widget.role),
+                                ),
+                              ),
+                            ),
+                          ListTile(
+                            dense: true,
+                            leading: const Icon(
+                              Icons.notifications_none,
+                              color: bleuNuit,
+                            ),
+                            title: const Text('Autres notifications'),
+                            trailing: const Icon(Icons.chevron_right),
+                            onTap: () => unawaited(
+                              _ouvrirPageAlerte(
+                                NotificationsEmployePage(role: widget.role),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ))
               : ListView(
                   padding: const EdgeInsets.all(8),
                   children: [
+                    if (_demandesPublicitaires.isNotEmpty)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(
+                          Icons.shopping_bag_outlined,
+                          color: bleuNuit,
+                        ),
+                        title: const Text('Commandes de clients'),
+                        subtitle: Text(
+                          '${_demandesPublicitaires.length} nouvelle(s) demande(s)',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => unawaited(
+                          _ouvrirPageAlerte(
+                            const NotificationsDemandesPublicitairesPage(),
+                          ),
+                        ),
+                      ),
+                    if (_notificationsVente.isNotEmpty)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(
+                          Icons.receipt_long_outlined,
+                          color: bleuNuit,
+                        ),
+                        title: const Text('Commandes de vente'),
+                        subtitle: Text(
+                          '${_notificationsVente.length} notification(s)',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => unawaited(
+                          _ouvrirPageAlerte(
+                            CommandesVentePage(role: widget.role),
+                          ),
+                        ),
+                      ),
+                    if (_articlesStockBas > 0)
+                      ListTile(
+                        dense: true,
+                        leading: const Icon(
+                          Icons.inventory_2_outlined,
+                          color: Colors.deepOrange,
+                        ),
+                        title: const Text('Rupture ou stock faible'),
+                        subtitle: Text(
+                          '${_articlesStockBas} article(s) à surveiller',
+                        ),
+                        trailing: const Icon(Icons.chevron_right),
+                        onTap: () => unawaited(
+                          _ouvrirPageAlerte(
+                            ArticlesStockPage(role: widget.role),
+                          ),
+                        ),
+                      ),
                     for (final notification in _lignesFenetre)
                       ListTile(
                         dense: true,
@@ -605,7 +764,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
 
   @override
   Widget build(BuildContext context) {
-    final nombre = _nonLues.length;
+    final nombre = _nonLues.length + _articlesStockBas;
     return OverlayPortal(
       controller: _portail,
       overlayChildBuilder: _panneau,

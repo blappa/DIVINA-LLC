@@ -38,10 +38,8 @@ class NavigationNotifications extends StatefulWidget {
 class _NavigationNotificationsState extends State<NavigationNotifications>
     with WidgetsBindingObserver {
   late final void Function(String) _gestionnaire;
-  final _publicitesSignalees = <String>{};
   Timer? _timerDemandes;
   bool _synchronisationDemandesEnCours = false;
-  bool _synchronisationPublicitesEnCours = false;
 
   @override
   void initState() {
@@ -56,7 +54,6 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
     });
     _timerDemandes = Timer.periodic(const Duration(minutes: 1), (_) {
       unawaited(_synchroniserDemandesCodeBarres());
-      unawaited(_synchroniserDemandesPublicitaires());
     });
   }
 
@@ -82,48 +79,7 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
   Future<void> _activerEtSynchroniser() async {
     await _activerPush();
     if (mounted) {
-      await Future.wait([
-        _synchroniserDemandesCodeBarres(),
-        _synchroniserDemandesPublicitaires(),
-      ]);
-    }
-  }
-
-  Future<void> _synchroniserDemandesPublicitaires() async {
-    if (_synchronisationPublicitesEnCours) return;
-    final mobile =
-        !kIsWeb &&
-        (defaultTargetPlatform == TargetPlatform.android ||
-            defaultTargetPlatform == TargetPlatform.iOS);
-    if (mobile) return;
-    _synchronisationPublicitesEnCours = true;
-    try {
-      final notifications = await Supa.getNotificationsDemandesPublicitaires(
-        nonLues: true,
-      );
-      if (!mounted) return;
-      final nouvelles = notifications
-          .where((n) => !_publicitesSignalees.contains(n['id']))
-          .toList();
-      if (nouvelles.isNotEmpty) {
-        _publicitesSignalees.addAll(nouvelles.map((n) => n['id'] as String));
-        unawaited(HapticFeedback.vibrate());
-        unawaited(SystemSound.play(SystemSoundType.alert));
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('${nouvelles.length} nouvelle(s) demande(s) client.'),
-            action: SnackBarAction(
-              label: 'VOIR',
-              onPressed: () =>
-                  unawaited(ouvrirNotificationsDemandes(context, widget.role)),
-            ),
-          ),
-        );
-      }
-    } catch (error) {
-      debugPrint('Échec de synchronisation des demandes clients : $error');
-    } finally {
-      _synchronisationPublicitesEnCours = false;
+      await Future.wait([_synchroniserDemandesCodeBarres()]);
     }
   }
 

@@ -30,6 +30,7 @@ import 'whatsapp.dart';
 import 'partage_recu.dart';
 import 'heure_cameroun.dart';
 import 'justificatif_paiement.dart';
+import 'liens_partage.dart';
 import 'ligne_copiable.dart';
 import 'photo_commande.dart';
 import 'police_pdf.dart';
@@ -44,6 +45,7 @@ import 'vendeuse.dart' show ScannerPage;
 
 const _brouillonsActifs = bool.fromEnvironment('BROUILLONS_VENTE');
 const _reconnaissanceActive = bool.fromEnvironment('RECONNAISSANCE_PHOTO');
+const _taillesVente = ['S', 'M', 'L', 'XL', '2XL', '3XL', '4XL', '5XL'];
 
 String _erreurCatalogue(Object error) => texteErreur(error)
     .replaceAll('BROUILLONS', 'CATALOGUES')
@@ -117,6 +119,7 @@ class _LigneSelectionVente {
     String? prixRecuClientConfirmeTexte,
     int? prixConfirme,
     String? idTemporaire,
+    this.taille,
   }) : idTemporaire = idTemporaire ?? const Uuid().v4(),
        prixRecuClientConfirmeTexte =
            prixRecuClientConfirmeTexte ?? prixRecuClientTexte,
@@ -138,6 +141,7 @@ class _LigneSelectionVente {
   String prixTexte;
   Object cleChampPrix = Object();
   int versionPrixRecu = 0;
+  String? taille;
 }
 
 class NouvelleCommandeVentePage extends StatefulWidget {
@@ -178,6 +182,7 @@ class NouvelleCommandeVentePage extends StatefulWidget {
 }
 
 class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
+  static final Map<String, Map<String, dynamic>> _saisiesLocales = {};
   final _formKey = GlobalKey<FormState>();
   final _clientCtrl = TextEditingController();
   final _telephoneCtrl = TextEditingController();
@@ -219,6 +224,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   ({Uint8List contenu, String extension, String typeContenu})? _preuveChoisie;
   bool _retraitALaLivraison = false;
   String? _publiciteId;
+  bool _saisieLocaleRestauree = false;
+  bool _saisieLocaleFinalisee = false;
   late final ReconnaissancePhoto _reconnaissance =
       widget.reconnaissancePhoto ?? ReconnaissancePhoto();
 
@@ -241,6 +248,10 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       const {'VENDEUR', 'GESTIONNAIRE'}.contains(widget.role);
   bool get _choixGestionnairePublicite =>
       _publiciteId != null && widget.role == 'GESTIONNAIRE';
+  bool get _nouvelleSaisieLocale =>
+      !_editionCommande && widget.brouillon == null && _brouillonId == null;
+  String get _cleSaisieLocale =>
+      '${Supa.client.auth.currentUser?.id ?? widget.role}:${widget.role}:${widget.publiciteId ?? 'vente'}';
 
   Iterable<Produit> get _catalogueAvecHistorique => [
     ...widget.articlesScannes.values,
@@ -367,6 +378,39 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
 
   int get _fraisLivraison => int.tryParse(_livraisonCtrl.text.trim()) ?? 0;
 
+  String _commentaireAvecTailles() {
+    final details = <String>[];
+    for (final entree in _lignesParCode.entries) {
+      final produit = _catalogueAvecHistorique
+          .where((element) => element.code == entree.key)
+          .firstOrNull;
+      for (final ligne in entree.value) {
+        final taille = ligne.taille;
+        if (taille != null) {
+          details.add(
+            '${produit?.nom ?? entree.key} ($taille) x${ligne.quantite}',
+          );
+        }
+      }
+    }
+    final commentaire = _commentaireCtrl.text.trim();
+    if (details.isEmpty) return commentaire;
+    final tailles = 'Tailles : ${details.join(', ')}';
+    return commentaire.isEmpty ? tailles : '$commentaire\n$tailles';
+  }
+
+  bool _validerCommentaireAvecTailles() {
+    if (_commentaireAvecTailles().length <= 500) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Le commentaire et les tailles dépassent la limite de 500 caractères. Réduisez le commentaire ou le nombre de lignes.',
+        ),
+      ),
+    );
+    return false;
+  }
+
   Future<void> _choisirPreuvePaiement() async {
     try {
       final preuve = await choisirJustificatifPaiement();
@@ -428,6 +472,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       if (widget.clientInitial != null && widget.clientInitial!.isNotEmpty) {
         _clientCtrl.text = widget.clientInitial!;
       }
+      _restaurerSaisieLocale();
     }
     if (!_editionCommande) _exclureArticlesAbsents();
     _photosPubliciteEnAttente.removeWhere(
@@ -444,6 +489,282 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       }
     }
     unawaited(_chargerDonnees());
+  }
+
+  void _restaurerSaisieLocale() {
+    final saisie = _saisiesLocales[_cleSaisieLocale];
+    if (saisie == null) return;
+    _clientCtrl.text = saisie['client'] as String? ?? '';
+    _telephoneCtrl.text = saisie['telephone'] as String? ?? '';
+    _commentaireCtrl.text = saisie['commentaire'] as String? ?? '';
+    _adresseCtrl.text = saisie['adresse'] as String? ?? '';
+    _livraisonCtrl.text = saisie['livraison'] as String? ?? '0';
+    _quantites
+      ..clear()
+      ..addAll(Map<String, int>.from(saisie['quantites'] as Map? ?? {}));
+    _prixUnitaires
+      ..clear()
+      ..addAll(Map<String, int>.from(saisie['prix_unitaires'] as Map? ?? {}));
+    _prixInitiauxCommande
+      ..clear()
+      ..addAll(Map<String, int>.from(saisie['prix_initiaux'] as Map? ?? {}));
+    _photosCommande
+      ..clear()
+      ..addAll(
+        Map<String, String>.from(saisie['photos_commande'] as Map? ?? {}),
+      );
+    _photosProposition
+      ..clear()
+      ..addAll(
+        Map<String, String>.from(saisie['photos_proposition'] as Map? ?? {}),
+      );
+    _photosSelection
+      ..clear()
+      ..addAll(
+        Map<String, String>.from(saisie['photos_selection'] as Map? ?? {}),
+      );
+    _photosSupplementaires
+      ..clear()
+      ..addAll({
+        for (final entry in Map<String, dynamic>.from(
+          saisie['photos_supplementaires'] as Map? ?? {},
+        ).entries)
+          entry.key: List<String>.from(entry.value as List),
+      });
+    _photosOriginales
+      ..clear()
+      ..addAll(
+        Map<String, String>.from(saisie['photos_originales'] as Map? ?? {}),
+      );
+    _photosEnAttente
+      ..clear()
+      ..addAll(
+        Map<String, Uint8List>.from(saisie['photos_en_attente'] as Map? ?? {}),
+      );
+    _photosOriginalesEnAttente
+      ..clear()
+      ..addAll(
+        Map<String, Uint8List>.from(
+          saisie['photos_originales_en_attente'] as Map? ?? {},
+        ),
+      );
+    _nombresPhotos
+      ..clear()
+      ..addAll(Map<String, int>.from(saisie['nombres_photos'] as Map? ?? {}));
+    _produitsHistoriques
+      ..clear()
+      ..addAll(
+        Map<String, Produit>.from(saisie['produits_historiques'] as Map? ?? {}),
+      );
+    _lignesParCode.clear();
+    final lignes = saisie['lignes'] as Map? ?? {};
+    for (final entry in lignes.entries) {
+      final code = entry.key as String;
+      _lignesParCode[code] = [
+        for (final raw in entry.value as List)
+          _LigneSelectionVente(
+              code: code,
+              id: raw['id'] as String?,
+              idTemporaire: raw['id_temporaire'] as String?,
+              quantite: raw['quantite'] as int,
+              prix: raw['prix'] as int,
+              prixInitial: raw['prix_initial'] as int?,
+              photo: raw['photo'] as String?,
+              prixRecuClientTexte: raw['prix_recu_client'] as String? ?? '',
+              prixRecuClientInitialTexte:
+                  raw['prix_recu_client_initial'] as String? ?? '',
+              prixRecuClientInitial: raw['prix_recu_client_valeur'] as int?,
+              prixRecuClientConfirmeTexte:
+                  raw['prix_recu_client_confirme'] as String?,
+              prixConfirme: raw['prix_confirme'] as int?,
+            )
+            ..prixTexte = raw['prix_texte'] as String? ?? '${raw['prix']}'
+            ..taille = raw['taille'] as String?,
+      ];
+    }
+    _elementsManquants
+      ..clear()
+      ..addAll(lireElementsImportManquants(saisie['elements_manquants']));
+    _photosPubliciteEnAttente
+      ..clear()
+      ..addAll(
+        lirePhotosClientAssociees(saisie['photos_publicite_en_attente']),
+      );
+    _assignees
+      ..clear()
+      ..addAll(List<String>.from(saisie['assignees'] as List? ?? const []));
+    _remises = Map<String, double>.from(saisie['remises'] as Map? ?? {});
+    _selectionClientConfirmee = saisie['selection_client_confirmee'] == true;
+    _autoriserElementsManquants =
+        saisie['autoriser_elements_manquants'] == true;
+    _modePaiementBrouillon = saisie['mode_paiement'] as String?;
+    _retraitALaLivraison = saisie['retrait_a_la_livraison'] == true;
+    _saisieLocaleRestauree = true;
+    final preuve = saisie['preuve'] as Map?;
+    if (preuve != null) {
+      _preuveChoisie = (
+        contenu: preuve['contenu'] as Uint8List,
+        extension: preuve['extension'] as String,
+        typeContenu: preuve['type_contenu'] as String,
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _saisieLocaleRestauree) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Votre saisie précédente a été reprise. Elle reste non enregistrée.',
+            ),
+          ),
+        );
+      }
+    });
+  }
+
+  void _sauvegarderSaisieLocale() {
+    if (!_nouvelleSaisieLocale || _saisieLocaleFinalisee) return;
+    final aDuContenu =
+        _clientCtrl.text.trim().isNotEmpty ||
+        _telephoneCtrl.text.trim().isNotEmpty ||
+        _commentaireCtrl.text.trim().isNotEmpty ||
+        _adresseCtrl.text.trim().isNotEmpty ||
+        _quantites.isNotEmpty ||
+        _elementsManquants.isNotEmpty ||
+        _photosEnAttente.isNotEmpty ||
+        _photosPubliciteEnAttente.isNotEmpty ||
+        _preuveChoisie != null;
+    if (!aDuContenu) {
+      _saisiesLocales.remove(_cleSaisieLocale);
+      return;
+    }
+    _synchroniserLignes();
+    final preuve = _preuveChoisie;
+    _saisiesLocales[_cleSaisieLocale] = {
+      'client': _clientCtrl.text,
+      'telephone': _telephoneCtrl.text,
+      'commentaire': _commentaireCtrl.text,
+      'adresse': _adresseCtrl.text,
+      'livraison': _livraisonCtrl.text,
+      'quantites': Map<String, int>.of(_quantites),
+      'prix_unitaires': Map<String, int>.of(_prixUnitaires),
+      'prix_initiaux': Map<String, int>.of(_prixInitiauxCommande),
+      'photos_commande': Map<String, String>.of(_photosCommande),
+      'photos_proposition': Map<String, String>.of(_photosProposition),
+      'photos_selection': Map<String, String>.of(_photosSelection),
+      'photos_supplementaires': {
+        for (final entry in _photosSupplementaires.entries)
+          entry.key: List<String>.of(entry.value),
+      },
+      'photos_originales': Map<String, String>.of(_photosOriginales),
+      'photos_en_attente': Map<String, Uint8List>.of(_photosEnAttente),
+      'photos_originales_en_attente': Map<String, Uint8List>.of(
+        _photosOriginalesEnAttente,
+      ),
+      'nombres_photos': Map<String, int>.of(_nombresPhotos),
+      'produits_historiques': Map<String, Produit>.of(_produitsHistoriques),
+      'lignes': {
+        for (final entry in _lignesParCode.entries)
+          entry.key: [
+            for (final ligne in entry.value)
+              {
+                'id': ligne.id,
+                'id_temporaire': ligne.idTemporaire,
+                'quantite': ligne.quantite,
+                'prix': ligne.prix,
+                'prix_initial': ligne.prixInitial,
+                'photo': ligne.photo,
+                'prix_recu_client': ligne.prixRecuClientTexte,
+                'prix_recu_client_initial': ligne.prixRecuClientInitialTexte,
+                'prix_recu_client_valeur': ligne.prixRecuClientInitial,
+                'prix_recu_client_confirme': ligne.prixRecuClientConfirmeTexte,
+                'prix_confirme': ligne.prixConfirme,
+                'prix_texte': ligne.prixTexte,
+                'taille': ligne.taille,
+              },
+          ],
+      },
+      'elements_manquants': _elementsManquants
+          .map((element) => element.toJson())
+          .toList(),
+      'photos_publicite_en_attente': _photosPubliciteEnAttente
+          .map((photo) => photo.toJson())
+          .toList(),
+      'assignees': _assignees.toList(),
+      'remises': Map<String, double>.of(_remises),
+      'selection_client_confirmee': _selectionClientConfirmee,
+      'autoriser_elements_manquants': _autoriserElementsManquants,
+      'mode_paiement': _modePaiementBrouillon,
+      'retrait_a_la_livraison': _retraitALaLivraison,
+      if (preuve != null)
+        'preuve': {
+          'contenu': preuve.contenu,
+          'extension': preuve.extension,
+          'type_contenu': preuve.typeContenu,
+        },
+    };
+  }
+
+  void _effacerSaisieLocale() {
+    _saisiesLocales.remove(_cleSaisieLocale);
+    _saisieLocaleFinalisee = false;
+    _clientCtrl.clear();
+    _telephoneCtrl.clear();
+    _commentaireCtrl.clear();
+    _adresseCtrl.clear();
+    _livraisonCtrl.text = '0';
+    _quantites.clear();
+    _lignesParCode.clear();
+    _prixUnitaires.clear();
+    _prixInitiauxCommande.clear();
+    _photosProposition.clear();
+    _photosSelection.clear();
+    _photosSupplementaires.clear();
+    _photosPubliciteEnAttente.clear();
+    _photosEnAttente.clear();
+    _photosOriginalesEnAttente.clear();
+    _photosOriginales.clear();
+    _photosCommande.clear();
+    _nombresPhotos.clear();
+    _elementsManquants.clear();
+    _assignees.clear();
+    _selectionClientConfirmee = false;
+    _autoriserElementsManquants = false;
+    _modePaiementBrouillon = null;
+    _preuveChoisie = null;
+    _retraitALaLivraison = false;
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _confirmerEffacementSaisieLocale() async {
+    final confirme = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Vider le formulaire ?'),
+        content: const Text(
+          'Les informations saisies et les photos non enregistrées seront effacées de ce formulaire.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('GARDER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('VIDER'),
+          ),
+        ],
+      ),
+    );
+    if (confirme != true || !mounted) return;
+    _effacerSaisieLocale();
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Le formulaire a été vidé.')));
+  }
+
+  void _oublierSaisieLocale() {
+    _saisieLocaleFinalisee = true;
+    _saisiesLocales.remove(_cleSaisieLocale);
   }
 
   void _exclureArticlesAbsents() {
@@ -612,6 +933,8 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
               ligne['photo_catalogue_source'] is! String) ||
           (ligne.containsKey('photo_commande') &&
               ligne['photo_commande'] is! String) ||
+          (ligne.containsKey('taille') &&
+              ![..._taillesVente].contains(ligne['taille'])) ||
           (_creationProprietaire &&
               (ligne['prix_unitaire'] is! int ||
                   (ligne['prix_unitaire'] as int) < 0))) {
@@ -667,6 +990,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                   ? ''
                   : ligne['prix_recu_client']?.toString() ?? '',
               photo: ligne['photo_commande']?.toString(),
+              taille: ligne['taille'] as String?,
             ),
           );
     }
@@ -683,6 +1007,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
 
   @override
   void dispose() {
+    _sauvegarderSaisieLocale();
     _clientCtrl.dispose();
     _telephoneCtrl.dispose();
     _commentaireCtrl.dispose();
@@ -1990,6 +2315,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                   ligne.prix,
                   ligne.photo,
                   ligne.prixRecuClientTexte,
+                  ligne.taille,
                 )
             else
               _donneesLigneBrouillon(
@@ -1998,6 +2324,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                 _prixUnitaires[entry.key],
                 _photosCommande[entry.key],
                 '',
+                null,
               ),
         ],
         'selection_client_confirmee': _selectionClientConfirmee,
@@ -2023,9 +2350,11 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     int? prix,
     String? photo,
     String prixRecuClientTexte,
+    String? taille,
   ) => {
     'code': code,
     'quantite': quantite,
+    if (taille != null) 'taille': taille,
     if (_creationProprietaire)
       'prix_unitaire': prix ?? (throw StateError('Prix manquant pour $code.')),
     if (_prixRecuClientVisible)
@@ -2081,6 +2410,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
         photosAjoutees = true;
       }
       if (photosAjoutees) brouillon = await _sauvegarderBrouillon();
+      _oublierSaisieLocale();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -2106,6 +2436,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   Future<void> _soumettreBrouillon() async {
     if (!_verifierElementsManquants()) return;
     if (!_formKey.currentState!.validate()) return;
+    if (!_validerCommentaireAvecTailles()) return;
     if (_quantites.isEmpty) {
       _signalerErreurPhoto('Ajoutez un article avant de soumettre.');
       return;
@@ -2198,6 +2529,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
           backgroundColor: erreurPreuve == null ? vertC : rougeC,
         ),
       );
+      _oublierSaisieLocale();
       _ouvrirDetailCommande(commande);
     } catch (error) {
       if (!mounted) return;
@@ -2262,7 +2594,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
 
   Future<void> _enregistrerSuitesCommande(String commandeId) async {
     final problemes = <String>[];
-    final commentaire = _commentaireCtrl.text.trim();
+    final commentaire = _commentaireAvecTailles();
     if (commentaire.isNotEmpty) {
       try {
         await Supa.definirCommentaireCommandeVente(commandeId, commentaire);
@@ -2304,6 +2636,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
 
   Future<void> _enregistrerCommandeExistante() async {
     if (!_formKey.currentState!.validate()) return;
+    if (!_validerCommentaireAvecTailles()) return;
     if (_quantites.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Ajoutez au moins un article.')),
@@ -2355,11 +2688,11 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
               },
         ],
       );
-      if (_commentaireCtrl.text.trim() !=
+      if (_commentaireAvecTailles() !=
           (widget.commandeExistante!['commentaire']?.toString() ?? '')) {
         await Supa.definirCommentaireCommandeVente(
           widget.commandeExistante!['id'] as String,
-          _commentaireCtrl.text.trim(),
+          _commentaireAvecTailles(),
         );
       }
       if (!mounted) return;
@@ -2420,6 +2753,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     }
     if (!_verifierElementsManquants()) return;
     if (!_formKey.currentState!.validate()) return;
+    if (!_validerCommentaireAvecTailles()) return;
     if (_quantites.isEmpty ||
         ((_proprietaire || _choixGestionnairePublicite) &&
             _assignees.isEmpty)) {
@@ -2514,6 +2848,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
           backgroundColor: erreurPreuve == null ? vertC : rougeC,
         ),
       );
+      _oublierSaisieLocale();
       _ouvrirDetailCommande(commande);
     } catch (error) {
       if (!mounted) return;
@@ -2543,6 +2878,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     ];
     return Scaffold(
       backgroundColor: fond,
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: Text(
           _editionCommande
@@ -2552,6 +2888,14 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
               : 'MODIFIER LE CATALOGUE',
         ),
         actions: [
+          if (_nouvelleSaisieLocale)
+            IconButton(
+              tooltip: 'Vider le formulaire',
+              onPressed: _enregistrement
+                  ? null
+                  : _confirmerEffacementSaisieLocale,
+              icon: const Icon(Icons.delete_sweep_outlined),
+            ),
           if (_brouillonsActifs && !_editionCommande)
             _NotificationBrouillons(role: widget.role),
         ],
@@ -2794,6 +3138,47 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                             Text(
                                               'Quantité : ${ligne.quantite}',
                                             ),
+                                            if (!_editionCommande) ...[
+                                              const SizedBox(height: 6),
+                                              SizedBox(
+                                                width: 160,
+                                                child: DropdownButtonFormField<String>(
+                                                  initialValue:
+                                                      ligne.taille ?? '',
+                                                  decoration:
+                                                      const InputDecoration(
+                                                        labelText:
+                                                            'Taille (facultatif)',
+                                                        isDense: true,
+                                                        border:
+                                                            OutlineInputBorder(),
+                                                      ),
+                                                  items: [
+                                                    const DropdownMenuItem(
+                                                      value: '',
+                                                      child: Text(
+                                                        'Sans taille',
+                                                      ),
+                                                    ),
+                                                    for (final taille
+                                                        in _taillesVente)
+                                                      DropdownMenuItem(
+                                                        value: taille,
+                                                        child: Text(taille),
+                                                      ),
+                                                  ],
+                                                  onChanged: _enregistrement
+                                                      ? null
+                                                      : (value) => setState(
+                                                          () => ligne.taille =
+                                                              value == null ||
+                                                                  value.isEmpty
+                                                              ? null
+                                                              : value,
+                                                        ),
+                                                ),
+                                              ),
+                                            ],
                                             DetailsArticle(
                                               produit: produit,
                                               role: widget.role,
@@ -2956,45 +3341,39 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                                               ),
                                                       ),
                                                     ),
-                                                    Wrap(
-                                                      spacing: 8,
-                                                      children: [
-                                                        IconButton(
-                                                          tooltip:
-                                                              'Valider le prix saisi',
-                                                          onPressed:
-                                                              _enregistrement ||
-                                                                  (_prixModifiables &&
-                                                                      prixSaisi ==
-                                                                          null)
-                                                              ? null
-                                                              : () => setState(() {
-                                                                  if (_prixModifiables) {
+                                                    if (_prixModifiables)
+                                                      Wrap(
+                                                        spacing: 8,
+                                                        children: [
+                                                          IconButton(
+                                                            tooltip:
+                                                                'Valider le prix saisi',
+                                                            onPressed:
+                                                                _enregistrement ||
+                                                                    prixSaisi ==
+                                                                        null
+                                                                ? null
+                                                                : () => setState(() {
                                                                     ligne.prixConfirme =
                                                                         ligne
                                                                             .prix;
-                                                                  } else {
-                                                                    ligne.prixRecuClientConfirmeTexte =
-                                                                        ligne
-                                                                            .prixRecuClientTexte;
-                                                                  }
-                                                                  FocusScope.of(
-                                                                    context,
-                                                                  ).unfocus();
-                                                                }),
-                                                          icon: const Icon(
-                                                            Icons.check_circle,
-                                                            color: vertC,
+                                                                    FocusScope.of(
+                                                                      context,
+                                                                    ).unfocus();
+                                                                  }),
+                                                            icon: const Icon(
+                                                              Icons
+                                                                  .check_circle,
+                                                              color: vertC,
+                                                            ),
                                                           ),
-                                                        ),
-                                                        IconButton(
-                                                          tooltip:
-                                                              'Annuler la modification du prix',
-                                                          onPressed:
-                                                              _enregistrement
-                                                              ? null
-                                                              : () => setState(() {
-                                                                  if (_prixModifiables) {
+                                                          IconButton(
+                                                            tooltip:
+                                                                'Annuler la modification du prix',
+                                                            onPressed:
+                                                                _enregistrement
+                                                                ? null
+                                                                : () => setState(() {
                                                                     ligne.prix =
                                                                         ligne
                                                                             .prixConfirme;
@@ -3005,21 +3384,14 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                                                         .prixConfirme;
                                                                     ligne.cleChampPrix =
                                                                         Object();
-                                                                  } else {
-                                                                    ligne.prixRecuClientTexte =
-                                                                        ligne
-                                                                            .prixRecuClientConfirmeTexte;
-                                                                    ligne
-                                                                        .versionPrixRecu++;
-                                                                  }
-                                                                }),
-                                                          icon: const Icon(
-                                                            Icons.cancel,
-                                                            color: rougeC,
+                                                                  }),
+                                                            icon: const Icon(
+                                                              Icons.cancel,
+                                                              color: rougeC,
+                                                            ),
                                                           ),
-                                                        ),
-                                                      ],
-                                                    ),
+                                                        ],
+                                                      ),
                                                   ],
                                                 ),
                                               ),
@@ -3644,6 +4016,13 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                               )
                             : SingleChildScrollView(
                                 primary: false,
+                                keyboardDismissBehavior:
+                                    ScrollViewKeyboardDismissBehavior.onDrag,
+                                padding: EdgeInsets.only(
+                                  bottom:
+                                      MediaQuery.viewInsetsOf(context).bottom +
+                                      20,
+                                ),
                                 child: Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
@@ -3859,10 +4238,13 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     with WidgetsBindingObserver {
   List<Map<String, dynamic>> _commandes = [];
   Map<String, Map<String, dynamic>> _suivis = {};
+  Map<String, Map<String, dynamic>> _commissionsCommandes = {};
+  final Set<String> _paiementsCommissionEnCours = {};
   bool _chargement = true;
   String? _erreur;
   String _filtre = 'TOUS';
   String _filtreRapide = 'TOUTES';
+  String _filtreCommission = 'TOUTES';
   String? _createur;
   String? _employeFiltre;
   String? _groupeFiltre;
@@ -3883,6 +4265,8 @@ class _CommandesVentePageState extends State<CommandesVentePage>
   final Set<String> _archivagesEnCours = {};
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
+  bool get _gestionnaire => widget.role == 'GESTIONNAIRE';
+  bool get _voitAffiliation => _proprietaire || _gestionnaire;
 
   @override
   void initState() {
@@ -3977,11 +4361,20 @@ class _CommandesVentePageState extends State<CommandesVentePage>
       final commandes = await Supa.getCommandesVente();
       final documents = await Supa.commandesAvecDocument();
       final suivis = await _chargerSuivis();
+      Map<String, Map<String, dynamic>> commissions = {};
+      if (_voitAffiliation) {
+        try {
+          commissions = await Supa.getCommissionsCommandesVente();
+        } catch (error) {
+          debugPrint('Commissions de vente indisponibles : $error');
+        }
+      }
       if (!mounted) return;
       setState(() {
         _commandes = commandes;
         _commandesAvecDocument = documents;
         _suivis = suivis;
+        _commissionsCommandes = commissions;
         if (_createur != null &&
             !commandes.any(
               (commande) => commande['cree_par']?.toString() == _createur,
@@ -4089,6 +4482,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
       _periode = null;
       _filtre = 'TOUS';
       _filtreRapide = 'TOUTES';
+      _filtreCommission = 'TOUTES';
     });
   }
 
@@ -4249,6 +4643,221 @@ class _CommandesVentePageState extends State<CommandesVentePage>
     return id == null || id.isEmpty ? '—' : 'Créateur inconnu ($id)';
   }
 
+  Future<void> _payerCommissionHistorique(
+    Map<String, dynamic> affiliation,
+  ) async {
+    if (!_proprietaire) return;
+    final affiliationId = affiliation['affiliation_id']?.toString();
+    final restant = (affiliation['commission_restante'] as num?)?.toInt() ?? 0;
+    if (affiliationId == null ||
+        restant <= 0 ||
+        _paiementsCommissionEnCours.contains(affiliationId)) {
+      return;
+    }
+    final montantController = TextEditingController(text: '$restant');
+    String? erreurMontant;
+    final resultat = await showDialog<({String mode, int montant})>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          void confirmer(String mode) {
+            final montant = int.tryParse(montantController.text.trim());
+            if (montant == null || montant <= 0 || montant > restant) {
+              setDialogState(
+                () => erreurMontant =
+                    'Saisissez un montant entre 1 et $restant FCFA.',
+              );
+              return;
+            }
+            Navigator.pop(context, (mode: mode, montant: montant));
+          }
+
+          return AlertDialog(
+            title: const Text('Régler la commission'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Reste à payer : $restant FCFA.'),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: montantController,
+                  autofocus: true,
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  decoration: const InputDecoration(
+                    labelText: 'Montant à verser (FCFA)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (erreurMontant != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    erreurMontant!,
+                    style: const TextStyle(color: Colors.red),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('ANNULER'),
+              ),
+              TextButton(
+                onPressed: () => confirmer('ESPECE'),
+                child: const Text('ESPÈCES'),
+              ),
+              FilledButton(
+                onPressed: () => confirmer('MOMO'),
+                child: const Text('MOMO'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    montantController.dispose();
+    if (resultat == null || !mounted) return;
+    setState(() => _paiementsCommissionEnCours.add(affiliationId));
+    try {
+      await Supa.payerCommissionAffiliation(
+        affiliationId: affiliationId,
+        modeRetrait: resultat.mode,
+        montant: resultat.montant,
+      );
+      await _charger();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Versement enregistré en trésorerie.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Paiement impossible : ${texteErreur(error)}'),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _paiementsCommissionEnCours.remove(affiliationId));
+      }
+    }
+  }
+
+  Widget _commissionCommande(Map<String, dynamic> commande) {
+    final affiliation = _commissionsCommandes[commande['id']?.toString()];
+    if (affiliation == null) return const Text('—');
+    final telephone = _proprietaire
+        ? affiliation['telephone']?.toString() ?? ''
+        : '';
+    final code = affiliation['code']?.toString() ?? '';
+    final jetonAcces = _proprietaire
+        ? affiliation['jeton_acces']?.toString()
+        : null;
+    final jetonPublic = _proprietaire
+        ? affiliation['jeton_public']?.toString()
+        : null;
+    final active = affiliation['commission_active'] == true;
+    final commission = (affiliation['commission'] as num?)?.toInt() ?? 0;
+    final payee = (affiliation['commission_payee'] as num?)?.toInt() ?? 0;
+    final restante = (affiliation['commission_restante'] as num?)?.toInt() ?? 0;
+    final statutCommande = affiliation['commande_statut']?.toString();
+    final affiliationId = affiliation['affiliation_id']?.toString();
+    final paiementEnCours =
+        affiliationId != null &&
+        _paiementsCommissionEnCours.contains(affiliationId);
+    final lienDashboard = jetonAcces == null
+        ? null
+        : lienCommissionAffiliation(jetonAcces).toString();
+    final statutCommission = switch (statutCommande) {
+      'ANNULEE' || 'RETOURNEE' => 'Commande annulée : commission retirée',
+      _ when !active => 'En attente de livraison et de paiement',
+      _ when restante > 0 && payee > 0 =>
+        'Payée partiellement : $payee FCFA · reste $restante FCFA',
+      _ when restante > 0 => 'Non payée : $restante FCFA à régler',
+      _ => 'Payée intégralement : $payee FCFA',
+    };
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 190, maxWidth: 280),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            'Affilié · code $code',
+            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+          ),
+          if (_proprietaire && telephone.isNotEmpty)
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: lienWhatsApp(telephone) == null
+                  ? null
+                  : () => ecrireSurWhatsApp(
+                      context,
+                      telephone,
+                      message:
+                          'Bonjour, au sujet de votre affiliation DIVINA LLC ($code).',
+                    ),
+              icon: const Icon(Icons.chat, color: Color(0xFF25D366), size: 16),
+              label: Text(
+                telephone,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          Text('Commission : $commission FCFA'),
+          Text(
+            statutCommission,
+            style: const TextStyle(fontSize: 11, color: Color(0xFF66606A)),
+          ),
+          if (_proprietaire && active && restante > 0)
+            OutlinedButton.icon(
+              onPressed: paiementEnCours
+                  ? null
+                  : () => _payerCommissionHistorique(affiliation),
+              icon: paiementEnCours
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.payments_outlined, size: 16),
+              label: const Text('Payer tout ou partie'),
+            ),
+          if (lienDashboard != null)
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: () =>
+                  Clipboard.setData(ClipboardData(text: lienDashboard)),
+              icon: const Icon(Icons.dashboard_outlined, size: 16),
+              label: const Text('Copier l’accès affilié'),
+            ),
+          if (jetonPublic != null)
+            TextButton.icon(
+              style: TextButton.styleFrom(
+                padding: EdgeInsets.zero,
+                visualDensity: VisualDensity.compact,
+              ),
+              onPressed: () => Clipboard.setData(
+                ClipboardData(text: lienRecuPublic(jetonPublic).toString()),
+              ),
+              icon: const Icon(Icons.campaign_outlined, size: 16),
+              label: const Text('Copier la publicité'),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _menuCommande(Map<String, dynamic> commande) {
     return PopupMenuButton<String>(
       tooltip: 'Options de la commande',
@@ -4340,7 +4949,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
             showCheckboxColumn: false,
             headingRowHeight: 42,
             dataRowMinHeight: 56,
-            dataRowMaxHeight: 72,
+            dataRowMaxHeight: _voitAffiliation ? 164 : 72,
             horizontalMargin: 14,
             columnSpacing: 20,
             headingTextStyle: const TextStyle(
@@ -4348,7 +4957,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
               fontSize: 12,
               fontWeight: FontWeight.w700,
             ),
-            columns: const [
+            columns: [
               DataColumn(label: Text('RÉFÉRENCE / DATE')),
               DataColumn(
                 label: Text('CLIENT'),
@@ -4360,6 +4969,8 @@ class _CommandesVentePageState extends State<CommandesVentePage>
               ),
               DataColumn(label: Text('STATUT')),
               DataColumn(label: Text('TOTAL')),
+              if (_voitAffiliation)
+                const DataColumn(label: Text('AFFILIATION / COMMISSION')),
               DataColumn(label: Text('ACTIONS')),
             ],
             rows: [
@@ -4457,6 +5068,8 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                     ),
+                    if (_voitAffiliation)
+                      DataCell(_commissionCommande(commande)),
                     DataCell(_actionsCommande(commande)),
                   ],
                 ),
@@ -4589,6 +5202,13 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                         StatutCommandeVente(statut: _statutAffiche(commande)),
                       ],
                     ),
+                    if (_voitAffiliation &&
+                        _commissionsCommandes.containsKey(
+                          commande['id']?.toString(),
+                        )) ...[
+                      const SizedBox(height: 7),
+                      _commissionCommande(commande),
+                    ],
                     const SizedBox(height: 4),
                     Align(
                       alignment: Alignment.centerRight,
@@ -4668,6 +5288,21 @@ class _CommandesVentePageState extends State<CommandesVentePage>
           statut != 'ANNULEE' &&
           statut != 'REJETEE') {
         return false;
+      }
+      if (_filtreCommission != 'TOUTES') {
+        final commission = _commissionsCommandes[commande['id']?.toString()];
+        if (commission == null) return false;
+        final active = commission['commission_active'] == true;
+        final payee = (commission['commission_payee'] as num?)?.toInt() ?? 0;
+        final restante =
+            (commission['commission_restante'] as num?)?.toInt() ?? 0;
+        final correspond = switch (_filtreCommission) {
+          'NON_PAYEE' => active && restante > 0 && payee == 0,
+          'PARTIELLE' => active && restante > 0 && payee > 0,
+          'PAYEE' => active && restante == 0 && payee > 0,
+          _ => true,
+        };
+        if (!correspond) return false;
       }
       if (_createur != null && commande['cree_par']?.toString() != _createur) {
         return false;
@@ -4865,6 +5500,7 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                     _periode = null;
                     _filtre = 'TOUS';
                     _filtreRapide = 'TOUTES';
+                    _filtreCommission = 'TOUTES';
                     _rechercheCommande.clear();
                   }),
                   child: const Text('RÉINITIALISER LES FILTRES'),
@@ -4915,6 +5551,35 @@ class _CommandesVentePageState extends State<CommandesVentePage>
                   });
               },
             ),
+            if (_voitAffiliation) ...[
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                key: ValueKey('commission-$_filtreCommission'),
+                initialValue: _filtreCommission,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Paiement des commissions',
+                  border: OutlineInputBorder(),
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'TOUTES', child: Text('Toutes')),
+                  DropdownMenuItem(
+                    value: 'NON_PAYEE',
+                    child: Text('Commissions non payées'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'PARTIELLE',
+                    child: Text('Commissions payées partiellement'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'PAYEE',
+                    child: Text('Commissions payées'),
+                  ),
+                ],
+                onChanged: (value) =>
+                    setState(() => _filtreCommission = value ?? 'TOUTES'),
+              ),
+            ],
           ],
         ),
       ],
@@ -5667,8 +6332,8 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
   late bool _contactGestionnaireAutorise;
 
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
-  bool get _responsableContact =>
-      _proprietaire || widget.role == 'ADMINISTRATEUR';
+  bool get _administrateur => widget.role == 'ADMINISTRATEUR';
+  bool get _responsableContact => _proprietaire;
   bool get _archivee => commandeArchivee(widget.commande, DateTime.now());
   bool get _commandePayee =>
       widget.commande['livree_le'] != null ||
@@ -5678,9 +6343,11 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
         'IMPRESSION_CODE_BARRE',
         'RETOURNEE',
       }.contains(widget.commande['statut']);
-  bool get _contactModifiable => _responsableContact
-      ? (!_archivee || _commandePayee)
-      : (!_archivee && !_commandePayee);
+  bool get _contactModifiable =>
+      !_administrateur &&
+      (_responsableContact
+          ? (!_archivee || _commandePayee)
+          : (!_archivee && !_commandePayee));
   bool get _recuEnvoyable =>
       _contactCharge &&
       (_responsableContact ||
@@ -5688,8 +6355,12 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
               _contactGestionnaireAutorise &&
               !_contactEnAttente)) &&
       lienWhatsApp(_telephoneClient) != null;
-  bool get _refonteDetail =>
-      const {'PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR'}.contains(widget.role);
+  bool get _refonteDetail => const {
+    'PROPRIETAIRE',
+    'GESTIONNAIRE',
+    'VENDEUR',
+    'ADMINISTRATEUR',
+  }.contains(widget.role);
   bool get _attenteValidation => widget.commande['statut'] == 'A_VALIDER';
   bool get _retourDemande => widget.commande['statut'] == 'RETOUR_DEMANDE';
   bool get _impressionRetour =>
@@ -5872,7 +6543,9 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     }
     unawaited(_chargerLignes());
     unawaited(_chargerDocuments());
-    if (_responsableContact || widget.role == 'GESTIONNAIRE') {
+    if (_responsableContact ||
+        _administrateur ||
+        widget.role == 'GESTIONNAIRE') {
       unawaited(_chargerDemandeContact());
     }
   }
@@ -6258,14 +6931,15 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
       final employes = _proprietaire && (_attenteValidation || _ouverte)
           ? await Supa.getEmployes()
           : <Employe>[];
-      final livreurs = widget.role != 'LIVREUR' && _ouverte
+      final livreurs = widget.role != 'LIVREUR' && !_administrateur && _ouverte
           ? await Supa.getLivreursActifs()
           : <Map<String, dynamic>>[];
       final livraison = await Supa.getLivraisonCommandeVente(
         widget.commande['id'].toString(),
       );
       final livraisonDirectePermise =
-          _ouverte &&
+          !_administrateur &&
+              _ouverte &&
               (livraison?['statut'] == 'A_ACCEPTER' ||
                   livraison?['statut'] == 'EXPIREE') &&
               livraison?['livreur_id'] == null
@@ -7793,14 +8467,18 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     }
   }
 
-  Widget _lienRecuClient() => TextButton.icon(
-    onPressed: _contactEnCours || !_recuEnvoyable ? null : _envoyerRecuClient,
-    icon: const Icon(Icons.send_outlined, size: 16),
-    label: const Text(
-      'Envoyer le reçu au client',
-      style: TextStyle(decoration: TextDecoration.underline),
-    ),
-  );
+  Widget _lienRecuClient() => _administrateur
+      ? const SizedBox.shrink()
+      : TextButton.icon(
+          onPressed: _contactEnCours || !_recuEnvoyable
+              ? null
+              : _envoyerRecuClient,
+          icon: const Icon(Icons.send_outlined, size: 16),
+          label: const Text(
+            'Envoyer le reçu au client',
+            style: TextStyle(decoration: TextDecoration.underline),
+          ),
+        );
 
   Future<void> _chargerDemandeContact() async {
     try {
@@ -7895,6 +8573,7 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     final contactVisible =
         _telephonePresent &&
         (_responsableContact ||
+            _administrateur ||
             (widget.role == 'GESTIONNAIRE' &&
                 _contactGestionnaireAutorise &&
                 _contactCharge &&

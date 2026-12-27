@@ -108,7 +108,7 @@ async function chargerArticles(client: ReturnType<typeof createClient>, partageI
   for (let start = 0; start <= 5000; start += 500) {
     const { data, error } = await client
       .from("articles")
-      .select("id, nom, prix_vente, image_url, photos_articles(id, chemin, created_at, ordre_affichage)")
+      .select("id, code, nom, prix_vente, image_url, photos_articles(id, chemin, created_at, ordre_affichage)")
       .eq("actif", true)
       .order("nom", { ascending: true })
       .range(start, start + 499);
@@ -162,6 +162,7 @@ async function chargerArticles(client: ReturnType<typeof createClient>, partageI
     const id = String(article.id);
     return {
       id,
+      code_barres: article.code,
       nom: article.nom,
       prix_vente: article.prix_vente,
       photos: photos

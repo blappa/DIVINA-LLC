@@ -141,6 +141,119 @@ class Supa {
     }
   }
 
+  static Future<Map<String, dynamic>> requeteAffiliationPublic(
+    Map<String, dynamic> body,
+  ) async {
+    try {
+      final response = await client.functions.invoke(
+        'affiliation-public',
+        body: body,
+      );
+      if (response.data is! Map) {
+        throw const FormatException('Réponse d’affiliation invalide.');
+      }
+      return Map<String, dynamic>.from(response.data as Map);
+    } on FunctionException catch (error) {
+      final details = error.details;
+      if (details is Map && details['error'] is String) {
+        throw StateError(details['error'] as String);
+      }
+      rethrow;
+    }
+  }
+
+  static Future<Map<String, dynamic>> getConfigurationAffiliation() async {
+    final result = await client.rpc('get_configuration_affiliation');
+    if (result is! Map) {
+      throw const FormatException('Configuration d’affiliation invalide.');
+    }
+    return Map<String, dynamic>.from(result);
+  }
+
+  static Future<void> definirConfigurationAffiliation({
+    required bool actif,
+    required double taux,
+  }) async {
+    await client.rpc(
+      'definir_configuration_affiliation',
+      params: {'p_actif': actif, 'p_taux': taux},
+    );
+  }
+
+  static Future<String> creerInvitationAffiliationPublicite(
+    String publiciteId,
+  ) async {
+    final result = await client.rpc(
+      'creer_invitation_affiliation_publicite',
+      params: {'p_publicite_id': publiciteId},
+    );
+    if (result is! Map || result['jeton'] is! String) {
+      throw const FormatException('Invitation d’affiliation invalide.');
+    }
+    return result['jeton'] as String;
+  }
+
+  static Future<List<Map<String, dynamic>>> getAffiliationsPublicite(
+    String publiciteId,
+  ) async {
+    final result = await client.rpc(
+      'lister_affiliations_publicite',
+      params: {'p_publicite_id': publiciteId},
+    );
+    if (result is! List) {
+      throw const FormatException('Liste des affiliés invalide.');
+    }
+    return [for (final item in result) Map<String, dynamic>.from(item as Map)];
+  }
+
+  static Future<Map<String, Map<String, dynamic>>>
+  getCommissionsCommandesPublicite(String publiciteId) async {
+    final result = await client.rpc(
+      'lister_commissions_commandes_publicite',
+      params: {'p_publicite_id': publiciteId},
+    );
+    if (result is! List) {
+      throw const FormatException('Commissions des commandes invalides.');
+    }
+    return {
+      for (final item in result)
+        if (item is Map && item['commande_id'] is String)
+          item['commande_id'] as String: Map<String, dynamic>.from(item),
+    };
+  }
+
+  static Future<Map<String, Map<String, dynamic>>>
+  getCommissionsCommandesVente() async {
+    final result = await client.rpc('lister_commissions_commandes_vente');
+    if (result is! List) {
+      throw const FormatException('Commissions des commandes invalides.');
+    }
+    return {
+      for (final item in result)
+        if (item is Map && item['commande_id'] is String)
+          item['commande_id'] as String: Map<String, dynamic>.from(item),
+    };
+  }
+
+  static Future<Map<String, dynamic>> payerCommissionAffiliation({
+    required String affiliationId,
+    required String modeRetrait,
+    required int montant,
+  }) async {
+    final result = await client.rpc(
+      'payer_commission_affiliation',
+      params: {
+        'p_affiliation_id': affiliationId,
+        'p_mode_retrait': modeRetrait,
+        'p_montant': montant,
+      },
+    );
+    if (result is! Map) {
+      throw const FormatException('Règlement de commission invalide.');
+    }
+    return Map<String, dynamic>.from(result);
+  }
+
   static Future<({String partageId, String code})>
   creerLienCataloguePublic() async {
     final result = await requeteCataloguePublic({'action': 'creer_lien'});
@@ -1516,7 +1629,16 @@ class Supa {
     return {for (final champ in champs) champ: (result[champ] as num).toInt()};
   }
 
-  static Future<({int semaine, int mois, int annee, Map<DateTime, int> jours})>
+  static Future<
+    ({
+      int semaine,
+      int mois,
+      int annee,
+      Map<DateTime, int> jours,
+      Map<DateTime, int> commandes,
+      Map<DateTime, int> quantites,
+    })
+  >
   getCaAdministrateurGroupe(String groupeId, DateTime mois) async {
     final debut = DateTime(mois.year, mois.month);
     final date =
@@ -1536,10 +1658,14 @@ class Supa {
       throw const FormatException('Chiffre d’affaires du groupe invalide.');
     }
     final jours = <DateTime, int>{};
+    final commandes = <DateTime, int>{};
+    final quantites = <DateTime, int>{};
     for (final ligne in result['jours'] as List) {
       if (ligne is! Map ||
           ligne['date'] is! String ||
-          !entier(ligne['total'])) {
+          !entier(ligne['total']) ||
+          !entier(ligne['commandes'] ?? 0) ||
+          !entier(ligne['quantite'] ?? 0)) {
         throw const FormatException('Calendrier du groupe invalide.');
       }
       final jour = DateTime.tryParse(ligne['date'] as String);
@@ -1550,12 +1676,16 @@ class Supa {
         throw const FormatException('Date du calendrier invalide.');
       }
       jours[jour] = (ligne['total'] as num).toInt();
+      commandes[jour] = (ligne['commandes'] as num? ?? 0).toInt();
+      quantites[jour] = (ligne['quantite'] as num? ?? 0).toInt();
     }
     return (
       semaine: (result['ca_semaine'] as num).toInt(),
       mois: (result['ca_mois'] as num).toInt(),
       annee: (result['ca_annee'] as num).toInt(),
       jours: jours,
+      commandes: commandes,
+      quantites: quantites,
     );
   }
 
@@ -3604,12 +3734,15 @@ class Supa {
     );
   }
 
-  static Future<List<Map<String, dynamic>>> getPublicites() async {
+  static Future<List<Map<String, dynamic>>> getPublicites({
+    bool archives = false,
+  }) async {
     final res = await client
         .from('publicites')
         .select(
-          'id, nom, nom_client, origine_recu, created_at, derniere_exportation, cree_par, assigned_to, elements_import_manquants, photos_client_associees, publicite_articles(article_code, selection_order, photo_publicite), employes!cree_par(prenom, nom)',
+          'id, nom, nom_client, origine_recu, archive, created_at, derniere_exportation, cree_par, assigned_to, elements_import_manquants, photos_client_associees, publicite_articles(article_code, selection_order, photo_publicite), employes!cree_par(prenom, nom)',
         )
+        .eq('archive', archives)
         .order('created_at', ascending: false);
 
     final noms = await client.rpc('get_noms_gestionnaires_publicites');
@@ -3682,13 +3815,34 @@ class Supa {
   }
 
   static Future<void> supprimerPublicite(String id) async {
+    await client.rpc(
+      'supprimer_publicite_archivee',
+      params: {'p_publicite_id': id},
+    );
+  }
+
+  static Future<bool> publiciteSuppressionAutorisee(String id) async {
+    final result = await client.rpc(
+      'publicite_suppression_autorisee',
+      params: {'p_publicite_id': id},
+    );
+    if (result is! bool) {
+      throw const FormatException('État de suppression de publicité invalide.');
+    }
+    return result;
+  }
+
+  static Future<void> definirArchivePublicite(
+    String id, {
+    required bool archive,
+  }) async {
     final lignes = await client
         .from('publicites')
-        .delete()
+        .update({'archive': archive})
         .eq('id', id)
         .select('id');
     if (lignes.length != 1) {
-      throw StateError('Publicité introuvable ou suppression non autorisée.');
+      throw StateError('Publicité introuvable ou action non autorisée.');
     }
   }
 
@@ -4436,8 +4590,46 @@ class Supa {
     return chemin;
   }
 
-  static Future<String> urlDocumentImmobilier(String chemin) =>
-      client.storage.from('immobilier-documents').createSignedUrl(chemin, 900);
+  static Future<String> urlDocumentImmobilier(
+    String chemin, {
+    bool telecharger = false,
+  }) => client.storage
+      .from('immobilier-documents')
+      .createSignedUrl(
+        chemin,
+        900,
+        download: telecharger ? DownloadBehavior.withOriginalName : null,
+      );
+
+  static Future<Uint8List> telechargerDocumentImmobilier(String chemin) =>
+      client.storage.from('immobilier-documents').download(chemin);
+
+  static Future<void> supprimerDocumentImmobilier(String chemin) async {
+    if (chemin.trim().isEmpty) return;
+    await client.storage.from('immobilier-documents').remove([chemin]);
+  }
+
+  static Future<void> supprimerDocumentProfilLocataireImmobilier(
+    String documentId,
+  ) async {
+    final chemin = await client.rpc(
+      'supprimer_document_immobilier_locataire',
+      params: {'p_document_id': documentId},
+    );
+    if (chemin is String && chemin.isNotEmpty) {
+      await supprimerDocumentImmobilier(chemin);
+    }
+  }
+
+  static Future<void> retirerDocumentContratImmobilier(String contratId) async {
+    final chemin = await client.rpc(
+      'retirer_document_contrat_immobilier',
+      params: {'p_contrat_id': contratId},
+    );
+    if (chemin is String && chemin.isNotEmpty) {
+      await supprimerDocumentImmobilier(chemin);
+    }
+  }
 
   static Future<void> creerImmeubleImmobilier(
     Map<String, dynamic> valeurs,
@@ -4712,6 +4904,43 @@ class Supa {
         'p_date_versement': dateVersement.toIso8601String().split('T').first,
         'p_mode_paiement': modePaiement,
         'p_reference_versement': referenceVersement,
+        'p_index_eau': indexEau,
+        'p_index_electricite': indexElectricite,
+      },
+    );
+    return result.toString();
+  }
+
+  static Future<String> prolongerContratImmobilier({
+    required String contratPrecedentId,
+    required DateTime dateFin,
+    required DateTime premiereEcheance,
+    required int loyerMensuel,
+    required String frequence,
+    required int montantVerse,
+    required DateTime dateVersement,
+    required String modePaiement,
+    required String referenceVersement,
+    required String documentPath,
+    required double indexEau,
+    required double indexElectricite,
+  }) async {
+    final result = await client.rpc(
+      'prolonger_contrat_immobilier',
+      params: {
+        'p_contrat_precedent_id': contratPrecedentId,
+        'p_date_fin': dateFin.toIso8601String().split('T').first,
+        'p_premiere_echeance': premiereEcheance
+            .toIso8601String()
+            .split('T')
+            .first,
+        'p_loyer_mensuel': loyerMensuel,
+        'p_frequence': frequence,
+        'p_montant_verse': montantVerse,
+        'p_date_versement': dateVersement.toIso8601String().split('T').first,
+        'p_mode_paiement': modePaiement,
+        'p_reference_versement': referenceVersement,
+        'p_document_path': documentPath,
         'p_index_eau': indexEau,
         'p_index_electricite': indexElectricite,
       },

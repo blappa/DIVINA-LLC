@@ -1863,6 +1863,163 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     }
   }
 
+  Widget _apercuDocumentImmobilier(String chemin) {
+    final extension = chemin.split('.').last.toLowerCase();
+    if (const {'png', 'jpg', 'jpeg', 'webp'}.contains(extension)) {
+      return FutureBuilder<String>(
+        future: Supa.urlDocumentImmobilier(chemin),
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Center(child: Text('Aperçu indisponible.'));
+          }
+          if (!snapshot.hasData) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          return InteractiveViewer(
+            minScale: 0.7,
+            maxScale: 4,
+            child: Image.network(
+              snapshot.data!,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) =>
+                  const Center(child: Text('Image impossible à afficher.')),
+            ),
+          );
+        },
+      );
+    }
+    return PdfPreview(
+      build: (_) => Supa.telechargerDocumentImmobilier(chemin),
+      allowPrinting: false,
+      allowSharing: false,
+      canChangeOrientation: false,
+      canChangePageFormat: false,
+      useActions: false,
+      maxPageWidth: 900,
+    );
+  }
+
+  Widget _actionsDocumentImmobilier(
+    Map<String, dynamic> doc, {
+    bool dansApercu = false,
+  }) {
+    final path = doc['chemin']?.toString();
+    final contractId = doc['contrat_id']?.toString();
+    final documentId = doc['id']?.toString();
+    final peutGerer = _proprietaire || _administrateur;
+    final peutSupprimer = contractId != null ? peutGerer : _proprietaire;
+    if (path == null || path.isEmpty || !peutGerer) {
+      return const SizedBox.shrink();
+    }
+    return Wrap(
+      spacing: 4,
+      children: [
+        IconButton(
+          tooltip: 'Télécharger le document',
+          onPressed: () async {
+            try {
+              final url = await Supa.urlDocumentImmobilier(
+                path,
+                telecharger: true,
+              );
+              if (!await launchUrl(
+                Uri.parse(url),
+                mode: LaunchMode.externalApplication,
+              )) {
+                throw StateError('Téléchargement impossible.');
+              }
+            } catch (error) {
+              if (mounted) {
+                _message('Téléchargement impossible : ${texteErreur(error)}');
+              }
+            }
+          },
+          icon: const Icon(Icons.download_outlined, size: 18),
+        ),
+        if ((contractId != null || documentId != null) && peutSupprimer)
+          IconButton(
+            tooltip: 'Supprimer le document',
+            onPressed: () => _supprimerDocumentProfilLocataire(
+              doc,
+              fermerApercu: dansApercu,
+            ),
+            icon: const Icon(Icons.delete_outline, size: 18),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _visualiserDocumentLocataire(Map<String, dynamic> doc) async {
+    final chemin = doc['chemin']?.toString();
+    if (chemin == null || chemin.isEmpty) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(doc['titre']?.toString() ?? 'Document'),
+        content: SizedBox(
+          width: 900,
+          height: MediaQuery.sizeOf(dialogContext).height * 0.72,
+          child: _apercuDocumentImmobilier(chemin),
+        ),
+        actions: [
+          _actionsDocumentImmobilier(doc, dansApercu: true),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('FERMER'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _supprimerDocumentProfilLocataire(
+    Map<String, dynamic> doc, {
+    bool fermerApercu = false,
+  }) async {
+    if (!_proprietaire && !_administrateur) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Supprimer ce document ?'),
+        content: const Text(
+          'Le document ne sera plus disponible dans le profil du locataire.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('SUPPRIMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      final contractId = doc['contrat_id']?.toString();
+      final documentId = doc['id']?.toString();
+      if (contractId != null) {
+        await Supa.retirerDocumentContratImmobilier(contractId);
+      } else if (documentId != null) {
+        await Supa.supprimerDocumentProfilLocataireImmobilier(documentId);
+      } else {
+        return;
+      }
+      if (!mounted) return;
+      if (fermerApercu) Navigator.of(context).pop();
+      final selected = _chercher(
+        _locataires,
+        (row) => row['id']?.toString() == _locataireSelectionneId,
+      );
+      if (selected != null) await _selectionnerLocataire(selected);
+      _message('Document supprimé du profil.');
+    } catch (error) {
+      if (mounted) _message('Suppression impossible : ${texteErreur(error)}');
+    }
+  }
+
   Future<void> _ouvrirProfilLocataire(Map<String, dynamic> locataire) async {
     final tenantId = locataire['id']?.toString();
     final ownerId = locataire['proprietaire_id']?.toString() ?? _proprietaireId;
@@ -1919,6 +2076,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               {
                 'titre': 'Contrat de location',
                 'categorie': 'CONTRAT',
+                'id': contract['id'],
+                'contrat_id': contract['id'],
+                'contrat_actif': contract['statut'] == 'ACTIF',
                 'date': contract['date_debut'] ?? contract['created_at'],
                 'chemin': contract['document_path'],
               },
@@ -2888,6 +3048,18 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               _date(a['date_debut']) ?? DateTime(1900),
             ),
           );
+    Map<String, dynamic>? contratAProlonger;
+    for (final contract in contracts) {
+      final contractId = contract['id']?.toString();
+      if (contractId != null &&
+          !contracts.any(
+            (candidate) =>
+                candidate['contrat_precedent_id']?.toString() == contractId,
+          )) {
+        contratAProlonger = contract;
+        break;
+      }
+    }
     final payments =
         _paiements
             .where((row) => row['locataire_id']?.toString() == tenantId)
@@ -3002,12 +3174,74 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     '${(doc['categorie'] ?? 'DOCUMENT').toString().replaceAll('_', ' ')} · ${_jour(doc['date'])}',
                     style: const TextStyle(fontSize: 11),
                   ),
-                  trailing: const Icon(Icons.open_in_new, size: 16),
-                  onTap: () =>
-                      _ouvrirDocumentLocataire(doc['chemin'].toString()),
+                  trailing: const Icon(Icons.visibility_outlined, size: 17),
+                  onTap: () => _visualiserDocumentLocataire(doc),
                 ),
             ],
           );
+
+    Map<String, dynamic>? contratEnCoursDocument;
+    for (final doc in documents) {
+      if (doc['categorie'] == 'CONTRAT' && doc['contrat_actif'] == true) {
+        contratEnCoursDocument = doc;
+        break;
+      }
+    }
+    Map<String, dynamic>? contratEnCours;
+    for (final contract in contracts) {
+      if (contract['statut'] == 'ACTIF') {
+        contratEnCours = contract;
+        break;
+      }
+    }
+    contratEnCours ??= contracts.isEmpty ? null : contracts.first;
+
+    Widget documentsProfilPanel() => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (contratEnCours != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              border: Border.all(color: border),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Contrat en cours · ${_jour(contratEnCours['date_debut'])} – ${_jour(contratEnCours['date_fin'])}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                if (contratEnCoursDocument == null)
+                  const Text(
+                    'Aucun document signé n’est joint à ce contrat.',
+                    style: TextStyle(fontSize: 12, color: muted),
+                  )
+                else ...[
+                  SizedBox(
+                    height: 360,
+                    child: _apercuDocumentImmobilier(
+                      contratEnCoursDocument!['chemin'].toString(),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: _actionsDocumentImmobilier(contratEnCoursDocument!),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        documentsPanel(),
+      ],
+    );
 
     Widget contractsPanel() => contracts.isEmpty
         ? _messageVide('Aucun contrat enregistré.')
@@ -3243,6 +3477,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       'Échéances' => duePanel(),
       'Paiements' => paymentsPanel(),
       'Factures et charges' => invoicesPanel(),
+      'Documents' => documentsProfilPanel(),
       _ => documentsPanel(),
     };
 
@@ -3505,6 +3740,15 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     },
                     icon: const Icon(Icons.add, size: 15),
                     label: const Text('Ajouter un document'),
+                  )
+                : _ongletProfilLocataire == 'Contrats' &&
+                      _peutCreerDossierLocatif &&
+                      contratAProlonger != null
+                ? FilledButton.icon(
+                    onPressed: () =>
+                        _prolongerContratImmobilier(contratAProlonger!),
+                    icon: const Icon(Icons.autorenew, size: 15),
+                    label: const Text('Renouveler le contrat'),
                   )
                 : null,
             contenu: contenuOnglet,
@@ -6369,42 +6613,101 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
 
   Future<void> _nouvelImmeuble() async {
     if (!_peutGerer || _proprietaireId == null) return;
+    List<Map<String, dynamic>> groupes;
+    try {
+      final disponibles = await Supa.getGroupes();
+      final employe = _administrateur ? null : await Supa.getEmployeConnecte();
+      groupes = disponibles
+          .where(
+            (groupe) =>
+                groupe['actif'] == true &&
+                (_administrateur ||
+                    groupe['id']?.toString() == employe?.groupeId),
+          )
+          .toList();
+    } catch (error) {
+      if (mounted)
+        _message('Impossible de charger les groupes : ${texteErreur(error)}');
+      return;
+    }
+    if (!mounted) return;
+    if (groupes.isEmpty) {
+      _message('Aucun groupe actif disponible pour cet immeuble.');
+      return;
+    }
     final name = TextEditingController();
     final address = TextEditingController();
     final location = TextEditingController();
+    String? groupeId = !_administrateur && groupes.length == 1
+        ? groupes.first['id']?.toString()
+        : null;
+    String? erreur;
     final ok = await showDialog<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Nouvel immeuble'),
-        content: SizedBox(
-          width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              _champ(name, 'Nom de l’immeuble'),
-              const SizedBox(height: 10),
-              _champ(address, 'Adresse'),
-              const SizedBox(height: 10),
-              _champ(location, 'Ville / localisation'),
-            ],
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, refresh) => AlertDialog(
+          title: const Text('Nouvel immeuble'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (erreur != null) ...[
+                    Text(erreur!, style: const TextStyle(color: Colors.red)),
+                    const SizedBox(height: 10),
+                  ],
+                  DropdownButtonFormField<String>(
+                    initialValue: groupeId,
+                    decoration: const InputDecoration(
+                      labelText: 'Groupe *',
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      for (final groupe in groupes)
+                        DropdownMenuItem(
+                          value: groupe['id'].toString(),
+                          child: Text(groupe['label'].toString()),
+                        ),
+                    ],
+                    onChanged: (value) => refresh(() => groupeId = value),
+                  ),
+                  const SizedBox(height: 10),
+                  _champ(name, 'Nom de l’immeuble'),
+                  const SizedBox(height: 10),
+                  _champ(address, 'Adresse'),
+                  const SizedBox(height: 10),
+                  _champ(location, 'Ville / localisation'),
+                ],
+              ),
+            ),
           ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('ANNULER'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (groupeId == null || name.text.trim().isEmpty) {
+                  refresh(
+                    () => erreur = 'Renseignez le nom et choisissez un groupe.',
+                  );
+                  return;
+                }
+                Navigator.pop(dialogContext, true);
+              },
+              child: const Text('ENREGISTRER'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('ANNULER'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('ENREGISTRER'),
-          ),
-        ],
       ),
     );
     if (ok == true && name.text.trim().isNotEmpty) {
       await _executerAction(
         () => Supa.creerImmeubleImmobilier({
           'proprietaire_id': _proprietaireId,
+          'groupe_id': groupeId,
           'nom': name.text.trim(),
           'adresse': address.text.trim(),
           'localisation': location.text.trim(),
@@ -6633,6 +6936,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     String? frequency;
     String paymentMode = 'ESPECE';
     bool versementConfirme = false;
+    bool enregistrementLocataire = false;
     String? erreurFormulaire;
 
     Future<void> choisirDate(
@@ -6899,80 +7203,116 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 child: const Text('ANNULER'),
               ),
               FilledButton(
-                onPressed: () {
-                  final montantLoyer = int.tryParse(
-                    rent.text.replaceAll(RegExp(r'[^0-9]'), ''),
-                  );
-                  if (unit == null ||
-                      prenom.text.trim().isEmpty ||
-                      nom.text.trim().isEmpty ||
-                      carteIdentite.text.trim().isEmpty ||
-                      lieuDelivrance.text.trim().isEmpty ||
-                      dateDelivrance == null ||
-                      frequency == null ||
-                      montantLoyer == null ||
-                      montantLoyer <= 0) {
-                    refresh(
-                      () => erreurFormulaire =
-                          'Renseignez le prénom, le nom, la carte d’identité, sa date et son lieu de délivrance, le logement, la séquence du contrat et un loyer valide.',
-                    );
-                    return;
-                  }
-                  Navigator.pop(dialogContext, true);
-                },
-                child: const Text('ENREGISTRER'),
+                onPressed: enregistrementLocataire
+                    ? null
+                    : () async {
+                        final montantLoyer = int.tryParse(
+                          rent.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                        );
+                        final montantCaution =
+                            int.tryParse(
+                              deposit.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                            ) ??
+                            0;
+                        final montantInitial =
+                            int.tryParse(
+                              initialPayment.text.replaceAll(
+                                RegExp(r'[^0-9]'),
+                                '',
+                              ),
+                            ) ??
+                            0;
+                        if (unit == null ||
+                            prenom.text.trim().isEmpty ||
+                            nom.text.trim().isEmpty ||
+                            carteIdentite.text.trim().isEmpty ||
+                            lieuDelivrance.text.trim().isEmpty ||
+                            dateDelivrance == null ||
+                            frequency == null ||
+                            montantLoyer == null ||
+                            montantLoyer <= 0) {
+                          refresh(
+                            () => erreurFormulaire =
+                                'Renseignez le prénom, le nom, la carte d’identité, sa date et son lieu de délivrance, le logement, la séquence du contrat et un loyer valide.',
+                          );
+                          return;
+                        }
+                        if (montantCaution < 0 ||
+                            montantInitial < montantCaution) {
+                          refresh(
+                            () => erreurFormulaire =
+                                'Le versement doit être au moins égal à la caution (${_montant(montantCaution)} FCFA).',
+                          );
+                          return;
+                        }
+                        refresh(() {
+                          enregistrementLocataire = true;
+                          erreurFormulaire = null;
+                        });
+                        try {
+                          await Supa.creerLocataireAvecContratImmobilier(
+                            proprietaireId: _proprietaireId!,
+                            logementId: unit!,
+                            prenom: prenom.text.trim(),
+                            nom: nom.text.trim(),
+                            telephone: phone.text.trim(),
+                            whatsapp: whatsapp.text.trim(),
+                            email: email.text.trim(),
+                            numeroCarteIdentite: carteIdentite.text.trim(),
+                            dateDelivranceCarte: dateDelivrance!,
+                            lieuDelivranceCarte: lieuDelivrance.text.trim(),
+                            lieuTravail: lieuTravail.text.trim(),
+                            fonction: fonction.text.trim(),
+                            montantCaution: montantCaution,
+                            dateEntree: start,
+                            dateFin: end,
+                            premiereEcheance: frequency == 'TOTALITE'
+                                ? end
+                                : firstDue,
+                            loyerMensuel: montantLoyer,
+                            frequence: frequency!,
+                            montantVerse: montantInitial,
+                            versementConfirme: versementConfirme,
+                            dateVersement: paymentDate,
+                            modePaiement: paymentMode,
+                            referenceVersement: referencePayment.text.trim(),
+                            indexEau:
+                                double.tryParse(waterIndex.text.trim()) ?? 0,
+                            indexElectricite:
+                                double.tryParse(electricityIndex.text.trim()) ??
+                                0,
+                          );
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext, true);
+                          }
+                        } catch (error) {
+                          refresh(() {
+                            enregistrementLocataire = false;
+                            erreurFormulaire =
+                                'Enregistrement impossible : ${texteErreur(error)}';
+                          });
+                        }
+                      },
+                child: enregistrementLocataire
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('ENREGISTRER'),
               ),
             ],
           );
         },
       ),
     );
-    final caution =
-        int.tryParse(deposit.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
-    final loyer = int.tryParse(rent.text.replaceAll(RegExp(r'[^0-9]'), ''));
-    final montantVerse =
-        int.tryParse(initialPayment.text.replaceAll(RegExp(r'[^0-9]'), '')) ??
-        0;
-    if (ok == true &&
-        unit != null &&
-        prenom.text.trim().isNotEmpty &&
-        nom.text.trim().isNotEmpty &&
-        loyer != null &&
-        loyer > 0) {
-      await _executerAction(
-        () => Supa.creerLocataireAvecContratImmobilier(
-          proprietaireId: _proprietaireId!,
-          logementId: unit!,
-          prenom: prenom.text.trim(),
-          nom: nom.text.trim(),
-          telephone: phone.text.trim(),
-          whatsapp: whatsapp.text.trim(),
-          email: email.text.trim(),
-          numeroCarteIdentite: carteIdentite.text.trim(),
-          dateDelivranceCarte: dateDelivrance!,
-          lieuDelivranceCarte: lieuDelivrance.text.trim(),
-          lieuTravail: lieuTravail.text.trim(),
-          fonction: fonction.text.trim(),
-          montantCaution: caution,
-          dateEntree: start,
-          dateFin: end,
-          premiereEcheance: frequency == 'TOTALITE' ? end : firstDue,
-          loyerMensuel: loyer,
-          frequence: frequency!,
-          montantVerse: montantVerse,
-          versementConfirme: versementConfirme,
-          dateVersement: paymentDate,
-          modePaiement: paymentMode,
-          referenceVersement: referencePayment.text,
-          indexEau: double.tryParse(waterIndex.text.trim()) ?? 0,
-          indexElectricite: double.tryParse(electricityIndex.text.trim()) ?? 0,
-        ),
+    if (ok == true) {
+      await _charger(afficherChargement: false);
+      _message(
         _gestionnaire
             ? 'Profil et contrat créés; le contrat attend la confirmation du propriétaire.'
             : 'Profil locataire et contrat créés.',
       );
-    } else if (ok == true) {
-      _message('Renseignez le locataire, le logement et un loyer valide.');
     }
     for (final c in [
       prenom,
@@ -7001,6 +7341,399 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         (e) => e['id']?.toString() == unit['immeuble_id']?.toString(),
       )?['nom']?.toString() ??
       'Immeuble';
+
+  Future<void> _prolongerContratImmobilier(
+    Map<String, dynamic> contratPrecedent,
+  ) async {
+    if (!_peutCreerDossierLocatif || _proprietaireId == null) return;
+    final contractId = contratPrecedent['id']?.toString();
+    final oldEnd = _date(contratPrecedent['date_fin']);
+    final tenantId = contratPrecedent['locataire_id']?.toString();
+    if (contractId == null || oldEnd == null || tenantId == null) {
+      _message('Les informations du contrat précédent sont incomplètes.');
+      return;
+    }
+    final rent = TextEditingController(
+      text: '${_nombre(contratPrecedent['loyer_mensuel'])}',
+    );
+    final payment = TextEditingController();
+    final reference = TextEditingController();
+    final waterIndex = TextEditingController(
+      text: '${contratPrecedent['index_eau'] ?? 0}',
+    );
+    final electricityIndex = TextEditingController(
+      text: '${contratPrecedent['index_electricite'] ?? 0}',
+    );
+    final start = DateTime(oldEnd.year, oldEnd.month, oldEnd.day + 1);
+    final today = DateTime.now();
+    DateTime end = DateTime(
+      start.year + 1,
+      start.month,
+      start.day,
+    ).subtract(const Duration(days: 1));
+    DateTime firstDue = start;
+    DateTime paymentDate = today;
+    String? frequency = contratPrecedent['frequence']?.toString();
+    if (!const {
+      'MENSUELLE',
+      'BIMENSUELLE',
+      'TRIMESTRIELLE',
+      'SEMESTRIELLE',
+      'ANNUELLE',
+      'TOTALITE',
+    }.contains(frequency)) {
+      frequency = null;
+    }
+    if (frequency == 'TOTALITE') firstDue = end;
+    String paymentMode = 'ESPECE';
+    PlatformFile? selectedFile;
+    Uint8List? selectedBytes;
+    String? uploadedDocumentPath;
+    String? formError;
+    bool saving = false;
+
+    Future<void> chooseDate(
+      BuildContext dialogContext,
+      StateSetter refresh,
+      DateTime initial,
+      ValueChanged<DateTime> update,
+    ) async {
+      final picked = await showDatePicker(
+        context: dialogContext,
+        initialDate: initial,
+        firstDate: DateTime(2000),
+        lastDate: DateTime(today.year + 20),
+      );
+      if (picked != null) refresh(() => update(picked));
+    }
+
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, refresh) {
+          reference.text = _referencePaiementLogement(tenantId, paymentDate);
+          final amount =
+              int.tryParse(rent.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+          final months =
+              ((end.year - start.year) * 12 +
+                      end.month -
+                      start.month +
+                      (end.day >= start.day ? 1 : 0))
+                  .clamp(1, 1200)
+                  .toInt();
+          final interval = switch (frequency) {
+            'BIMENSUELLE' => 2,
+            'TRIMESTRIELLE' => 3,
+            'SEMESTRIELLE' => 6,
+            'ANNUELLE' => 12,
+            'TOTALITE' => months,
+            _ => 1,
+          };
+          return AlertDialog(
+            title: const Text('Renouveler le contrat'),
+            content: SizedBox(
+              width: 520,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'La caution de ${_montant(_nombre(contratPrecedent['montant_caution']))} FCFA sera reconduite. Joignez le nouveau contrat signé et confirmez le versement pour l’inscrire dans la trésorerie.',
+                    ),
+                    if (formError != null) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        formError!,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 5,
+                      children: [
+                        TextButton(
+                          onPressed: null,
+                          child: Text('Début : ${_jour(start)}'),
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              chooseDate(dialogContext, refresh, end, (value) {
+                                end = value;
+                                if (frequency == 'TOTALITE') firstDue = value;
+                              }),
+                          child: Text('Fin : ${_jour(end)}'),
+                        ),
+                        if (frequency != 'TOTALITE')
+                          TextButton(
+                            onPressed: () => chooseDate(
+                              dialogContext,
+                              refresh,
+                              firstDue,
+                              (value) => firstDue = value,
+                            ),
+                            child: Text('1re échéance : ${_jour(firstDue)}'),
+                          )
+                        else
+                          Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Text('Échéance : ${_jour(end)}'),
+                          ),
+                        TextButton(
+                          onPressed: () => chooseDate(
+                            dialogContext,
+                            refresh,
+                            paymentDate,
+                            (value) => paymentDate = value,
+                          ),
+                          child: Text('Versement : ${_jour(paymentDate)}'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _champ(rent, 'Loyer mensuel (FCFA)', nombre: true),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      initialValue: frequency,
+                      decoration: const InputDecoration(
+                        labelText: 'Séquence du nouveau contrat *',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'MENSUELLE',
+                          child: Text('Mensuelle'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'BIMENSUELLE',
+                          child: Text('Tous les 2 mois'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'TRIMESTRIELLE',
+                          child: Text('Trimestrielle'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'SEMESTRIELLE',
+                          child: Text('Semestrielle'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'ANNUELLE',
+                          child: Text('Annuelle'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'TOTALITE',
+                          child: Text('Totalité du contrat'),
+                        ),
+                      ],
+                      onChanged: (value) => refresh(() {
+                        frequency = value;
+                        if (value == 'TOTALITE') firstDue = end;
+                        if (value != 'TOTALITE' && firstDue.isAfter(end)) {
+                          firstDue = start;
+                        }
+                      }),
+                    ),
+                    const SizedBox(height: 8),
+                    _champ(payment, 'Versement reçu (FCFA)', nombre: true),
+                    Text(
+                      'Minimum pour cette séquence : ${_montant(amount * interval)} FCFA. Le versement est réparti sur les échéances et ajouté à la trésorerie.',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF697386),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      initialValue: paymentMode,
+                      decoration: const InputDecoration(
+                        labelText: 'Mode de paiement',
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'ESPECE',
+                          child: Text('Espèces'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'MOMO',
+                          child: Text('Mobile Money'),
+                        ),
+                      ],
+                      onChanged: (value) =>
+                          refresh(() => paymentMode = value ?? paymentMode),
+                    ),
+                    const SizedBox(height: 8),
+                    _champ(
+                      reference,
+                      'Référence du versement',
+                      lectureSeule: true,
+                    ),
+                    const SizedBox(height: 8),
+                    _champ(waterIndex, 'Index initial eau', nombre: true),
+                    const SizedBox(height: 8),
+                    _champ(
+                      electricityIndex,
+                      'Index initial électricité',
+                      nombre: true,
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton.icon(
+                      onPressed: saving
+                          ? null
+                          : () async {
+                              final files = await FilePicker.pickFiles(
+                                type: FileType.custom,
+                                allowedExtensions: const [
+                                  'pdf',
+                                  'jpg',
+                                  'jpeg',
+                                  'png',
+                                  'webp',
+                                ],
+                              );
+                              if (files.isEmpty) return;
+                              final file = files.first;
+                              final bytes = await file.readAsBytes();
+                              refresh(() {
+                                selectedFile = file;
+                                selectedBytes = bytes;
+                                uploadedDocumentPath = null;
+                              });
+                            },
+                      icon: const Icon(Icons.upload_file_outlined),
+                      label: Text(
+                        selectedFile?.name ??
+                            'Joindre le nouveau contrat signé *',
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: saving
+                    ? null
+                    : () => Navigator.pop(dialogContext, false),
+                child: const Text('ANNULER'),
+              ),
+              FilledButton(
+                onPressed: saving
+                    ? null
+                    : () async {
+                        final rentAmount = int.tryParse(
+                          rent.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                        );
+                        final paymentAmount = int.tryParse(
+                          payment.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                        );
+                        final sequenceMonths = switch (frequency) {
+                          'BIMENSUELLE' => 2,
+                          'TRIMESTRIELLE' => 3,
+                          'SEMESTRIELLE' => 6,
+                          'ANNUELLE' => 12,
+                          'TOTALITE' => months,
+                          _ => 1,
+                        };
+                        if (frequency == null ||
+                            rentAmount == null ||
+                            rentAmount <= 0 ||
+                            paymentAmount == null ||
+                            (frequency != 'TOTALITE' &&
+                                sequenceMonths > months) ||
+                            paymentAmount < rentAmount * sequenceMonths ||
+                            end.isBefore(start) ||
+                            (frequency == 'TOTALITE'
+                                ? firstDue != end
+                                : firstDue.isBefore(start) ||
+                                      firstDue.isAfter(end)) ||
+                            selectedFile == null ||
+                            selectedBytes == null) {
+                          refresh(() {
+                            formError =
+                                'Vérifiez les dates, choisissez une séquence, joignez le contrat signé et saisissez un versement au moins égal à la séquence.';
+                          });
+                          return;
+                        }
+                        refresh(() {
+                          saving = true;
+                          formError = null;
+                        });
+                        try {
+                          uploadedDocumentPath ??=
+                              await Supa.televerserDocumentImmobilier(
+                                proprietaireId: _proprietaireId!,
+                                nomFichier: selectedFile!.name,
+                                contenu: selectedBytes!,
+                                typeContenu: switch (selectedFile!.extension
+                                    ?.toLowerCase()) {
+                                  'png' => 'image/png',
+                                  'webp' => 'image/webp',
+                                  'jpg' || 'jpeg' => 'image/jpeg',
+                                  _ => 'application/pdf',
+                                },
+                              );
+                          await Supa.prolongerContratImmobilier(
+                            contratPrecedentId: contractId,
+                            dateFin: end,
+                            premiereEcheance: frequency == 'TOTALITE'
+                                ? end
+                                : firstDue,
+                            loyerMensuel: rentAmount,
+                            frequence: frequency!,
+                            montantVerse: paymentAmount,
+                            dateVersement: paymentDate,
+                            modePaiement: paymentMode,
+                            referenceVersement: reference.text.trim(),
+                            documentPath: uploadedDocumentPath!,
+                            indexEau:
+                                double.tryParse(waterIndex.text.trim()) ?? 0,
+                            indexElectricite:
+                                double.tryParse(electricityIndex.text.trim()) ??
+                                0,
+                          );
+                          if (dialogContext.mounted) {
+                            Navigator.pop(dialogContext, true);
+                          }
+                        } catch (error) {
+                          refresh(() {
+                            saving = false;
+                            formError =
+                                'Renouvellement impossible : ${texteErreur(error)}';
+                          });
+                        }
+                      },
+                child: saving
+                    ? const SizedBox(
+                        width: 20,
+                        height: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('CONFIRMER LE RENOUVELLEMENT'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (result == true) {
+      await _charger(afficherChargement: false);
+      final refreshedTenant = _chercher(
+        _locataires,
+        (row) => row['id']?.toString() == tenantId,
+      );
+      if (refreshedTenant != null)
+        await _selectionnerLocataire(refreshedTenant);
+      _message('Contrat renouvelé, versement réparti et enregistré.');
+    } else if (uploadedDocumentPath != null) {
+      try {
+        await Supa.supprimerDocumentImmobilier(uploadedDocumentPath!);
+      } catch (_) {}
+    }
+    rent.dispose();
+    payment.dispose();
+    reference.dispose();
+    waterIndex.dispose();
+    electricityIndex.dispose();
+  }
 
   Future<void> _nouveauContrat() async {
     final locatairesEligibles = _locatairesActifs

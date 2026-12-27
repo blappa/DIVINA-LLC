@@ -385,7 +385,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     await Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => const CommandesVentePage(role: 'PROPRIETAIRE'),
+        builder: (_) => CommandesVentePage(
+          role: widget.administrateur ? 'ADMINISTRATEUR' : 'PROPRIETAIRE',
+        ),
       ),
     );
     if (mounted) await _actualiserNotifications();
@@ -1722,8 +1724,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       _enteteSectionMenu('IMMOBILIER'),
       for (final (libelle, icone) in sectionsNavigationImmobilier)
         ListTile(
-          dense: true,
-          leading: Icon(icone, size: 20),
+          leading: Icon(icone),
           title: Text(libelle),
           onTap: () => selectionner(libelle),
         ),

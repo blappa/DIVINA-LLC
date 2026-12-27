@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 
 import 'messages_erreur.dart';
 import 'supabase_service.dart';
+import 'telechargement_photo_publique.dart';
 
 const _rougeCatalogue = Color(0xFF9F2034);
 const _encreCatalogue = Color(0xFF202637);
@@ -44,6 +45,7 @@ class _PhotoCataloguePublic {
 class _ArticleCataloguePublic {
   _ArticleCataloguePublic({
     required this.id,
+    required this.codeBarres,
     required this.nom,
     required this.prix,
     required this.photos,
@@ -51,6 +53,7 @@ class _ArticleCataloguePublic {
   });
 
   final String id;
+  final String codeBarres;
   String nom;
   int prix;
   List<_PhotoCataloguePublic> photos;
@@ -196,6 +199,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
   _ArticleCataloguePublic _lireArticle(dynamic value) {
     if (value is! Map ||
         value['id'] is! String ||
+        value['code_barres'] is! String ||
         value['nom'] is! String ||
         value['prix_vente'] is! num ||
         value['photos'] is! List ||
@@ -224,6 +228,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     }
     return _ArticleCataloguePublic(
       id: value['id'] as String,
+      codeBarres: value['code_barres'] as String,
       nom: value['nom'] as String,
       prix: (value['prix_vente'] as num).toInt(),
       photos: photos,
@@ -317,6 +322,40 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
         _fieldStates[cle] = texteErreur(error);
         _articlesOccupes.remove(article.id);
       });
+    }
+  }
+
+  Future<void> _telechargerPhotos(
+    _ArticleCataloguePublic article,
+    Iterable<_PhotoCataloguePublic> photos,
+  ) async {
+    final liste = photos.toList();
+    if (liste.isEmpty) return;
+    setState(() => _articlesOccupes.add(article.id));
+    var telechargees = 0;
+    try {
+      for (final photo in liste) {
+        final ok = await telechargerPhotoPubliqueAvecCodeBarres(
+          context,
+          url: photo.url,
+          codeBarres: article.codeBarres,
+          nomFichier: '${article.codeBarres}_${photo.id}',
+        );
+        if (!mounted) return;
+        if (!ok) break;
+        telechargees++;
+      }
+      if (mounted && telechargees > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '$telechargees photo(s) téléchargée(s) avec le code-barres.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _articlesOccupes.remove(article.id));
     }
   }
 
@@ -894,6 +933,19 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
                         ? 'Photo principale'
                         : 'Définir principale',
                   ),
+                ),
+              if (selectedPhotos.isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: busy
+                      ? null
+                      : () => _telechargerPhotos(
+                          article,
+                          article.photos.where(
+                            (photo) => selectedPhotos.contains(photo.id),
+                          ),
+                        ),
+                  icon: const Icon(Icons.download_outlined, size: 18),
+                  label: Text('Télécharger (${selectedPhotos.length})'),
                 ),
               if (selectedPhotos.isNotEmpty)
                 FilledButton.icon(

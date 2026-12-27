@@ -6943,9 +6943,8 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
     final produits = Donnees.produits;
     return Scaffold(
       backgroundColor: fond,
-      appBar: AppBar(
-        title: const Text('NOUVEAU BON DE COMMANDE'),
-      ),
+      resizeToAvoidBottomInset: true,
+      appBar: AppBar(title: const Text('NOUVEAU BON DE COMMANDE')),
       body: chargement
           ? const Center(child: CircularProgressIndicator())
           : erreur != null
@@ -6967,7 +6966,14 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
           : Form(
               key: formulaire,
               child: ListView(
-                padding: const EdgeInsets.all(16),
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  16,
+                  16,
+                  16 + MediaQuery.viewInsetsOf(context).bottom,
+                ),
                 children: [
                   Card(
                     child: Padding(

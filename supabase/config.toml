@@ -20,6 +20,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/recu-public/index.ts"
 
+[functions.affiliation-public]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/affiliation-public/index.ts"
+
 [functions.catalogue-public-editor]
 enabled = true
 verify_jwt = false

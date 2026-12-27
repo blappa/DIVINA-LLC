@@ -11,6 +11,7 @@ import 'cadre_liste_vide.dart';
 import 'cache_photos_produits.dart';
 import 'photo_commande.dart';
 import 'supabase_service.dart';
+import 'telechargement_photo_publique.dart';
 
 String nouveauCheminPhotoGalerie(String extension) {
   final random = Random.secure();
@@ -42,6 +43,7 @@ class GalerieArticlePage extends StatefulWidget {
     this.titreSelection,
     this.photosPubliques,
     this.selectionPubliqueInitiale,
+    this.codeBarresPublic,
   }) : assert(!selectionMultipleCommande || selectionCommande),
        assert(!confirmerSelectionCommande || selectionCommande),
        assert(
@@ -70,6 +72,7 @@ class GalerieArticlePage extends StatefulWidget {
   final String? titreSelection;
   final List<PhotoPubliqueGalerie>? photosPubliques;
   final List<String>? selectionPubliqueInitiale;
+  final String? codeBarresPublic;
 
   @override
   State<GalerieArticlePage> createState() => _GalerieArticlePageState();
@@ -188,6 +191,39 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
         _erreur = texteErreur(error);
         _chargement = false;
       });
+    }
+  }
+
+  Future<void> _telechargerPhotosPubliques(List<String> identifiants) async {
+    final code = widget.codeBarresPublic?.trim();
+    if (code == null || code.isEmpty || identifiants.isEmpty) return;
+    setState(() => _operation = true);
+    var telechargees = 0;
+    try {
+      for (final id in identifiants) {
+        final url = _urlsPhotosPubliques[id];
+        if (url == null) continue;
+        final reussi = await telechargerPhotoPubliqueAvecCodeBarres(
+          context,
+          url: url,
+          codeBarres: code,
+          nomFichier: '${code}_${id.length > 8 ? id.substring(0, 8) : id}',
+        );
+        if (!mounted) return;
+        if (!reussi) break;
+        telechargees++;
+      }
+      if (mounted && telechargees > 0) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              '$telechargees photo(s) téléchargée(s) avec le code-barres.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _operation = false);
     }
   }
 
@@ -709,6 +745,42 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
                               }
                             },
                       child: const Text('VALIDER LA SÉLECTION'),
+                    ),
+                  if (widget.codeBarresPublic != null && _photos.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Wrap(
+                        alignment: WrapAlignment.center,
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _operation
+                                ? null
+                                : () => _telechargerPhotosPubliques([
+                                    _photos[_index],
+                                  ]),
+                            icon: const Icon(Icons.download_outlined),
+                            label: const Text('TÉLÉCHARGER CETTE PHOTO'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed:
+                                _operation || _photosSelectionnees.isEmpty
+                                ? null
+                                : () => _telechargerPhotosPubliques(
+                                    _photos
+                                        .where(_photosSelectionnees.contains)
+                                        .toList(),
+                                  ),
+                            icon: const Icon(
+                              Icons.download_for_offline_outlined,
+                            ),
+                            label: Text(
+                              'TÉLÉCHARGER LA SÉLECTION (${_photosSelectionnees.length})',
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   if (widget.selectionMultipleCommande && _photos.isEmpty)
                     FilledButton(
