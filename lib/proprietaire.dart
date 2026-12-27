@@ -1484,7 +1484,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     final navigator = Navigator.of(context);
     CadreNavigation.fermerMenu(context, dansCadre: _dansCadre);
     await navigator.push(
-      MaterialPageRoute<void>(builder: (_) => const SimulationObjectifPage()),
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            SimulationObjectifPage(administrateur: widget.administrateur),
+      ),
     );
   }
 
@@ -1546,7 +1549,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         await Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (_) => const FournisseursPage(role: 'PROPRIETAIRE'),
+            builder: (_) => FournisseursPage(
+              role: widget.administrateur ? 'ADMINISTRATEUR' : 'PROPRIETAIRE',
+            ),
           ),
         );
         return;
@@ -1631,7 +1636,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       case 'Simulation d\'objectif':
         await Navigator.push(
           context,
-          MaterialPageRoute(builder: (_) => const SimulationObjectifPage()),
+          MaterialPageRoute(
+            builder: (_) => SimulationObjectifPage(
+              administrateur: widget.administrateur,
+            ),
+          ),
         );
         return;
       case 'Statistiques':
@@ -2555,7 +2564,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           onEditArticle: modifierArticle,
         ),
       ),
+      'Fournisseurs' => ouvrir(const FournisseursPage(role: 'ADMINISTRATEUR')),
       'Imports en attente' => ouvrir(const ImportsArticlesPage()),
+      'Simulation d\'objectif' => ouvrir(
+        const SimulationObjectifPage(administrateur: true),
+      ),
       'Immobilier' ||
       'Tableau de bord immobilier' ||
       'Immeubles et logements' ||
@@ -2643,6 +2656,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               _enteteSectionMenu('COMMERCE'),
               entree('Articles & stock', Icons.inventory),
               entree('Imports en attente', Icons.pending_actions),
+              entree('Simulation d\'objectif', Icons.track_changes),
               menuImmobilier(),
               _enteteSectionMenu('ADMINISTRATION'),
               entree('Groupes', Icons.groups_outlined),

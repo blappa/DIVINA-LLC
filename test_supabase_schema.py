@@ -7,7 +7,7 @@ import json
 from supabase import create_client, Client
 
 # Configuration
-SUPABASE_URL = os.environ.get("SUPABASE_URL", "https://ufamochcgwxqwhbzetnz.supabase.co")
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "https://vwptkubdxljzrvzmqfgf.supabase.co")
 SUPABASE_KEY = os.environ.get("SUPABASE_KEY", "")
 
 if not SUPABASE_KEY:

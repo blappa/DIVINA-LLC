@@ -50,6 +50,7 @@ void main() {
   final modificationsPhotosSimulation = <Map<String, dynamic>>[];
   final modificationsGroupe = <Map<String, dynamic>>[];
   final creationsSimulation = <Map<String, dynamic>>[];
+  final routesCreationSimulation = <String>[];
   String? idCreePourPartage;
   final partage = _PartageTest();
   late SharePlatform anciennePlateforme;
@@ -66,9 +67,12 @@ void main() {
       httpClient: MockClient((request) async {
         final Object? reponse;
         if (request.url.path ==
-            '/rest/v1/rpc/enregistrer_simulation_avec_groupe') {
+                '/rest/v1/rpc/enregistrer_simulation_avec_groupe' ||
+            request.url.path ==
+                '/rest/v1/rpc/enregistrer_simulation_administrateur') {
           final params = jsonDecode(request.body) as Map<String, dynamic>;
           creationsSimulation.add(params);
+          routesCreationSimulation.add(request.url.path);
           final id = idCreePourPartage;
           if (id != null) {
             simulations = [
@@ -96,7 +100,12 @@ void main() {
           reponse = [];
         } else if (request.url.path == '/rest/v1/groupes') {
           reponse = [
-            {'id': 'groupe-a', 'label': 'A', 'description': null},
+            {
+              'id': 'groupe-a',
+              'label': 'A',
+              'description': null,
+              'actif': true,
+            },
           ];
         } else if (request.url.path ==
             '/rest/v1/rpc/get_bons_fournisseurs_devise') {
@@ -287,6 +296,7 @@ void main() {
     modificationsPhotosSimulation.clear();
     modificationsGroupe.clear();
     creationsSimulation.clear();
+    routesCreationSimulation.clear();
     idCreePourPartage = null;
     attenteLignes = null;
     attenteFournisseurs = null;
@@ -514,14 +524,13 @@ void main() {
     Donnees.produits = [Produit('001', 'Premier', 100, 1, 'Divers', 40)];
     await tester.binding.setSurfaceSize(const Size(1000, 1000));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    await tester.pumpWidget(const MaterialApp(home: SimulationObjectifPage()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: SimulationObjectifPage(groupeProprietaireInitialId: 'groupe-a'),
+      ),
+    );
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '1000');
-    await tester.ensureVisible(find.byKey(const ValueKey('groupe-null')));
-    await tester.tap(find.byKey(const ValueKey('groupe-null')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('A').last);
-    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('LANCER LA SIMULATION'));
     await tester.tap(find.text('LANCER LA SIMULATION'));
     await tester.pumpAndSettle();
@@ -529,6 +538,7 @@ void main() {
     await tester.tap(find.byTooltip('Partager la simulation'));
     await tester.pumpAndSettle();
     expect(creationsSimulation, hasLength(1));
+    expect(creationsSimulation.single['p_groupe_id'], 'groupe-a');
     expect(partage.params?.text, endsWith('/simulation/$id'));
     await tester.ensureVisible(find.byTooltip('Partager la simulation'));
     await tester.pumpAndSettle();
@@ -546,6 +556,43 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('Partager la simulation'), findsNothing);
     expect(partage.params, isNull);
+  });
+
+  testWidgets('admin choisit le groupe de la simulation', (tester) async {
+    const id = 'e2a2701c-5ef7-4cae-937e-291421fe0eaa';
+    idCreePourPartage = id;
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('001', 'Premier', 100, 1, 'Divers', 40)];
+    await tester.binding.setSurfaceSize(const Size(1000, 1000));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      const MaterialApp(home: SimulationObjectifPage(administrateur: true)),
+    );
+    await tester.pumpAndSettle();
+    final groupe = find.widgetWithText(
+      DropdownButtonFormField<String?>,
+      'Groupe de la simulation',
+    );
+    expect(groupe, findsOneWidget);
+    await tester.ensureVisible(groupe);
+    await tester.tap(groupe);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('A').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '1000');
+    await tester.ensureVisible(find.text('LANCER LA SIMULATION'));
+    await tester.tap(find.text('LANCER LA SIMULATION'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Partager la simulation'));
+    await tester.tap(find.byTooltip('Partager la simulation'));
+    await tester.pumpAndSettle();
+    expect(creationsSimulation, hasLength(1));
+    expect(
+      routesCreationSimulation.single,
+      '/rest/v1/rpc/enregistrer_simulation_administrateur',
+    );
+    expect(creationsSimulation.single['p_groupe_id'], 'groupe-a');
   });
 
   testWidgets('photo lines: simulation reloads edited supplier quantities', (
@@ -1569,14 +1616,6 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.widgetWithText(DropdownButtonFormField<String?>, 'Groupe'),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('A').last);
-    await tester.pumpAndSettle();
-    expect(modificationsGroupe.single['p_version'], 'version-1');
-    expect(modificationsGroupe.single['p_bon_id'], 'bon-1');
     await tester.enterText(find.byType(TextField).first, '1200');
     tester.testTextInput.hide();
     await tester.drag(find.byType(ListView).first, const Offset(0, -500));
@@ -1593,8 +1632,8 @@ void main() {
     await tester.pumpAndSettle();
     final params = modificationsFormulaire.single;
     expect(params['p_simulation_id'], '1');
-    expect(params['p_version'], 'version-2');
-    expect(params['p_bon_version'], '2026-01-01T11:00:00Z');
+    expect(params['p_version'], 'version-1');
+    expect(params['p_bon_version'], '2026-01-01T10:00:00Z');
     expect(params['p_bon_id'], 'bon-1');
     expect(params['p_montant_cible'], 1200);
     expect((params['p_criteres'] as Map)['prix_max'], '50');
@@ -1875,7 +1914,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.textContaining(
-          'Total coût d’achat : ${etranger ? "11.25 USD" : "360 FCFA"}',
+          'Total coût d’achat\n${etranger ? "11.25 USD" : "360 FCFA"}',
           findRichText: true,
         ),
         findsOneWidget,

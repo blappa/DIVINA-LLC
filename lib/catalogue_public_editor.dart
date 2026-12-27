@@ -24,10 +24,15 @@ class CataloguePublicEditorPage extends StatefulWidget {
 }
 
 class _PhotoCataloguePublic {
-  const _PhotoCataloguePublic({required this.id, required this.url});
+  const _PhotoCataloguePublic({
+    required this.id,
+    required this.url,
+    required this.principale,
+  });
 
   final String id;
   final String url;
+  final bool principale;
 }
 
 class _ArticleCataloguePublic {
@@ -64,6 +69,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
   final Map<String, Timer> _saveTimers = {};
   final Map<String, String> _fieldStates = {};
   final Set<String> _articlesOccupes = {};
+  final Map<String, Set<String>> _photosSelectionnees = {};
   final List<_ArticleCataloguePublic> _articles = [];
   Timer? _timerCompteARebours;
   String? _code;
@@ -192,7 +198,8 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     for (final rawPhoto in value['photos'] as List) {
       if (rawPhoto is! Map ||
           rawPhoto['id'] is! String ||
-          rawPhoto['url'] is! String) {
+          rawPhoto['url'] is! String ||
+          rawPhoto['principale'] is! bool) {
         throw const FormatException('Données de photo invalides.');
       }
       final url = Uri.tryParse(rawPhoto['url'] as String);
@@ -203,6 +210,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
         _PhotoCataloguePublic(
           id: rawPhoto['id'] as String,
           url: rawPhoto['url'] as String,
+          principale: rawPhoto['principale'] as bool,
         ),
       );
     }
@@ -334,23 +342,58 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
           'type_contenu': contentType,
           'contenu_base64': base64Encode(bytes),
         });
-      });
+      }, conserverSelection: true);
     } catch (_) {
       _messageDoux('Impossible de charger cette photo. Réessayez.');
     }
   }
 
-  Future<void> _retirerPhoto(
+  void _basculerSelectionPhoto(
     _ArticleCataloguePublic article,
     _PhotoCataloguePublic photo,
+  ) {
+    setState(() {
+      final selection = _photosSelectionnees.putIfAbsent(
+        article.id,
+        () => <String>{},
+      );
+      if (!selection.add(photo.id)) selection.remove(photo.id);
+      if (selection.isEmpty) _photosSelectionnees.remove(article.id);
+    });
+  }
+
+  Future<void> _supprimerPhotosSelectionnees(
+    _ArticleCataloguePublic article,
   ) async {
-    if (article.photos.length <= 1) {
+    final selection = Set<String>.of(
+      _photosSelectionnees[article.id] ?? const <String>{},
+    );
+    if (selection.isEmpty) return;
+    if (selection.length >= article.photos.length) {
       _messageDoux('Gardez au moins une photo pour cet article.');
       return;
     }
     await _agirSurPhoto(article, () async {
+      for (final photoId in selection) {
+        await Supa.requeteCataloguePublic({
+          'action': 'retirer_photo',
+          'partage_id': widget.partageId,
+          'code': _code,
+          'article_id': article.id,
+          'photo_id': photoId,
+        });
+      }
+    });
+  }
+
+  Future<void> _definirPhotoPrincipale(
+    _ArticleCataloguePublic article,
+    _PhotoCataloguePublic photo,
+  ) async {
+    if (photo.principale) return;
+    await _agirSurPhoto(article, () async {
       await Supa.requeteCataloguePublic({
-        'action': 'retirer_photo',
+        'action': 'definir_photo_principale',
         'partage_id': widget.partageId,
         'code': _code,
         'article_id': article.id,
@@ -359,17 +402,40 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     });
   }
 
+  Future<void> _reordonnerPhotos(
+    _ArticleCataloguePublic article,
+    int ancienIndex,
+    int nouvelIndex,
+  ) async {
+    final photos = List<_PhotoCataloguePublic>.of(article.photos);
+    final photo = photos.removeAt(ancienIndex);
+    photos.insert(nouvelIndex, photo);
+    await _agirSurPhoto(article, () async {
+      await Supa.requeteCataloguePublic({
+        'action': 'reordonner_photos',
+        'partage_id': widget.partageId,
+        'code': _code,
+        'article_id': article.id,
+        'photo_ids': photos.map((image) => image.id).toList(),
+      });
+    }, conserverSelection: true);
+  }
+
   Future<void> _agirSurPhoto(
     _ArticleCataloguePublic article,
-    Future<void> Function() action,
-  ) async {
+    Future<void> Function() action, {
+    bool conserverSelection = false,
+  }) async {
     if (_articlesOccupes.contains(article.id)) return;
     setState(() => _articlesOccupes.add(article.id));
     try {
       await action();
       await _chargerArticles();
       if (!mounted) return;
-      setState(() => _articlesOccupes.remove(article.id));
+      setState(() {
+        _articlesOccupes.remove(article.id);
+        if (!conserverSelection) _photosSelectionnees.remove(article.id);
+      });
       _messageDoux('Photos modifiées avec succès.');
     } catch (error) {
       if (!mounted) return;
@@ -416,6 +482,111 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     RegExp(r'\B(?=(\d{3})+(?!\d))'),
     (_) => ' ',
   );
+
+  Widget _photoGalerie(
+    _ArticleCataloguePublic article,
+    _PhotoCataloguePublic photo,
+    Set<String> selectedPhotos,
+    bool busy,
+  ) {
+    final selected = selectedPhotos.contains(photo.id);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: selected
+          ? 'Photo sélectionnée pour suppression'
+          : 'Sélectionner cette photo',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: busy ? null : () => _basculerSelectionPhoto(article, photo),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          width: 116,
+          height: 116,
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: selected ? _rougeCatalogue : Colors.transparent,
+              width: 2,
+            ),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.network(
+                  photo.url,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, _, _) => Container(
+                    color: const Color(0xFFF2F3F6),
+                    child: const Icon(Icons.broken_image_outlined),
+                  ),
+                ),
+                if (selected)
+                  Container(color: _rougeCatalogue.withValues(alpha: 0.28)),
+                if (photo.principale)
+                  Positioned(
+                    left: 5,
+                    bottom: 5,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.94),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.star, size: 13, color: _rougeCatalogue),
+                          SizedBox(width: 3),
+                          Text(
+                            'Principale',
+                            style: TextStyle(
+                              color: _encreCatalogue,
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 150),
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? _rougeCatalogue
+                          : Colors.white.withValues(alpha: 0.94),
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2),
+                      boxShadow: const [
+                        BoxShadow(color: Color(0x33000000), blurRadius: 5),
+                      ],
+                    ),
+                    child: Icon(
+                      selected ? Icons.check : Icons.radio_button_unchecked,
+                      size: 17,
+                      color: selected ? Colors.white : const Color(0xFF697386),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _badge(String champ) => Container(
     margin: const EdgeInsets.only(right: 5, bottom: 4),
@@ -545,6 +716,12 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     final nomController = _nomControllers[article.id]!;
     final prixController = _prixControllers[article.id]!;
     final busy = _articlesOccupes.contains(article.id);
+    final selectedPhotos = _photosSelectionnees[article.id] ?? const <String>{};
+    final photoSelectionnee = selectedPhotos.length == 1
+        ? article.photos
+              .where((photo) => selectedPhotos.contains(photo.id))
+              .firstOrNull
+        : null;
     final photo = article.photos.isEmpty ? null : article.photos.first.url;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -656,24 +833,78 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
                 ),
               ),
           const SizedBox(height: 14),
-          Row(
+          const Text(
+            'Photos de la galerie',
+            style: TextStyle(
+              color: _encreCatalogue,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+          const SizedBox(height: 8),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              'Touchez une photo pour la sélectionner. Maintenez-la puis glissez-la pour changer l’ordre.',
+              style: TextStyle(color: Color(0xFF697386), fontSize: 12),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Expanded(
-                child: Text(
-                  'Photos de la galerie',
-                  style: TextStyle(
-                    color: _encreCatalogue,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
               OutlinedButton.icon(
                 onPressed: busy ? null : () => _ajouterPhoto(article),
                 icon: const Icon(Icons.add_photo_alternate_outlined, size: 18),
-                label: const Text('Ajouter une photo'),
+                label: const Text('Importer une photo'),
               ),
+              if (photoSelectionnee != null)
+                OutlinedButton.icon(
+                  onPressed: busy || photoSelectionnee.principale
+                      ? null
+                      : () =>
+                            _definirPhotoPrincipale(article, photoSelectionnee),
+                  icon: const Icon(Icons.star_outline, size: 18),
+                  label: Text(
+                    photoSelectionnee.principale
+                        ? 'Photo principale'
+                        : 'Définir principale',
+                  ),
+                ),
+              if (selectedPhotos.isNotEmpty)
+                FilledButton.icon(
+                  onPressed:
+                      busy || selectedPhotos.length >= article.photos.length
+                      ? null
+                      : () => _supprimerPhotosSelectionnees(article),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _rougeCatalogue,
+                  ),
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: Text('Supprimer (${selectedPhotos.length})'),
+                ),
+              if (selectedPhotos.isNotEmpty)
+                TextButton(
+                  onPressed: busy
+                      ? null
+                      : () => setState(
+                          () => _photosSelectionnees.remove(article.id),
+                        ),
+                  child: const Text('Annuler'),
+                ),
             ],
           ),
+          if (selectedPhotos.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Text(
+                selectedPhotos.length >= article.photos.length
+                    ? 'Ajoutez une photo de remplacement avant de supprimer toute la galerie.'
+                    : 'Photos selectionnees. Touchez une photo pour la deselectionner.',
+                style: const TextStyle(color: Color(0xFF697386), fontSize: 12),
+              ),
+            ),
           if (article.photos.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
@@ -683,45 +914,26 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
               ),
             )
           else
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
+            SizedBox(
+              height: 126,
+              child: ReorderableListView(
+                scrollDirection: Axis.horizontal,
+                buildDefaultDragHandles: true,
+                padding: const EdgeInsets.only(top: 6),
+                onReorderItem: busy
+                    ? (_, _) {}
+                    : (oldIndex, newIndex) =>
+                          _reordonnerPhotos(article, oldIndex, newIndex),
                 children: [
                   for (final image in article.photos)
                     Padding(
-                      padding: const EdgeInsets.only(right: 9, top: 6),
-                      child: Stack(
-                        children: [
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: Image.network(
-                              image.url,
-                              width: 112,
-                              height: 112,
-                              fit: BoxFit.cover,
-                              errorBuilder: (_, _, _) => Container(
-                                width: 112,
-                                height: 112,
-                                color: const Color(0xFFF2F3F6),
-                                child: const Icon(Icons.broken_image_outlined),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            top: 4,
-                            right: 4,
-                            child: IconButton.filledTonal(
-                              tooltip: article.photos.length == 1
-                                  ? 'Conserver au moins une photo'
-                                  : 'Supprimer cette photo',
-                              onPressed: busy || article.photos.length == 1
-                                  ? null
-                                  : () => _retirerPhoto(article, image),
-                              icon: const Icon(Icons.close, size: 16),
-                              visualDensity: VisualDensity.compact,
-                            ),
-                          ),
-                        ],
+                      key: ValueKey(image.id),
+                      padding: const EdgeInsets.only(right: 9),
+                      child: _photoGalerie(
+                        article,
+                        image,
+                        selectedPhotos,
+                        busy,
                       ),
                     ),
                 ],

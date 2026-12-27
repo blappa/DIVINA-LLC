@@ -18,11 +18,14 @@ class _FournisseursPageState extends State<FournisseursPage> {
   List<Map<String, dynamic>> fournisseurs = [];
   bool chargement = true;
   String? erreur;
+  bool get _administrateur => widget.role == 'ADMINISTRATEUR';
+  bool get _roleAutorise =>
+      widget.role == 'PROPRIETAIRE' || widget.role == 'ADMINISTRATEUR';
 
   @override
   void initState() {
     super.initState();
-    if (widget.role == 'PROPRIETAIRE') {
+    if (_roleAutorise) {
       _charger();
     } else {
       chargement = false;
@@ -206,7 +209,7 @@ class _FournisseursPageState extends State<FournisseursPage> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.role != 'PROPRIETAIRE') {
+    if (!_roleAutorise) {
       return Scaffold(
         appBar: AppBar(title: const Text('Fournisseurs')),
         body: const Center(
@@ -217,6 +220,14 @@ class _FournisseursPageState extends State<FournisseursPage> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Fournisseurs'),
+        actions: [
+          if (_administrateur)
+            IconButton(
+              tooltip: 'Nouveau fournisseur',
+              onPressed: _ajouter,
+              icon: const Icon(Icons.add),
+            ),
+        ],
       ),
       body: chargement
           ? const Center(child: CircularProgressIndicator())
@@ -256,35 +267,42 @@ class _FournisseursPageState extends State<FournisseursPage> {
                         _ => 'Localisation à renseigner',
                       }}',
                     ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: 'Modifier la localisation',
-                          icon: const Icon(Icons.edit_location_alt_outlined),
-                          onPressed: () => _modifierLocalisation(fournisseur),
-                        ),
-                        IconButton(
-                          tooltip: 'Supprimer',
-                          icon: const Icon(
-                            Icons.delete_outline,
-                            color: Colors.red,
-                          ),
-                          onPressed: () => _supprimer(fournisseur),
-                        ),
-                      ],
-                    ),
+                    trailing: _administrateur
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: 'Modifier la localisation',
+                                icon: const Icon(
+                                  Icons.edit_location_alt_outlined,
+                                ),
+                                onPressed: () =>
+                                    _modifierLocalisation(fournisseur),
+                              ),
+                              IconButton(
+                                tooltip: 'Supprimer',
+                                icon: const Icon(
+                                  Icons.delete_outline,
+                                  color: Colors.red,
+                                ),
+                                onPressed: () => _supprimer(fournisseur),
+                              ),
+                            ],
+                          )
+                        : null,
                   ),
                 );
               },
             ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _ajouter,
-        backgroundColor: bleuNuit,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add),
-        label: const Text('NOUVEAU FOURNISSEUR'),
-      ),
+      floatingActionButton: _administrateur
+          ? FloatingActionButton.extended(
+              onPressed: _ajouter,
+              backgroundColor: bleuNuit,
+              foregroundColor: Colors.white,
+              icon: const Icon(Icons.add),
+              label: const Text('NOUVEAU FOURNISSEUR'),
+            )
+          : null,
     );
   }
 }

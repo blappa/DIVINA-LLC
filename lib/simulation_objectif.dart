@@ -238,9 +238,16 @@ List<String> _topProduits(
 }
 
 class SimulationObjectifPage extends StatefulWidget {
-  const SimulationObjectifPage({super.key, this.simulationInitialeId});
+  const SimulationObjectifPage({
+    super.key,
+    this.simulationInitialeId,
+    this.administrateur = false,
+    this.groupeProprietaireInitialId,
+  });
 
   final String? simulationInitialeId;
+  final bool administrateur;
+  final String? groupeProprietaireInitialId;
 
   @override
   State<SimulationObjectifPage> createState() => _SimulationObjectifPageState();
@@ -265,6 +272,8 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   List<Map<String, dynamic>> _fournisseursSimulation = [];
   List<Map<String, dynamic>> _groupes = [];
   String? _groupeSimulationId;
+  String? _groupeProprietaireId;
+  bool _groupesCharges = false;
   bool _chargement = false;
   bool _calculEnCours = false;
   double? _progressionCalcul;
@@ -315,7 +324,8 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
       _lignes.fold(0, (total, ligne) => total + ligne.revenuPrevu);
   bool get _formulaireVerrouille =>
       _simulationSelectionneeId != null &&
-      (_verrouillageEffectif ?? _simulationVerrouillee);
+      ((_verrouillageEffectif ?? _simulationVerrouillee) ||
+          widget.administrateur);
 
   void _marquerFormulaireModifie() {
     if (_lignes.isEmpty) return;
@@ -366,8 +376,31 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   Future<void> _chargerGroupes() async {
     try {
       final groupes = await Supa.getGroupes();
-      if (mounted) setState(() => _groupes = groupes);
-    } catch (_) {}
+      var groupeProprietaire = widget.groupeProprietaireInitialId;
+      if (!widget.administrateur && groupeProprietaire == null) {
+        try {
+          groupeProprietaire = (await Supa.getEmployeConnecte())?.groupeId;
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() {
+          _groupes = groupes;
+          _groupeProprietaireId = groupeProprietaire;
+          if (_simulationSelectionneeId == null && !widget.administrateur) {
+            _groupeSimulationId = groupeProprietaire;
+          }
+          _groupesCharges = true;
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _groupesCharges = true;
+          _erreur ??=
+              'Impossible de charger les groupes : ${texteErreur(error)}';
+        });
+      }
+    }
   }
 
   Future<void> _chargerFournisseursSimulation() async {
@@ -462,7 +495,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     _frequence = 'QUOTIDIENNE';
     _suivre = true;
     _fournisseurSimulationId = null;
-    _groupeSimulationId = null;
+    _groupeSimulationId = widget.administrateur ? null : _groupeProprietaireId;
     _lignes = [];
     _simulationSelectionneeId = null;
     _rapportModifie = false;
@@ -831,44 +864,6 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
       )
       .toList();
 
-  Future<void> _changerGroupeSimulation(String? groupeId) async {
-    final simulationId = _simulationSelectionneeId;
-    if (simulationId == null) {
-      setState(() => _groupeSimulationId = groupeId);
-      return;
-    }
-    try {
-      final version = _versionSimulation;
-      if (version == null || (_bonId != null && _versionBon == null)) {
-        throw StateError('Version de la simulation ou du bon indisponible.');
-      }
-      final resultat = await Supa.definirGroupeSimulation(
-        simulationId,
-        groupeId,
-        version: version,
-        bonId: _bonId,
-        versionBon: _versionBon,
-      );
-      if (_bonId != null && resultat['bon_version'] is! String) {
-        throw StateError('Nouvelle version du bon indisponible.');
-      }
-      if (mounted) {
-        setState(() {
-          _groupeSimulationId = groupeId;
-          _versionSimulation = resultat['version'] as String;
-          _versionBon = resultat['bon_version'] as String?;
-        });
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(
-          () => _erreur =
-              'Impossible de changer le groupe : ${texteErreur(error)}',
-        );
-      }
-    }
-  }
-
   Future<String?> _enregistrerSimulation({bool pourPartage = false}) async {
     if (_lignes.isEmpty ||
         _chargement ||
@@ -929,10 +924,18 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
       }
       return null;
     }
-    if (simulationId == null &&
-        _groupes.isNotEmpty &&
-        _groupeSimulationId == null) {
-      setState(() => _erreur = 'Choisissez le groupe de la simulation.');
+    if (simulationId == null && !_groupesCharges) {
+      await _chargerGroupes();
+    }
+    final groupePourEnregistrement = widget.administrateur
+        ? _groupeSimulationId
+        : _groupeProprietaireId;
+    if (simulationId == null && groupePourEnregistrement == null) {
+      setState(
+        () => _erreur = widget.administrateur
+            ? 'Choisissez le groupe de la simulation.'
+            : 'Le profil propriétaire doit être rattaché à un groupe pour lancer une simulation.',
+      );
       return null;
     }
     setState(() {
@@ -943,20 +946,35 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
     var idEnregistre = simulationId;
     try {
       if (simulationId == null) {
-        idEnregistre = await Supa.enregistrerSimulationObjectif(
-          objectifId: _objectifSimulationId,
-          groupeId: _groupeSimulationId,
-          frequence: _frequence,
-          suivre: _suivre,
-          montant: _cible,
-          debut: _debut,
-          fin: _fin,
-          coutAchatTotal: _coutAchatTotal,
-          revenuPrevuTotal: _revenuPrevuTotal,
-          quantiteTotale: _quantiteTotale,
-          lignes: _lignesEnregistrees(),
-          criteres: _criteresRapport,
-        );
+        idEnregistre = widget.administrateur
+            ? await Supa.enregistrerSimulationObjectifAdministrateur(
+                objectifId: _objectifSimulationId,
+                groupeId: groupePourEnregistrement!,
+                frequence: _frequence,
+                suivre: _suivre,
+                montant: _cible,
+                debut: _debut,
+                fin: _fin,
+                coutAchatTotal: _coutAchatTotal,
+                revenuPrevuTotal: _revenuPrevuTotal,
+                quantiteTotale: _quantiteTotale,
+                lignes: _lignesEnregistrees(),
+                criteres: _criteresRapport,
+              )
+            : await Supa.enregistrerSimulationObjectif(
+                objectifId: _objectifSimulationId,
+                groupeId: groupePourEnregistrement,
+                frequence: _frequence,
+                suivre: _suivre,
+                montant: _cible,
+                debut: _debut,
+                fin: _fin,
+                coutAchatTotal: _coutAchatTotal,
+                revenuPrevuTotal: _revenuPrevuTotal,
+                quantiteTotale: _quantiteTotale,
+                lignes: _lignesEnregistrees(),
+                criteres: _criteresRapport,
+              );
         if (!mounted) return null;
         if (pourPartage) {
           setState(() => _simulationSelectionneeId = idEnregistre);
@@ -2557,34 +2575,41 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                               _prixMaxCtrl.clear();
                                             }),
                                     ),
-                                    DropdownButtonFormField<String?>(
-                                      key: ValueKey(
-                                        'groupe-$_groupeSimulationId',
-                                      ),
-                                      initialValue: _groupeSimulationId,
-                                      isExpanded: true,
-                                      decoration: const InputDecoration(
-                                        labelText: 'Groupe',
-                                        border: OutlineInputBorder(),
-                                      ),
-                                      items: [
-                                        const DropdownMenuItem<String?>(
-                                          value: null,
-                                          child: Text('Aucun groupe'),
+                                    if (widget.administrateur &&
+                                        _simulationSelectionneeId == null)
+                                      DropdownButtonFormField<String?>(
+                                        key: ValueKey(
+                                          'groupe-$_groupeSimulationId',
                                         ),
-                                        for (final g in _groupes)
-                                          DropdownMenuItem<String?>(
-                                            value: g['id'].toString(),
-                                            child: Text(g['label'].toString()),
+                                        initialValue: _groupeSimulationId,
+                                        isExpanded: true,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Groupe de la simulation',
+                                          border: OutlineInputBorder(),
+                                        ),
+                                        items: [
+                                          const DropdownMenuItem<String?>(
+                                            value: null,
+                                            child: Text('Choisir un groupe'),
                                           ),
-                                      ],
-                                      onChanged:
-                                          _formulaireVerrouille ||
-                                              _chargement ||
-                                              _groupes.isEmpty
-                                          ? null
-                                          : _changerGroupeSimulation,
-                                    ),
+                                          for (final g in _groupes.where(
+                                            (g) => g['actif'] == true,
+                                          ))
+                                            DropdownMenuItem<String?>(
+                                              value: g['id'].toString(),
+                                              child: Text(
+                                                g['label'].toString(),
+                                              ),
+                                            ),
+                                        ],
+                                        onChanged:
+                                            _chargement || _groupes.isEmpty
+                                            ? null
+                                            : (value) => setState(
+                                                () =>
+                                                    _groupeSimulationId = value,
+                                              ),
+                                      ),
                                     DropdownButtonFormField<String>(
                                       isExpanded: true,
                                       key: ValueKey(
@@ -3250,50 +3275,54 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                                                   .visibility_outlined,
                                                       ),
                                                     ),
-                                                    IconButton(
-                                                      tooltip: verrouillee
-                                                          ? 'Simulation verrouillée'
-                                                          : 'Modifier',
-                                                      onPressed:
-                                                          verrouillee ||
-                                                              _chargement ||
-                                                              _ouvertureSimulationEnCours ||
-                                                              ouverte ||
-                                                              _simulationSelectionneeId !=
-                                                                  null
-                                                          ? null
-                                                          : () =>
-                                                                _basculerSimulation(
-                                                                  simulation,
-                                                                ),
-                                                      icon: const Icon(
-                                                        Icons.edit_outlined,
+                                                    if (!widget.administrateur)
+                                                      IconButton(
+                                                        tooltip: verrouillee
+                                                            ? 'Simulation verrouillée'
+                                                            : 'Modifier',
+                                                        onPressed:
+                                                            verrouillee ||
+                                                                _chargement ||
+                                                                _ouvertureSimulationEnCours ||
+                                                                ouverte ||
+                                                                _simulationSelectionneeId !=
+                                                                    null
+                                                            ? null
+                                                            : () =>
+                                                                  _basculerSimulation(
+                                                                    simulation,
+                                                                  ),
+                                                        icon: const Icon(
+                                                          Icons.edit_outlined,
+                                                        ),
                                                       ),
-                                                    ),
-                                                    IconButton(
-                                                      tooltip: verrouillee
-                                                          ? 'Simulation verrouillée'
-                                                          : 'Supprimer',
-                                                      onPressed: verrouillee
-                                                          ? null
-                                                          : () =>
-                                                                _supprimerSimulation(
-                                                                  simulation,
-                                                                ),
-                                                      icon: Icon(
-                                                        Icons.delete_outline,
-                                                        color: verrouillee
-                                                            ? Colors.grey
-                                                            : Colors.red,
+                                                    if (!widget.administrateur)
+                                                      IconButton(
+                                                        tooltip: verrouillee
+                                                            ? 'Simulation verrouillée'
+                                                            : 'Supprimer',
+                                                        onPressed: verrouillee
+                                                            ? null
+                                                            : () =>
+                                                                  _supprimerSimulation(
+                                                                    simulation,
+                                                                  ),
+                                                        icon: Icon(
+                                                          Icons.delete_outline,
+                                                          color: verrouillee
+                                                              ? Colors.grey
+                                                              : Colors.red,
+                                                        ),
                                                       ),
-                                                    ),
                                                   ],
                                                 ),
                                                 Row(
                                                   mainAxisAlignment:
                                                       MainAxisAlignment.end,
                                                   children: [
-                                                    if (statut == 'ANNULEE')
+                                                    if (!widget
+                                                            .administrateur &&
+                                                        statut == 'ANNULEE')
                                                       IconButton(
                                                         tooltip: 'Re-simuler',
                                                         onPressed: () =>
@@ -3304,10 +3333,13 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                                           Icons.restart_alt,
                                                         ),
                                                       ),
-                                                    if (statut == 'ECHOUEE' ||
-                                                        statut == 'REUSSIE' ||
-                                                        statut ==
-                                                            'REUSSIE_EN_RETARD')
+                                                    if (!widget
+                                                            .administrateur &&
+                                                        (statut == 'ECHOUEE' ||
+                                                            statut ==
+                                                                'REUSSIE' ||
+                                                            statut ==
+                                                                'REUSSIE_EN_RETARD'))
                                                       IconButton(
                                                         tooltip:
                                                             'Relancer la simulation',

@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:image/image.dart' as img;
 import 'package:image_picker_platform_interface/image_picker_platform_interface.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -32,11 +33,15 @@ class _StockageTest extends GotrueAsyncStorage {
   Future<void> removeItem({required String key}) async {}
 }
 
+Uint8List _photoTest() =>
+    Uint8List.fromList(img.encodePng(img.Image(width: 2, height: 2)));
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final photos = <String>[];
   final actions = <String>[];
   final televersements = <String>[];
+  String? photoPrincipale;
   final selecteur = _SelecteurTest();
   var echecAjout = 0;
   var nombreAjouts = 0;
@@ -56,7 +61,7 @@ void main() {
               .map(
                 (photo) => {
                   'chemin': photo,
-                  'principale': photo == photos.first,
+                  'principale': photo == photoPrincipale,
                 },
               )
               .toList();
@@ -65,21 +70,33 @@ void main() {
           actions.add(data['p_action'] as String);
           if (data['p_action'] == 'ajouter') {
             photos.add(data['p_chemin'] as String);
+            if (photoPrincipale == null || !photos.contains(photoPrincipale)) {
+              photoPrincipale = data['p_chemin'] as String;
+            }
             nombreAjouts++;
             if (nombreAjouts == echecAjout) {
               throw http.ClientException('Réponse perdue', request.url);
             }
           }
-          if (data['p_action'] == 'retirer') photos.remove(data['p_chemin']);
-          if (data['p_action'] == 'principale') {
+          if (data['p_action'] == 'retirer') {
             photos.remove(data['p_chemin']);
-            photos.insert(0, data['p_chemin'] as String);
+            if (photoPrincipale == data['p_chemin']) {
+              photoPrincipale = photos.firstOrNull;
+            }
           }
-          response = data['p_action'] == 'ajouter'
-              ? photos.first
-              : data['p_action'] == 'retirer'
-              ? photos.first
-              : data['p_chemin'];
+          if (data['p_action'] == 'principale') {
+            photoPrincipale = data['p_chemin'] as String;
+          }
+          response = photoPrincipale;
+        } else if (request.url.path ==
+            '/rest/v1/rpc/reordonner_photos_article') {
+          final data = jsonDecode(request.body) as Map<String, dynamic>;
+          actions.add('reordonner');
+          final ordre = List<String>.from(data['p_chemins'] as List);
+          photos
+            ..clear()
+            ..addAll(ordre);
+          response = ordre.length;
         } else if (request.url.path.startsWith(
           '/storage/v1/object/divina-images/',
         )) {
@@ -94,6 +111,8 @@ void main() {
           response = {'signedURL': '/image.jpg?token=test'};
         } else if (request.url.path == '/rest/v1/rpc/get_taux_change_usd') {
           response = 600;
+        } else if (request.url.path == '/rest/v1/rpc/get_coefficient_vente') {
+          response = 3;
         } else if (request.url.path ==
             '/rest/v1/rpc/actualiser_prix_articles_coefficient') {
           final data = jsonDecode(request.body) as Map<String, dynamic>;
@@ -117,12 +136,14 @@ void main() {
     );
   });
   setUp(() {
+    ImagePickerPlatform.instance = selecteur;
     photos
       ..clear()
       ..addAll([
         'https://example.invalid/1.jpg',
         'https://example.invalid/2.jpg',
       ]);
+    photoPrincipale = photos.first;
     actions.clear();
     televersements.clear();
     selecteur.selection = [];
@@ -153,7 +174,7 @@ void main() {
     expect(parent, isFalse);
     expect(find.byType(InteractiveViewer), findsOneWidget);
     expect(find.text('1 / 2 · Pincez pour zoomer'), findsOneWidget);
-    expect(find.text('AJOUTER DES PHOTOS'), findsNothing);
+    expect(find.text('IMPORTER DES PHOTOS'), findsNothing);
     await tester.tap(find.byTooltip('Photo suivante'));
     await tester.pumpAndSettle();
     expect(find.text('2 / 2 · Pincez pour zoomer'), findsOneWidget);
@@ -163,8 +184,18 @@ void main() {
     tester,
   ) async {
     selecteur.selection = [
-      XFile.fromData(Uint8List.fromList([1, 2]), path: 'premiere.jpg'),
-      XFile.fromData(Uint8List.fromList([3, 4]), path: 'deuxieme.png'),
+      XFile.fromData(
+        _photoTest(),
+        mimeType: 'image/jpeg',
+        path: 'premiere.jpg',
+        name: 'premiere.jpg',
+      ),
+      XFile.fromData(
+        _photoTest(),
+        mimeType: 'image/png',
+        path: 'deuxieme.png',
+        name: 'deuxieme.png',
+      ),
     ];
     await tester.pumpWidget(
       const MaterialApp(
@@ -176,7 +207,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('AJOUTER DES PHOTOS'));
+    await tester.tap(find.text('IMPORTER DES PHOTOS'));
     await tester.pumpAndSettle();
     expect(
       televersements,
@@ -200,9 +231,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Photo suivante'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('DÉFINIR PRINCIPALE'));
+    await tester.tap(find.text('DEFINIR PHOTO PRINCIPALE'));
     await tester.pumpAndSettle();
-    expect(photos.first, televersements.first);
+    expect(photoPrincipale, televersements.first);
   });
 
   testWidgets('signale un ajout partiel et recharge la galerie', (
@@ -215,8 +246,18 @@ void main() {
     Donnees.produits = [produit];
     addTearDown(() => Donnees.produits = oldProducts);
     selecteur.selection = [
-      XFile.fromData(Uint8List.fromList([1]), path: 'premiere.jpg'),
-      XFile.fromData(Uint8List.fromList([2]), path: 'deuxieme.jpg'),
+      XFile.fromData(
+        _photoTest(),
+        mimeType: 'image/jpeg',
+        path: 'premiere.jpg',
+        name: 'premiere.jpg',
+      ),
+      XFile.fromData(
+        _photoTest(),
+        mimeType: 'image/jpeg',
+        path: 'deuxieme.jpg',
+        name: 'deuxieme.jpg',
+      ),
     ];
     await tester.pumpWidget(
       const MaterialApp(
@@ -228,7 +269,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('AJOUTER DES PHOTOS'));
+    await tester.tap(find.text('IMPORTER DES PHOTOS'));
     await tester.pumpAndSettle();
     expect(find.textContaining('1 photo(s) ajoutée(s).'), findsOneWidget);
     expect(find.textContaining('Vérifiez la galerie'), findsOneWidget);
@@ -240,8 +281,18 @@ void main() {
     tester,
   ) async {
     selecteur.selection = [
-      XFile.fromData(Uint8List.fromList([1]), path: 'image.jpg'),
-      XFile.fromData(Uint8List.fromList([2]), path: 'image.gif'),
+      XFile.fromData(
+        _photoTest(),
+        mimeType: 'image/jpeg',
+        path: 'image.jpg',
+        name: 'image.jpg',
+      ),
+      XFile.fromData(
+        _photoTest(),
+        mimeType: 'image/gif',
+        path: 'image.gif',
+        name: 'image.gif',
+      ),
     ];
     await tester.pumpWidget(
       const MaterialApp(
@@ -253,42 +304,78 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('AJOUTER DES PHOTOS'));
+    await tester.tap(find.text('IMPORTER DES PHOTOS'));
     await tester.pumpAndSettle();
     expect(find.textContaining('JPEG, PNG ou WebP'), findsOneWidget);
     expect(televersements, isEmpty);
     expect(actions, isEmpty);
   });
 
-  testWidgets('le gestionnaire choisit puis retire une photo', (tester) async {
-    tester.view.physicalSize = const Size(320, 700);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(
-      const MaterialApp(
-        home: GalerieArticlePage(
-          code: '001',
-          photoInitiale: 'https://example.invalid/1.jpg',
-          gestion: true,
+  testWidgets(
+    'selectionne plusieurs photos et impose un remplacement avant suppression complete',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      selecteur.selection = [
+        XFile.fromData(
+          _photoTest(),
+          mimeType: 'image/jpeg',
+          path: 'remplacement.jpg',
+          name: 'remplacement.jpg',
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Photo suivante'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('DÉFINIR PRINCIPALE'));
-    await tester.pumpAndSettle();
-    expect(actions, ['principale']);
-    await tester.tap(find.text('RETIRER'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('RETIRER').last);
-    await tester.pumpAndSettle();
-    expect(actions, ['principale', 'retirer']);
-    expect(photos, ['https://example.invalid/1.jpg']);
-    expect(find.text('1 / 1 · Pincez pour zoomer'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
+      ];
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: GalerieArticlePage(
+            code: '001',
+            photoInitiale: 'https://example.invalid/1.jpg',
+            gestion: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tapAt(tester.getCenter(find.byType(PageView)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Photo suivante'));
+      await tester.pumpAndSettle();
+      await tester.tapAt(tester.getCenter(find.byType(PageView)));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Importez une photo de remplacement'),
+        findsOneWidget,
+      );
+      expect(find.text('SUPPRIMER (2)'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'SUPPRIMER (2)'),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      await tester.tap(find.text('IMPORTER DES PHOTOS'));
+      await tester.pumpAndSettle();
+      expect(find.text('SUPPRIMER (2)'), findsOneWidget);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'SUPPRIMER (2)'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      await tester.tap(find.text('SUPPRIMER (2)'));
+      await tester.pumpAndSettle();
+
+      expect(actions, ['ajouter', 'retirer', 'retirer']);
+      expect(photos, hasLength(1));
+      expect(photos.single, televersements.single);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   for (final (plateforme, scannerVisible) in [
     (TargetPlatform.windows, false),

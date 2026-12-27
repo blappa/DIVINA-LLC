@@ -561,6 +561,17 @@ class Supa {
     return result?.toString();
   }
 
+  static Future<int> reordonnerPhotosArticle({
+    required String code,
+    required List<String> photoPaths,
+  }) async {
+    final result = await client.rpc(
+      'reordonner_photos_article',
+      params: {'p_code': code, 'p_chemins': photoPaths},
+    );
+    return (result as num).toInt();
+  }
+
   static Future<Produit> modifierDetailsArticle({
     required String code,
     required String nom,
@@ -4021,6 +4032,40 @@ class Supa {
   }) async {
     final result = await client.rpc(
       'enregistrer_simulation_avec_groupe',
+      params: {
+        'p_objectif_id': objectifId,
+        'p_montant_cible': montant,
+        'p_debut': debut.toIso8601String().substring(0, 10),
+        'p_fin': fin.toIso8601String().substring(0, 10),
+        'p_cout_achat_total': coutAchatTotal,
+        'p_revenu_prevu_total': revenuPrevuTotal,
+        'p_quantite_totale': quantiteTotale,
+        'p_lignes': lignes,
+        'p_criteres': criteres,
+        'p_groupe_id': groupeId,
+        'p_frequence': frequence,
+        'p_suivre': suivre,
+      },
+    );
+    return result.toString();
+  }
+
+  static Future<String> enregistrerSimulationObjectifAdministrateur({
+    required String? objectifId,
+    required String groupeId,
+    required String frequence,
+    required bool suivre,
+    required int montant,
+    required DateTime debut,
+    required DateTime fin,
+    required int coutAchatTotal,
+    required int revenuPrevuTotal,
+    required int quantiteTotale,
+    required List<Map<String, dynamic>> lignes,
+    Map<String, dynamic>? criteres,
+  }) async {
+    final result = await client.rpc(
+      'enregistrer_simulation_administrateur',
       params: {
         'p_objectif_id': objectifId,
         'p_montant_cible': montant,

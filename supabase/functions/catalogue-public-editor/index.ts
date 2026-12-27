@@ -108,7 +108,7 @@ async function chargerArticles(client: ReturnType<typeof createClient>, partageI
   for (let start = 0; start <= 5000; start += 500) {
     const { data, error } = await client
       .from("articles")
-      .select("id, nom, prix_vente, photos_articles(id, chemin, created_at)")
+      .select("id, nom, prix_vente, image_url, photos_articles(id, chemin, created_at, ordre_affichage)")
       .eq("actif", true)
       .order("nom", { ascending: true })
       .range(start, start + 499);
@@ -127,6 +127,7 @@ async function chargerArticles(client: ReturnType<typeof createClient>, partageI
       article_id: String(article.id),
       id: String(photo.id),
       chemin: photo.chemin,
+      ordre_affichage: photo.ordre_affichage,
     }));
   });
   const chemins = [...new Set(photos.map((photo) => safePath(photo.chemin, deno.env.get("SUPABASE_URL") ?? "")))];
@@ -163,10 +164,14 @@ async function chargerArticles(client: ReturnType<typeof createClient>, partageI
       id,
       nom: article.nom,
       prix_vente: article.prix_vente,
-      photos: photos.filter((photo) => photo.article_id === id).map((photo) => ({
-        id: photo.id,
-        url: signedUrls.get(safePath(photo.chemin, deno.env.get("SUPABASE_URL") ?? "") ?? "") ?? null,
-      })),
+      photos: photos
+        .filter((photo) => photo.article_id === id)
+        .sort((left, right) => Number(left.ordre_affichage) - Number(right.ordre_affichage))
+        .map((photo) => ({
+          id: photo.id,
+          url: signedUrls.get(safePath(photo.chemin, deno.env.get("SUPABASE_URL") ?? "") ?? "") ?? null,
+          principale: photo.chemin === article.image_url,
+        })),
       champs_modifies: [...(fields.get(id) ?? new Set<string>())],
     };
   });
@@ -312,6 +317,55 @@ deno.serve(async (request) => {
       .maybeSingle();
     if (articleError || !article) return json(404, { error: "Article indisponible." });
 
+    if (input.action === "definir_photo_principale") {
+      if (typeof input.photo_id !== "string" || !UUID.test(input.photo_id)) {
+        return json(400, { error: "Photo invalide." });
+      }
+      const { data: photo, error: photoError } = await client
+        .from("photos_articles")
+        .select("chemin")
+        .eq("id", input.photo_id)
+        .eq("article_id", article.id)
+        .maybeSingle();
+      if (photoError) throw photoError;
+      if (!photo) return json(404, { error: "Photo indisponible." });
+      if (photo.chemin === article.image_url) {
+        return json(200, { modifie: false, expire_le: expireLe });
+      }
+      const { error } = await client
+        .from("articles")
+        .update({ image_url: photo.chemin })
+        .eq("id", article.id);
+      if (error) throw error;
+      await marquer(String(article.id), "PHOTOS");
+      return json(200, {
+        modifie: true,
+        champ: "PHOTOS",
+        expire_le: expireLe,
+      });
+    }
+
+    if (input.action === "reordonner_photos") {
+      if (!Array.isArray(input.photo_ids) || input.photo_ids.length > 200 ||
+          input.photo_ids.some((id) => typeof id !== "string" || !UUID.test(id)) ||
+          new Set(input.photo_ids).size !== input.photo_ids.length) {
+        return json(400, { error: "Ordre des photos invalide." });
+      }
+      const { error } = await client.rpc("catalogue_public_reordonner_photos", {
+        p_partage_id: partageId,
+        p_code_hash: codeHash,
+        p_article_id: article.id,
+        p_photo_ids: input.photo_ids,
+      });
+      if (error) {
+        if (error.code === "22023") return json(409, { error: "La galerie a changé. Rechargez-la avant de la réordonner." });
+        if (error.code === "P0002") return json(404, { error: "Photo ou lien indisponible." });
+        throw error;
+      }
+      await marquer(String(article.id), "PHOTOS");
+      return json(200, { modifie: true, champ: "PHOTOS", expire_le: expireLe });
+    }
+
     if (input.action === "modifier_nom") {
       if (typeof input.nom !== "string" || !input.nom.trim() || input.nom.trim().length > 200) {
         return json(400, { error: "Le nom doit contenir entre 1 et 200 caractères." });
@@ -358,9 +412,21 @@ deno.serve(async (request) => {
         upsert: false,
       });
       if (uploadError) throw uploadError;
+      const { data: dernierePhoto, error: ordreError } = await client
+        .from("photos_articles")
+        .select("ordre_affichage")
+        .eq("article_id", article.id)
+        .order("ordre_affichage", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (ordreError) {
+        await client.storage.from("divina-images").remove([path]);
+        throw ordreError;
+      }
       const { error: photoError } = await client.from("photos_articles").insert({
         article_id: article.id,
         chemin: path,
+        ordre_affichage: (Number(dernierePhoto?.ordre_affichage) || 0) + (dernierePhoto ? 1 : 0),
       });
       if (photoError) {
         await client.storage.from("divina-images").remove([path]);

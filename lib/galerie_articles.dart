@@ -2,7 +2,7 @@ import 'dart:math';
 import 'messages_erreur.dart';
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart' show compute, listEquals;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -198,6 +198,72 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
     }
   }
 
+  void _basculerSelectionGestion(String photo) {
+    setState(() {
+      if (!_photosSelectionnees.add(photo)) {
+        _photosSelectionnees.remove(photo);
+      }
+    });
+  }
+
+  Future<void> _supprimerSelectionGestion() async {
+    if (_operation || widget.code == null || _photosSelectionnees.isEmpty) {
+      return;
+    }
+    final selection = Set<String>.of(_photosSelectionnees);
+    if (selection.length >= _photos.length) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Importez une photo de remplacement avant de supprimer toute la galerie.',
+          ),
+        ),
+      );
+      return;
+    }
+    setState(() => _operation = true);
+    var nombreSupprime = 0;
+    try {
+      for (final chemin in selection) {
+        final principale = await Supa.gererPhotoArticle(
+          code: widget.code!,
+          chemin: chemin,
+          action: 'retirer',
+        );
+        _mettreAJourPrincipale(principale);
+        nombreSupprime++;
+      }
+      if (mounted) {
+        setState(() => _photosSelectionnees.removeAll(selection));
+        await _charger();
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$nombreSupprime photo(s) supprimée(s).')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        await _charger();
+        if (!mounted) return;
+        setState(() {
+          _photosSelectionnees.removeWhere((photo) => !_photos.contains(photo));
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              nombreSupprime == 0
+                  ? 'Impossible de supprimer les photos : ${texteErreur(error)}'
+                  : '$nombreSupprime photo(s) supprimée(s). La suite a échoué : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _operation = false);
+    }
+  }
+
   Future<void> _ajouter() async {
     if (_operation || widget.code == null) return;
     setState(() => _operation = true);
@@ -212,10 +278,7 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
       if (fichiers.isEmpty || !mounted) return;
       final images = [
         for (final fichier in fichiers)
-          (
-            fichier: fichier,
-            extension: fichier.name.split('.').last.toLowerCase(),
-          ),
+          (fichier: fichier, extension: _extensionFichier(fichier)),
       ];
       for (final image in images) {
         if (!const {'jpg', 'jpeg', 'png', 'webp'}.contains(image.extension)) {
@@ -273,6 +336,136 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
           _progressionAjout = null;
         });
       }
+    }
+  }
+
+  String _extensionFichier(XFile fichier) {
+    final nom = fichier.name.isNotEmpty ? fichier.name : fichier.path;
+    final extension = nom.split('.').last.toLowerCase();
+    if (const {'jpg', 'jpeg', 'png', 'webp'}.contains(extension)) {
+      return extension;
+    }
+    return switch (fichier.mimeType) {
+      'image/jpeg' => 'jpg',
+      'image/png' => 'png',
+      'image/webp' => 'webp',
+      _ => extension,
+    };
+  }
+
+  Future<void> _ouvrirReordonnancement() async {
+    if (_operation || widget.code == null || _photos.length < 2) return;
+    final ordreInitial = List<String>.of(_photos);
+    final nouvelOrdre = await showModalBottomSheet<List<String>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (sheetContext) {
+        final ordre = List<String>.of(ordreInitial);
+        return StatefulBuilder(
+          builder: (context, setSheetState) => SizedBox(
+            height: min(MediaQuery.sizeOf(context).height * 0.78, 620),
+            child: Column(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 8, 20, 12),
+                  child: Column(
+                    children: [
+                      Text(
+                        'Ordre d’affichage des photos',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      SizedBox(height: 4),
+                      Text('Maintenez une ligne et glissez-la à sa place.'),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ReorderableListView.builder(
+                    itemCount: ordre.length,
+                    onReorderItem: (ancienIndex, nouvelIndex) {
+                      setSheetState(() {
+                        final photo = ordre.removeAt(ancienIndex);
+                        ordre.insert(nouvelIndex, photo);
+                      });
+                    },
+                    itemBuilder: (context, index) {
+                      final chemin = ordre[index];
+                      return ListTile(
+                        key: ValueKey(chemin),
+                        leading: SizedBox(
+                          width: 56,
+                          height: 56,
+                          child: FutureBuilder<String>(
+                            future: Supa.urlImage(chemin),
+                            builder: (context, snapshot) => snapshot.hasData
+                                ? CachedNetworkImage(
+                                    imageUrl: snapshot.data!,
+                                    fit: BoxFit.cover,
+                                  )
+                                : const Icon(Icons.image_outlined),
+                          ),
+                        ),
+                        title: Text('Photo ${index + 1}'),
+                        subtitle: chemin == _principale
+                            ? const Text('Photo principale')
+                            : null,
+                        trailing: const Icon(Icons.drag_handle),
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () =>
+                          Navigator.pop(context, List<String>.of(ordre)),
+                      icon: const Icon(Icons.check),
+                      label: const Text('ENREGISTRER L’ORDRE'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (!mounted ||
+        nouvelOrdre == null ||
+        listEquals(nouvelOrdre, ordreInitial)) {
+      return;
+    }
+    setState(() => _operation = true);
+    try {
+      await Supa.reordonnerPhotosArticle(
+        code: widget.code!,
+        photoPaths: nouvelOrdre,
+      );
+      if (mounted) await _charger();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Ordre des photos enregistré.')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible de classer les photos : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _operation = false);
     }
   }
 
@@ -386,7 +579,9 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
                               final selectionnee = _photosSelectionnees
                                   .contains(photo);
                               return GestureDetector(
-                                onTap: !widget.selectionCommande
+                                onTap: widget.gestion
+                                    ? () => _basculerSelectionGestion(photo)
+                                    : !widget.selectionCommande
                                     ? null
                                     : !widget.confirmerSelectionCommande
                                     ? () => Navigator.pop(context, photo)
@@ -521,38 +716,87 @@ class _GalerieArticlePageState extends State<GalerieArticlePage> {
                       child: const Text('AJOUTER SANS PHOTO'),
                     ),
                   if (widget.gestion)
-                    Wrap(
-                      alignment: WrapAlignment.center,
-                      spacing: 8,
+                    Column(
                       children: [
-                        OutlinedButton.icon(
-                          onPressed: _operation ? null : _ajouter,
-                          icon: const Icon(Icons.add_photo_alternate_outlined),
-                          label: Text(
-                            _progressionAjout ?? 'AJOUTER DES PHOTOS',
-                          ),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed: _operation ? null : _ajouter,
+                              icon: const Icon(
+                                Icons.add_photo_alternate_outlined,
+                              ),
+                              label: Text(
+                                _progressionAjout ?? 'IMPORTER DES PHOTOS',
+                              ),
+                            ),
+                            if (_photos.length > 1)
+                              OutlinedButton.icon(
+                                onPressed: _operation
+                                    ? null
+                                    : _ouvrirReordonnancement,
+                                icon: const Icon(Icons.drag_handle),
+                                label: const Text('RÉORDONNER'),
+                              ),
+                            if (_photos.isNotEmpty)
+                              OutlinedButton.icon(
+                                onPressed:
+                                    _operation || _photos[_index] == _principale
+                                    ? null
+                                    : () => _modifier('principale'),
+                                icon: const Icon(Icons.star_outline),
+                                label: Text(
+                                  _photos[_index] == _principale
+                                      ? 'PHOTO PRINCIPALE'
+                                      : 'DEFINIR PHOTO PRINCIPALE',
+                                ),
+                              ),
+                            if (_photosSelectionnees.isNotEmpty)
+                              FilledButton.icon(
+                                onPressed:
+                                    _operation ||
+                                        _photosSelectionnees.length >=
+                                            _photos.length
+                                    ? null
+                                    : _supprimerSelectionGestion,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Theme.of(
+                                    context,
+                                  ).colorScheme.error,
+                                ),
+                                icon: const Icon(Icons.delete_outline),
+                                label: Text(
+                                  'SUPPRIMER (${_photosSelectionnees.length})',
+                                ),
+                              ),
+                            if (_photosSelectionnees.isNotEmpty)
+                              TextButton(
+                                onPressed: _operation
+                                    ? null
+                                    : () =>
+                                          setState(_photosSelectionnees.clear),
+                                child: const Text('ANNULER'),
+                              ),
+                          ],
                         ),
-                        if (_photos.isNotEmpty) ...[
-                          OutlinedButton.icon(
-                            onPressed:
-                                _operation || _photos[_index] == _principale
-                                ? null
-                                : () => _modifier('principale'),
-                            icon: const Icon(Icons.star_outline),
-                            label: Text(
-                              _photos[_index] == _principale
-                                  ? 'PHOTO PRINCIPALE'
-                                  : 'DÉFINIR PRINCIPALE',
+                        if (_photosSelectionnees.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              _photosSelectionnees.length >= _photos.length
+                                  ? 'Importez une photo de remplacement avant de supprimer toute la galerie.'
+                                  : 'Touchez les photos a supprimer. ${_photosSelectionnees.length} selectionnee(s).',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                                fontSize: 12,
+                              ),
                             ),
                           ),
-                          OutlinedButton.icon(
-                            onPressed: _operation
-                                ? null
-                                : () => _modifier('retirer'),
-                            icon: const Icon(Icons.delete_outline),
-                            label: const Text('RETIRER'),
-                          ),
-                        ],
                       ],
                     ),
                   const SizedBox(height: 12),
