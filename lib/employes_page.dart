@@ -290,7 +290,9 @@ class _PageEmployesState extends State<PageEmployes> {
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          for (final (valeur, libelle) in _roles) ...[
+          for (final (valeur, libelle) in _roles.where(
+            (role) => widget.administrateur || role.$1 != 'ADMINISTRATEUR',
+          )) ...[
             if (valeur != _roles.first.$1) const SizedBox(width: 8),
             ChoiceChip(
               key: ValueKey('role-filter-$valeur'),
@@ -437,7 +439,8 @@ class _PageEmployesState extends State<PageEmployes> {
                     SizedBox(
                       width: 150,
                       child: Text(
-                        libelles[personne.groupeId] ?? 'Sans groupe',
+                        '${libelles[personne.groupeId] ?? 'Sans groupe'}'
+                        '${personne.lectureSeule ? ' · Lecture seule' : ''}',
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -512,7 +515,8 @@ class _PageEmployesState extends State<PageEmployes> {
                       _roleBadge(personne.role),
                       _detail(
                         Icons.groups_outlined,
-                        libelles[personne.groupeId] ?? 'Sans groupe',
+                        '${libelles[personne.groupeId] ?? 'Sans groupe'}'
+                        '${personne.lectureSeule ? ' · Lecture seule' : ''}',
                       ),
                       _statutBadge(personne.actif),
                     ],

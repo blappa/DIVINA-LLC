@@ -17,6 +17,7 @@ import 'montants.dart';
 import 'prix_achat.dart';
 import 'heure_cameroun.dart';
 import 'export_articles_stock.dart';
+import 'liens_partage.dart';
 import 'recherche_article.dart';
 import 'supabase_service.dart';
 
@@ -185,6 +186,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   final _alertesArticles = ControleurAlertesArticles();
   bool _importEnCours = false;
   bool _exportEnCours = false;
+  String? _codeCataloguePublicAffiche;
   final Set<String> _archivagesEnCours = {};
   Map<String, int> _nombresPhotos = {};
   List<ArticleStockInfo>? _infos;
@@ -413,6 +415,41 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
       );
     } finally {
       if (mounted) setState(() => _exportEnCours = false);
+    }
+  }
+
+  Future<void> _copierLienCataloguePublic() async {
+    if (widget.role != 'PROPRIETAIRE') return;
+    try {
+      final partage = await Supa.creerLienCataloguePublic();
+      final lien = lienCatalogueEditeurPublic(partage.partageId);
+      if (mounted) {
+        setState(() => _codeCataloguePublicAffiche = partage.code);
+      }
+      await Clipboard.setData(
+        ClipboardData(
+          text:
+              'Catalogue DIVINA LLC\n'
+              'Lien : $lien\n'
+              'Code d’accès : ${partage.code}\n'
+              'Le code expire après 48 h d’inactivité, heure du Cameroun.',
+        ),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Le lien public et son code ont été copiés.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Impossible de créer le lien du catalogue : ${texteErreur(error)}',
+          ),
+        ),
+      );
     }
   }
 
@@ -1265,6 +1302,34 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                           )
                         : const Icon(Icons.file_download_outlined),
                   ),
+                if (widget.role == 'PROPRIETAIRE') ...[
+                  IconButton(
+                    tooltip: 'Copier le lien public du catalogue',
+                    onPressed: _copierLienCataloguePublic,
+                    icon: const Icon(Icons.link_outlined),
+                  ),
+                  if (_codeCataloguePublicAffiche != null)
+                    Container(
+                      margin: const EdgeInsets.only(left: 2, right: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEAF6EE),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFC8E7D0)),
+                      ),
+                      child: Text(
+                        'Code $_codeCataloguePublicAffiche',
+                        style: const TextStyle(
+                          color: Color(0xFF247442),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                ],
               ],
             ),
           ),

@@ -138,6 +138,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   Timer? _suiviObjectifTimer;
   Timer? _notificationsTimer;
   Timer? _actualisationJourTimer;
+  Timer? _immobilierAccessTimer;
   final ScrollController _dashboardScrollController = ScrollController();
   final ScrollController _alertesScrollController = ScrollController();
   Produit? _produitAlerteSelectionne;
@@ -151,6 +152,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     super.initState();
     if (widget.administrateur) return;
     unawaited(_verifierAccesImmobilier());
+    _immobilierAccessTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => unawaited(_verifierAccesImmobilier()),
+    );
     _dashboardScrollController.addListener(_actualiserEnteteAlertes);
     WidgetsBinding.instance.addObserver(this);
     unawaited(_actualiserNotifications());
@@ -175,11 +180,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       if (mounted && _immobilierActif != actif) {
         setState(() => _immobilierActif = actif);
       }
-    } catch (_) {
-      if (mounted && _immobilierActif) {
-        setState(() => _immobilierActif = false);
-      }
-    }
+    } catch (_) {}
   }
 
   @override
@@ -189,6 +190,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     _suiviObjectifTimer?.cancel();
     _notificationsTimer?.cancel();
     _actualisationJourTimer?.cancel();
+    _immobilierAccessTimer?.cancel();
     _controleurRechercheAlertes.dispose();
     _alertesScrollController.dispose();
     _dashboardScrollController.removeListener(_actualiserEnteteAlertes);
@@ -1525,10 +1527,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       case 'Tableau de bord immobilier':
       case 'Immeubles et logements':
       case 'Locataires':
-      case 'Contrats de location':
-      case 'Échéances de paiement':
-      case 'Paiements':
-      case 'Factures et charges':
+      case 'Dépenses et charges':
       case 'Dépenses immobilières':
       case 'Statistiques immobilières':
         await Navigator.push(
@@ -1686,45 +1685,45 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     }
   }
 
-  Widget _menuImmobilierProprietaire() => Row(
-    children: [
-      Expanded(
-        child: ListTile(
-          leading: const Icon(Icons.apartment),
-          title: const Text('Immobilier'),
-          onTap: () => ouvrirMenuAdmin('Tableau de bord immobilier'),
-        ),
-      ),
-      PopupMenuButton<String>(
-        tooltip: 'Sous-menus Immobilier',
-        icon: const Icon(Icons.expand_more),
-        onSelected: ouvrirMenuAdmin,
-        itemBuilder: (_) => [
-          for (final (label, icon) in const [
-            ('Tableau de bord immobilier', Icons.dashboard_outlined),
-            ('Immeubles et logements', Icons.apartment_outlined),
-            ('Locataires', Icons.people_alt_outlined),
-            ('Contrats de location', Icons.description_outlined),
-            ('Échéances de paiement', Icons.event_outlined),
-            ('Paiements', Icons.account_balance_wallet_outlined),
-            ('Factures et charges', Icons.receipt_long_outlined),
-            ('Dépenses immobilières', Icons.money_off_csred_outlined),
-            ('Statistiques immobilières', Icons.query_stats_outlined),
-          ])
-            PopupMenuItem<String>(
-              value: label,
-              child: Row(
-                children: [
-                  Icon(icon, size: 19),
-                  const SizedBox(width: 8),
-                  Text(label),
-                ],
-              ),
+  Widget _enteteSectionMenu(String libelle) => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+    child: Row(
+      children: [
+        Expanded(child: Divider(color: Colors.grey.shade400)),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9),
+          child: Text(
+            libelle,
+            style: TextStyle(
+              color: Colors.blueGrey.shade700,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: .7,
             ),
-        ],
-      ),
+          ),
+        ),
+        Expanded(child: Divider(color: Colors.grey.shade400)),
+      ],
+    ),
+  );
+
+  Widget _blocNavigationImmobilier(ValueChanged<String> selectionner) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _enteteSectionMenu('IMMOBILIER'),
+      for (final (libelle, icone) in sectionsNavigationImmobilier)
+        ListTile(
+          dense: true,
+          leading: Icon(icone, size: 20),
+          title: Text(libelle),
+          onTap: () => selectionner(libelle),
+        ),
     ],
   );
+
+  Widget _menuImmobilierProprietaire() => _blocNavigationImmobilier((libelle) {
+    unawaited(ouvrirMenuAdmin(libelle));
+  });
 
   void rapport() {
     showDialog(
@@ -2028,7 +2027,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ),
                   if (role != 'ADMINISTRATEUR' && groupes.isEmpty)
                     const Text(
-                      'Aucun groupe disponible. Créez d’abord un groupe.',
+                      'Aucun groupe disponible. Le profil sera créé en consultation seule.',
                     ),
                   if (role != 'ADMINISTRATEUR' && groupes.isNotEmpty)
                     DropdownButtonFormField<String?>(
@@ -2058,6 +2057,16 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                           ? null
                           : (value) => sd(() => groupeId = value),
                     ),
+                  if (role != 'ADMINISTRATEUR' && groupeId == null)
+                    const Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: EdgeInsets.only(top: 6),
+                        child: Text(
+                          'Sans groupe, le profil sera limité à la consultation.',
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -2077,13 +2086,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                           sd(
                             () => erreurFormulaire =
                                 'Prénom, nom et e-mail sont requis.',
-                          );
-                          return;
-                        }
-                        if (role != 'ADMINISTRATEUR' && groupeId == null) {
-                          sd(
-                            () => erreurFormulaire =
-                                'Un groupe est obligatoire pour cet employé.',
                           );
                           return;
                         }
@@ -2145,6 +2147,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                               e.nom = modification.nom;
                               e.role = modification.role;
                               e.groupeId = groupeId;
+                              e.lectureSeule =
+                                  role != 'ADMINISTRATEUR' && groupeId == null;
                             });
                           }
                           if (!mounted || !x.mounted) return;
@@ -2556,10 +2560,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       'Tableau de bord immobilier' ||
       'Immeubles et logements' ||
       'Locataires' ||
-      'Contrats de location' ||
-      'Échéances de paiement' ||
-      'Paiements' ||
-      'Factures et charges' ||
+      'Dépenses et charges' ||
       'Dépenses immobilières' ||
       'Statistiques immobilières' => ouvrir(
         ImmobilierPage(
@@ -2597,45 +2598,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       onTap: () => choisir(titre),
     );
 
-    Widget menuImmobilier() => Row(
-      children: [
-        Expanded(
-          child: ListTile(
-            leading: const Icon(Icons.apartment),
-            title: const Text('Immobilier'),
-            onTap: () => choisir('Tableau de bord immobilier'),
-          ),
-        ),
-        PopupMenuButton<String>(
-          tooltip: 'Sous-menus Immobilier',
-          icon: const Icon(Icons.expand_more),
-          onSelected: choisir,
-          itemBuilder: (_) => [
-            for (final (label, icon) in const [
-              ('Tableau de bord immobilier', Icons.dashboard_outlined),
-              ('Immeubles et logements', Icons.apartment_outlined),
-              ('Locataires', Icons.people_alt_outlined),
-              ('Contrats de location', Icons.description_outlined),
-              ('Échéances de paiement', Icons.event_outlined),
-              ('Paiements', Icons.account_balance_wallet_outlined),
-              ('Factures et charges', Icons.receipt_long_outlined),
-              ('Dépenses immobilières', Icons.money_off_csred_outlined),
-              ('Statistiques immobilières', Icons.query_stats_outlined),
-            ])
-              PopupMenuItem<String>(
-                value: label,
-                child: Row(
-                  children: [
-                    Icon(icon, size: 19),
-                    const SizedBox(width: 8),
-                    Text(label),
-                  ],
-                ),
-              ),
-          ],
-        ),
-      ],
-    );
+    Widget menuImmobilier() => _blocNavigationImmobilier(choisir);
 
     return Scaffold(
       key: widget.cleCadre,
@@ -2677,10 +2640,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 ),
               ),
               entree('Tableau de bord', Icons.dashboard),
-              const Divider(),
+              _enteteSectionMenu('COMMERCE'),
               entree('Articles & stock', Icons.inventory),
-              menuImmobilier(),
               entree('Imports en attente', Icons.pending_actions),
+              menuImmobilier(),
+              _enteteSectionMenu('ADMINISTRATION'),
               entree('Groupes', Icons.groups_outlined),
               entree('Employés', Icons.people),
               entree('Demandes de code-barres', Icons.qr_code_2),
@@ -2887,7 +2851,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                 title: const Text('Tableau de bord'),
                 onTap: () => ouvrirMenuAdmin('Tableau de bord'),
               ),
-              Divider(),
+              _enteteSectionMenu('COMMERCE'),
               PopupMenuButton(
                 onSelected: (value) => ouvrirMenuAdmin(value),
                 itemBuilder: (BuildContext context) => [
@@ -3001,7 +2965,6 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   trailing: const Icon(Icons.arrow_right),
                 ),
               ),
-              if (_immobilierActif) _menuImmobilierProprietaire(),
               ListTile(
                 leading: const Icon(Icons.local_printshop),
                 title: const Text('Réimprimer étiquette'),
@@ -3033,6 +2996,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   title: Text(entree.$1),
                   onTap: () => ouvrirMenuAdmin(entree.$1),
                 ),
+              if (_immobilierActif) _menuImmobilierProprietaire(),
               PopupMenuButton(
                 itemBuilder: (BuildContext context) => [
                   PopupMenuItem(

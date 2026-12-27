@@ -23,6 +23,7 @@ import 'navigation_notifications.dart';
 import 'liens_partage.dart';
 import 'reception_collaborative.dart';
 import 'recu_public.dart';
+import 'catalogue_public_editor.dart';
 
 const _supabaseUrl = 'https://vwptkubdxljzrvzmqfgf.supabase.co';
 const _supabasePublishableKey =
@@ -111,6 +112,16 @@ Future<void> chargerDonneesDivina(String role) async {
   }
 }
 
+Future<void> chargerDonneesLectureSeule() async {
+  Donnees.produits = await Supa.getArticles();
+  Donnees.ventesJour = [];
+  Donnees.depenses = [];
+  Donnees.approvisionnements = [];
+  Donnees.caMois = [];
+  Donnees.mouvementsCa = [];
+  GestionEmployes.liste = [];
+}
+
 Future<void> actualiserCaNet() async {
   final mouvements = await Supa.getMouvementsCa();
   final caParMois = <String, int>{};
@@ -137,7 +148,10 @@ Future<void> actualiserCaNet() async {
         ..sort((a, b) => (a['mois'] as String).compareTo(b['mois'] as String));
 }
 
-Widget pagePourRole(String role) {
+Widget pagePourRole(String role, {Employe? employe}) {
+  if (employe?.lectureSeule == true) {
+    return ConsultationSansGroupePage(employe: employe!);
+  }
   if (role == 'PROPRIETAIRE' ||
       role == 'GESTIONNAIRE' ||
       role == 'ADMINISTRATEUR') {
@@ -268,6 +282,7 @@ class DivinaApp extends StatefulWidget {
 class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
   final _navigatorKey = GlobalKey<NavigatorState>();
   String? _jetonInitial;
+  String? _partageCatalogueInitial;
 
   @override
   void initState() {
@@ -279,6 +294,11 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
     _jetonInitial =
         (initial == null ? null : lireJetonRecuPublic(initial)) ??
         (kIsWeb ? lireJetonRecuPublic(Uri.base) : null);
+    _partageCatalogueInitial =
+        (initial == null
+            ? null
+            : lireIdentifiantCatalogueEditeurPublic(initial)) ??
+        (kIsWeb ? lireIdentifiantCatalogueEditeurPublic(Uri.base) : null);
     final lien =
         (initial == null ? null : lireLienPartage(initial)) ??
         (kIsWeb ? lireLienPartage(Uri.base) : null);
@@ -295,6 +315,18 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
   Future<bool> didPushRouteInformation(
     RouteInformation routeInformation,
   ) async {
+    final partageCatalogue = lireIdentifiantCatalogueEditeurPublic(
+      routeInformation.uri,
+    );
+    if (partageCatalogue != null) {
+      _navigatorKey.currentState?.push<void>(
+        MaterialPageRoute(
+          builder: (_) =>
+              CataloguePublicEditorPage(partageId: partageCatalogue),
+        ),
+      );
+      return true;
+    }
     final jeton = lireJetonRecuPublic(routeInformation.uri);
     if (jeton != null) {
       _navigatorKey.currentState?.push<void>(
@@ -332,7 +364,9 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
       routes: {'/': (_) => const DivinaEntryPage()},
       onGenerateInitialRoutes: (_) => [
         MaterialPageRoute<void>(
-          builder: (_) => _jetonInitial == null
+          builder: (_) => _partageCatalogueInitial != null
+              ? CataloguePublicEditorPage(partageId: _partageCatalogueInitial!)
+              : _jetonInitial == null
               ? const DivinaEntryPage()
               : RecuPublicPage(jeton: _jetonInitial!),
         ),
@@ -404,14 +438,18 @@ class _DivinaEntryPageState extends State<DivinaEntryPage> {
         throw StateError('Session sans employé actif associé.');
       }
       final role = employe.role.trim().toUpperCase();
-      final pageEmploye = pagePourRole(role);
+      final pageEmploye = pagePourRole(role, employe: employe);
       if (Supa.motDePasseInitialAConfigurer) {
         if (mounted) {
           setState(() => page = PasswordSetupPage(employe: employe));
         }
         return;
       }
-      await chargerDonneesDivina(role);
+      if (employe.lectureSeule) {
+        await chargerDonneesLectureSeule();
+      } else {
+        await chargerDonneesDivina(role);
+      }
       if (recuperationEnCours) return;
       Donnees.vendeuseActive = employe.prenom;
       if (mounted) setState(() => page = pageEmploye);
@@ -537,9 +575,7 @@ class _PasswordResetRequestPageState extends State<PasswordResetRequestPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: fond,
-      appBar: AppBar(
-        title: const Text('Lien expiré'),
-      ),
+      appBar: AppBar(title: const Text('Lien expiré')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -689,9 +725,7 @@ class _PasswordRecoveryPageState extends State<PasswordRecoveryPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: fond,
-      appBar: AppBar(
-        title: const Text('Réinitialiser le mot de passe'),
-      ),
+      appBar: AppBar(title: const Text('Réinitialiser le mot de passe')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -805,7 +839,10 @@ class _PasswordSetupPageState extends State<PasswordSetupPage> {
       if (mounted) {
         Navigator.pushReplacement(
           context,
-          MaterialPageRoute(builder: (_) => pagePourRole(widget.employe.role)),
+          MaterialPageRoute(
+            builder: (_) =>
+                pagePourRole(widget.employe.role, employe: widget.employe),
+          ),
         );
       }
     } catch (error) {
@@ -828,9 +865,7 @@ class _PasswordSetupPageState extends State<PasswordSetupPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: fond,
-      appBar: AppBar(
-        title: const Text('Activer le compte'),
-      ),
+      appBar: AppBar(title: const Text('Activer le compte')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 420),
@@ -1073,7 +1108,7 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
         }
         return;
       }
-      final pageEmploye = pagePourRole(roleEmploye);
+      final pageEmploye = pagePourRole(roleEmploye, employe: employe);
       if (Supa.motDePasseInitialAConfigurer) {
         if (mounted) {
           Navigator.pushReplacement(
@@ -1094,7 +1129,11 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
         role: roleEmploye,
         service: biometrie,
       );
-      await chargerDonneesDivina(roleEmploye);
+      if (employe.lectureSeule) {
+        await chargerDonneesLectureSeule();
+      } else {
+        await chargerDonneesDivina(roleEmploye);
+      }
       Donnees.vendeuseActive = employe.prenom;
       if (mounted) {
         Navigator.pushReplacement(
@@ -1510,6 +1549,7 @@ class Employe {
   bool actif;
   bool authentifie;
   String? groupeId;
+  bool lectureSeule;
   Employe({
     required this.id,
     required this.prenom,
@@ -1520,6 +1560,7 @@ class Employe {
     required this.dateEntree,
     this.authentifie = true,
     this.groupeId,
+    this.lectureSeule = false,
   });
 }
 
@@ -1535,6 +1576,72 @@ class Donnees {
   static List<Map<String, dynamic>> mouvementsCa = [];
   static List<Map<String, dynamic>> approvisionnements = [];
   static String vendeuseActive = '';
+}
+
+class ConsultationSansGroupePage extends StatelessWidget {
+  const ConsultationSansGroupePage({super.key, required this.employe});
+
+  final Employe employe;
+
+  @override
+  Widget build(BuildContext context) {
+    final articles = Donnees.produits;
+    return Scaffold(
+      backgroundColor: const Color(0xFFF5F6F8),
+      appBar: AppBar(
+        backgroundColor: bleuNuit,
+        foregroundColor: Colors.white,
+        title: const Text('Consultation · DIVINA LLC'),
+        actions: [
+          IconButton(
+            tooltip: 'Déconnexion',
+            onPressed: () => fermerSession(context),
+            icon: const Icon(Icons.logout),
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.visibility_outlined, color: bleuNuit),
+              title: Text('${employe.prenom} ${employe.nom}'),
+              subtitle: const Text(
+                'Profil sans groupe · Consultation seulement. '
+                'Aucune opération ne peut être enregistrée.',
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Articles et stock (${articles.length})',
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          if (articles.isEmpty)
+            const Card(
+              child: Padding(
+                padding: EdgeInsets.all(16),
+                child: Text('Aucun article disponible.'),
+              ),
+            )
+          else
+            for (final article in articles)
+              Card(
+                child: ListTile(
+                  title: Text(article.nom),
+                  subtitle: Text('${article.code} · ${article.categorie}'),
+                  trailing: Text(
+                    '${article.stock}',
+                    style: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
 }
 
 DateTime? _dateLocale(Object? valeur) {

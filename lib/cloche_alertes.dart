@@ -570,32 +570,33 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
             ],
           );
 
-    return TapRegion(
-      groupId: _groupeTap,
-      onTapOutside: (_) => _fermer(),
-      child: CompositedTransformFollower(
-        link: _ancre,
-        showWhenUnlinked: false,
-        targetAnchor: _alignerADroite
-            ? Alignment.bottomRight
-            : Alignment.bottomLeft,
-        followerAnchor: _alignerADroite
-            ? Alignment.topRight
-            : Alignment.topLeft,
-        offset: Offset(_decalageHorizontal, 8),
-        child: Material(
-          color: Colors.white,
-          elevation: 12,
-          shadowColor: Colors.black26,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-            side: const BorderSide(color: Color(0xFFE5E7EB)),
-          ),
-          child: SizedBox(
-            width: largeurFenetre,
-            height: hauteur,
-            child: contenu,
+    return CompositedTransformFollower(
+      link: _ancre,
+      showWhenUnlinked: false,
+      targetAnchor: _alignerADroite
+          ? Alignment.bottomRight
+          : Alignment.bottomLeft,
+      followerAnchor: _alignerADroite ? Alignment.topRight : Alignment.topLeft,
+      offset: Offset(_decalageHorizontal, 8),
+      child: Align(
+        alignment: _alignerADroite ? Alignment.topRight : Alignment.topLeft,
+        child: TapRegion(
+          groupId: _groupeTap,
+          onTapOutside: (_) => _fermer(),
+          child: Material(
+            color: Colors.white,
+            elevation: 12,
+            shadowColor: Colors.black26,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: const BorderSide(color: Color(0xFFE5E7EB)),
+            ),
+            child: SizedBox(
+              width: largeurFenetre,
+              height: hauteur,
+              child: contenu,
+            ),
           ),
         ),
       ),

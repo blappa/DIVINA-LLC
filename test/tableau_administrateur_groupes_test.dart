@@ -210,6 +210,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('9 100 FCFA'), findsOneWidget);
     expect(find.text('Dépôt g1'), findsOneWidget);
+    expect(find.text('Total des entrées'), findsNothing);
 
     await tester.tap(find.byType(DropdownButtonFormField<String>).first);
     await tester.pumpAndSettle();
@@ -233,5 +234,63 @@ void main() {
     expect(mouvements.single['p_montant'], 1500);
     expect(mouvements.single['p_compte_dest_type'], 'MOMO');
     expect(mouvements.single['p_compte_source_type'], isNull);
+  });
+
+  testWidgets('restaure le groupe choisi après remontage du dashboard', (
+    tester,
+  ) async {
+    String segment(Map<String, dynamic> valeur) =>
+        base64Url.encode(utf8.encode(jsonEncode(valeur))).replaceAll('=', '');
+    await Supabase.instance.client.auth.recoverSession(
+      jsonEncode({
+        'access_token':
+            '${segment({'alg': 'HS256'})}.'
+            '${segment({'sub': 'admin', 'exp': 4102444800})}.signature',
+        'token_type': 'bearer',
+        'refresh_token': 'refresh',
+        'user': {
+          'id': 'admin',
+          'aud': 'authenticated',
+          'app_metadata': <String, dynamic>{},
+          'user_metadata': <String, dynamic>{},
+          'created_at': '2026-12-01T00:00:00Z',
+        },
+      }),
+    );
+    const stockage = FlutterSecureStorage();
+    const cle = 'divina.admin.dashboard.groupe.admin';
+    await stockage.delete(key: cle);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: TableauAdministrateurGroupes()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('1 000 FCFA'), findsOneWidget);
+
+    await tester.tap(find.byType(DropdownButtonFormField<String>).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Groupe B').last);
+    await tester.pumpAndSettle();
+    expect(find.text('2 000 FCFA'), findsOneWidget);
+    expect(find.text('Dépôt g2'), findsOneWidget);
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
+    expect(await stockage.read(key: cle), 'g2');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: TableauAdministrateurGroupes()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('2 000 FCFA'), findsOneWidget);
+    expect(find.text('Dépôt g2'), findsOneWidget);
   });
 }

@@ -31,6 +31,9 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   String? _erreur;
   String? _groupeId;
   List<Map<String, dynamic>> _groupes = [];
+  List<Map<String, dynamic>> _gestionnairesImmobilier = [];
+  String? _gestionnaireImmobilierEnCours;
+  bool _moduleImmobilierActif = false;
   PdfPageFormat? _formatEtiquette;
   var _formatKey = GlobalKey<FormulaireFormatEtiquettesState>();
   final _validationKey = GlobalKey<FormulaireValidationVentesState>();
@@ -49,6 +52,25 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
 
   Future<void> _chargerConfigurations() async {
     String? erreur;
+    if (!widget.administrateur) {
+      try {
+        final employe = await Supa.getEmployeConnecte();
+        if (employe?.role == 'PROPRIETAIRE') {
+          final accessibles =
+              await Supa.getImmobilierProprietairesAccessibles();
+          _moduleImmobilierActif = accessibles.any(
+            (row) =>
+                row['proprietaire_id']?.toString() == employe?.id &&
+                row['actif_module'] == true,
+          );
+          _gestionnairesImmobilier =
+              await Supa.getImmobilierGestionnairesAccessibles();
+        }
+      } catch (error) {
+        erreur ??=
+            'Impossible de charger les accès Immobilier : ${texteErreur(error)}';
+      }
+    }
     if (widget.administrateur) {
       if (widget.groupeId == null) {
         try {
@@ -94,6 +116,43 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       _erreur = erreur;
       _chargement = false;
     });
+  }
+
+  Future<void> _changerAccesGestionnaireImmobilier(
+    Map<String, dynamic> gestionnaire,
+    bool actif,
+  ) async {
+    final id = gestionnaire['gestionnaire_id']?.toString();
+    if (id == null || _gestionnaireImmobilierEnCours != null) return;
+    setState(() {
+      _gestionnaireImmobilierEnCours = id;
+      _erreur = null;
+    });
+    try {
+      await Supa.definirAccesImmobilierGestionnaire(
+        gestionnaireId: id,
+        actif: actif,
+      );
+      if (!mounted) return;
+      setState(() {
+        _gestionnairesImmobilier = [
+          for (final row in _gestionnairesImmobilier)
+            if (row['gestionnaire_id']?.toString() == id)
+              {...row, 'actif': actif}
+            else
+              row,
+        ];
+      });
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _erreur =
+              'Impossible de modifier cet accès : ${texteErreur(error)}',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _gestionnaireImmobilierEnCours = null);
+    }
   }
 
   Future<void> _choisirGroupe(String? groupeId) async {
@@ -407,6 +466,69 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                           icone: Icons.verified_user_outlined,
                           enfants: [
                             FormulaireValidationVentes(key: _validationKey),
+                          ],
+                        ),
+                        const SizedBox(height: 16),
+                        _sectionFormulaire(
+                          titre: 'Accès Immobilier pour les gestionnaires',
+                          icone: Icons.apartment_outlined,
+                          enfants: [
+                            Text(
+                              _moduleImmobilierActif
+                                  ? 'Cochez les gestionnaires autorisés à ouvrir le menu Immobilier. Ils gardent les droits et restrictions propres à leur profil.'
+                                  : 'L’administrateur doit d’abord activer le module Immobilier pour votre profil. Vous pouvez préparer ici les accès de vos gestionnaires.',
+                              style: const TextStyle(
+                                color: Color(0xFF5B6472),
+                                fontSize: 12,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            if (_gestionnairesImmobilier.isEmpty)
+                              const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 10),
+                                child: Text(
+                                  'Aucun gestionnaire actif dans votre groupe.',
+                                  style: TextStyle(color: Colors.black54),
+                                ),
+                              )
+                            else
+                              for (final gestionnaire
+                                  in _gestionnairesImmobilier)
+                                SwitchListTile.adaptive(
+                                  contentPadding: EdgeInsets.zero,
+                                  value: gestionnaire['actif'] == true,
+                                  onChanged:
+                                      _gestionnaireImmobilierEnCours != null
+                                      ? null
+                                      : (actif) =>
+                                            _changerAccesGestionnaireImmobilier(
+                                              gestionnaire,
+                                              actif,
+                                            ),
+                                  secondary:
+                                      _gestionnaireImmobilierEnCours ==
+                                          gestionnaire['gestionnaire_id']
+                                              ?.toString()
+                                      ? const SizedBox(
+                                          width: 20,
+                                          height: 20,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.manage_accounts),
+                                  title: Text(
+                                    '${gestionnaire['prenom'] ?? ''} ${gestionnaire['nom'] ?? ''}'
+                                        .trim(),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    gestionnaire['email']?.toString() ?? '',
+                                  ),
+                                ),
                           ],
                         ),
                         const SizedBox(height: 16),

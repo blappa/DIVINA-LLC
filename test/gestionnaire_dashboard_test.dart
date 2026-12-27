@@ -456,10 +456,15 @@ void main() {
           expect(saisie['invitation_mode'], 'manual');
           if (invitationManuelle) {
             expect(saisie['role'], roleInvitation);
-            expect(saisie['groupe_id'], 'groupe-a');
+            expect(saisie['groupe_id'], isNull);
             return http.Response(
               jsonEncode({
-                'employee': {...saisie, 'id': 'nouveau', 'actif': true},
+                'employee': {
+                  ...saisie,
+                  'id': 'nouveau',
+                  'actif': true,
+                  'lecture_seule': saisie['role'] != 'ADMINISTRATEUR',
+                },
                 'action_link': lienTest,
               }),
               201,
@@ -2748,7 +2753,7 @@ void main() {
 
   for (final role in ['VENDEUR', 'GESTIONNAIRE', 'PROPRIETAIRE', 'LIVREUR']) {
     testWidgets(
-      'invitation manuelle $role exige un groupe et permet la copie',
+      'invitation manuelle $role sans groupe crée un profil en lecture seule',
       (tester) async {
         invitationManuelle = true;
         roleInvitation = role;
@@ -2783,17 +2788,6 @@ void main() {
           await tester.tap(find.text(role).last);
           await tester.pumpAndSettle();
         }
-        await tester.tap(find.text('ENREGISTRER'));
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Un groupe est obligatoire pour cet employé.'),
-          findsOneWidget,
-        );
-        expect(invitations, 0);
-        await tester.tap(find.byKey(const Key('employe-groupe')));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('A').last);
-        await tester.pumpAndSettle();
         Future<void> attendre(String libelle) async {
           for (
             var i = 0;
@@ -2813,10 +2807,11 @@ void main() {
         await attendre('COPIER LE LIEN');
         expect(invitations, 1);
         expect(affectations, 0);
-        expect(
-          GestionEmployes.liste.singleWhere((e) => e.id == 'nouveau').groupeId,
-          'groupe-a',
+        final profil = GestionEmployes.liste.singleWhere(
+          (e) => e.id == 'nouveau',
         );
+        expect(profil.groupeId, isNull);
+        expect(profil.lectureSeule, isTrue);
         expect(copie, isNull);
         expect(find.text(lienTest), findsNothing);
         await tester.tap(find.text('COPIER LE LIEN'));

@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'heure_cameroun.dart';
 import 'messages_erreur.dart';
@@ -76,6 +79,8 @@ class TableauAdministrateurGroupes extends StatefulWidget {
 
 class _TableauAdministrateurGroupesState
     extends State<TableauAdministrateurGroupes> {
+  static const _stockage = FlutterSecureStorage();
+
   late Future<List<Map<String, dynamic>>> _groupes;
   Future<Map<String, int>>? _indicateurs;
   String? _groupeId;
@@ -88,9 +93,26 @@ class _TableauAdministrateurGroupesState
     _groupes = _chargerGroupes();
   }
 
+  String? get _cleGroupePersistant {
+    final utilisateur = Supa.client.auth.currentUser?.id;
+    return utilisateur == null
+        ? null
+        : 'divina.admin.dashboard.groupe.$utilisateur';
+  }
+
   Future<List<Map<String, dynamic>>> _chargerGroupes({
     bool actualiserIndicateurs = false,
   }) async {
+    if (_groupeId == null) {
+      final cle = _cleGroupePersistant;
+      if (cle != null) {
+        try {
+          _groupeId = await _stockage.read(key: cle);
+        } catch (error) {
+          debugPrint('Groupe administrateur sauvegardé indisponible : $error');
+        }
+      }
+    }
     final groupes = await Supa.getGroupes();
     if (groupes.any(
       (groupe) =>
@@ -106,7 +128,10 @@ class _TableauAdministrateurGroupesState
         : groupes.isEmpty
         ? null
         : groupes.first['id'] as String;
-    if (mounted && (prochainGroupe != _groupeId || actualiserIndicateurs)) {
+    if (mounted &&
+        (prochainGroupe != _groupeId ||
+            actualiserIndicateurs ||
+            (prochainGroupe != null && _indicateurs == null))) {
       _choisirGroupe(prochainGroupe);
     }
     return groupes;
@@ -120,6 +145,21 @@ class _TableauAdministrateurGroupesState
           ? null
           : Supa.getDashboardAdministrateurGroupe(groupeId);
     });
+    unawaited(_sauvegarderGroupe(groupeId));
+  }
+
+  Future<void> _sauvegarderGroupe(String? groupeId) async {
+    final cle = _cleGroupePersistant;
+    if (cle == null) return;
+    try {
+      if (groupeId == null) {
+        await _stockage.delete(key: cle);
+      } else {
+        await _stockage.write(key: cle, value: groupeId);
+      }
+    } catch (error) {
+      debugPrint('Impossible de mémoriser le groupe administrateur : $error');
+    }
   }
 
   String _montant(int valeur) => valeur.toString().replaceAllMapped(
@@ -650,6 +690,7 @@ class _TresorerieGroupeState extends State<_TresorerieGroupe> {
             mouvements: donnees.mouvements,
             enChargement: false,
             filtreGroupe: false,
+            afficherResume: false,
             roleCommande: 'ADMINISTRATEUR',
             chargerRetraits: () async => (await _lire()).retraits,
             chargerDepenses: () async => (await _lire()).depenses,

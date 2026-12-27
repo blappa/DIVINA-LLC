@@ -2372,6 +2372,7 @@ class HistoriqueMouvementsTresorerie extends StatefulWidget {
   final Future<List<Map<String, dynamic>>> Function()? chargerDepenses;
   final Future<List<Map<String, dynamic>>> Function()? chargerRecompenses;
   final bool filtreGroupe;
+  final bool afficherResume;
   final String roleCommande;
 
   const HistoriqueMouvementsTresorerie({
@@ -2382,6 +2383,7 @@ class HistoriqueMouvementsTresorerie extends StatefulWidget {
     this.chargerDepenses,
     this.chargerRecompenses,
     this.filtreGroupe = true,
+    this.afficherResume = true,
     this.roleCommande = 'PROPRIETAIRE',
   });
 
@@ -4285,7 +4287,8 @@ class _HistoriqueMouvementsTresorierieState
             ),
           ),
           const SizedBox(height: 12),
-          if (!widget.enChargement &&
+          if (widget.afficherResume &&
+              !widget.enChargement &&
               !_rapportRetraits &&
               !_rapportDepenses &&
               !_rapportRecompenses) ...[

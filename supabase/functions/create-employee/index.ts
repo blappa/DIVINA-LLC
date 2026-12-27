@@ -130,12 +130,6 @@ deno.serve(async (request) => {
   if (!["VENDEUR", "GESTIONNAIRE", "PROPRIETAIRE", "LIVREUR"].includes(role)) {
     return jsonResponse(400, { error: "Rôle invalide" });
   }
-  if (!groupeId) {
-    return jsonResponse(400, {
-      error: "Un groupe est obligatoire pour cet employé",
-    });
-  }
-
   const { data: duplicateEmail, error: emailCheckError } = await adminClient
     .from("employes")
     .select("id")
@@ -172,23 +166,30 @@ deno.serve(async (request) => {
   if (existingEmployee?.auth_user_id) {
     return jsonResponse(409, { error: "Ce profil est déjà associé à un compte" });
   }
-  const { data: groupe, error: groupeError } = await adminClient
-    .from("groupes")
-    .select("id, actif")
-    .eq("id", groupeId)
-    .maybeSingle();
-  if (groupeError) {
-    console.error("Could not verify group:", groupeError.code);
-    return groupeError.code === "22P02"
-      ? jsonResponse(400, { error: "Groupe invalide" })
-      : jsonResponse(500, { error: "Vérification du groupe impossible" });
-  }
-  if (!groupe) {
-    return jsonResponse(400, { error: "Groupe introuvable" });
+  let groupe: { id: string; actif: boolean } | null = null;
+  if (groupeId) {
+    const result = await adminClient
+      .from("groupes")
+      .select("id, actif")
+      .eq("id", groupeId)
+      .maybeSingle();
+    groupe = result.data;
+    if (result.error) {
+      console.error("Could not verify group:", result.error.code);
+      return result.error.code === "22P02"
+        ? jsonResponse(400, { error: "Groupe invalide" })
+        : jsonResponse(500, { error: "Vérification du groupe impossible" });
+    }
+    if (!groupe) {
+      return jsonResponse(400, { error: "Groupe introuvable" });
+    }
   }
   const groupeDesactiveMessage =
     "Ce groupe est désactivé : affectation impossible";
-  if (groupe.actif !== true && existingEmployee?.groupe_id !== groupeId) {
+  if (
+    groupe && groupe.actif !== true &&
+    existingEmployee?.groupe_id !== groupeId
+  ) {
     return jsonResponse(409, { error: groupeDesactiveMessage });
   }
 
@@ -206,10 +207,13 @@ deno.serve(async (request) => {
           nom,
           role,
           actif: true,
-          groupe_id: groupeId,
+          groupe_id: groupeId || null,
+          lecture_seule: !groupeId,
         })
         .eq("id", existingEmployee.id)
-        .select("id, prenom, nom, role, actif, date_entree, email, groupe_id")
+        .select(
+          "id, prenom, nom, role, actif, date_entree, email, groupe_id, lecture_seule",
+        )
         .single()
       : await adminClient
         .from("employes")
@@ -219,12 +223,15 @@ deno.serve(async (request) => {
           prenom,
           nom,
           role,
-          groupe_id: groupeId,
+          groupe_id: groupeId || null,
+          lecture_seule: !groupeId,
           actif: true,
           date_entree: dateEntree || new Date().toISOString().slice(0, 10),
           code: null,
         })
-        .select("id, prenom, nom, role, actif, date_entree, email, groupe_id")
+        .select(
+          "id, prenom, nom, role, actif, date_entree, email, groupe_id, lecture_seule",
+        )
         .single();
     if (result.error || !result.data) {
       if (groupWasDeactivated(result.error)) {
@@ -284,11 +291,14 @@ deno.serve(async (request) => {
         prenom,
         nom,
         role,
-        groupe_id: groupeId,
+        groupe_id: groupeId || null,
+        lecture_seule: !groupeId,
         actif: true,
       })
       .eq("id", existingEmployee.id)
-      .select("id, prenom, nom, role, actif, date_entree, email, groupe_id")
+      .select(
+        "id, prenom, nom, role, actif, date_entree, email, groupe_id, lecture_seule",
+      )
       .single()
     : await adminClient.from("employes").insert({
       auth_user_id: invite.user.id,
@@ -296,12 +306,15 @@ deno.serve(async (request) => {
       prenom,
       nom,
       role,
-      groupe_id: groupeId,
+      groupe_id: groupeId || null,
+      lecture_seule: !groupeId,
       actif: true,
       date_entree: dateEntree || new Date().toISOString().slice(0, 10),
       code: null,
     })
-      .select("id, prenom, nom, role, actif, date_entree, email, groupe_id")
+      .select(
+        "id, prenom, nom, role, actif, date_entree, email, groupe_id, lecture_seule",
+      )
       .single();
   const { data: employee, error: insertError } = profileResult;
 

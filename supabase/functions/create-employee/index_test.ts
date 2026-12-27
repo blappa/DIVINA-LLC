@@ -136,7 +136,7 @@ async function submit(current: Scenario, group: string | null) {
 }
 
 Deno.test({
-  name: "création par administrateur : groupe obligatoire et reprise",
+  name: "création par administrateur : accès sans groupe en consultation",
   sanitizeOps: false,
   sanitizeResources: false,
   async fn() {
@@ -146,13 +146,14 @@ Deno.test({
       ) {
         let result = await submit({ role }, null);
         assert(
-          result.status === 400 && invitationCount === 0,
-          `Groupe obligatoire : ${role}`,
+          result.status === 201 && profile?.groupe_id === null &&
+            profile?.lecture_seule === true,
+          `Profil sans groupe en lecture seule : ${role}`,
         );
         result = await submit({ role }, "group-a");
         assert(result.status === 201, `Création ${role} : ${result.status}`);
         assert(
-          profile?.groupe_id === "group-a",
+          profile?.groupe_id === "group-a" && profile?.lecture_seule === false,
           `Groupe non enregistré : ${role}`,
         );
         assert(invitationCount === 1, `Invitation non créée : ${role}`);

@@ -60,6 +60,33 @@ void main() {
     );
   });
 
+  testWidgets('un profil sans groupe ouvre la consultation sans actions', (
+    tester,
+  ) async {
+    final employe = Employe(
+      id: 'lecture-seule',
+      prenom: 'Alice',
+      nom: 'Martin',
+      email: 'alice@example.invalid',
+      role: 'PROPRIETAIRE',
+      actif: true,
+      dateEntree: '',
+      lectureSeule: true,
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: pagePourRole('PROPRIETAIRE', employe: employe)),
+    );
+    expect(find.text('Consultation · DIVINA LLC'), findsOneWidget);
+    expect(
+      find.text(
+        'Profil sans groupe · Consultation seulement. Aucune opération ne peut être enregistrée.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(FloatingActionButton), findsNothing);
+    expect(find.byTooltip('Déconnexion'), findsOneWidget);
+  });
+
   final employes = [
     Employe(
       id: 'owner',
@@ -196,6 +223,53 @@ void main() {
     expect(find.text('Réinitialiser le mot de passe'), findsOneWidget);
   });
 
+  testWidgets('le filtre Mes employés masque Administrateur', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final profils = [
+      for (final role in [
+        'ADMINISTRATEUR',
+        'PROPRIETAIRE',
+        'GESTIONNAIRE',
+        'VENDEUR',
+        'LIVREUR',
+      ])
+        Employe(
+          id: role,
+          prenom: 'Profil',
+          nom: role,
+          email: '$role@example.invalid',
+          role: role,
+          actif: true,
+          dateEntree: '',
+          groupeId: 'a',
+        ),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PageEmployes(
+          administrateur: false,
+          groupeProprietaire: 'a',
+          employes: () => profils,
+          libellesGroupes: () => {'a': 'Groupe A'},
+          onNouveau: () async {},
+          onModifier: (_) async {},
+          onAction: (_, _) async {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('role-filter-ADMINISTRATEUR')),
+      findsNothing,
+    );
+    for (final role in ['PROPRIETAIRE', 'GESTIONNAIRE', 'VENDEUR', 'LIVREUR']) {
+      expect(find.byKey(ValueKey('role-filter-$role')), findsOneWidget);
+    }
+  });
+
   testWidgets('affiche le tableau desktop et filtre les propriétaires', (
     tester,
   ) async {
@@ -222,6 +296,10 @@ void main() {
     expect(find.text('NOUVEL EMPLOYÉ'), findsOneWidget);
     expect(find.text('GROUPE'), findsOneWidget);
     expect(find.text('Tous'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('role-filter-ADMINISTRATEUR')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(
         of: find.byKey(const ValueKey('role-filter-PROPRIETAIRE')),

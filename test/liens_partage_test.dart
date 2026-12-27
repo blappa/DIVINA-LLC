@@ -38,4 +38,23 @@ void main() {
       throwsFormatException,
     );
   });
+
+  test('le lien public du catalogue porte un identifiant de partage', () {
+    final lien = lienCatalogueEditeurPublic(id);
+    expect(
+      lien.toString(),
+      'https://beautiful-sundae-68aea7.netlify.app/catalogue-edit/$id',
+    );
+    expect(lireIdentifiantCatalogueEditeurPublic(lien), id);
+    expect(
+      lireIdentifiantCatalogueEditeurPublic(Uri.parse('/catalogue-edit/$id')),
+      id,
+    );
+    expect(
+      lireIdentifiantCatalogueEditeurPublic(
+        Uri.parse('https://example.com/catalogue-edit/$id'),
+      ),
+      isNull,
+    );
+  });
 }

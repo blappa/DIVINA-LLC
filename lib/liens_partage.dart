@@ -14,6 +14,22 @@ Uri lienRecuPublic(String jeton) {
   return Uri.https(_hotePartage, '/recu/$jeton');
 }
 
+Uri lienCatalogueEditeurPublic(String partageId) {
+  if (!_identifiantUuid.hasMatch(partageId)) {
+    throw const FormatException('Lien de catalogue invalide.');
+  }
+  return Uri.https(_hotePartage, '/catalogue-edit/$partageId');
+}
+
+String? lireIdentifiantCatalogueEditeurPublic(Uri uri) {
+  if (uri.hasAuthority && (uri.scheme != 'https' || uri.host != _hotePartage)) {
+    return null;
+  }
+  final segments = uri.pathSegments;
+  if (segments.length != 2 || segments.first != 'catalogue-edit') return null;
+  return _identifiantUuid.hasMatch(segments.last) ? segments.last : null;
+}
+
 String? lireJetonRecuPublic(Uri uri) {
   if (uri.hasAuthority && (uri.scheme != 'https' || uri.host != _hotePartage)) {
     return null;

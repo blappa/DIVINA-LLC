@@ -20,6 +20,11 @@ enabled = true
 verify_jwt = false
 entrypoint = "./functions/recu-public/index.ts"
 
+[functions.catalogue-public-editor]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/catalogue-public-editor/index.ts"
+
 [remotes.production]
 project_id = "vwptkubdxljzrvzmqfgf"
 
