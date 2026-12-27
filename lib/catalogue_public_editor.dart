@@ -14,9 +14,15 @@ const _bordCatalogue = Color(0xFFE1E5EC);
 const _vertCatalogue = Color(0xFF16824A);
 
 class CataloguePublicEditorPage extends StatefulWidget {
-  const CataloguePublicEditorPage({super.key, required this.partageId});
+  const CataloguePublicEditorPage({
+    super.key,
+    required this.partageId,
+    this.requete,
+  });
 
   final String partageId;
+  @visibleForTesting
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic>)? requete;
 
   @override
   State<CataloguePublicEditorPage> createState() =>
@@ -63,6 +69,8 @@ enum _FiltreCataloguePublic {
 }
 
 class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
+  Future<Map<String, dynamic>> _requete(Map<String, dynamic> body) =>
+      (widget.requete ?? Supa.requeteCataloguePublic)(body);
   final _codeController = TextEditingController();
   final Map<String, TextEditingController> _nomControllers = {};
   final Map<String, TextEditingController> _prixControllers = {};
@@ -138,7 +146,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     final code = _code;
     if (code == null) return;
     try {
-      final result = await Supa.requeteCataloguePublic({
+      final result = await _requete({
         'action': 'charger',
         'partage_id': widget.partageId,
         'code': code,
@@ -228,7 +236,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
   String _libelleChamp(String champ) => switch (champ) {
     'NOM' => 'Nom modifié',
     'PRIX_VENTE' => 'Prix de vente modifié',
-    'PHOTOS' => 'Photos modifiées',
+    'PHOTOS' => 'Photo modifiée',
     _ => 'Modifié',
   };
 
@@ -282,7 +290,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     if (!mounted) return;
     setState(() => _articlesOccupes.add(article.id));
     try {
-      final result = await Supa.requeteCataloguePublic({
+      final result = await _requete({
         ...body,
         'partage_id': widget.partageId,
         'code': _code,
@@ -334,7 +342,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
       };
       if (contentType == null) return;
       await _agirSurPhoto(article, () async {
-        await Supa.requeteCataloguePublic({
+        await _requete({
           'action': 'ajouter_photo',
           'partage_id': widget.partageId,
           'code': _code,
@@ -375,7 +383,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     }
     await _agirSurPhoto(article, () async {
       for (final photoId in selection) {
-        await Supa.requeteCataloguePublic({
+        await _requete({
           'action': 'retirer_photo',
           'partage_id': widget.partageId,
           'code': _code,
@@ -392,7 +400,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
   ) async {
     if (photo.principale) return;
     await _agirSurPhoto(article, () async {
-      await Supa.requeteCataloguePublic({
+      await _requete({
         'action': 'definir_photo_principale',
         'partage_id': widget.partageId,
         'code': _code,
@@ -411,7 +419,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     final photo = photos.removeAt(ancienIndex);
     photos.insert(nouvelIndex, photo);
     await _agirSurPhoto(article, () async {
-      await Supa.requeteCataloguePublic({
+      await _requete({
         'action': 'reordonner_photos',
         'partage_id': widget.partageId,
         'code': _code,
@@ -596,13 +604,20 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
       borderRadius: BorderRadius.circular(20),
       border: Border.all(color: const Color(0xFFB9E7C9)),
     ),
-    child: Text(
-      _libelleChamp(champ),
-      style: const TextStyle(
-        color: _vertCatalogue,
-        fontSize: 11,
-        fontWeight: FontWeight.w700,
-      ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.check_circle, color: _vertCatalogue, size: 14),
+        const SizedBox(width: 4),
+        Text(
+          _libelleChamp(champ),
+          style: const TextStyle(
+            color: _vertCatalogue,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+      ],
     ),
   );
 
@@ -760,11 +775,26 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
             fontWeight: FontWeight.w700,
           ),
         ),
-        subtitle: Text(
-          article.prix > 0
-              ? '${_montant(article.prix)} FCFA'
-              : 'Prix de vente non renseigné',
-          style: const TextStyle(color: Color(0xFF697386)),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              article.prix > 0
+                  ? '${_montant(article.prix)} FCFA'
+                  : 'Prix de vente non renseigné',
+              style: const TextStyle(color: Color(0xFF697386)),
+            ),
+            if (article.champsModifies.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 5),
+                child: Wrap(
+                  children: [
+                    for (final champ in ['PHOTOS', 'NOM', 'PRIX_VENTE'])
+                      if (article.champsModifies.contains(champ)) _badge(champ),
+                  ],
+                ),
+              ),
+          ],
         ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -776,17 +806,9 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
         ),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 18),
         children: [
-          if (article.champsModifies.isNotEmpty)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Wrap(
-                children: [
-                  for (final champ in article.champsModifies) _badge(champ),
-                ],
-              ),
-            ),
           const SizedBox(height: 8),
           TextField(
+            key: PageStorageKey('nom-${article.id}'),
             controller: nomController,
             maxLength: 200,
             decoration: const InputDecoration(
@@ -801,6 +823,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
           ),
           const SizedBox(height: 10),
           TextField(
+            key: PageStorageKey('prix-${article.id}'),
             controller: prixController,
             keyboardType: TextInputType.number,
             inputFormatters: [FilteringTextInputFormatter.digitsOnly],
@@ -917,6 +940,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
             SizedBox(
               height: 126,
               child: ReorderableListView(
+                key: PageStorageKey('photos-${article.id}'),
                 scrollDirection: Axis.horizontal,
                 buildDefaultDragHandles: true,
                 padding: const EdgeInsets.only(top: 6),
@@ -1060,7 +1084,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
                                           ),
                                           const SizedBox(height: 2),
                                           const Text(
-                                            'Le délai de 48 h repart à chaque activité. Heure du Cameroun.',
+                                            'Le délai de 24 h repart à chaque activité. Heure du Cameroun.',
                                             style: TextStyle(
                                               color: Color(0xFF7B7180),
                                               fontSize: 12,

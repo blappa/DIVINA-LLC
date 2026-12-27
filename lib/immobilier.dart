@@ -12,6 +12,7 @@ import 'package:uuid/uuid.dart';
 
 import 'app.dart';
 import 'heure_cameroun.dart';
+import 'immobilier_situation.dart';
 import 'messages_erreur.dart';
 import 'supabase_service.dart';
 import 'xlsx_export.dart';
@@ -24,6 +25,12 @@ const sectionsNavigationImmobilier = <(String, IconData)>[
   ('Dépenses immobilières', Icons.money_off_csred_outlined),
   ('Statistiques immobilières', Icons.query_stats_outlined),
 ];
+
+const _emplacementsDepense = <String, String>{
+  'zone:escalier': 'Cage d’escalier',
+  'zone:parking': 'Parking',
+  'zone:exterieur': 'Extérieur',
+};
 
 bool _profilLocataireEtenduSession = false;
 
@@ -297,7 +304,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }).toList();
 
   List<Map<String, dynamic>> get _locatairesDashboard => _locatairesActifs
-      .where((e) => _idsLogementsActifs.contains(e['logement_id']?.toString()))
+      .where(
+        (e) =>
+            e['date_sortie'] == null &&
+            _idsLogementsActifs.contains(e['logement_id']?.toString()),
+      )
       .toList();
 
   List<Map<String, dynamic>> get _facturesActives => _factures
@@ -593,20 +604,30 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final enMaintenance = _logementsActifs
         .where((e) => e['statut'] == 'MAINTENANCE')
         .length;
-    final retards = _gestionnaire
-        ? _resumeGestionnaire.where((e) => e['statut'] == 'RETARD').length
-        : _echeancesEnRetard.map((e) => e['locataire_id']).toSet().length;
     final locatairesDashboard = _locatairesDashboard;
+    final idsLocataires = locatairesDashboard
+        .map((e) => e['id']?.toString())
+        .whereType<String>()
+        .toSet();
+    final resumeGestionnaire = _resumeGestionnaire
+        .where((e) => idsLocataires.contains(e['locataire_id']?.toString()))
+        .toList();
+    final echeancesEnRetard = _echeancesEnRetard
+        .where((e) => idsLocataires.contains(e['locataire_id']?.toString()))
+        .toList();
+    final retards = _gestionnaire
+        ? resumeGestionnaire.where((e) => e['statut'] == 'RETARD').length
+        : echeancesEnRetard.map((e) => e['locataire_id']).toSet().length;
     final echeancesDashboard = _echeancesActives;
     final regle = _gestionnaire
-        ? _resumeGestionnaire.where((e) => e['statut'] == 'EN_REGLE').length
+        ? resumeGestionnaire.where((e) => e['statut'] == 'EN_REGLE').length
         : (locatairesDashboard.length - retards).clamp(
             0,
             locatairesDashboard.length,
           );
     final prochaines = _gestionnaire
-        ? _resumeGestionnaire
-        : echeancesDashboard.where((e) => e['statut'] != 'PAYEE').toList();
+        ? resumeGestionnaire
+        : construireSituationLocataires(locatairesDashboard, echeancesEnRetard);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -3386,6 +3407,38 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   'Date de libération',
                   _jour(releaseDate),
                 ),
+                if ((locataire['numero_carte_identite']?.toString() ?? '')
+                    .isNotEmpty)
+                  _infoProfilLocataire(
+                    Icons.badge_outlined,
+                    'Carte d’identité',
+                    locataire['numero_carte_identite'].toString(),
+                  ),
+                if (locataire['date_delivrance_carte'] != null)
+                  _infoProfilLocataire(
+                    Icons.event_outlined,
+                    'Date de délivrance',
+                    _jour(locataire['date_delivrance_carte']),
+                  ),
+                if ((locataire['lieu_delivrance_carte']?.toString() ?? '')
+                    .isNotEmpty)
+                  _infoProfilLocataire(
+                    Icons.place_outlined,
+                    'Lieu de délivrance',
+                    locataire['lieu_delivrance_carte'].toString(),
+                  ),
+                if ((locataire['lieu_travail']?.toString() ?? '').isNotEmpty)
+                  _infoProfilLocataire(
+                    Icons.business_outlined,
+                    'Lieu de travail',
+                    locataire['lieu_travail'].toString(),
+                  ),
+                if ((locataire['fonction']?.toString() ?? '').isNotEmpty)
+                  _infoProfilLocataire(
+                    Icons.work_outline,
+                    'Fonction',
+                    locataire['fonction'].toString(),
+                  ),
               ],
             ),
           ),
@@ -4441,6 +4494,14 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     );
   }
 
+  String _emplacementDepense(Map<String, dynamic> row) {
+    final observation = row['observations']?.toString() ?? '';
+    for (final nom in _emplacementsDepense.values) {
+      if (observation == 'Emplacement : $nom') return nom;
+    }
+    return 'Tous les logements';
+  }
+
   Future<void> _imprimerDepense(Map<String, dynamic> row) async {
     final unit = _chercher(
       _logements,
@@ -4457,7 +4518,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         ('Catégorie', row['categorie']?.toString() ?? 'Autre'),
         ('Description', row['description']?.toString() ?? ''),
         ('Immeuble', building?['nom']?.toString() ?? 'Tous les immeubles'),
-        ('Logement', unit?['reference']?.toString() ?? 'Tous les logements'),
+        (
+          'Emplacement',
+          unit?['reference']?.toString() ?? _emplacementDepense(row),
+        ),
         ('Montant', '${_montant(row['montant'])} FCFA'),
         ('Date', _jour(row['date_depense'])),
         ('Mode de paiement', row['mode_paiement']?.toString() ?? ''),
@@ -4631,7 +4695,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                         subtitle: Text(
-                          '${row['categorie'] ?? ''} · ${_jour(row['date_depense'])}',
+                          '${row['categorie'] ?? ''} · ${_jour(row['date_depense'])}'
+                          '${row['logement_id'] == null && _emplacementDepense(row) != 'Tous les logements' ? ' · ${_emplacementDepense(row)}' : ''}',
                         ),
                         trailing: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -5472,6 +5537,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   Widget _filtresStatistiques() => ExpansionTile(
     initiallyExpanded: MediaQuery.sizeOf(context).width >= 800,
     tilePadding: EdgeInsets.zero,
+    childrenPadding: const EdgeInsets.fromLTRB(0, 14, 0, 12),
     title: const Text(
       'Filtres des statistiques',
       style: TextStyle(fontWeight: FontWeight.w800),
@@ -5485,7 +5551,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           _menuFiltre<String>(
             label: 'Période',
             value: _periodeStats,
-            width: 190,
+            width: 220,
             items: const [
               'Aujourd’hui',
               'Cette semaine',
@@ -5510,7 +5576,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           _menuFiltre<String?>(
             label: 'Immeuble',
             value: _filtreImmeuble,
-            width: 190,
+            width: 220,
             items: [null, ..._immeubles.map((e) => e['id']?.toString())],
             labels: {
               for (final e in _immeubles)
@@ -5521,7 +5587,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           _menuFiltre<String?>(
             label: 'Logement',
             value: _filtreLogement,
-            width: 170,
+            width: 220,
             items: [null, ..._logements.map((e) => e['id']?.toString())],
             labels: {
               for (final e in _logements)
@@ -5533,7 +5599,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           _menuFiltre<String?>(
             label: 'Type logement',
             value: _filtreTypeLogement,
-            width: 175,
+            width: 200,
             items: const [
               null,
               'APPARTEMENT',
@@ -5554,7 +5620,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           _menuFiltre<String?>(
             label: 'Locataire',
             value: _filtreLocataire,
-            width: 190,
+            width: 220,
             items: [null, ..._locatairesActifs.map((e) => e['id']?.toString())],
             labels: {
               for (final e in _locatairesActifs)
@@ -5566,7 +5632,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           _menuFiltre<String?>(
             label: 'Nature du paiement',
             value: _filtreNature,
-            width: 190,
+            width: 220,
             items: const [
               null,
               'LOYER',
@@ -5626,7 +5692,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     }
 
     return SizedBox(
-      width: width,
+      width: width.clamp(
+        0,
+        (MediaQuery.sizeOf(context).width - 48).clamp(0, double.infinity),
+      ),
       child: DropdownButtonFormField<T>(
         initialValue: value,
         isExpanded: true,
@@ -6544,6 +6613,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final phone = TextEditingController();
     final whatsapp = TextEditingController();
     final email = TextEditingController();
+    final carteIdentite = TextEditingController();
+    final lieuDelivrance = TextEditingController();
+    final lieuTravail = TextEditingController();
+    final fonction = TextEditingController();
     final deposit = TextEditingController();
     final rent = TextEditingController();
     final initialPayment = TextEditingController();
@@ -6556,9 +6629,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     DateTime end = DateTime(today.year + 1, today.month, today.day);
     DateTime firstDue = today;
     DateTime paymentDate = today;
-    String frequency = 'MENSUELLE';
+    DateTime? dateDelivrance;
+    String? frequency;
     String paymentMode = 'ESPECE';
     bool versementConfirme = false;
+    String? erreurFormulaire;
 
     Future<void> choisirDate(
       BuildContext dialogContext,
@@ -6595,6 +6670,13 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (erreurFormulaire != null) ...[
+                      Text(
+                        erreurFormulaire!,
+                        style: const TextStyle(color: Colors.red),
+                      ),
+                      const SizedBox(height: 10),
+                    ],
                     DropdownButtonFormField<String>(
                       initialValue: unit,
                       decoration: const InputDecoration(labelText: 'Logement'),
@@ -6619,6 +6701,32 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     _champ(whatsapp, 'WhatsApp'),
                     const SizedBox(height: 10),
                     _champ(email, 'E-mail'),
+                    const SizedBox(height: 10),
+                    _champ(carteIdentite, 'Numéro de carte d’identité *'),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        final date = await showDatePicker(
+                          context: dialogContext,
+                          initialDate: dateDelivrance ?? today,
+                          firstDate: DateTime(1900),
+                          lastDate: today,
+                        );
+                        if (date != null) refresh(() => dateDelivrance = date);
+                      },
+                      icon: const Icon(Icons.event_outlined),
+                      label: Text(
+                        dateDelivrance == null
+                            ? 'Date de délivrance de la carte *'
+                            : 'Délivrée le : ${_jour(dateDelivrance!)}',
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    _champ(lieuDelivrance, 'Lieu de délivrance *'),
+                    const SizedBox(height: 10),
+                    _champ(lieuTravail, 'Lieu de travail (facultatif)'),
+                    const SizedBox(height: 10),
+                    _champ(fonction, 'Fonction (facultatif)'),
                     const SizedBox(height: 10),
                     const Divider(height: 24),
                     const Align(
@@ -6680,7 +6788,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
                       initialValue: frequency,
-                      decoration: const InputDecoration(labelText: 'Séquence'),
+                      decoration: const InputDecoration(
+                        labelText: 'Séquence du contrat *',
+                      ),
                       items: const [
                         DropdownMenuItem(
                           value: 'MENSUELLE',
@@ -6708,7 +6818,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                         ),
                       ],
                       onChanged: (value) => refresh(() {
-                        frequency = value ?? frequency;
+                        frequency = value;
                         if (frequency == 'TOTALITE') firstDue = end;
                         if (frequency != 'TOTALITE' && firstDue.isAfter(end)) {
                           firstDue = start;
@@ -6789,7 +6899,27 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 child: const Text('ANNULER'),
               ),
               FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
+                onPressed: () {
+                  final montantLoyer = int.tryParse(
+                    rent.text.replaceAll(RegExp(r'[^0-9]'), ''),
+                  );
+                  if (unit == null ||
+                      prenom.text.trim().isEmpty ||
+                      nom.text.trim().isEmpty ||
+                      carteIdentite.text.trim().isEmpty ||
+                      lieuDelivrance.text.trim().isEmpty ||
+                      dateDelivrance == null ||
+                      frequency == null ||
+                      montantLoyer == null ||
+                      montantLoyer <= 0) {
+                    refresh(
+                      () => erreurFormulaire =
+                          'Renseignez le prénom, le nom, la carte d’identité, sa date et son lieu de délivrance, le logement, la séquence du contrat et un loyer valide.',
+                    );
+                    return;
+                  }
+                  Navigator.pop(dialogContext, true);
+                },
                 child: const Text('ENREGISTRER'),
               ),
             ],
@@ -6818,12 +6948,17 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           telephone: phone.text.trim(),
           whatsapp: whatsapp.text.trim(),
           email: email.text.trim(),
+          numeroCarteIdentite: carteIdentite.text.trim(),
+          dateDelivranceCarte: dateDelivrance!,
+          lieuDelivranceCarte: lieuDelivrance.text.trim(),
+          lieuTravail: lieuTravail.text.trim(),
+          fonction: fonction.text.trim(),
           montantCaution: caution,
           dateEntree: start,
           dateFin: end,
           premiereEcheance: frequency == 'TOTALITE' ? end : firstDue,
           loyerMensuel: loyer,
-          frequence: frequency,
+          frequence: frequency!,
           montantVerse: montantVerse,
           versementConfirme: versementConfirme,
           dateVersement: paymentDate,
@@ -6845,6 +6980,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       phone,
       whatsapp,
       email,
+      carteIdentite,
+      lieuDelivrance,
+      lieuTravail,
+      fonction,
       deposit,
       rent,
       initialPayment,
@@ -6887,7 +7026,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     DateTime firstDue = today;
     DateTime paymentDate = today;
     String? tenantId = locatairesEligibles.first['id']?.toString();
-    String frequency = 'MENSUELLE';
+    String? frequency;
+    String? erreurSequence;
     String paymentMode = 'ESPECE';
     bool versementConfirme = false;
     Future<void> pick(
@@ -6920,6 +7060,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (erreurSequence != null)
+                      Text(
+                        erreurSequence!,
+                        style: const TextStyle(color: Colors.red),
+                      ),
                     DropdownButtonFormField<String>(
                       initialValue: tenantId,
                       decoration: const InputDecoration(labelText: 'Locataire'),
@@ -6939,7 +7084,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
                       initialValue: frequency,
-                      decoration: const InputDecoration(labelText: 'Fréquence'),
+                      decoration: const InputDecoration(
+                        labelText: 'Séquence du contrat *',
+                      ),
                       items: const [
                         DropdownMenuItem(
                           value: 'MENSUELLE',
@@ -6967,7 +7114,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                         ),
                       ],
                       onChanged: (v) => refresh(() {
-                        frequency = v ?? frequency;
+                        frequency = v;
+                        erreurSequence = null;
                         if (frequency == 'TOTALITE') firstDue = end;
                       }),
                     ),
@@ -7074,7 +7222,16 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 child: const Text('ANNULER'),
               ),
               FilledButton(
-                onPressed: () => Navigator.pop(dialogContext, true),
+                onPressed: () {
+                  if (frequency == null) {
+                    refresh(
+                      () => erreurSequence =
+                          'Choisissez une séquence pour le contrat.',
+                    );
+                    return;
+                  }
+                  Navigator.pop(dialogContext, true);
+                },
                 child: const Text('ENREGISTRER'),
               ),
             ],
@@ -7129,7 +7286,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     deposit.text.replaceAll(RegExp(r'[^0-9]'), ''),
                   ) ??
                   0,
-              frequence: frequency,
+              frequence: frequency!,
               montantVerse: paymentAmount,
               versementConfirme: versementConfirme,
               dateVersement: paymentDate,
@@ -7709,7 +7866,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     String category = 'PLOMBERIE';
     String mode = 'ESPECE';
     String? buildingId;
-    String? unitId;
+    String? emplacement;
     DateTime date = DateTime.now();
     final ok = await showDialog<bool>(
       context: context,
@@ -7777,20 +7934,26 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     ],
                     onChanged: (v) => refresh(() {
                       buildingId = v;
-                      unitId = null;
+                      emplacement = null;
                     }),
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String?>(
-                    initialValue: unitId,
+                    key: ValueKey('depense-logement-${buildingId ?? 'tous'}'),
+                    initialValue: emplacement,
                     decoration: const InputDecoration(
                       labelText: 'Logement (optionnel)',
                     ),
                     items: [
                       const DropdownMenuItem<String?>(
                         value: null,
-                        child: Text('Aucun logement'),
+                        child: Text('Tous les logements'),
                       ),
+                      for (final zone in _emplacementsDepense.entries)
+                        DropdownMenuItem<String?>(
+                          value: zone.key,
+                          child: Text(zone.value),
+                        ),
                       for (final e in _logements.where(
                         (e) =>
                             buildingId == null ||
@@ -7801,7 +7964,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                           child: Text(e['reference'].toString()),
                         ),
                     ],
-                    onChanged: (v) => refresh(() => unitId = v),
+                    onChanged: (v) => refresh(() => emplacement = v),
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
@@ -7855,6 +8018,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         value != null &&
         value > 0 &&
         description.text.trim().isNotEmpty) {
+      final zone = _emplacementsDepense[emplacement];
+      final unitId = zone == null ? emplacement : null;
+      final observations = zone == null ? null : 'Emplacement : $zone';
       if (_gestionnaire) {
         await _executerAction(
           () => Supa.soumettreDepenseImmobiliere(
@@ -7868,6 +8034,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             dateDepense: date,
             modePaiement: mode,
             referenceTransaction: reference.text.trim(),
+            observations: observations,
           ),
           'Dépense soumise au propriétaire pour validation.',
         );
@@ -7884,6 +8051,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             dateDepense: date,
             modePaiement: mode,
             referenceTransaction: reference.text.trim(),
+            observations: observations,
           ),
           'Dépense enregistrée dans la trésorerie.',
         );

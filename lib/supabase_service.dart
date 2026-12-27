@@ -4578,6 +4578,11 @@ class Supa {
     required String telephone,
     required String whatsapp,
     required String email,
+    required String numeroCarteIdentite,
+    required DateTime dateDelivranceCarte,
+    required String lieuDelivranceCarte,
+    required String lieuTravail,
+    required String fonction,
     required int montantCaution,
     required DateTime dateEntree,
     required DateTime dateFin,
@@ -4602,9 +4607,16 @@ class Supa {
         'p_telephone': telephone,
         'p_whatsapp': whatsapp,
         'p_email': email,
+        'p_numero_carte_identite': numeroCarteIdentite,
+        'p_date_delivrance_carte': dateDelivranceCarte
+            .toIso8601String()
+            .split('T')
+            .first,
+        'p_lieu_delivrance_carte': lieuDelivranceCarte,
+        'p_lieu_travail': lieuTravail,
+        'p_fonction': fonction,
         'p_montant_caution': montantCaution,
         'p_date_entree': dateEntree.toIso8601String().split('T').first,
-        'p_date_debut': dateEntree.toIso8601String().split('T').first,
         'p_date_fin': dateFin.toIso8601String().split('T').first,
         'p_premiere_echeance': premiereEcheance
             .toIso8601String()

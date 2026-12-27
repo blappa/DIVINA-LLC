@@ -273,7 +273,7 @@ deno.serve(async (request) => {
   if (ownerError || !owner) return json(404, { error: "Ce catalogue n’est plus disponible." });
 
   const prolonger = async () => {
-    const expireLe = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+    const expireLe = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
     const { error } = await client
       .from("catalogue_liens_editeurs")
       .update({ expires_at: expireLe })
