@@ -585,7 +585,7 @@ join public.immobilier_contrats c on c.id = e.contrat_id
   and c.proprietaire_id = e.proprietaire_id
 left join public.immobilier_paiements p
   on p.echeance_id = e.id and p.proprietaire_id = e.proprietaire_id
-group by e.id, l.archive, c.archive;
+group by e.id, l.archive, c.archive, c.frequence;
 
 create or replace function public.generer_echeances_immobilier(
   p_proprietaire_id uuid default null
