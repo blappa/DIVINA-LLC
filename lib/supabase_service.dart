@@ -5112,9 +5112,31 @@ class Supa {
   }
 
   static Future<void> creerFactureImmobiliere(
-    Map<String, dynamic> valeurs,
-  ) async {
-    await client.from('immobilier_factures').insert(valeurs);
+    Map<String, dynamic> valeurs, {
+    int montantRecu = 0,
+    DateTime? datePaiement,
+    String modePaiement = 'ESPECE',
+    String? observations,
+  }) async {
+    await client.rpc(
+      'creer_facture_immobiliere_avec_encaissement',
+      params: {
+        'p_proprietaire_id': valeurs['proprietaire_id'],
+        'p_locataire_id': valeurs['locataire_id'],
+        'p_logement_id': valeurs['logement_id'],
+        'p_nature': valeurs['nature'],
+        'p_libelle': valeurs['libelle'],
+        'p_date_limite': valeurs['date_limite'],
+        'p_montant': valeurs['montant'],
+        'p_periode_debut': valeurs['periode_debut'],
+        'p_periode_fin': valeurs['periode_fin'],
+        'p_document_path': valeurs['document_path'],
+        'p_montant_recu': montantRecu,
+        'p_date_paiement': datePaiement?.toIso8601String().split('T').first,
+        'p_mode_paiement': modePaiement,
+        'p_observations': observations,
+      },
+    );
   }
 
   static Future<void> creerFactureRecurrenteImmobiliere({

@@ -124,7 +124,9 @@ class _GestionnairePageState extends State<GestionnairePage> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _titreSectionMenu('IMMOBILIER'),
-      for (final (libelle, icone) in sectionsNavigationImmobilier)
+      for (final (libelle, icone) in sectionsNavigationImmobilierPourRole(
+        'GESTIONNAIRE',
+      ))
         ListTile(
           leading: Icon(icone),
           title: Text(libelle),

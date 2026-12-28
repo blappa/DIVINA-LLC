@@ -175,10 +175,7 @@ class _TableauAdministrateurGroupesState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Tableau de bord par groupe',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            Text('Groupe', style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 12),
             FutureBuilder<List<Map<String, dynamic>>>(
               future: _groupes,

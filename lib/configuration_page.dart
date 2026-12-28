@@ -536,70 +536,69 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                           ],
                         ),
                         const SizedBox(height: 16),
-                        _sectionFormulaire(
-                          titre: 'Accès Immobilier pour les gestionnaires',
-                          icone: Icons.apartment_outlined,
-                          enfants: [
-                            Text(
-                              _moduleImmobilierActif
-                                  ? 'Cochez les gestionnaires autorisés à ouvrir le menu Immobilier. Ils gardent les droits et restrictions propres à leur profil.'
-                                  : 'L’administrateur doit d’abord activer le module Immobilier pour votre profil. Vos gestionnaires conservent leurs accès existants.',
-                              style: const TextStyle(
-                                color: Color(0xFF5B6472),
-                                fontSize: 12,
-                                height: 1.4,
-                              ),
-                            ),
-                            const SizedBox(height: 8),
-                            if (_gestionnairesImmobilier.isEmpty)
-                              const Padding(
-                                padding: EdgeInsets.symmetric(vertical: 10),
-                                child: Text(
-                                  'Aucun gestionnaire actif dans votre groupe.',
-                                  style: TextStyle(color: Colors.black54),
+                        if (_proprietaireActif && _moduleImmobilierActif) ...[
+                          _sectionFormulaire(
+                            titre: 'Accès Immobilier pour les gestionnaires',
+                            icone: Icons.apartment_outlined,
+                            enfants: [
+                              const Text(
+                                'Cochez les gestionnaires autorisés à ouvrir le menu Immobilier. Ils gardent les droits et restrictions propres à leur profil.',
+                                style: TextStyle(
+                                  color: Color(0xFF5B6472),
+                                  fontSize: 12,
+                                  height: 1.4,
                                 ),
-                              )
-                            else
-                              for (final gestionnaire
-                                  in _gestionnairesImmobilier)
-                                SwitchListTile.adaptive(
-                                  contentPadding: EdgeInsets.zero,
-                                  value: gestionnaire['actif'] == true,
-                                  onChanged:
-                                      !_moduleImmobilierActif ||
-                                          _gestionnaireImmobilierEnCours != null
-                                      ? null
-                                      : (actif) =>
-                                            _changerAccesGestionnaireImmobilier(
-                                              gestionnaire,
-                                              actif,
+                              ),
+                              const SizedBox(height: 8),
+                              if (_gestionnairesImmobilier.isEmpty)
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 10),
+                                  child: Text(
+                                    'Aucun gestionnaire actif dans votre groupe.',
+                                    style: TextStyle(color: Colors.black54),
+                                  ),
+                                )
+                              else
+                                for (final gestionnaire
+                                    in _gestionnairesImmobilier)
+                                  SwitchListTile.adaptive(
+                                    contentPadding: EdgeInsets.zero,
+                                    value: gestionnaire['actif'] == true,
+                                    onChanged:
+                                        _gestionnaireImmobilierEnCours != null
+                                        ? null
+                                        : (actif) =>
+                                              _changerAccesGestionnaireImmobilier(
+                                                gestionnaire,
+                                                actif,
+                                              ),
+                                    secondary:
+                                        _gestionnaireImmobilierEnCours ==
+                                            gestionnaire['gestionnaire_id']
+                                                ?.toString()
+                                        ? const SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
                                             ),
-                                  secondary:
-                                      _gestionnaireImmobilierEnCours ==
-                                          gestionnaire['gestionnaire_id']
-                                              ?.toString()
-                                      ? const SizedBox(
-                                          width: 20,
-                                          height: 20,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Icon(Icons.manage_accounts),
-                                  title: Text(
-                                    '${gestionnaire['prenom'] ?? ''} ${gestionnaire['nom'] ?? ''}'
-                                        .trim(),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
+                                          )
+                                        : const Icon(Icons.manage_accounts),
+                                    title: Text(
+                                      '${gestionnaire['prenom'] ?? ''} ${gestionnaire['nom'] ?? ''}'
+                                          .trim(),
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    subtitle: Text(
+                                      gestionnaire['email']?.toString() ?? '',
                                     ),
                                   ),
-                                  subtitle: Text(
-                                    gestionnaire['email']?.toString() ?? '',
-                                  ),
-                                ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                       ],
                       if (widget.administrateur)
                         _sectionFormulaire(

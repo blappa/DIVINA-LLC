@@ -21,10 +21,21 @@ const sectionsNavigationImmobilier = <(String, IconData)>[
   ('Tableau de bord immobilier', Icons.dashboard_outlined),
   ('Immeubles et logements', Icons.apartment_outlined),
   ('Locataires', Icons.people_alt_outlined),
-  ('Dépenses et charges', Icons.receipt_long_outlined),
   ('Dépenses immobilières', Icons.money_off_csred_outlined),
   ('Statistiques immobilières', Icons.query_stats_outlined),
 ];
+
+List<(String, IconData)> sectionsNavigationImmobilierPourRole(String role) {
+  if (role == 'ADMINISTRATEUR') return sectionsNavigationImmobilier;
+  return sectionsNavigationImmobilier
+      .where(
+        (section) =>
+            section.$1 != 'Immeubles et logements' &&
+            (role != 'GESTIONNAIRE' ||
+                section.$1 != 'Statistiques immobilières'),
+      )
+      .toList(growable: false);
+}
 
 const _emplacementsDepense = <String, String>{
   'zone:escalier': 'Cage d’escalier',
@@ -76,6 +87,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   bool _chargementDocumentsProfil = false;
   String _ongletProfilLocataire = 'Documents';
   String _periodeStats = 'Ce mois';
+  int? _anneeStats;
   String? _filtreImmeuble;
   String? _filtreLogement;
   String? _filtreLocataire;
@@ -87,11 +99,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   bool get _gestionnaire => widget.role == 'GESTIONNAIRE';
   bool get _administrateur => widget.role == 'ADMINISTRATEUR';
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
-  bool get _financeVisible => !_gestionnaire;
+  bool get _financeVisible => _administrateur || _proprietaire;
   bool get _peutGerer => _administrateur || _proprietaire;
   bool get _peutModifierDossiers =>
       _administrateur || _proprietaire || _gestionnaire;
-  bool get _peutCreerDossierLocatif => _peutGerer || _gestionnaire;
+  bool get _peutCreerDossierLocatif =>
+      _administrateur || _proprietaire || _gestionnaire;
 
   @override
   void initState() {
@@ -100,10 +113,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       _profilLocataireEtenduSession = false;
     }
     _profilLocataireEtendu = _profilLocataireEtenduSession;
-    _section =
-        sectionsNavigationImmobilier.any((item) => item.$1 == widget.section)
+    final sections = sectionsNavigationImmobilierPourRole(widget.role);
+    _section = sections.any((item) => item.$1 == widget.section)
         ? widget.section
-        : sectionsNavigationImmobilier.first.$1;
+        : sections.first.$1;
     if (widget.locataireInitialId != null) {
       _section = 'Locataires';
       _ongletProfilLocataire = 'Historique';
@@ -310,8 +323,51 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   List<Map<String, dynamic>> get _logementsActifs =>
       _logements.where((e) => e['archive'] != true).toList();
 
-  List<Map<String, dynamic>> get _logementsDisponibles =>
-      _logementsActifs.where((e) => e['statut'] == 'DISPONIBLE').toList();
+  List<Map<String, dynamic>> get _logementsDisponibles => _logementsActifs
+      .where((e) => _statutLogementAffiche(e) == 'DISPONIBLE')
+      .toList();
+
+  bool _locataireOccupeToujours(Map<String, dynamic> locataire) {
+    if (locataire['archive'] == true || locataire['date_sortie'] != null) {
+      return false;
+    }
+    final locataireId = locataire['id']?.toString();
+    if (locataireId == null || locataireId.isEmpty) return true;
+    final contrats =
+        _contrats
+            .where(
+              (contrat) =>
+                  contrat['locataire_id']?.toString() == locataireId &&
+                  contrat['archive'] != true,
+            )
+            .toList()
+          ..sort((a, b) {
+            final dateA = _date(a['date_debut']) ?? _date(a['created_at']);
+            final dateB = _date(b['date_debut']) ?? _date(b['created_at']);
+            return (dateA ?? DateTime(1900)).compareTo(dateB ?? DateTime(1900));
+          });
+    if (contrats.isEmpty) return true;
+    final dernierContrat = contrats.last;
+    final fin = _date(dernierContrat['date_fin']);
+    final now = heureCameroun(DateTime.now());
+    final today = DateTime(now.year, now.month, now.day);
+    return dernierContrat['statut'] != 'TERMINE' &&
+        (fin == null ||
+            !DateTime(fin.year, fin.month, fin.day).isBefore(today));
+  }
+
+  String _statutLogementAffiche(Map<String, dynamic> logement) {
+    final statut = logement['statut']?.toString() ?? '';
+    if (statut != 'DISPONIBLE') return statut;
+    final logementId = logement['id']?.toString();
+    if (logementId == null) return statut;
+    final locataireNonLibere = _locatairesActifs.any(
+      (locataire) =>
+          locataire['logement_id']?.toString() == logementId &&
+          _locataireOccupeToujours(locataire),
+    );
+    return locataireNonLibere ? 'OCCUPE' : statut;
+  }
 
   List<Map<String, dynamic>> get _logementsDesactives =>
       _logements.where((e) => e['archive'] == true).toList();
@@ -465,7 +521,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           'Tableau de bord immobilier' => _dashboard(),
           'Immeubles et logements' => _sectionImmeubles(),
           'Locataires' => _sectionLocataires(),
-          'Dépenses et charges' => _sectionFactures(),
           'Dépenses immobilières' => _sectionDepenses(),
           _ => _sectionStatistiques(),
         };
@@ -589,10 +644,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
 
   Widget _dashboard() {
     final occupes = _logementsActifs
-        .where((e) => e['statut'] == 'OCCUPE')
+        .where((e) => _statutLogementAffiche(e) == 'OCCUPE')
         .length;
     final disponibles = _logementsActifs
-        .where((e) => e['statut'] == 'DISPONIBLE')
+        .where((e) => _statutLogementAffiche(e) == 'DISPONIBLE')
         .length;
     final enMaintenance = _logementsActifs
         .where((e) => e['statut'] == 'MAINTENANCE')
@@ -602,25 +657,44 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         .map((e) => e['id']?.toString())
         .whereType<String>()
         .toSet();
-    final resumeGestionnaire = _resumeGestionnaire
+    final resumeGestionnaireBrut = _resumeGestionnaire
         .where((e) => idsLocataires.contains(e['locataire_id']?.toString()))
         .toList();
+    final resumeGestionnaire = resumeGestionnaireBrut.map((row) {
+      final statutContrat = _statutContratLocataire(
+        row['locataire_id']?.toString(),
+      );
+      return statutContrat == 'CONTRAT_ACTIF'
+          ? row
+          : {...row, 'statut': statutContrat};
+    }).toList();
     final echeancesEnRetard = _echeancesEnRetard
         .where((e) => idsLocataires.contains(e['locataire_id']?.toString()))
         .toList();
     final retards = _gestionnaire
-        ? resumeGestionnaire.where((e) => e['statut'] == 'RETARD').length
+        ? resumeGestionnaireBrut.where((e) => e['statut'] == 'RETARD').length
         : echeancesEnRetard.map((e) => e['locataire_id']).toSet().length;
     final echeancesDashboard = _echeancesActives;
     final regle = _gestionnaire
         ? resumeGestionnaire.where((e) => e['statut'] == 'EN_REGLE').length
-        : (locatairesDashboard.length - retards).clamp(
-            0,
-            locatairesDashboard.length,
-          );
-    final prochaines = _gestionnaire
+        : locatairesDashboard.where((locataire) {
+            final id = locataire['id']?.toString();
+            return _statutContratLocataire(id) == 'CONTRAT_ACTIF' &&
+                !echeancesEnRetard.any(
+                  (e) => e['locataire_id']?.toString() == id,
+                );
+          }).length;
+    final prochainesBrutes = _gestionnaire
         ? resumeGestionnaire
         : construireSituationLocataires(locatairesDashboard, echeancesEnRetard);
+    final prochaines = prochainesBrutes.map((row) {
+      final statutContrat = _statutContratLocataire(
+        row['locataire_id']?.toString() ?? row['id']?.toString(),
+      );
+      return statutContrat == 'CONTRAT_ACTIF'
+          ? row
+          : {...row, 'statut': statutContrat};
+    }).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -643,12 +717,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   onPressed: _enregistrerPaiement,
                   icon: const Icon(Icons.payments_outlined),
                   label: const Text('ENREGISTRER UN PAIEMENT'),
-                ),
-              if (_gestionnaire)
-                FilledButton.icon(
-                  onPressed: _nouvelleFacture,
-                  icon: const Icon(Icons.upload_file),
-                  label: const Text('FACTURE POUR UN LOCATAIRE'),
                 ),
               if (_gestionnaire)
                 OutlinedButton.icon(
@@ -956,17 +1024,34 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final nom =
         row['locataire']?.toString() ??
         '${row['prenom'] ?? ''} ${row['nom'] ?? ''}'.trim();
-    final status = managerRow
+    final statutContrat = _statutContratLocataire(locataireId);
+    final statutPaiement = managerRow
         ? row['statut']?.toString() ?? 'EN_REGLE'
-        : (_echeancesEnRetard.any((e) => e['locataire_id'] == locataireId)
+        : (_echeancesEnRetard.any(
+                (e) => e['locataire_id']?.toString() == locataireId,
+              )
               ? 'RETARD'
               : 'EN_REGLE');
+    final status = statutContrat == 'CONTRAT_ACTIF'
+        ? statutPaiement
+        : statutContrat;
     final retard = _nombre(row['jours_retard']);
-    final couleur = status == 'RETARD'
-        ? (retard >= 7 ? const Color(0xFFDC2626) : const Color(0xFFD97706))
-        : const Color(0xFF16A34A);
+    final couleur = switch (status) {
+      'RETARD' =>
+        retard >= 7 ? const Color(0xFFDC2626) : const Color(0xFFD97706),
+      'CONTRAT_EXPIRE' => const Color(0xFFDC2626),
+      'CONTRAT_A_VENIR' || 'SANS_CONTRAT' => const Color(0xFF64748B),
+      _ => const Color(0xFF16A34A),
+    };
+    final libelleStatut = switch (status) {
+      'RETARD' => '$retard j de retard',
+      'CONTRAT_EXPIRE' => 'Contrat expiré',
+      'CONTRAT_A_VENIR' => 'Contrat à venir',
+      'SANS_CONTRAT' => 'Sans contrat',
+      _ => 'En règle',
+    };
     final detail = managerRow
-        ? '${row['immeuble'] ?? 'Immeuble'} · ${row['logement'] ?? 'Logement'} · ${status == 'RETARD' ? '$retard j de retard' : 'À jour'}'
+        ? '${row['immeuble'] ?? 'Immeuble'} · ${row['logement'] ?? 'Logement'} · $libelleStatut'
         : '${_nomImmeublePourLocataire(locataireId)} · ${_referenceLogementPourLocataire(locataireId)}';
     return ListTile(
       selected: selectionDansListe && _locataireSelectionneId == locataireId,
@@ -976,7 +1061,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       leading: CircleAvatar(
         backgroundColor: couleur.withValues(alpha: .12),
         child: Icon(
-          status == 'RETARD' ? Icons.priority_high : Icons.check,
+          status == 'RETARD'
+              ? Icons.priority_high
+              : status == 'CONTRAT_ACTIF' || status == 'EN_REGLE'
+              ? Icons.check
+              : Icons.description_outlined,
           color: couleur,
         ),
       ),
@@ -998,7 +1087,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  status == 'RETARD' ? '$retard j de retard' : 'En règle',
+                  libelleStatut,
                   style: TextStyle(
                     color: couleur,
                     fontWeight: FontWeight.w700,
@@ -1058,17 +1147,16 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   Future<void> _selectionnerLocataire(Map<String, dynamic> locataire) async {
     final tenantId = locataire['id']?.toString();
     if (tenantId == null || tenantId.isEmpty) return;
+    final changementLocataire = _locataireSelectionneId != tenantId;
     setState(() {
-      if (_locataireSelectionneId != tenantId) {
+      if (changementLocataire) {
         _profilLocataireEtendu = widget.locataireInitialId == tenantId;
         _profilLocataireEtenduSession = _profilLocataireEtendu;
       }
       _locataireSelectionneId = tenantId;
       _documentsProfilLocataire = [];
       _notificationsProfilLocataire = [];
-      _ongletProfilLocataire = widget.notificationInitialeId == null
-          ? 'Documents'
-          : 'Historique';
+      if (changementLocataire) _ongletProfilLocataire = 'Historique';
       _chargementDocumentsProfil = _peutModifierDossiers;
     });
     if (!_peutModifierDossiers) return;
@@ -1342,13 +1430,13 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
 
   Widget _sectionImmeubles() {
     final actions = <Widget>[
-      if (_peutGerer)
+      if (_administrateur)
         OutlinedButton.icon(
           onPressed: _nouvelImmeuble,
           icon: const Icon(Icons.add_business),
           label: const Text('NOUVEL IMMEUBLE'),
         ),
-      if (_peutGerer)
+      if (_administrateur)
         FilledButton.icon(
           onPressed: _nouveauLogement,
           icon: const Icon(Icons.add_home_work_outlined),
@@ -1380,14 +1468,14 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           _carteStat(
             titre: 'Occupés',
             valeur:
-                '${_logementsActifs.where((e) => e['statut'] == 'OCCUPE').length}',
+                '${_logementsActifs.where((e) => _statutLogementAffiche(e) == 'OCCUPE').length}',
             icone: Icons.key,
             couleur: const Color(0xFF16A34A),
           ),
           _carteStat(
             titre: 'Disponibles',
             valeur:
-                '${_logementsActifs.where((e) => e['statut'] == 'DISPONIBLE').length}',
+                '${_logementsActifs.where((e) => _statutLogementAffiche(e) == 'DISPONIBLE').length}',
             icone: Icons.meeting_room_outlined,
             couleur: const Color(0xFFD97706),
           ),
@@ -1481,8 +1569,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       final disabled = e['archive'] == true;
       return switch (_filtreStatutLogement) {
         'TOUS' => true,
-        'OCCUPES' => !disabled && e['statut'] == 'OCCUPE',
-        'DISPONIBLES' => !disabled && e['statut'] == 'DISPONIBLE',
+        'OCCUPES' => !disabled && _statutLogementAffiche(e) == 'OCCUPE',
+        'DISPONIBLES' => !disabled && _statutLogementAffiche(e) == 'DISPONIBLE',
         'DESACTIVES' => disabled,
         _ => !disabled,
       };
@@ -1498,7 +1586,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               backgroundColor: const Color(0xFFF3F4F6),
               child: Icon(
                 Icons.home_outlined,
-                color: logement['statut'] == 'OCCUPE'
+                color: _statutLogementAffiche(logement) == 'OCCUPE'
                     ? const Color(0xFF16A34A)
                     : const Color(0xFF6B7280),
               ),
@@ -1517,11 +1605,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   logement['archive'] == true
                       ? 'Désactivé'
                       : _libelleStatutLogement(
-                          logement['statut']?.toString() ?? '',
+                          _statutLogementAffiche(logement),
                         ),
                   logement['archive'] == true
                       ? const Color(0xFF6B7280)
-                      : logement['statut'] == 'OCCUPE'
+                      : _statutLogementAffiche(logement) == 'OCCUPE'
                       ? const Color(0xFF16A34A)
                       : logement['statut'] == 'MAINTENANCE'
                       ? const Color(0xFFD97706)
@@ -3086,6 +3174,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           ..sort(
             (a, b) => '${b['date_limite']}'.compareTo('${a['date_limite']}'),
           );
+    final openBills = _facturesOuvertesLocataire(tenantId);
     final unit = _chercher(
       _logements,
       (row) => row['id']?.toString() == locataire['logement_id']?.toString(),
@@ -3246,36 +3335,39 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       ],
     );
 
-    Widget contractsPanel() => contracts.isEmpty
-        ? _messageVide('Aucun contrat enregistré.')
-        : Column(
-            children: [
-              for (final contract in contracts)
-                ListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(
-                    Icons.description_outlined,
-                    color: red,
-                    size: 18,
-                  ),
-                  title: Text(
-                    '${_jour(contract['date_debut'])} → ${_jour(contract['date_fin'])}',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  subtitle: Text(
-                    _financeVisible
-                        ? 'Total ${_montant(contract['montant_total_attendu'])} FCFA · versé ${_montant(contract['montant_verse'])} FCFA · reste ${_montant(contract['montant_restant'])} FCFA${_resumeVersementInitial(contract)}'
-                        : 'Contrat ${contract['confirme_par_proprietaire'] == true ? 'confirmé par le propriétaire' : 'à confirmer'}',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                  trailing: _badge(
-                    contract['statut']?.toString() ?? 'ACTIF',
-                    red,
-                  ),
-                ),
-            ],
-          );
+    Widget contractsPanel() => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (openBills.isNotEmpty) ...[
+          _alerteFacturesOuvertes(openBills),
+          const SizedBox(height: 10),
+        ],
+        if (contracts.isEmpty)
+          _messageVide('Aucun contrat enregistré.')
+        else
+          for (final contract in contracts)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(
+                Icons.description_outlined,
+                color: red,
+                size: 18,
+              ),
+              title: Text(
+                '${_jour(contract['date_debut'])} → ${_jour(contract['date_fin'])}',
+                style: const TextStyle(fontSize: 12),
+              ),
+              subtitle: Text(
+                _financeVisible
+                    ? 'Total ${_montant(contract['montant_total_attendu'])} FCFA · versé ${_montant(contract['montant_verse'])} FCFA · reste ${_montant(contract['montant_restant'])} FCFA${_resumeVersementInitial(contract)}'
+                    : 'Contrat ${contract['confirme_par_proprietaire'] == true ? 'confirmé par le propriétaire' : 'à confirmer'}',
+                style: const TextStyle(fontSize: 11),
+              ),
+              trailing: _badge(contract['statut']?.toString() ?? 'ACTIF', red),
+            ),
+      ],
+    );
 
     Widget duePanel() => tenantDues.isEmpty
         ? _messageVide('Aucune échéance enregistrée.')
@@ -3321,7 +3413,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   leading: Icon(
-                    bill['nature'] == 'EAU'
+                    bill['nature'] == 'LOYER'
+                        ? Icons.payments_outlined
+                        : bill['nature'] == 'EAU'
                         ? Icons.water_drop_outlined
                         : bill['nature'] == 'ELECTRICITE'
                         ? Icons.bolt_outlined
@@ -3333,7 +3427,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     style: const TextStyle(fontSize: 12),
                   ),
                   subtitle: Text(
-                    '${_natureFacture(bill)} · échéance ${_jour(bill['date_limite'])} · reste ${_montant(bill['montant_restant'])} FCFA',
+                    '${_natureFacture(bill)} · Réf. ${bill['reference'] ?? '—'}'
+                    '${bill['facture_precedente_id'] == null ? '' : ' · Suite de ${_referenceFactureLiee(bill)}'}'
+                    ' · ${_resumeMontantsFacture(bill)} · échéance ${_jour(bill['date_limite'])}',
                     style: const TextStyle(fontSize: 11),
                   ),
                   trailing: Wrap(
@@ -3341,15 +3437,23 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     spacing: 2,
                     children: [
                       _badge(
-                        bill['statut'] == 'PAYEE'
+                        _factureInsuffisante(bill)
+                            ? 'Insuffisant'
+                            : bill['statut'] == 'PAYEE'
                             ? 'Payée'
+                            : _factureOuverte(bill)
+                            ? 'Ouverte'
                             : bill['statut'] == 'RETARD'
                             ? 'En retard'
                             : bill['statut'] == 'EN_ATTENTE'
                             ? 'En attente'
                             : 'À venir',
-                        bill['statut'] == 'PAYEE'
+                        _factureInsuffisante(bill)
+                            ? const Color(0xFFDC2626)
+                            : bill['statut'] == 'PAYEE'
                             ? const Color(0xFF16A34A)
+                            : _factureOuverte(bill)
+                            ? const Color(0xFFD97706)
                             : bill['statut'] == 'RETARD'
                             ? const Color(0xFFDC2626)
                             : const Color(0xFFD97706),
@@ -3758,8 +3862,20 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     icon: const Icon(Icons.add, size: 15),
                     label: const Text('Ajouter un document'),
                   )
+                : _ongletProfilLocataire == 'Factures et charges' &&
+                      _peutCreerDossierLocatif &&
+                      _locatairesActifs.any(
+                        (row) => row['id']?.toString() == tenantId,
+                      )
+                ? FilledButton.icon(
+                    onPressed: () =>
+                        _nouvelleFacture(locataireInitial: locataire),
+                    icon: const Icon(Icons.add, size: 15),
+                    label: const Text('Créer une facture'),
+                  )
                 : _ongletProfilLocataire == 'Contrats' &&
                       _peutCreerDossierLocatif &&
+                      openBills.isEmpty &&
                       contracts.isEmpty
                 ? FilledButton.icon(
                     onPressed: () => _nouveauContrat(locataire),
@@ -3768,6 +3884,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   )
                 : _ongletProfilLocataire == 'Contrats' &&
                       _peutCreerDossierLocatif &&
+                      openBills.isEmpty &&
                       contratAProlonger != null &&
                       contratExpire
                 ? FilledButton.icon(
@@ -3811,7 +3928,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   fontSize: 11,
                   fontWeight: FontWeight.w700,
                 ),
-                overflow: TextOverflow.ellipsis,
+                softWrap: true,
               ),
             ],
           ),
@@ -4468,11 +4585,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         _titreSection(
           'Factures et charges',
           'Eau, électricité et autres charges',
-          action: FilledButton.icon(
-            onPressed: _nouvelleFacture,
-            icon: const Icon(Icons.upload_file),
-            label: const Text('FACTURE POUR UN LOCATAIRE'),
-          ),
         ),
         const SizedBox(height: 12),
         _panneau(
@@ -4658,7 +4770,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       contentPadding: EdgeInsets.zero,
       leading: CircleAvatar(
         child: Icon(
-          row['nature'] == 'EAU'
+          row['nature'] == 'LOYER'
+              ? Icons.payments_outlined
+              : row['nature'] == 'EAU'
               ? Icons.water_drop_outlined
               : row['nature'] == 'ELECTRICITE'
               ? Icons.bolt
@@ -4670,30 +4784,36 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         style: const TextStyle(fontWeight: FontWeight.w700),
       ),
       subtitle: Text(
-        '${locataire?['prenom'] ?? ''} ${locataire?['nom'] ?? ''} · ${logement?['reference'] ?? 'Logement'} · échéance ${_jour(row['date_limite'])}',
+        '${locataire?['prenom'] ?? ''} ${locataire?['nom'] ?? ''} · ${logement?['reference'] ?? 'Logement'}'
+        ' · Réf. ${row['reference'] ?? '—'}'
+        '${row['facture_precedente_id'] == null ? '' : ' · Suite de ${_referenceFactureLiee(row)}'}'
+        ' · ${_resumeMontantsFacture(row)}',
       ),
       trailing: Wrap(
         crossAxisAlignment: WrapCrossAlignment.center,
         spacing: 4,
         children: [
-          _gestionnaire
-              ? _badge(
-                  unpaid > 0
-                      ? (row['statut'] == 'RETARD' ? 'En retard' : 'À régler')
-                      : 'Réglée',
-                  unpaid > 0
-                      ? const Color(0xFFD97706)
-                      : const Color(0xFF16A34A),
-                )
-              : Text(
-                  '${_montant(unpaid)} FCFA',
-                  style: TextStyle(
-                    color: unpaid > 0
-                        ? const Color(0xFFDC2626)
-                        : const Color(0xFF16A34A),
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
+          if (_factureInsuffisante(row))
+            _badge('Insuffisant', const Color(0xFFDC2626))
+          else if (_factureOuverte(row))
+            _badge('Ouverte', const Color(0xFFD97706))
+          else if (_gestionnaire)
+            _badge(
+              unpaid > 0
+                  ? (row['statut'] == 'RETARD' ? 'En retard' : 'À régler')
+                  : 'Réglée',
+              unpaid > 0 ? const Color(0xFFD97706) : const Color(0xFF16A34A),
+            )
+          else
+            Text(
+              '${_montant(unpaid)} FCFA',
+              style: TextStyle(
+                color: unpaid > 0
+                    ? const Color(0xFFDC2626)
+                    : const Color(0xFF16A34A),
+                fontWeight: FontWeight.w900,
+              ),
+            ),
           IconButton(
             tooltip: 'Imprimer la facture',
             onPressed: () => _imprimerFacture(row),
@@ -4706,11 +4826,90 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }
 
   String _natureFacture(Map<String, dynamic> row) => switch (row['nature']) {
+    'LOYER' => 'Paiement partiel du loyer',
     'EAU' => 'Eau',
     'ELECTRICITE' => 'Électricité',
     'AUTRE_CHARGE' => 'Autres frais',
     _ => row['nature']?.toString() ?? 'Facture',
   };
+
+  bool _factureInsuffisante(Map<String, dynamic> row) =>
+      _nombre(row['montant_paye']) > 0 && _nombre(row['montant_restant']) > 0;
+
+  bool _factureOuverte(Map<String, dynamic> row) =>
+      _nombre(row['montant_paye']) <= 0 &&
+      _nombre(row['montant_restant']) > 0 &&
+      row['statut'] != 'RETARD';
+
+  List<Map<String, dynamic>> _facturesOuvertesLocataire(String? tenantId) {
+    if (tenantId == null) return const [];
+    final rows = _factures
+        .where(
+          (row) =>
+              row['locataire_id']?.toString() == tenantId &&
+              row['archive'] != true &&
+              _nombre(row['montant_restant']) > 0,
+        )
+        .toList();
+    rows.sort((a, b) {
+      final dateOrder = '${a['date_limite']}'.compareTo('${b['date_limite']}');
+      return dateOrder != 0
+          ? dateOrder
+          : '${a['created_at']}'.compareTo('${b['created_at']}');
+    });
+    return rows;
+  }
+
+  String _referenceFactureLiee(Map<String, dynamic> row) {
+    final previousId = row['facture_precedente_id']?.toString();
+    if (previousId == null) return '—';
+    final previous = _chercher(
+      _factures,
+      (candidate) => candidate['id']?.toString() == previousId,
+    );
+    return previous?['reference']?.toString() ?? 'Facture précédente';
+  }
+
+  Widget _alerteFacturesOuvertes(List<Map<String, dynamic>> rows) {
+    final total = rows.fold<int>(
+      0,
+      (sum, row) => sum + _nombre(row['montant_restant']),
+    );
+    final first = rows.first;
+    final reference = first['reference']?.toString() ?? 'Facture';
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF1F2),
+        border: Border.all(color: const Color(0xFFFECACA)),
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.lock_outline, color: Color(0xFFDC2626), size: 18),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Contrat bloqué : ${rows.length} facture(s) reste(nt) ouverte(s). '
+              'Réf. $reference · montant dû ${_montant(total)} FCFA. '
+              'Réglez toutes les factures avant de créer ou renouveler le contrat.',
+              style: const TextStyle(
+                color: Color(0xFFB42318),
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _resumeMontantsFacture(Map<String, dynamic> row) =>
+      row['nature'] == 'LOYER'
+      ? 'attendu ${_montant(_nombre(row['montant']))} FCFA · reçu ${_montant(_nombre(row['montant_paye']))} FCFA · reste ${_montant(_nombre(row['montant_restant']))} FCFA'
+      : 'échéance ${_jour(row['date_limite'])} · reste ${_montant(_nombre(row['montant_restant']))} FCFA';
 
   List<Map<String, dynamic>> _contratsEnCours(String? tenantId) {
     final today = DateTime.now();
@@ -4725,6 +4924,37 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             end.day,
           ).isBefore(DateTime(today.year, today.month, today.day));
     }).toList();
+  }
+
+  String _statutContratLocataire(String? tenantId) {
+    if (tenantId == null || tenantId.isEmpty) return 'SANS_CONTRAT';
+    final now = heureCameroun(DateTime.now());
+    final today = DateTime(now.year, now.month, now.day);
+    var contratExpire = false;
+    var contratAVenir = false;
+    for (final contrat in _contrats) {
+      if (contrat['locataire_id']?.toString() != tenantId ||
+          contrat['archive'] == true) {
+        continue;
+      }
+      final debut = _date(contrat['date_debut']);
+      final fin = _date(contrat['date_fin']);
+      if (debut == null || fin == null) continue;
+      final debutJour = DateTime(debut.year, debut.month, debut.day);
+      final finJour = DateTime(fin.year, fin.month, fin.day);
+      if (contrat['statut'] == 'ACTIF' &&
+          !debutJour.isAfter(today) &&
+          !finJour.isBefore(today)) {
+        return 'CONTRAT_ACTIF';
+      }
+      if (finJour.isBefore(today)) contratExpire = true;
+      if (contrat['statut'] == 'ACTIF' && debutJour.isAfter(today)) {
+        contratAVenir = true;
+      }
+    }
+    if (contratExpire) return 'CONTRAT_EXPIRE';
+    if (contratAVenir) return 'CONTRAT_A_VENIR';
+    return 'SANS_CONTRAT';
   }
 
   String _nomLocataireFacture(Map<String, dynamic> row) {
@@ -4747,6 +4977,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         ('Locataire', _nomLocataireFacture(row)),
         ('Immeuble', _nomImmeublePourUnit(unit ?? const {})),
         ('Logement', unit?['reference']?.toString() ?? '—'),
+        ('Référence', row['reference']?.toString() ?? '—'),
+        if (row['facture_precedente_id'] != null)
+          ('Facture précédente', _referenceFactureLiee(row)),
         ('Nature', _natureFacture(row)),
         ('Libellé', row['libelle']?.toString() ?? ''),
         ('Montant', '${_montant(row['montant'])} FCFA'),
@@ -5304,12 +5537,164 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           start: DateTime(today.year - 1),
           end: DateTime(today.year - 1, 12, 31),
         );
+      case 'Année sélectionnée':
+        final year = _anneeStats ?? today.year;
+        return DateTimeRange(
+          start: DateTime(year),
+          end: DateTime(year, 12, 31),
+        );
       default:
         return DateTimeRange(
           start: DateTime(today.year, today.month),
           end: DateTime(today.year, today.month + 1, 0),
         );
     }
+  }
+
+  DateTimeRange? _periodeOccupationLocataire(
+    Map<String, dynamic> locataire,
+    DateTime finPeriode,
+  ) {
+    final entree = _date(locataire['date_entree']);
+    if (entree == null) return null;
+    var fin = _date(locataire['date_sortie']);
+    if (fin == null) {
+      final locataireId = locataire['id']?.toString();
+      final contrats =
+          _contrats
+              .where(
+                (contrat) =>
+                    contrat['locataire_id']?.toString() == locataireId &&
+                    contrat['archive'] != true,
+              )
+              .toList()
+            ..sort((a, b) {
+              final dateA = _date(a['date_debut']) ?? _date(a['created_at']);
+              final dateB = _date(b['date_debut']) ?? _date(b['created_at']);
+              return (dateA ?? DateTime(1900)).compareTo(
+                dateB ?? DateTime(1900),
+              );
+            });
+      if (contrats.isNotEmpty) {
+        final dernier = contrats.last;
+        final finContrat = _date(dernier['date_fin']);
+        final maintenant = heureCameroun(DateTime.now());
+        final aujourdHui = DateTime(
+          maintenant.year,
+          maintenant.month,
+          maintenant.day,
+        );
+        if (dernier['statut'] == 'TERMINE' ||
+            (finContrat != null &&
+                DateTime(
+                  finContrat.year,
+                  finContrat.month,
+                  finContrat.day,
+                ).isBefore(aujourdHui))) {
+          final modification = _date(dernier['updated_at']);
+          fin =
+              finContrat == null ||
+                  modification == null ||
+                  finContrat.isBefore(modification)
+              ? finContrat
+              : modification;
+        }
+      }
+    }
+    final debutJour = DateTime(entree.year, entree.month, entree.day);
+    final finJour = fin == null
+        ? finPeriode
+        : DateTime(fin.year, fin.month, fin.day);
+    if (finJour.isBefore(debutJour)) return null;
+    return DateTimeRange(start: debutJour, end: finJour);
+  }
+
+  int _joursOccupesDansPeriode(
+    DateTime debut,
+    DateTime fin,
+    List<DateTimeRange> occupations,
+  ) {
+    final recouvrements = <DateTimeRange>[];
+    for (final occupation in occupations) {
+      final debutCommun = occupation.start.isAfter(debut)
+          ? occupation.start
+          : debut;
+      final finCommun = occupation.end.isBefore(fin) ? occupation.end : fin;
+      if (!finCommun.isBefore(debutCommun)) {
+        recouvrements.add(DateTimeRange(start: debutCommun, end: finCommun));
+      }
+    }
+    if (recouvrements.isEmpty) return 0;
+    recouvrements.sort((a, b) => a.start.compareTo(b.start));
+    var debutFusionne = recouvrements.first.start;
+    var finFusionne = recouvrements.first.end;
+    var jours = 0;
+    for (final recouvrement in recouvrements.skip(1)) {
+      if (!recouvrement.start.isAfter(
+        finFusionne.add(const Duration(days: 1)),
+      )) {
+        if (recouvrement.end.isAfter(finFusionne)) {
+          finFusionne = recouvrement.end;
+        }
+      } else {
+        jours += finFusionne.difference(debutFusionne).inDays + 1;
+        debutFusionne = recouvrement.start;
+        finFusionne = recouvrement.end;
+      }
+    }
+    return jours + finFusionne.difference(debutFusionne).inDays + 1;
+  }
+
+  int _perteVacanceLogement(
+    Map<String, dynamic> logement,
+    DateTimeRange periode,
+  ) {
+    final loyerMensuel = _nombre(logement['loyer_mensuel']);
+    final logementId = logement['id']?.toString();
+    if (loyerMensuel <= 0 || logementId == null) return 0;
+    final maintenant = heureCameroun(DateTime.now());
+    final aujourdHui = DateTime(
+      maintenant.year,
+      maintenant.month,
+      maintenant.day,
+    );
+    final debut = DateTime(
+      periode.start.year,
+      periode.start.month,
+      periode.start.day,
+    );
+    final finDemande = DateTime(
+      periode.end.year,
+      periode.end.month,
+      periode.end.day,
+    );
+    final fin = finDemande.isAfter(aujourdHui) ? aujourdHui : finDemande;
+    if (fin.isBefore(debut)) return 0;
+    final occupants = _locatairesActifs
+        .where((row) => row['logement_id']?.toString() == logementId)
+        .map((row) => _periodeOccupationLocataire(row, fin))
+        .whereType<DateTimeRange>()
+        .toList();
+    if (occupants.isEmpty && _statutLogementAffiche(logement) == 'OCCUPE') {
+      return 0;
+    }
+    var perte = 0;
+    var mois = DateTime(debut.year, debut.month);
+    while (!mois.isAfter(fin)) {
+      final finMois = DateTime(mois.year, mois.month + 1, 0);
+      final debutSegment = debut.isAfter(mois) ? debut : mois;
+      final finSegment = fin.isBefore(finMois) ? fin : finMois;
+      final joursSegment = finSegment.difference(debutSegment).inDays + 1;
+      final joursOccupes = _joursOccupesDansPeriode(
+        debutSegment,
+        finSegment,
+        occupants,
+      );
+      final joursVides = (joursSegment - joursOccupes).clamp(0, joursSegment);
+      perte += (loyerMensuel * joursVides / finMois.day).round();
+      mois = DateTime(mois.year, mois.month + 1);
+    }
+    return perte;
   }
 
   bool _dansPeriode(Object? value, DateTimeRange range) {
@@ -5377,6 +5762,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       setState(() {
         _periodePersonnalisee = value;
         _periodeStats = 'Personnalisée';
+        _anneeStats = null;
       });
     }
   }
@@ -5457,9 +5843,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               u['type_logement'] == _filtreTypeLogement,
         )
         .toList();
-    final occupied = activeUnits.where((u) => u['statut'] == 'OCCUPE').length;
+    final occupied = activeUnits
+        .where((u) => _statutLogementAffiche(u) == 'OCCUPE')
+        .length;
     final available = activeUnits
-        .where((u) => u['statut'] == 'DISPONIBLE')
+        .where((u) => _statutLogementAffiche(u) == 'DISPONIBLE')
         .length;
     final maintenance = activeUnits
         .where((u) => u['statut'] == 'MAINTENANCE')
@@ -5479,11 +5867,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         )
         .map((e) => e['locataire_id']?.toString())
         .toSet();
-    final safeTenants =
-        tenants.length -
-        tenants
-            .where((t) => lateTenantIds.contains(t['id']?.toString()))
-            .length;
+    final safeTenants = tenants.where((tenant) {
+      final id = tenant['id']?.toString();
+      return _statutContratLocataire(id) == 'CONTRAT_ACTIF' &&
+          !lateTenantIds.contains(id);
+    }).length;
     final late1to6 = dues
         .where(
           (e) =>
@@ -5521,15 +5909,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           end.isAfter(today) &&
           end.difference(today).inDays <= 30;
     }).length;
-    final rangeMonths =
-        ((period.end.year - period.start.year) * 12 +
-                period.end.month -
-                period.start.month +
-                1)
-            .clamp(1, 12);
-    final vacancyLoss = activeUnits
-        .where((u) => u['statut'] == 'DISPONIBLE')
-        .fold<int>(0, (s, u) => s + _nombre(u['loyer_mensuel']) * rangeMonths);
+    final vacancyLoss = activeUnits.fold<int>(
+      0,
+      (total, unit) => total + _perteVacanceLogement(unit, period),
+    );
+    final estimatedRentLoss = vacancyLoss + rentLate;
     final recovery = expectedRent == 0
         ? 0.0
         : rentPaidByDue / expectedRent * 100;
@@ -5668,10 +6052,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           ),
           _carteStat(
             titre: 'Pertes locatives estimées',
-            valeur: '${_montant(vacancyLoss)} FCFA',
+            valeur: '${_montant(estimatedRentLoss)} FCFA',
             icone: Icons.home_work_outlined,
             couleur: const Color(0xFFDC2626),
-            detail: '$rangeMonths mois selon les logements vacants',
+            detail:
+                'Vacance : ${_montant(vacancyLoss)} FCFA · loyers en retard : ${_montant(rentLate)} FCFA',
           ),
         ]),
         const SizedBox(height: 18),
@@ -5791,6 +6176,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         const SizedBox(height: 12),
         _tableauImmeubles(period),
         const SizedBox(height: 12),
+        _tableauLogements(period),
+        const SizedBox(height: 12),
         _classements(period),
         const SizedBox(height: 12),
         _tableauImpayes(dues),
@@ -5824,6 +6211,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               'Ce trimestre',
               'Cette année',
               'Année précédente',
+              'Année sélectionnée',
               'Personnalisée',
             ],
             onChanged: (value) {
@@ -5833,8 +6221,31 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 setState(() {
                   _periodeStats = value;
                   _periodePersonnalisee = null;
+                  _anneeStats = null;
                 });
               }
+            },
+          ),
+          _menuFiltre<int?>(
+            label: 'Année',
+            value: _periodeStats == 'Année sélectionnée' ? _anneeStats : null,
+            width: 170,
+            items: <int?>[
+              null,
+              for (
+                var year = heureCameroun(DateTime.now()).year;
+                year >= 2000;
+                year--
+              )
+                year,
+            ],
+            onChanged: (value) {
+              if (value == null) return;
+              setState(() {
+                _anneeStats = value;
+                _periodeStats = 'Année sélectionnée';
+                _periodePersonnalisee = null;
+              });
             },
           ),
           _menuFiltre<String?>(
@@ -5918,6 +6329,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             onPressed: () => setState(() {
               _periodeStats = 'Ce mois';
               _periodePersonnalisee = null;
+              _anneeStats = null;
               _filtreImmeuble = null;
               _filtreLogement = null;
               _filtreLocataire = null;
@@ -5950,6 +6362,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             ? 'Tous les locataires'
             : label == 'Nature du paiement'
             ? 'Toutes les natures'
+            : label == 'Année'
+            ? 'Choisir une année'
             : 'Tous';
       final key = item.toString();
       return labels[key] ?? key;
@@ -6143,12 +6557,50 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final payments = _statsPaiements(period);
     final costs = _statsDepenses(period);
     final lines = <Map<String, Object?>>[];
-    for (final building in _immeubles.where(
-      (e) => _filtreImmeuble == null || e['id']?.toString() == _filtreImmeuble,
-    )) {
+    for (final building in _immeubles.where((e) {
+      if (_filtreImmeuble != null && e['id']?.toString() != _filtreImmeuble) {
+        return false;
+      }
+      if (_filtreLogement != null) {
+        final selectedUnit = _chercher(
+          _logements,
+          (unit) => unit['id']?.toString() == _filtreLogement,
+        );
+        return selectedUnit?['immeuble_id']?.toString() == e['id']?.toString();
+      }
+      if (_filtreLocataire != null) {
+        final selectedTenant = _chercher(
+          _locatairesActifs,
+          (tenant) => tenant['id']?.toString() == _filtreLocataire,
+        );
+        return selectedTenant?['logement_id'] != null &&
+            _chercher(
+                  _logements,
+                  (unit) =>
+                      unit['id']?.toString() ==
+                      selectedTenant?['logement_id']?.toString(),
+                )?['immeuble_id']?.toString() ==
+                e['id']?.toString();
+      }
+      return true;
+    })) {
       final units = _logementsActifs
           .where(
             (u) => u['immeuble_id']?.toString() == building['id']?.toString(),
+          )
+          .where(
+            (u) =>
+                _filtreLogement == null ||
+                u['id']?.toString() == _filtreLogement,
+          )
+          .where(
+            (u) =>
+                _filtreLocataire == null ||
+                _locatairesActifs.any(
+                  (tenant) =>
+                      tenant['id']?.toString() == _filtreLocataire &&
+                      tenant['logement_id']?.toString() == u['id']?.toString(),
+                ),
           )
           .toList();
       final unitIds = units.map((u) => u['id']?.toString()).toSet();
@@ -6172,18 +6624,36 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           .fold<int>(0, (s, d) => s + _nombre(d['montant']));
       final expected = _somme(dueRows, 'montant_attendu');
       final remaining = _somme(dueRows, 'montant_restant');
+      final lateRent = _somme(
+        dueRows
+            .where(
+              (e) =>
+                  _nombre(e['montant_restant']) > 0 &&
+                  _nombre(e['jours_retard']) > 0,
+            )
+            .toList(),
+        'montant_restant',
+      );
+      final vacancy = units.fold<int>(
+        0,
+        (total, unit) => total + _perteVacanceLogement(unit, period),
+      );
+      final losses = vacancy + lateRent;
+      final occupied = units
+          .where((u) => _statutLogementAffiche(u) == 'OCCUPE')
+          .length;
       final net = paid - expense;
       lines.add({
         'name': building['nom']?.toString() ?? 'Immeuble',
         'units': units.length,
-        'occupied': units.where((u) => u['statut'] == 'OCCUPE').length,
-        'occupancy': _pourcentage(
-          units.where((u) => u['statut'] == 'OCCUPE').length,
-          units.length,
-        ),
+        'occupied': occupied,
+        'occupancy': _pourcentage(occupied, units.length),
         'expected': expected,
         'paid': paid,
         'unpaid': remaining,
+        'lateRent': lateRent,
+        'vacancy': vacancy,
+        'losses': losses,
         'charges': _somme(
           payments
               .where(
@@ -6215,6 +6685,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       'expected': lines.fold<int>(0, (s, e) => s + (e['expected'] as int)),
       'paid': lines.fold<int>(0, (s, e) => s + (e['paid'] as int)),
       'unpaid': lines.fold<int>(0, (s, e) => s + (e['unpaid'] as int)),
+      'lateRent': lines.fold<int>(0, (s, e) => s + (e['lateRent'] as int)),
+      'vacancy': lines.fold<int>(0, (s, e) => s + (e['vacancy'] as int)),
+      'losses': lines.fold<int>(0, (s, e) => s + (e['losses'] as int)),
       'charges': lines.fold<int>(0, (s, e) => s + (e['charges'] as int)),
       'revenue': lines.fold<int>(0, (s, e) => s + (e['revenue'] as int)),
       'expense': lines.fold<int>(0, (s, e) => s + (e['expense'] as int)),
@@ -6238,6 +6711,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             DataColumn(label: Text('Attendus')),
             DataColumn(label: Text('Encaissés')),
             DataColumn(label: Text('Impayés')),
+            DataColumn(label: Text('Retards')),
+            DataColumn(label: Text('Vacance')),
+            DataColumn(label: Text('Pertes')),
             DataColumn(label: Text('Charges')),
             DataColumn(label: Text('Dépenses')),
             DataColumn(label: Text('Bénéfice')),
@@ -6261,12 +6737,183 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   DataCell(Text(_montant(row['expected']))),
                   DataCell(Text(_montant(row['paid']))),
                   DataCell(Text(_montant(row['unpaid']))),
+                  DataCell(Text(_montant(row['lateRent']))),
+                  DataCell(Text(_montant(row['vacancy']))),
+                  DataCell(Text(_montant(row['losses']))),
                   DataCell(Text(_montant(row['charges']))),
                   DataCell(Text(_montant(row['expense']))),
                   DataCell(Text(_montant(row['net']))),
                   DataCell(
                     Text('${(row['recovery'] as num).toStringAsFixed(1)} %'),
                   ),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tableauLogements(DateTimeRange period) {
+    final payments = _statsPaiements(period);
+    final costs = _statsDepenses(period);
+    final dueRows = _statsEcheances(period);
+    final units = _logementsActifs
+        .where(
+          (unit) =>
+              _filtreImmeuble == null ||
+              unit['immeuble_id']?.toString() == _filtreImmeuble,
+        )
+        .where(
+          (unit) =>
+              _filtreLogement == null ||
+              unit['id']?.toString() == _filtreLogement,
+        )
+        .where(
+          (unit) =>
+              _filtreLocataire == null ||
+              _locatairesActifs.any(
+                (tenant) =>
+                    tenant['id']?.toString() == _filtreLocataire &&
+                    tenant['logement_id']?.toString() == unit['id']?.toString(),
+              ),
+        )
+        .where(
+          (unit) =>
+              _filtreTypeLogement == null ||
+              unit['type_logement'] == _filtreTypeLogement,
+        )
+        .toList();
+    final lines = <Map<String, Object?>>[];
+    for (final unit in units) {
+      final id = unit['id']?.toString();
+      if (id == null) continue;
+      final unitDueRows = dueRows
+          .where((row) => row['logement_id']?.toString() == id)
+          .toList();
+      final unitPayments = payments.where(
+        (row) =>
+            row['logement_id']?.toString() == id &&
+            row['sens'] == 'ENTREE' &&
+            row['nature'] != 'CAUTION',
+      );
+      final paid = unitPayments.fold<int>(
+        0,
+        (total, row) => total + _nombre(row['montant']),
+      );
+      final expense = costs
+          .where((row) => row['logement_id']?.toString() == id)
+          .fold<int>(0, (total, row) => total + _nombre(row['montant']));
+      final expected = _somme(unitDueRows, 'montant_attendu');
+      final unpaid = _somme(unitDueRows, 'montant_restant');
+      final lateRent = _somme(
+        unitDueRows
+            .where(
+              (row) =>
+                  _nombre(row['montant_restant']) > 0 &&
+                  _nombre(row['jours_retard']) > 0,
+            )
+            .toList(),
+        'montant_restant',
+      );
+      final vacancy = _perteVacanceLogement(unit, period);
+      final building = _chercher(
+        _immeubles,
+        (row) => row['id']?.toString() == unit['immeuble_id']?.toString(),
+      );
+      lines.add({
+        'unit':
+            unit['nom']?.toString() ??
+            unit['reference']?.toString() ??
+            'Logement',
+        'building': building?['nom']?.toString() ?? 'Immeuble',
+        'status': _libelleStatutLogement(_statutLogementAffiche(unit)),
+        'occupied': _statutLogementAffiche(unit) == 'OCCUPE' ? 1 : 0,
+        'expected': expected,
+        'paid': paid,
+        'unpaid': unpaid,
+        'lateRent': lateRent,
+        'vacancy': vacancy,
+        'losses': vacancy + lateRent,
+        'expense': expense,
+        'net': paid - expense,
+      });
+    }
+    if (lines.isEmpty) {
+      return _panneau(
+        titre: 'Récapitulatif par logement',
+        sousTitre: 'Totaux de la période sélectionnée',
+        contenu: _messageVide('Aucun logement pour ces filtres.'),
+      );
+    }
+    final total = <String, Object?>{
+      'unit': 'TOTAL GLOBAL',
+      'building': '',
+      'status': '',
+      'occupied': lines.fold<int>(
+        0,
+        (sum, row) => sum + (row['occupied'] as int),
+      ),
+      'expected': lines.fold<int>(
+        0,
+        (sum, row) => sum + (row['expected'] as int),
+      ),
+      'paid': lines.fold<int>(0, (sum, row) => sum + (row['paid'] as int)),
+      'unpaid': lines.fold<int>(0, (sum, row) => sum + (row['unpaid'] as int)),
+      'lateRent': lines.fold<int>(
+        0,
+        (sum, row) => sum + (row['lateRent'] as int),
+      ),
+      'vacancy': lines.fold<int>(
+        0,
+        (sum, row) => sum + (row['vacancy'] as int),
+      ),
+      'losses': lines.fold<int>(0, (sum, row) => sum + (row['losses'] as int)),
+      'expense': lines.fold<int>(
+        0,
+        (sum, row) => sum + (row['expense'] as int),
+      ),
+      'net': lines.fold<int>(0, (sum, row) => sum + (row['net'] as int)),
+    };
+    return _panneau(
+      titre: 'Récapitulatif par logement',
+      sousTitre: 'Totaux de la période sélectionnée, logement par logement',
+      contenu: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: DataTable(
+          columns: const [
+            DataColumn(label: Text('Logement')),
+            DataColumn(label: Text('Immeuble')),
+            DataColumn(label: Text('État')),
+            DataColumn(label: Text('Attendus')),
+            DataColumn(label: Text('Encaissés')),
+            DataColumn(label: Text('Impayés')),
+            DataColumn(label: Text('Retards')),
+            DataColumn(label: Text('Vacance')),
+            DataColumn(label: Text('Pertes')),
+            DataColumn(label: Text('Dépenses')),
+            DataColumn(label: Text('Bénéfice')),
+          ],
+          rows: [
+            for (final row in [...lines, total])
+              DataRow(
+                cells: [
+                  DataCell(
+                    Text(
+                      row['unit'].toString(),
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  DataCell(Text(row['building'].toString())),
+                  DataCell(Text(row['status'].toString())),
+                  DataCell(Text(_montant(row['expected']))),
+                  DataCell(Text(_montant(row['paid']))),
+                  DataCell(Text(_montant(row['unpaid']))),
+                  DataCell(Text(_montant(row['lateRent']))),
+                  DataCell(Text(_montant(row['vacancy']))),
+                  DataCell(Text(_montant(row['losses']))),
+                  DataCell(Text(_montant(row['expense']))),
+                  DataCell(Text(_montant(row['net']))),
                 ],
               ),
           ],
@@ -6632,7 +7279,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   );
 
   Future<void> _nouvelImmeuble() async {
-    if (!_peutGerer || _proprietaireId == null) return;
+    if (!_administrateur || _proprietaireId == null) {
+      _message('Seul l’administrateur peut créer un immeuble.');
+      return;
+    }
     List<Map<String, dynamic>> groupes;
     try {
       final disponibles = await Supa.getGroupes();
@@ -6830,7 +7480,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }
 
   Future<void> _nouveauLogement() async {
-    if (!_peutGerer || _immeubles.isEmpty || _proprietaireId == null) {
+    if (!_administrateur) {
+      _message('Seul l’administrateur peut créer un logement.');
+      return;
+    }
+    if (_immeubles.isEmpty || _proprietaireId == null) {
       _message('Créez d’abord un immeuble.');
       return;
     }
@@ -7193,6 +7847,18 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       _message('Les informations du contrat précédent sont incomplètes.');
       return;
     }
+    final facturesOuvertes = _facturesOuvertesLocataire(tenantId);
+    if (facturesOuvertes.isNotEmpty) {
+      final total = facturesOuvertes.fold<int>(
+        0,
+        (sum, row) => sum + _nombre(row['montant_restant']),
+      );
+      _message(
+        'Renouvellement bloqué : ${facturesOuvertes.length} facture(s) ouverte(s), '
+        'reste ${_montant(total)} FCFA. Réglez-les en totalité avant de renouveler.',
+      );
+      return;
+    }
     final rent = TextEditingController(
       text: '${_nombre(contratPrecedent['loyer_mensuel'])}',
     );
@@ -7204,7 +7870,23 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final electricityIndex = TextEditingController(
       text: '${contratPrecedent['index_electricite'] ?? 0}',
     );
-    final start = DateTime(oldEnd.year, oldEnd.month, oldEnd.day + 1);
+    var finCouverture = oldEnd;
+    for (final facture in _factures) {
+      if (facture['nature'] != 'LOYER' ||
+          facture['archive'] == true ||
+          facture['locataire_id']?.toString() != tenantId) {
+        continue;
+      }
+      final finFacture = _date(facture['periode_fin']);
+      if (finFacture != null && finFacture.isAfter(finCouverture)) {
+        finCouverture = finFacture;
+      }
+    }
+    final start = DateTime(
+      finCouverture.year,
+      finCouverture.month,
+      finCouverture.day + 1,
+    );
     final today = DateTime.now();
     DateTime end = DateTime(
       start.year + 1,
@@ -7580,6 +8262,18 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final tenantId = locataire['id']?.toString();
     final ownerId = _responsable(locataire);
     if (tenantId == null || tenantId.isEmpty) return;
+    final facturesOuvertes = _facturesOuvertesLocataire(tenantId);
+    if (facturesOuvertes.isNotEmpty) {
+      final total = facturesOuvertes.fold<int>(
+        0,
+        (sum, row) => sum + _nombre(row['montant_restant']),
+      );
+      _message(
+        'Création bloquée : ${facturesOuvertes.length} facture(s) ouverte(s), '
+        'reste ${_montant(total)} FCFA. Réglez-les en totalité avant de créer le contrat.',
+      );
+      return;
+    }
     if (_contrats.any(
       (row) =>
           row['locataire_id']?.toString() == tenantId && row['archive'] != true,
@@ -8273,184 +8967,457 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     note.dispose();
   }
 
-  Future<void> _nouvelleFacture() async {
-    if (_proprietaireId == null || _locatairesActifs.isEmpty) {
-      _message('Aucun locataire actif pour cette facture.');
+  Future<void> _nouvelleFacture({
+    Map<String, dynamic>? locataireInitial,
+  }) async {
+    final idInitial = locataireInitial?['id']?.toString();
+    final locatairePreselectionne = idInitial == null
+        ? (_locatairesActifs.isEmpty ? null : _locatairesActifs.first)
+        : _chercher(
+            _locatairesActifs,
+            (row) => row['id']?.toString() == idInitial,
+          );
+    if (_proprietaireId == null || locatairePreselectionne == null) {
+      _message(
+        locataireInitial == null
+            ? 'Aucun locataire actif pour cette facture.'
+            : 'La création de facture est disponible pour les locataires actifs.',
+      );
       return;
     }
     final label = TextEditingController();
     final amount = TextEditingController();
+    final amountReceived = TextEditingController();
     String nature = 'EAU';
-    String? tenantId = _locatairesActifs.first['id']?.toString();
+    String? tenantId = locatairePreselectionne['id']?.toString();
     String recurrence = 'UNE_FOIS';
     final contratsInitiaux = _contratsEnCours(tenantId);
     String? contratId = contratsInitiaux.isEmpty
         ? null
         : contratsInitiaux.first['id']?.toString();
     DateTime due = DateTime.now().add(const Duration(days: 7));
+    DateTime periodeDebut = DateTime.now();
+    DateTime periodeFin = periodeDebut.add(const Duration(days: 30));
+    DateTime receivedDate = DateTime.now();
+    String receivedMode = 'ESPECE';
+    String? formError;
+    int lireMontant(TextEditingController controller) =>
+        int.tryParse(controller.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
     PlatformFile? file;
     Uint8List? fileBytes;
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, refresh) => AlertDialog(
-          title: const Text('Facture destinée à un locataire'),
-          content: SizedBox(
-            width: 460,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DropdownButtonFormField<String>(
-                    initialValue: tenantId,
-                    decoration: const InputDecoration(labelText: 'Locataire'),
-                    items: [
-                      for (final e in _locatairesActifs)
-                        DropdownMenuItem(
-                          value: e['id'].toString(),
-                          child: Text('${e['prenom']} ${e['nom']}'),
+        builder: (dialogContext, refresh) {
+          final attendu = lireMontant(amount);
+          final recu = lireMontant(amountReceived);
+          final restant = (attendu - recu).clamp(0, attendu).toInt();
+          final facturesLieesOuvertes = tenantId == null
+              ? <Map<String, dynamic>>[]
+              : _facturesOuvertesLocataire(
+                  tenantId,
+                ).where((row) => row['nature'] == nature).toList();
+          return AlertDialog(
+            title: const Text('Facture destinée à un locataire'),
+            content: SizedBox(
+              width: 460,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (formError != null) ...[
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          formError!,
+                          style: const TextStyle(color: Color(0xFFB42318)),
                         ),
+                      ),
+                      const SizedBox(height: 8),
                     ],
-                    onChanged: (v) => refresh(() {
-                      tenantId = v;
-                      final contrats = _contratsEnCours(v);
-                      contratId = contrats.isEmpty
-                          ? null
-                          : contrats.first['id']?.toString();
-                    }),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: recurrence,
-                    decoration: const InputDecoration(
-                      labelText: 'Récurrence de la facture',
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'UNE_FOIS',
-                        child: Text('Une seule fois'),
+                    if (locataireInitial == null)
+                      DropdownButtonFormField<String>(
+                        initialValue: tenantId,
+                        decoration: const InputDecoration(
+                          labelText: 'Locataire',
+                        ),
+                        items: [
+                          for (final e in _locatairesActifs)
+                            DropdownMenuItem(
+                              value: e['id'].toString(),
+                              child: Text('${e['prenom']} ${e['nom']}'),
+                            ),
+                        ],
+                        onChanged: (v) => refresh(() {
+                          tenantId = v;
+                          final contrats = _contratsEnCours(v);
+                          contratId = contrats.isEmpty
+                              ? null
+                              : contrats.first['id']?.toString();
+                        }),
+                      )
+                    else
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            'Locataire : ${locatairePreselectionne['prenom'] ?? ''} ${locatairePreselectionne['nom'] ?? ''}'
+                                .trim(),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
                       ),
-                      DropdownMenuItem(
-                        value: 'MENSUELLE',
-                        child: Text('Chaque mois'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'TRIMESTRIELLE',
-                        child: Text('Chaque trimestre'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'SEMESTRIELLE',
-                        child: Text('Chaque semestre'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'CONTRAT',
-                        child: Text('Selon la séquence du contrat'),
-                      ),
-                    ],
-                    onChanged: (v) =>
-                        refresh(() => recurrence = v ?? recurrence),
-                  ),
-                  if (recurrence != 'UNE_FOIS') ...[
                     const SizedBox(height: 10),
-                    DropdownButtonFormField<String?>(
-                      initialValue: contratId,
+                    DropdownButtonFormField<String>(
+                      initialValue: recurrence,
                       decoration: const InputDecoration(
-                        labelText: 'Contrat de référence',
+                        labelText: 'Récurrence de la facture',
                       ),
-                      items: [
-                        for (final c in _contratsEnCours(tenantId))
-                          DropdownMenuItem<String?>(
-                            value: c['id']?.toString(),
+                      items: nature == 'LOYER'
+                          ? const [
+                              DropdownMenuItem(
+                                value: 'UNE_FOIS',
+                                child: Text('Une seule fois'),
+                              ),
+                            ]
+                          : const [
+                              DropdownMenuItem(
+                                value: 'UNE_FOIS',
+                                child: Text('Une seule fois'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'MENSUELLE',
+                                child: Text('Chaque mois'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'TRIMESTRIELLE',
+                                child: Text('Chaque trimestre'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'SEMESTRIELLE',
+                                child: Text('Chaque semestre'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'CONTRAT',
+                                child: Text('Selon la séquence du contrat'),
+                              ),
+                            ],
+                      onChanged: nature == 'LOYER'
+                          ? null
+                          : (v) => refresh(() => recurrence = v ?? recurrence),
+                    ),
+                    if (recurrence != 'UNE_FOIS') ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String?>(
+                        initialValue: contratId,
+                        decoration: const InputDecoration(
+                          labelText: 'Contrat de référence',
+                        ),
+                        items: [
+                          for (final c in _contratsEnCours(tenantId))
+                            DropdownMenuItem<String?>(
+                              value: c['id']?.toString(),
+                              child: Text(
+                                '${_jour(c['date_debut'])} – ${_jour(c['date_fin'])} · ${c['frequence'] ?? 'Mensuelle'}',
+                              ),
+                            ),
+                        ],
+                        onChanged: (v) => refresh(() => contratId = v),
+                      ),
+                      const SizedBox(height: 5),
+                      const Text(
+                        'La facture sera créée à chaque occurrence et apparaîtra « En attente » à son échéance. Les occurrences s’arrêtent à la fin du contrat ou au départ du locataire.',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Color(0xFF6B7280),
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: nature,
+                      decoration: const InputDecoration(labelText: 'Nature'),
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'LOYER',
+                          child: Text('Paiement partiel du loyer'),
+                        ),
+                        DropdownMenuItem(value: 'EAU', child: Text('Eau')),
+                        DropdownMenuItem(
+                          value: 'ELECTRICITE',
+                          child: Text('Électricité'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'AUTRE_CHARGE',
+                          child: Text('Autres frais'),
+                        ),
+                      ],
+                      onChanged: (v) => refresh(() {
+                        nature = v ?? nature;
+                        if (nature == 'LOYER') recurrence = 'UNE_FOIS';
+                      }),
+                    ),
+                    if (facturesLieesOuvertes.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(11),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFF1F2),
+                          border: Border.all(color: const Color(0xFFFECACA)),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Facture précédente : ${facturesLieesOuvertes.first['reference'] ?? 'Référence indisponible'}',
+                              style: const TextStyle(
+                                color: Color(0xFFB42318),
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              'Montant dû : ${_montant(facturesLieesOuvertes.fold<int>(0, (sum, row) => sum + _nombre(row['montant_restant'])))} FCFA',
+                              style: const TextStyle(
+                                color: Color(0xFFDC2626),
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            const Text(
+                              'La nouvelle facture sera liée à cette facture. Le contrat reste bloqué jusqu’au règlement complet de toutes les factures ouvertes.',
+                              style: TextStyle(
+                                color: Color(0xFF7F1D1D),
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (nature == 'LOYER') ...[
+                      const SizedBox(height: 8),
+                      const Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Période couverte par le paiement partiel',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Wrap(
+                        spacing: 4,
+                        children: [
+                          TextButton.icon(
+                            onPressed: () async {
+                              final chosen = await showDatePicker(
+                                context: dialogContext,
+                                initialDate: periodeDebut,
+                                firstDate: DateTime(2000),
+                                lastDate: periodeFin,
+                              );
+                              if (chosen != null) {
+                                refresh(() => periodeDebut = chosen);
+                              }
+                            },
+                            icon: const Icon(Icons.event, size: 16),
+                            label: Text('Début : ${_jour(periodeDebut)}'),
+                          ),
+                          TextButton.icon(
+                            onPressed: () async {
+                              final chosen = await showDatePicker(
+                                context: dialogContext,
+                                initialDate: periodeFin,
+                                firstDate: periodeDebut,
+                                lastDate: DateTime(DateTime.now().year + 20),
+                              );
+                              if (chosen != null) {
+                                refresh(() => periodeFin = chosen);
+                              }
+                            },
+                            icon: const Icon(Icons.event, size: 16),
+                            label: Text('Fin : ${_jour(periodeFin)}'),
+                          ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    _champ(label, 'Libellé de la facture'),
+                    const SizedBox(height: 10),
+                    if (nature == 'LOYER')
+                      TextField(
+                        controller: amount,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => refresh(() => formError = null),
+                        decoration: const InputDecoration(
+                          labelText: 'Montant attendu (FCFA)',
+                          border: OutlineInputBorder(),
+                        ),
+                      )
+                    else
+                      _champ(amount, 'Montant (FCFA)', nombre: true),
+                    if (nature == 'LOYER') ...[
+                      const SizedBox(height: 10),
+                      TextField(
+                        controller: amountReceived,
+                        keyboardType: TextInputType.number,
+                        onChanged: (_) => refresh(() => formError = null),
+                        decoration: const InputDecoration(
+                          labelText: 'Montant reçu (FCFA)',
+                          helperText:
+                              'Laissez vide si aucun paiement n’a été reçu.',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
                             child: Text(
-                              '${_jour(c['date_debut'])} – ${_jour(c['date_fin'])} · ${c['frequence'] ?? 'Mensuelle'}',
+                              'Reste à payer : ${_montant(restant)} FCFA',
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
+                          if (attendu > 0 && recu > 0 && recu < attendu)
+                            _badge('Insuffisant', const Color(0xFFDC2626))
+                          else if (attendu > 0 && recu >= attendu)
+                            _badge('Payée', const Color(0xFF16A34A))
+                          else if (attendu > 0)
+                            _badge('Ouverte', const Color(0xFFD97706)),
+                        ],
+                      ),
+                      if (recu > 0) ...[
+                        const SizedBox(height: 8),
+                        DropdownButtonFormField<String>(
+                          initialValue: receivedMode,
+                          decoration: const InputDecoration(
+                            labelText: 'Mode de paiement reçu',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'ESPECE',
+                              child: Text('Espèces'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'MOMO',
+                              child: Text('MoMo'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'ORANGE_MONEY',
+                              child: Text('Orange Money'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'VIREMENT',
+                              child: Text('Virement'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'AUTRE',
+                              child: Text('Autre'),
+                            ),
+                          ],
+                          onChanged: (value) => refresh(
+                            () => receivedMode = value ?? receivedMode,
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () async {
+                            final chosen = await showDatePicker(
+                              context: dialogContext,
+                              initialDate: receivedDate,
+                              firstDate: DateTime(2000),
+                              lastDate: DateTime(DateTime.now().year + 5),
+                            );
+                            if (chosen != null) {
+                              refresh(() => receivedDate = chosen);
+                            }
+                          },
+                          icon: const Icon(Icons.payments_outlined, size: 16),
+                          label: Text('Reçu le : ${_jour(receivedDate)}'),
+                        ),
                       ],
-                      onChanged: (v) => refresh(() => contratId = v),
+                    ],
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final selection = await FilePicker.pickFiles(
+                          type: FileType.custom,
+                          allowedExtensions: const [
+                            'pdf',
+                            'jpg',
+                            'jpeg',
+                            'png',
+                            'webp',
+                          ],
+                        );
+                        if (selection.isNotEmpty) {
+                          final selectedFile = selection.first;
+                          final bytes = await selectedFile.readAsBytes();
+                          refresh(() {
+                            file = selectedFile;
+                            fileBytes = bytes;
+                          });
+                        }
+                      },
+                      icon: const Icon(Icons.attach_file),
+                      label: Text(file?.name ?? 'Joindre PDF ou image'),
                     ),
-                    const SizedBox(height: 5),
-                    const Text(
-                      'La facture sera créée à chaque occurrence et apparaîtra « En attente » à son échéance. Les occurrences s’arrêtent à la fin du contrat ou au départ du locataire.',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF6B7280)),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final chosen = await showDatePicker(
+                          context: dialogContext,
+                          initialDate: due,
+                          firstDate: DateTime(2000),
+                          lastDate: DateTime(DateTime.now().year + 5),
+                        );
+                        if (chosen != null) refresh(() => due = chosen);
+                      },
+                      icon: const Icon(Icons.event),
+                      label: Text('Date d’échéance : ${_jour(due)}'),
                     ),
                   ],
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: nature,
-                    decoration: const InputDecoration(labelText: 'Nature'),
-                    items: const [
-                      DropdownMenuItem(value: 'EAU', child: Text('Eau')),
-                      DropdownMenuItem(
-                        value: 'ELECTRICITE',
-                        child: Text('Électricité'),
-                      ),
-                      DropdownMenuItem(
-                        value: 'AUTRE_CHARGE',
-                        child: Text('Autres frais'),
-                      ),
-                    ],
-                    onChanged: (v) => refresh(() => nature = v ?? nature),
-                  ),
-                  const SizedBox(height: 10),
-                  _champ(label, 'Libellé de la facture'),
-                  const SizedBox(height: 10),
-                  _champ(amount, 'Montant (FCFA)', nombre: true),
-                  const SizedBox(height: 8),
-                  TextButton.icon(
-                    onPressed: () async {
-                      final selection = await FilePicker.pickFiles(
-                        type: FileType.custom,
-                        allowedExtensions: const [
-                          'pdf',
-                          'jpg',
-                          'jpeg',
-                          'png',
-                          'webp',
-                        ],
-                      );
-                      if (selection.isNotEmpty) {
-                        final selectedFile = selection.first;
-                        final bytes = await selectedFile.readAsBytes();
-                        refresh(() {
-                          file = selectedFile;
-                          fileBytes = bytes;
-                        });
-                      }
-                    },
-                    icon: const Icon(Icons.attach_file),
-                    label: Text(file?.name ?? 'Joindre PDF ou image'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () async {
-                      final chosen = await showDatePicker(
-                        context: dialogContext,
-                        initialDate: due,
-                        firstDate: DateTime(2000),
-                        lastDate: DateTime(DateTime.now().year + 5),
-                      );
-                      if (chosen != null) refresh(() => due = chosen);
-                    },
-                    icon: const Icon(Icons.event),
-                    label: Text('Échéance : ${_jour(due)}'),
-                  ),
-                ],
+                ),
               ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('ANNULER'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('ENREGISTRER'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('ANNULER'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (label.text.trim().isEmpty || attendu <= 0) {
+                    refresh(
+                      () => formError =
+                          'Renseignez le libellé et un montant attendu supérieur à zéro.',
+                    );
+                    return;
+                  }
+                  if (nature == 'LOYER' && recu > attendu) {
+                    refresh(
+                      () => formError =
+                          'Le montant reçu ne peut pas dépasser le montant attendu.',
+                    );
+                    return;
+                  }
+                  Navigator.pop(dialogContext, true);
+                },
+                child: const Text('ENREGISTRER'),
+              ),
+            ],
+          );
+        },
       ),
     );
     final value = int.tryParse(amount.text.replaceAll(RegExp(r'[^0-9]'), ''));
+    final receivedValue = nature == 'LOYER' ? lireMontant(amountReceived) : 0;
     final tenant = tenantId == null
         ? null
         : _chercher(_locatairesActifs, (e) => e['id']?.toString() == tenantId);
@@ -8458,6 +9425,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         tenant != null &&
         value != null &&
         value > 0 &&
+        receivedValue <= value &&
         label.text.trim().isNotEmpty) {
       await _executerAction(
         () async {
@@ -8479,16 +9447,30 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             );
           }
           if (recurrence == 'UNE_FOIS') {
-            await Supa.creerFactureImmobiliere({
-              'proprietaire_id': _responsable(tenant),
-              'locataire_id': tenantId,
-              'logement_id': tenant['logement_id'],
-              'nature': nature,
-              'libelle': label.text.trim(),
-              'date_limite': due.toIso8601String().split('T').first,
-              'montant': value,
-              'document_path': path,
-            });
+            await Supa.creerFactureImmobiliere(
+              {
+                'proprietaire_id': _responsable(tenant),
+                'locataire_id': tenantId,
+                'logement_id': tenant['logement_id'],
+                'nature': nature,
+                'libelle': label.text.trim(),
+                'periode_debut': nature == 'LOYER'
+                    ? periodeDebut.toIso8601String().split('T').first
+                    : null,
+                'periode_fin': nature == 'LOYER'
+                    ? periodeFin.toIso8601String().split('T').first
+                    : null,
+                'date_limite': due.toIso8601String().split('T').first,
+                'montant': value,
+                'document_path': path,
+              },
+              montantRecu: receivedValue,
+              datePaiement: receivedValue > 0 ? receivedDate : null,
+              modePaiement: receivedMode,
+              observations: receivedValue > 0
+                  ? 'Versement reçu à la création de la facture de loyer partiel'
+                  : null,
+            );
           } else {
             if (contratId == null) {
               throw StateError(
@@ -8510,7 +9492,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           }
         },
         recurrence == 'UNE_FOIS'
-            ? 'Facture ajoutée au suivi du locataire.'
+            ? receivedValue > 0
+                  ? receivedValue < value
+                        ? 'Facture enregistrée, paiement partiel ajouté à la trésorerie; le reste demeure à régler.'
+                        : 'Facture enregistrée et paiement complet ajouté à la trésorerie.'
+                  : 'Facture ajoutée au suivi du locataire.'
             : 'Récurrence enregistrée; les factures seront créées aux échéances.',
       );
     } else if (ok == true) {
@@ -8518,6 +9504,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     }
     label.dispose();
     amount.dispose();
+    amountReceived.dispose();
   }
 
   Future<void> _nouvelleDepense() async {

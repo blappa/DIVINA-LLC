@@ -85,7 +85,10 @@ class _NavigationModulesState extends State<NavigationModules>
               child: ListView(
                 children: [
                   const ListTile(title: Text('IMMOBILIER')),
-                  for (final (titre, icone) in sectionsNavigationImmobilier)
+                  for (final (titre, icone)
+                      in sectionsNavigationImmobilierPourRole(
+                        widget.employe.role,
+                      ))
                     if (widget.employe.role != 'GESTIONNAIRE' ||
                         titre != 'Statistiques immobilières')
                       ListTile(

@@ -1723,7 +1723,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _enteteSectionMenu('IMMOBILIER'),
-      for (final (libelle, icone) in sectionsNavigationImmobilier)
+      for (final (libelle, icone) in sectionsNavigationImmobilierPourRole(
+        widget.administrateur ? 'ADMINISTRATEUR' : 'PROPRIETAIRE',
+      ))
         ListTile(
           leading: Icon(icone),
           title: Text(libelle),
@@ -2694,6 +2696,17 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'Tableau de bord commerce',
+                  style: TextStyle(
+                    color: Color(0xFF111827),
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
               TableauAdministrateurGroupes(
                 key: ValueKey(_revisionGroupesAdministrateur),
               ),
