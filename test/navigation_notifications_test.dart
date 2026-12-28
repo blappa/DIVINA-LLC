@@ -176,6 +176,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(ReceptionCommandePage), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(minutes: 1));
   });
 
   testWidgets('une simulation partagée reste réservée au propriétaire', (

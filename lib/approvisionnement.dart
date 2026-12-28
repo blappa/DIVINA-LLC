@@ -1722,6 +1722,8 @@ class _ApprovisionnementPageState extends State<ApprovisionnementPage> {
               const CommandesFournisseursEnAttenteBanniere(
                 role: 'PROPRIETAIRE',
               ),
+            ],
+            if (_proprietaire || widget.demandeInitialeId != null) ...[
               const SizedBox(height: 12),
               _demandesEnAttente(),
             ],
