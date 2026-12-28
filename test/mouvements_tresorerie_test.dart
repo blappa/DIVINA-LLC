@@ -382,6 +382,57 @@ void main() {
     expect(find.text('Mouvement enregistré'), findsOneWidget);
   });
 
+  testWidgets('identifie et raccourcit les mouvements immobiliers', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: HistoriqueMouvementsTresorerie(
+              filtreGroupe: false,
+              afficherResume: false,
+              roleCommande: 'ADMINISTRATEUR',
+              enChargement: false,
+              mouvements: const [
+                {
+                  'type': 'VERSEMENT',
+                  'montant': 100,
+                  'description':
+                      'Immobilier · LOYER · cecbb13e-93eb-4a5d-908f-ee4cf83bb0cb',
+                  'created_at': '2026-12-07T10:00:00',
+                  'source_transaction': 'IMMOBILIER',
+                },
+                {
+                  'type': 'VERSEMENT',
+                  'montant': 50,
+                  'description':
+                      'Immobilier · CAUTION · 12345678-93eb-4a5d-908f-ee4cf83bb0cb',
+                  'created_at': '2026-12-07T10:00:00',
+                },
+                {
+                  'type': 'VERSEMENT',
+                  'montant': 200,
+                  'description': 'Vente',
+                  'created_at': '2026-12-07T10:00:00',
+                  'source_transaction': 'COMMERCE',
+                },
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Immobilier'), findsNWidgets(2));
+    expect(find.text('Commerce'), findsOneWidget);
+    expect(find.text('Immobilier · LOYER · CECBB1'), findsOneWidget);
+    expect(find.text('Immobilier · CAUTION · 123456'), findsOneWidget);
+    await tester.tap(find.text('Immobilier · LOYER · CECBB1'));
+    await tester.pumpAndSettle();
+    expect(find.text('Immobilier · LOYER · CECBB1'), findsNWidgets(2));
+  });
+
   testWidgets('la référence du mouvement ouvre la commande correspondante', (
     tester,
   ) async {

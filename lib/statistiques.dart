@@ -3340,7 +3340,7 @@ class _HistoriqueMouvementsTresorierieState
     final mouvementsFiltres = <Map<String, dynamic>>[];
 
     for (final mv in widget.mouvements) {
-      final source = (mv['source_transaction'] ?? 'COMMERCE').toString();
+      final source = _estImmobilier(mv) ? 'IMMOBILIER' : 'COMMERCE';
       if (_sourceFiltrage != 'TOUTES' && source != _sourceFiltrage) continue;
       if (_typeFiltrage != null && mv['type'] != _typeFiltrage) continue;
       if (_compteFiltrage != null &&
@@ -3414,19 +3414,34 @@ class _HistoriqueMouvementsTresorierieState
     String labelField,
   ) {
     final uniques = <String, Map<String, dynamic>>{};
-    for (final mv in widget.mouvements.where(
-      (m) => (m['source_transaction'] ?? 'COMMERCE') == 'IMMOBILIER',
-    )) {
+    for (final mv in widget.mouvements.where(_estImmobilier)) {
       final id = mv[idField]?.toString();
       if (id != null && id.isNotEmpty) uniques[id] = mv;
     }
     return uniques.values.toList();
   }
 
+  bool _estImmobilier(Map<String, dynamic> mv) {
+    final source = mv['source_transaction']?.toString();
+    if (source != null && source.isNotEmpty) return source == 'IMMOBILIER';
+    return mv['immobilier_paiement_id'] != null ||
+        mv['immobilier_depense_id'] != null ||
+        (mv['description']?.toString() ?? '').startsWith('Immobilier · ');
+  }
+
   String _nomSource(Map<String, dynamic> mv) =>
-      (mv['source_transaction'] ?? 'COMMERCE') == 'IMMOBILIER'
-      ? 'Immobilier'
-      : 'Commerce';
+      _estImmobilier(mv) ? 'Immobilier' : 'Commerce';
+
+  String _descriptionMouvement(Map<String, dynamic> mv) {
+    final description = mv['description']?.toString() ?? '';
+    if (!_estImmobilier(mv)) return description;
+    return description.replaceAllMapped(
+      RegExp(
+        r'(?<=· )[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b',
+      ),
+      (match) => match.group(0)!.substring(0, 6).toUpperCase(),
+    );
+  }
 
   bool _estRemboursement(Map<String, dynamic> mv) {
     if (mv['nature_versement'] == 'REMBOURSEMENT') return true;
@@ -3481,7 +3496,7 @@ class _HistoriqueMouvementsTresorierieState
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  mv['description']?.toString() ?? '',
+                  _descriptionMouvement(mv),
                   style: const TextStyle(color: Colors.black54),
                 ),
               ],
@@ -3647,7 +3662,7 @@ class _HistoriqueMouvementsTresorierieState
             _nomSource(mv),
             mv['type'],
             mv['montant'],
-            mv['description'],
+            _descriptionMouvement(mv),
             mv['reference_transaction'] ??
                 mv['numero_commande'] ??
                 mv['numero_depense'],
@@ -3921,7 +3936,7 @@ class _HistoriqueMouvementsTresorierieState
                       padding: const pw.EdgeInsets.all(8),
                       child: pw.Text(
                         [
-                              mv['description'],
+                              _descriptionMouvement(mv),
                               mv['locataire'],
                               mv['immeuble'],
                               mv['logement'],
@@ -4355,8 +4370,9 @@ class _HistoriqueMouvementsTresorierieState
                           crossAxisAlignment: CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: () {
-                            final fullDesc =
-                                mv['description'] as String? ?? type;
+                            final fullDesc = mv['description'] == null
+                                ? type
+                                : _descriptionMouvement(mv);
                             final lines = fullDesc.split('\n');
                             final suffixeReference = reference == null
                                 ? ''
