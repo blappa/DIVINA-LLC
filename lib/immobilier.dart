@@ -331,14 +331,20 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     return '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
   }
 
-  String _referencePaiementLogement(String? tenantId, DateTime date) {
+  String _referencePaiementLogement(
+    String? tenantId,
+    DateTime date, {
+    String? logementId,
+  }) {
     final tenant = _chercher(
       _locatairesActifs,
       (row) => row['id']?.toString() == tenantId,
     );
     final logement = _chercher(
       _logements,
-      (row) => row['id']?.toString() == tenant?['logement_id']?.toString(),
+      (row) =>
+          row['id']?.toString() ==
+          (logementId ?? tenant?['logement_id']?.toString()),
     );
     final referenceLogement = logement?['reference']?.toString().trim();
     if (referenceLogement == null || referenceLogement.isEmpty) return '';
@@ -9729,7 +9735,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, refresh) {
-          reference.text = _referencePaiementLogement(tenantId, paymentDate);
+          reference.text = _referencePaiementLogement(
+            tenantId,
+            paymentDate,
+            logementId: reprise ? logementReprise : null,
+          );
           final montantMensuel =
               int.tryParse(rent.text.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
           final montantCaution =
