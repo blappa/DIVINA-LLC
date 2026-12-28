@@ -92,6 +92,12 @@ class _GestionnairePageState extends State<GestionnairePage> {
       if (_immobilierDisponible != disponible) {
         setState(() => _immobilierDisponible = disponible);
         CadreNavigation.actualiserMenu(context);
+        if (!disponible) {
+          final navigation = Navigator.of(context);
+          if (navigation.canPop()) {
+            navigation.popUntil((route) => route.isFirst);
+          }
+        }
       }
     } catch (_) {
       // Garder le dernier état confirmé et réessayer au prochain cycle.
@@ -120,20 +126,23 @@ class _GestionnairePageState extends State<GestionnairePage> {
     ),
   );
 
-  Widget _blocNavigationImmobilier() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _titreSectionMenu('IMMOBILIER'),
-      for (final (libelle, icone) in sectionsNavigationImmobilierPourRole(
-        'GESTIONNAIRE',
-      ))
-        ListTile(
-          leading: Icon(icone),
-          title: Text(libelle),
-          onTap: () => unawaited(ouvrirMenuGestionnaire(libelle)),
-        ),
-    ],
-  );
+  Widget _blocNavigationImmobilier() {
+    if (!_immobilierDisponible) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _titreSectionMenu('IMMOBILIER'),
+        for (final (libelle, icone) in sectionsNavigationImmobilierPourRole(
+          'GESTIONNAIRE',
+        ))
+          ListTile(
+            leading: Icon(icone),
+            title: Text(libelle),
+            onTap: () => unawaited(ouvrirMenuGestionnaire(libelle)),
+          ),
+      ],
+    );
+  }
 
   @override
   void dispose() {

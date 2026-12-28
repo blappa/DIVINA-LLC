@@ -185,6 +185,26 @@ Future<void> verifierNotificationsTelephone() async {
   } catch (error) {
     debugPrint('Échec de synchronisation des notifications : $error');
   }
+  try {
+    for (final action in await Supa.getNotificationsActionsImmobilier()) {
+      final id = action['id'].toString();
+      if (!await PushService.estCouvert(id, 'immobilier_action')) {
+        await NotificationService.afficher(
+          id: id.hashCode,
+          tag: 'immobilier-action-$id',
+          titre: action['titre']?.toString() ?? 'Action immobilière',
+          message: action['message']?.toString() ?? '',
+          payload: jsonEncode({
+            'type': 'immobilier_action',
+            'id': action['action_id'],
+          }),
+        );
+        await Supa.marquerActionImmobilierNotifiee(id);
+      }
+    }
+  } catch (error) {
+    debugPrint('Échec des notifications immobilières : $error');
+  }
 }
 
 class NotificationsEmployePage extends StatefulWidget {

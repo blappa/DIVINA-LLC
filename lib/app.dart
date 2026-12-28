@@ -236,7 +236,10 @@ class BandeauRole extends StatelessWidget {
       FittedBox(fit: BoxFit.scaleDown, child: Text('$role - DIVINA LLC'));
 }
 
-Future<void> fermerSession(BuildContext context) async {
+Future<void> fermerSession(
+  BuildContext context, {
+  String? messageInitial,
+}) async {
   try {
     await Supa.deconnecter();
   } catch (error) {
@@ -262,7 +265,9 @@ Future<void> fermerSession(BuildContext context) async {
   Donnees.vendeuseActive = '';
   if (!context.mounted) return;
   Navigator.of(context, rootNavigator: true).pushAndRemoveUntil(
-    MaterialPageRoute(builder: (_) => const MobileStyleWelcomePage()),
+    MaterialPageRoute(
+      builder: (_) => MobileStyleWelcomePage(messageInitial: messageInitial),
+    ),
     (_) => false,
   );
 }
@@ -600,12 +605,23 @@ class _DivinaEntryPageState extends State<DivinaEntryPage> {
     } catch (error) {
       if (recuperationEnCours) return;
       debugPrint('Échec de restauration de la session Divina : $error');
+      final profilBloque = texteErreur(
+        error,
+      ).toLowerCase().contains('profil désactivé');
       try {
         await Supa.deconnecter();
       } catch (signOutError) {
         debugPrint('Échec de fermeture de la session : $signOutError');
       }
-      if (mounted) setState(() => page = const MobileStyleWelcomePage());
+      if (mounted) {
+        setState(
+          () => page = MobileStyleWelcomePage(
+            messageInitial: profilBloque
+                ? 'Profil bloqué. Aucun module n’est activé pour ce profil. Contactez un administrateur.'
+                : null,
+          ),
+        );
+      }
     }
   }
 
@@ -1231,7 +1247,9 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
         await Supa.deconnecter();
         if (mounted) {
           setState(
-            () => erreur = 'Ce compte n’est pas associé à un employé actif.',
+            () => erreur = employe == null
+                ? 'Ce compte n’est pas associé à un employé actif.'
+                : 'Profil bloqué. Aucun module n’est activé pour ce profil. Contactez un administrateur.',
           );
         }
         return;
@@ -1309,9 +1327,13 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
       GestionEmployes.liste = [];
       debugPrint('Échec de connexion Divina : $error');
       if (mounted) {
+        final profilBloque = texteErreur(
+          error,
+        ).toLowerCase().contains('profil désactivé');
         setState(
-          () => erreur =
-              'Connexion impossible. Vérifie ton e-mail, ton mot de passe.',
+          () => erreur = profilBloque
+              ? 'Profil bloqué. Aucun module n’est activé pour ce profil. Contactez un administrateur.'
+              : 'Connexion impossible. Vérifie ton e-mail, ton mot de passe.',
         );
       }
     }

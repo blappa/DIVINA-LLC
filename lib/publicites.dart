@@ -2794,175 +2794,191 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
           ? const Center(child: CircularProgressIndicator())
           : Column(
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                  child: Column(
-                    children: [
-                      TextField(
-                        controller: _nomCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Nom de la publicité (optionnel)',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      if (_demande != null) ...[
-                        TextField(
-                          controller: _nomDemandeCtrl,
-                          enabled: _demandeModifiable,
-                          decoration: const InputDecoration(
-                            labelText: 'Nom du client cible',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        if (_demande!['telephone'] != null) ...[
+                Flexible(
+                  flex: 2,
+                  fit: FlexFit.loose,
+                  child: SingleChildScrollView(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                      child: Column(
+                        children: [
                           TextField(
-                            controller: _telephoneCtrl,
-                            enabled: _demandeModifiable,
-                            keyboardType: TextInputType.phone,
+                            controller: _nomCtrl,
                             decoration: const InputDecoration(
-                              labelText: 'Numéro de téléphone client',
+                              labelText: 'Nom de la publicité (optionnel)',
                               border: OutlineInputBorder(),
                             ),
                           ),
                           const SizedBox(height: 8),
-                        ],
-                      ],
-                      TextField(
-                        controller: _rechercheCtrl,
-                        decoration: InputDecoration(
-                          labelText: 'Rechercher un article',
-                          prefixIcon: const Icon(Icons.search),
-                          border: const OutlineInputBorder(),
-                          suffixIcon: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (scannerCodeBarresDisponible)
-                                IconButton(
-                                  tooltip: 'Scanner un code-barres',
-                                  icon: const Icon(Icons.qr_code_scanner),
-                                  onPressed: () async => _ajouter(
-                                    await scannerArticleCatalogue(
-                                      context,
-                                      _catalogueComplet,
-                                    ),
-                                  ),
-                                ),
-                              IconButton(
-                                tooltip: 'Importer plusieurs photos',
-                                icon: const Icon(Icons.photo_camera_outlined),
-                                onPressed: _occupe ? null : _importerPhotos,
+                          if (_demande != null) ...[
+                            TextField(
+                              controller: _nomDemandeCtrl,
+                              enabled: _demandeModifiable,
+                              decoration: const InputDecoration(
+                                labelText: 'Nom du client cible',
+                                border: OutlineInputBorder(),
                               ),
-                            ],
-                          ),
-                        ),
-                        onChanged: (valeur) =>
-                            setState(() => _recherche = valeur),
-                      ),
-                      // Affichage des commandes associées
-                      if (widget.id != null &&
-                          !_chargementCommandes &&
-                          _commandes != null &&
-                          _commandes!.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: Colors.blue.shade50,
-                              border: Border.all(color: Colors.blue.shade200),
-                              borderRadius: BorderRadius.circular(4),
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Commandes créées depuis cette publicité:',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
+                            const SizedBox(height: 8),
+                            if (_demande!['telephone'] != null) ...[
+                              TextField(
+                                controller: _telephoneCtrl,
+                                enabled: _demandeModifiable,
+                                keyboardType: TextInputType.phone,
+                                decoration: const InputDecoration(
+                                  labelText: 'Numéro de téléphone client',
+                                  border: OutlineInputBorder(),
                                 ),
-                                const SizedBox(height: 8),
-                                for (final commande in _commandes!)
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 6),
-                                    child: InkWell(
-                                      onTap: () => _ouvrirCommandePublicite(
-                                        context,
-                                        commande['id'].toString(),
+                              ),
+                              const SizedBox(height: 8),
+                            ],
+                          ],
+                          TextField(
+                            controller: _rechercheCtrl,
+                            decoration: InputDecoration(
+                              labelText: 'Rechercher un article',
+                              prefixIcon: const Icon(Icons.search),
+                              border: const OutlineInputBorder(),
+                              suffixIcon: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (scannerCodeBarresDisponible)
+                                    IconButton(
+                                      tooltip: 'Scanner un code-barres',
+                                      icon: const Icon(Icons.qr_code_scanner),
+                                      onPressed: () async => _ajouter(
+                                        await scannerArticleCatalogue(
+                                          context,
+                                          _catalogueComplet,
+                                        ),
                                       ),
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Expanded(
-                                            child: Text(
-                                              '${commande['reference']} • ${commande['client_nom'] ?? '?'} • ${commande['articles_count'] ?? 0} art.',
-                                              style: const TextStyle(
-                                                fontSize: 10,
-                                              ),
-                                              overflow: TextOverflow.ellipsis,
-                                            ),
+                                    ),
+                                  IconButton(
+                                    tooltip: 'Importer plusieurs photos',
+                                    icon: const Icon(
+                                      Icons.photo_camera_outlined,
+                                    ),
+                                    onPressed: _occupe ? null : _importerPhotos,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            onChanged: (valeur) =>
+                                setState(() => _recherche = valeur),
+                          ),
+                          // Affichage des commandes associées
+                          if (widget.id != null &&
+                              !_chargementCommandes &&
+                              _commandes != null &&
+                              _commandes!.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12),
+                              child: Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: Colors.blue.shade50,
+                                  border: Border.all(
+                                    color: Colors.blue.shade200,
+                                  ),
+                                  borderRadius: BorderRadius.circular(4),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Commandes créées depuis cette publicité:',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    for (final commande in _commandes!)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 6,
+                                        ),
+                                        child: InkWell(
+                                          onTap: () => _ouvrirCommandePublicite(
+                                            context,
+                                            commande['id'].toString(),
                                           ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            '${commande['total'] ?? 0} FCFA',
-                                            style: const TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w600,
-                                              color: rougeC,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 4,
-                                              vertical: 2,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: _getStatusColor(
-                                                commande['statut'],
-                                              ).withOpacity(0.1),
-                                              borderRadius:
-                                                  BorderRadius.circular(2),
-                                            ),
-                                            child: Text(
-                                              commande['statut'] ?? '?',
-                                              style: TextStyle(
-                                                fontSize: 8,
-                                                fontWeight: FontWeight.w500,
-                                                color: _getStatusColor(
-                                                  commande['statut'],
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
+                                            children: [
+                                              Expanded(
+                                                child: Text(
+                                                  '${commande['reference']} • ${commande['client_nom'] ?? '?'} • ${commande['articles_count'] ?? 0} art.',
+                                                  style: const TextStyle(
+                                                    fontSize: 10,
+                                                  ),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
                                                 ),
                                               ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Text(
-                                            _dateFormatted(
-                                              DateTime.parse(
-                                                commande['cree_le'].toString(),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                '${commande['total'] ?? 0} FCFA',
+                                                style: const TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w600,
+                                                  color: rougeC,
+                                                ),
                                               ),
-                                            ),
-                                            style: TextStyle(
-                                              fontSize: 8,
-                                              color: Colors.grey.shade600,
-                                            ),
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 4,
+                                                      vertical: 2,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: _getStatusColor(
+                                                    commande['statut'],
+                                                  ).withOpacity(0.1),
+                                                  borderRadius:
+                                                      BorderRadius.circular(2),
+                                                ),
+                                                child: Text(
+                                                  commande['statut'] ?? '?',
+                                                  style: TextStyle(
+                                                    fontSize: 8,
+                                                    fontWeight: FontWeight.w500,
+                                                    color: _getStatusColor(
+                                                      commande['statut'],
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Text(
+                                                _dateFormatted(
+                                                  DateTime.parse(
+                                                    commande['cree_le']
+                                                        .toString(),
+                                                  ),
+                                                ),
+                                                style: TextStyle(
+                                                  fontSize: 8,
+                                                  color: Colors.grey.shade600,
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                        ],
+                                        ),
                                       ),
-                                    ),
-                                  ),
-                              ],
+                                  ],
+                                ),
+                              ),
                             ),
-                          ),
-                        ),
-                    ],
+                        ],
+                      ),
+                    ),
                   ),
                 ),
                 Expanded(
+                  flex: 3,
                   child: ListView.builder(
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,

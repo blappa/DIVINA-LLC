@@ -289,6 +289,15 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           locataireInitialId: id,
           notificationInitialeId: donnees['notification_id']?.toString(),
         );
+      } else if (type == 'immobilier_action') {
+        if (widget.role != 'PROPRIETAIRE') {
+          throw StateError('Seul le propriétaire peut valider cette action.');
+        }
+        destination = ImmobilierPage(
+          role: widget.role,
+          section: 'Tableau de bord immobilier',
+          actionInitialeId: id,
+        );
       } else if (type == 'approvisionnement') {
         if (widget.role != 'PROPRIETAIRE' && widget.role != 'GESTIONNAIRE') {
           throw StateError('Profil non autorisé pour cette demande.');

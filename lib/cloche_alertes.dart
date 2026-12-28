@@ -35,6 +35,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
   List<Map<String, dynamic>> _notificationsApprovisionnement = [];
   List<Map<String, dynamic>> _notificationsLivraison = [];
   List<Map<String, dynamic>> _notificationsImmobilier = [];
+  List<Map<String, dynamic>> _actionsImmobilier = [];
   Map<String, dynamic>? _selection;
   Timer? _timer;
   bool _erreur = false;
@@ -90,6 +91,13 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
       _notificationsLivraison = await Supa.getNotificationsLivraisons();
     } catch (error) {
       debugPrint('Alertes de livraison indisponibles : $error');
+    }
+    if (widget.role == 'PROPRIETAIRE') {
+      try {
+        _actionsImmobilier = await Supa.getActionsImmobilierEnAttente();
+      } catch (error) {
+        debugPrint('Demandes immobilières à valider indisponibles : $error');
+      }
     }
     if (inclureImmobilier) {
       try {
@@ -163,7 +171,8 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
         ..addAll(_notificationsDepenses)
         ..addAll(_notificationsApprovisionnement)
         ..addAll(_notificationsLivraison)
-        ..addAll(_notificationsImmobilier);
+        ..addAll(_notificationsImmobilier)
+        ..addAll(_actionsImmobilier);
 
   int get _articlesStockBas =>
       Donnees.produits.where((p) => p.stock < 5).length;
@@ -496,6 +505,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
         _notificationsApprovisionnement.isEmpty &&
         _notificationsLivraison.isEmpty &&
         _notificationsImmobilier.isEmpty &&
+        _actionsImmobilier.isEmpty &&
         _articlesStockBas == 0 &&
         codeBarres.isEmpty;
     if (aucuneAlerte)
@@ -593,6 +603,19 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
               marquerLue: () => Supa.marquerNotificationImmobilierLue(
                 notification['id'].toString(),
               ),
+            ),
+          ),
+        for (final action in _actionsImmobilier)
+          _ligneAlerte(
+            icone: Icons.fact_check_outlined,
+            titre:
+                action['titre']?.toString() ?? 'Action immobilière à valider',
+            detail: action['details']?.toString() ?? 'Demande du gestionnaire',
+            ouvrir: () => _ouvrirElementAlerte(
+              type: 'immobilier_action',
+              id: action['id'].toString(),
+              marquerLue: () =>
+                  Supa.marquerActionImmobilierNotifiee(action['id'].toString()),
             ),
           ),
         for (final notification in codeBarres)

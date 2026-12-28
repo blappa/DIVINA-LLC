@@ -180,6 +180,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       if (mounted && _immobilierActif != actif) {
         setState(() => _immobilierActif = actif);
         CadreNavigation.actualiserMenu(context);
+        if (!actif) {
+          final navigation = Navigator.of(context);
+          if (navigation.canPop()) {
+            navigation.popUntil((route) => route.isFirst);
+          }
+        }
       }
     } catch (_) {}
   }
@@ -1719,20 +1725,24 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     ),
   );
 
-  Widget _blocNavigationImmobilier(ValueChanged<String> selectionner) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      _enteteSectionMenu('IMMOBILIER'),
-      for (final (libelle, icone) in sectionsNavigationImmobilierPourRole(
-        widget.administrateur ? 'ADMINISTRATEUR' : 'PROPRIETAIRE',
-      ))
-        ListTile(
-          leading: Icon(icone),
-          title: Text(libelle),
-          onTap: () => selectionner(libelle),
-        ),
-    ],
-  );
+  Widget _blocNavigationImmobilier(ValueChanged<String> selectionner) {
+    final disponible = widget.administrateur || _immobilierActif;
+    if (!disponible) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _enteteSectionMenu('IMMOBILIER'),
+        for (final (libelle, icone) in sectionsNavigationImmobilierPourRole(
+          widget.administrateur ? 'ADMINISTRATEUR' : 'PROPRIETAIRE',
+        ))
+          ListTile(
+            leading: Icon(icone),
+            title: Text(libelle),
+            onTap: () => selectionner(libelle),
+          ),
+      ],
+    );
+  }
 
   Widget _menuImmobilierProprietaire() => _blocNavigationImmobilier((libelle) {
     unawaited(ouvrirMenuAdmin(libelle));
@@ -3025,7 +3035,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   title: Text(entree.$1),
                   onTap: () => ouvrirMenuAdmin(entree.$1),
                 ),
-              if (_immobilierActif) _menuImmobilierProprietaire(),
+              if (widget.administrateur || _immobilierActif)
+                _menuImmobilierProprietaire(),
               PopupMenuButton(
                 itemBuilder: (BuildContext context) => [
                   PopupMenuItem(
