@@ -88,7 +88,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
     try {
       final accessibles = await Supa.getImmobilierProprietairesAccessibles();
       if (!mounted) return;
-      final disponible = accessibles.any((row) => row['actif_module'] == true);
+      final disponible = accessibles.isNotEmpty;
       if (_immobilierDisponible != disponible) {
         setState(() => _immobilierDisponible = disponible);
         CadreNavigation.actualiserMenu(context);
@@ -388,6 +388,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
     }
     switch (entree) {
       case 'Tableau de bord':
+      case 'Tableau de bord commerce':
         if (_dansCadre && ModalRoute.of(context)?.isCurrent == false) {
           await Navigator.push(
             context,
@@ -578,12 +579,12 @@ class _GestionnairePageState extends State<GestionnairePage> {
                   ),
                 ),
               ),
+              _titreSectionMenu('COMMERCE'),
               ListTile(
                 leading: const Icon(Icons.dashboard),
-                title: const Text('Tableau de bord'),
-                onTap: () => ouvrirMenuGestionnaire('Tableau de bord'),
+                title: const Text('Tableau de bord commerce'),
+                onTap: () => ouvrirMenuGestionnaire('Tableau de bord commerce'),
               ),
-              _titreSectionMenu('COMMERCE'),
               PopupMenuButton(
                 onSelected: (value) => ouvrirMenuGestionnaire(value),
                 itemBuilder: (BuildContext context) => [

@@ -1373,7 +1373,18 @@ class Supa {
         .eq('auth_user_id', userId)
         .maybeSingle();
     if (row == null) return null;
+    final role = row['role']?.toString().toUpperCase() ?? '';
+    var commerce = true;
+    if (const {'PROPRIETAIRE', 'GESTIONNAIRE'}.contains(role)) {
+      final droits = await droitsModules();
+      commerce =
+          droits
+              .where((droit) => droit['id']?.toString() == row['id'].toString())
+              .firstOrNull?['commerce'] ==
+          true;
+    }
     return Employe(
+      commerce: commerce,
       id: row['id'].toString(),
       prenom: row['prenom'],
       nom: row['nom'],
@@ -4341,6 +4352,17 @@ class Supa {
     return Map<String, dynamic>.from(result as Map);
   }
 
+  static Future<Map<String, dynamic>> demanderLotReimpressionEtiquette({
+    required List<String> codes,
+    String? destinataireId,
+  }) async {
+    final result = await client.rpc(
+      'demander_lot_reimpression_etiquette',
+      params: {'p_codes': codes, 'p_destinataire_id': destinataireId},
+    );
+    return Map<String, dynamic>.from(result as Map);
+  }
+
   static Future<void> marquerNotificationReimpression(String id) async {
     await client.rpc(
       'marquer_notification_reimpression',
@@ -4363,6 +4385,10 @@ class Supa {
       'terminer_demande_reimpression',
       params: {'p_demande_id': id},
     );
+  }
+
+  static Future<void> terminerLotReimpression(String lotId) async {
+    await client.rpc('terminer_lot_reimpression', params: {'p_lot_id': lotId});
   }
 
   static Future<void> supprimerDemandeReimpression(
@@ -4438,6 +4464,22 @@ class Supa {
   getImmobilierProprietairesAccessibles() async {
     final result = await client.rpc('immobilier_proprietaires_accessibles');
     return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<List<Map<String, dynamic>>> droitsModules() async =>
+      List<Map<String, dynamic>>.from(
+        await client.rpc('droits_modules_profils') as List,
+      );
+
+  static Future<void> changerDroitModule(
+    String id,
+    String module,
+    bool actif,
+  ) async {
+    await client.rpc(
+      'configurer_droit_module',
+      params: {'p_id': id, 'p_module': module, 'p_actif': actif},
+    );
   }
 
   static Future<void> definirAccesImmobilier({
@@ -4756,10 +4798,43 @@ class Supa {
     });
   }
 
-  static Future<void> creerLocataireImmobilier(
-    Map<String, dynamic> valeurs,
-  ) async {
-    await client.from('immobilier_locataires').insert(valeurs);
+  static Future<String> creerLocataireImmobilier({
+    required String proprietaireId,
+    required String logementId,
+    required String prenom,
+    required String nom,
+    required String telephone,
+    required String whatsapp,
+    required String email,
+    required String numeroCarteIdentite,
+    required DateTime dateDelivranceCarte,
+    required String lieuDelivranceCarte,
+    required String lieuTravail,
+    required String fonction,
+    required DateTime dateEntree,
+  }) async {
+    final result = await client.rpc(
+      'creer_locataire_immobilier',
+      params: {
+        'p_proprietaire_id': proprietaireId,
+        'p_logement_id': logementId,
+        'p_prenom': prenom.trim(),
+        'p_nom': nom.trim(),
+        'p_telephone': telephone.trim(),
+        'p_whatsapp': whatsapp.trim(),
+        'p_email': email.trim(),
+        'p_numero_carte_identite': numeroCarteIdentite.trim(),
+        'p_date_delivrance_carte': dateDelivranceCarte
+            .toIso8601String()
+            .split('T')
+            .first,
+        'p_lieu_delivrance_carte': lieuDelivranceCarte.trim(),
+        'p_lieu_travail': lieuTravail.trim(),
+        'p_fonction': fonction.trim(),
+        'p_date_entree': dateEntree.toIso8601String().split('T').first,
+      },
+    );
+    return result.toString();
   }
 
   static Future<String> creerLocataireAvecContratImmobilier({
@@ -4864,6 +4939,51 @@ class Supa {
     Map<String, dynamic> valeurs,
   ) async {
     await client.from('immobilier_contrats').insert(valeurs);
+  }
+
+  static Future<String> creerContratInitialImmobilier({
+    required String proprietaireId,
+    required String locataireId,
+    required DateTime dateDebut,
+    required DateTime dateFin,
+    required DateTime premiereEcheance,
+    required int loyerMensuel,
+    required int montantCaution,
+    required String frequence,
+    required int montantVerse,
+    required bool versementConfirme,
+    required DateTime dateVersement,
+    required String modePaiement,
+    required String referenceVersement,
+    required double indexEau,
+    required double indexElectricite,
+    required String documentPath,
+  }) async {
+    final result = await client.rpc(
+      'creer_contrat_initial_immobilier',
+      params: {
+        'p_proprietaire_id': proprietaireId,
+        'p_locataire_id': locataireId,
+        'p_date_debut': dateDebut.toIso8601String().split('T').first,
+        'p_date_fin': dateFin.toIso8601String().split('T').first,
+        'p_premiere_echeance': premiereEcheance
+            .toIso8601String()
+            .split('T')
+            .first,
+        'p_loyer_mensuel': loyerMensuel,
+        'p_montant_caution': montantCaution,
+        'p_frequence': frequence,
+        'p_montant_verse': montantVerse,
+        'p_versement_confirme': versementConfirme,
+        'p_date_versement': dateVersement.toIso8601String().split('T').first,
+        'p_mode_paiement': modePaiement,
+        'p_reference_versement': referenceVersement,
+        'p_index_eau': indexEau,
+        'p_index_electricite': indexElectricite,
+        'p_document_path': documentPath,
+      },
+    );
+    return result.toString();
   }
 
   static Future<String> creerContratImmobilierAvecVersement({

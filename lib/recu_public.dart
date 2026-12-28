@@ -64,7 +64,7 @@ class _Article {
   final int prixInitial;
   final double remise;
   final List<_Photo> photos;
-  final String codeBarres;
+  final String? codeBarres;
 
   /// Article choisi lors de la création de la publicité.
   final bool selection;
@@ -88,8 +88,6 @@ class _Article {
         remise is! num ||
         remise < 0 ||
         remise > 100 ||
-        codeBarres is! String ||
-        codeBarres.trim().isEmpty ||
         donneesPhotos is! List ||
         donneesPhotos.isEmpty) {
       throw const FormatException('Article public invalide.');
@@ -114,7 +112,9 @@ class _Article {
       prixInitial: initial,
       remise: remise.toDouble(),
       photos: photos,
-      codeBarres: codeBarres,
+      codeBarres: codeBarres is String && codeBarres.trim().isNotEmpty
+          ? codeBarres.trim()
+          : null,
       selection: json['selection'] == true,
     );
   }

@@ -21,27 +21,36 @@ Future<void> notifierNouveauxCodesBarres() async {
   final employe = await Supa.getEmployeConnecte();
   if (employe != null) {
     final demandes = await Supa.getDemandesReimpressionEtiquette();
-    for (final demande in demandes) {
-      if (demande['destinataire_id']?.toString() != employe.id ||
-          demande['statut'] != 'A_IMPRIMER' ||
-          demande['notifie_le'] != null) {
+    final lots = <String, List<Map<String, dynamic>>>{};
+    for (final demande in demandes.where(
+      (demande) =>
+          demande['destinataire_id']?.toString() == employe.id &&
+          demande['statut'] == 'A_IMPRIMER',
+    )) {
+      final id = demande['lot_id']?.toString() ?? demande['id'].toString();
+      lots.putIfAbsent(id, () => []).add(demande);
+    }
+    for (final lot in lots.entries) {
+      final nonNotifiees = lot.value
+          .where((demande) => demande['notifie_le'] == null)
+          .toList();
+      if (nonNotifiees.isEmpty ||
+          await PushService.estCouvert(lot.key, 'reimpression')) {
         continue;
       }
-      if (await PushService.estCouvert(
-        demande['id'].toString(),
-        'reimpression',
-      )) {
-        continue;
-      }
+      final message = nonNotifiees.length == 1
+          ? '${nonNotifiees.single['produit']} · code-barres ${nonNotifiees.single['code']} à imprimer.'
+          : '${nonNotifiees.length} articles à imprimer dans le lot.';
       await NotificationService.afficher(
-        id: demande['id'].toString().hashCode,
-        tag: demande['id'].toString(),
+        id: lot.key.hashCode,
+        tag: lot.key,
         titre: 'Étiquette à réimprimer',
-        message:
-            '${demande['produit']} · code-barres ${demande['code']} à imprimer.',
-        payload: jsonEncode({'type': 'reimpression', 'id': demande['id']}),
+        message: message,
+        payload: jsonEncode({'type': 'reimpression', 'id': lot.key}),
       );
-      await Supa.marquerNotificationReimpression(demande['id'].toString());
+      for (final demande in nonNotifiees) {
+        await Supa.marquerNotificationReimpression(demande['id'].toString());
+      }
     }
   }
 
@@ -362,9 +371,7 @@ class _NotificationsEmployePageState extends State<NotificationsEmployePage> {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: fond,
-    appBar: AppBar(
-      title: Text('ÉTIQUETTES À IMPRIMER · ${widget.role}'),
-    ),
+    appBar: AppBar(title: Text('ÉTIQUETTES À IMPRIMER · ${widget.role}')),
     body: _chargement
         ? const Center(child: CircularProgressIndicator())
         : _erreur != null

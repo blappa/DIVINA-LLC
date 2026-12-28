@@ -217,9 +217,6 @@ deno.serve(async (request) => {
         codesParArticle.set(row.id, row.code);
       }
     }
-    if (articleIds.some((id) => !codesParArticle.has(id))) {
-      return response(409, { error: "Un code-barres d’article est indisponible." });
-    }
   }
   for (const article of articles) {
     article!.code_barres = codesParArticle.get(String(article!.id));

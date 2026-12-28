@@ -47,9 +47,7 @@ class _DimensionsEtiquettesPageSimpleState
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Dimensions des étiquettes'),
-    ),
+    appBar: AppBar(title: const Text('Dimensions des étiquettes')),
     body: FutureBuilder<PdfPageFormat?>(
       future: _format,
       builder: (context, snapshot) {
@@ -266,7 +264,11 @@ class _ReimpressionEtiquettesPageState
       var liste = await Supa.getDemandesReimpressionEtiquette();
       if (widget.demandeInitialeId != null) {
         liste = liste
-            .where((d) => d['id'].toString() == widget.demandeInitialeId)
+            .where(
+              (d) =>
+                  d['id'].toString() == widget.demandeInitialeId ||
+                  d['lot_id']?.toString() == widget.demandeInitialeId,
+            )
             .toList();
         if (liste.isEmpty) {
           throw StateError('Demande d’impression introuvable ou inaccessible.');
@@ -356,6 +358,48 @@ class _ReimpressionEtiquettesPageState
           ),
         ),
       );
+    }
+  }
+
+  Future<bool> _demanderLot(List<Produit> produits) async {
+    if (produits.isEmpty) return false;
+    String? destinataire;
+    if (_proprietaire) {
+      destinataire = await _choisirDestinataire();
+      if (destinataire == null) return false;
+    }
+    try {
+      final lot = await Supa.demanderLotReimpressionEtiquette(
+        codes: produits.map((produit) => produit.code).toList(),
+        destinataireId: destinataire,
+      );
+      final lotId = lot['lot_id']?.toString();
+      if (!_proprietaire && lotId != null && mounted) {
+        setState(() => _demandeSelectionneeId = lotId);
+      }
+      if (!mounted) return true;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _proprietaire
+                ? 'Lot de ${produits.length} étiquette(s) affecté.'
+                : 'Lot de ${produits.length} demande(s) envoyé au propriétaire.',
+          ),
+        ),
+      );
+      await _charger();
+      return true;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Impossible d’envoyer le lot : ${texteErreur(error)}',
+            ),
+          ),
+        );
+      }
+      return false;
     }
   }
 
@@ -506,7 +550,86 @@ class _ReimpressionEtiquettesPageState
     demandeId: demande['id'].toString(),
   );
 
+  Future<void> _imprimerLot(List<Map<String, dynamic>> lot) async {
+    final enAttente = lot
+        .where((demande) => demande['statut'] == 'A_IMPRIMER')
+        .toList();
+    if (enAttente.isEmpty) return;
+    final lotId = enAttente.first['lot_id']?.toString();
+    if (lotId == null || lotId.isEmpty) {
+      await _imprimerDemande(enAttente.first);
+      return;
+    }
+    setState(() => impressionEnCours = lotId);
+    try {
+      final actuelles = await Supa.getDemandesReimpressionEtiquette();
+      final codes = enAttente
+          .map((demande) => demande['id'].toString())
+          .toSet();
+      final valides = actuelles
+          .where(
+            (demande) =>
+                codes.contains(demande['id'].toString()) &&
+                demande['statut'] == 'A_IMPRIMER',
+          )
+          .toList();
+      if (valides.length != codes.length) {
+        throw StateError(
+          'Certaines demandes du lot ont déjà été traitées. Actualisez la liste.',
+        );
+      }
+      final format = await chargerFormatEtiquettes();
+      final police = format == null ? null : await chargerPolicePdf();
+      final pdf = pw.Document(
+        theme: police == null
+            ? null
+            : pw.ThemeData.withFont(base: police, bold: police),
+      );
+      for (final demande in valides) {
+        pdf.addPage(
+          pageCodeBarres(
+            demande['produit'].toString(),
+            demande['code'].toString(),
+            format,
+          ),
+        );
+      }
+      final bytes = await pdf.save();
+      final imprime = await Printing.layoutPdf(
+        name: 'lot-etiquettes-${lotId.substring(0, 8)}.pdf',
+        format: format ?? PdfPageFormat.a4,
+        forceCustomPrintPaper: format != null,
+        onLayout: (_) async => bytes,
+      );
+      if (!imprime) return;
+      await Supa.terminerLotReimpression(lotId);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('${valides.length} étiquette(s) imprimée(s).')),
+      );
+      await _charger();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible d’imprimer le lot : ${texteErreur(error)}'),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => impressionEnCours = null);
+    }
+  }
+
   Widget _listeDemandes(List<Map<String, dynamic>> liste, String titre) {
+    final lots = <String, List<Map<String, dynamic>>>{};
+    if (!_proprietaire) {
+      for (final demande in liste.where(
+        (demande) => demande['statut'] == 'A_IMPRIMER',
+      )) {
+        final cle = demande['lot_id']?.toString() ?? demande['id'].toString();
+        lots.putIfAbsent(cle, () => []).add(demande);
+      }
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -517,6 +640,31 @@ class _ReimpressionEtiquettesPageState
             style: const TextStyle(fontWeight: FontWeight.w900),
           ),
         ),
+        if (lots.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                for (final lot in lots.values)
+                  OutlinedButton.icon(
+                    key: ValueKey(
+                      'print-lot-${lot.first['lot_id'] ?? lot.first['id']}',
+                    ),
+                    onPressed: impressionEnCours == null
+                        ? () => _imprimerLot(lot)
+                        : null,
+                    icon: const Icon(Icons.print_outlined),
+                    label: Text(
+                      lot.length == 1
+                          ? 'Imprimer l’étiquette'
+                          : 'Imprimer le lot (${lot.length})',
+                    ),
+                  ),
+              ],
+            ),
+          ),
         SizedBox(
           height: liste.length > 10 ? 620 : null,
           child: Scrollbar(
@@ -748,6 +896,7 @@ class _ReimpressionEtiquettesPageState
                       proprietaire: _proprietaire,
                       impressionEnCours: impressionEnCours != null,
                       onDemander: _demander,
+                      onDemanderLot: _demanderLot,
                       onImprimer: _imprimerFichier,
                       demandesAImprimer: splitDesktop && !_proprietaire
                           ? [...demandesAValider, ...demandesAImprimer]
@@ -778,6 +927,7 @@ class CatalogueReimpressionEtiquettes extends StatefulWidget {
     required this.proprietaire,
     required this.impressionEnCours,
     required this.onDemander,
+    this.onDemanderLot,
     required this.onImprimer,
     this.demandesAImprimer = const [],
     this.demandeSelectionneeId,
@@ -791,6 +941,7 @@ class CatalogueReimpressionEtiquettes extends StatefulWidget {
   final bool proprietaire;
   final bool impressionEnCours;
   final ValueChanged<Produit> onDemander;
+  final Future<bool> Function(List<Produit> produits)? onDemanderLot;
   final ImpressionEtiquettesCallback onImprimer;
   final List<Map<String, dynamic>> demandesAImprimer;
   final String? demandeSelectionneeId;
@@ -1176,6 +1327,16 @@ class _CatalogueReimpressionEtiquettesState
     });
   }
 
+  Future<void> _envoyerSelection(List<Produit> selectionnes) async {
+    final reussite = await widget.onDemanderLot?.call(selectionnes) ?? false;
+    if (!reussite || !mounted) return;
+    setState(() {
+      selection.clear();
+      _copies.clear();
+      _apercuCode = null;
+    });
+  }
+
   void _definirCopies(Produit produit, int nombre) {
     setState(() => _copies[produit.code] = nombre);
   }
@@ -1203,7 +1364,7 @@ class _CatalogueReimpressionEtiquettesState
 
   void _selectionner(Produit? produit) {
     if (produit == null || !mounted) return;
-    if (!widget.proprietaire) {
+    if (!widget.proprietaire && widget.onDemanderLot == null) {
       widget.onDemander(produit);
       return;
     }
@@ -1217,9 +1378,9 @@ class _CatalogueReimpressionEtiquettesState
       _rechercheCtrl.clear();
       recherche = '';
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('${produit.nom} ajouté à la sélection.')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('${produit.nom} ajouté au lot.')));
   }
 
   Future<void> _scanner() async => _selectionner(
@@ -1283,18 +1444,38 @@ class _CatalogueReimpressionEtiquettesState
         ),
       ),
       _champRecherche(scannerDisponible),
-      if (widget.proprietaire) ...[
+      if (selectionnes.isNotEmpty) ...[
         const SizedBox(height: 8),
-        FilledButton.tonalIcon(
-          key: const ValueKey('print-selected'),
-          onPressed: widget.impressionEnCours || selectionnes.isEmpty
-              ? null
-              : () => _imprimer(selectionnes),
-          icon: const Icon(Icons.print),
-          label: Text(
-            'IMPRIMER LA SÉLECTION (${_nombreEtiquettes(selectionnes)})',
+        if (widget.proprietaire)
+          FilledButton.tonalIcon(
+            key: const ValueKey('assign-selected'),
+            onPressed: widget.impressionEnCours
+                ? null
+                : () => _envoyerSelection(selectionnes),
+            icon: const Icon(Icons.send_outlined),
+            label: Text('AFFECTER LA SÉLECTION (${selectionnes.length})'),
+          )
+        else
+          FilledButton.tonalIcon(
+            key: const ValueKey('request-selected'),
+            onPressed: widget.impressionEnCours
+                ? null
+                : () => _envoyerSelection(selectionnes),
+            icon: const Icon(Icons.send_outlined),
+            label: Text('DEMANDER (${selectionnes.length})'),
           ),
-        ),
+        if (widget.proprietaire) const SizedBox(height: 6),
+        if (widget.proprietaire)
+          FilledButton.tonalIcon(
+            key: const ValueKey('print-selected'),
+            onPressed: widget.impressionEnCours || selectionnes.isEmpty
+                ? null
+                : () => _imprimer(selectionnes),
+            icon: const Icon(Icons.print),
+            label: Text(
+              'IMPRIMER LA SÉLECTION (${_nombreEtiquettes(selectionnes)})',
+            ),
+          ),
       ],
       if (produits.isEmpty) const CadreListeVide('Aucun article disponible.'),
       SizedBox(
@@ -1314,20 +1495,17 @@ class _CatalogueReimpressionEtiquettesState
               return Card(
                 child: ListTile(
                   leading: SizedBox(
-                    width: widget.proprietaire ? 104 : 56,
+                    width: 104,
                     child: Row(
                       children: [
-                        if (widget.proprietaire)
-                          Checkbox(
-                            key: ValueKey('select-${produit.code}'),
-                            value: selection.contains(produit.code),
-                            onChanged: widget.impressionEnCours
-                                ? null
-                                : (value) => _modifierSelection(
-                                    produit,
-                                    value == true,
-                                  ),
-                          ),
+                        Checkbox(
+                          key: ValueKey('select-${produit.code}'),
+                          value: selection.contains(produit.code),
+                          onChanged: widget.impressionEnCours
+                              ? null
+                              : (value) =>
+                                    _modifierSelection(produit, value == true),
+                        ),
                         ArticleImage(
                           chemin: produit.imageUrl,
                           code: produit.code,
@@ -1335,6 +1513,12 @@ class _CatalogueReimpressionEtiquettesState
                       ],
                     ),
                   ),
+                  onTap: widget.impressionEnCours
+                      ? null
+                      : () => _modifierSelection(
+                          produit,
+                          !selection.contains(produit.code),
+                        ),
                   title: Text(produit.nom),
                   subtitle: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -1348,15 +1532,17 @@ class _CatalogueReimpressionEtiquettesState
                       ),
                     ],
                   ),
-                  trailing: IconButton(
-                    tooltip: widget.proprietaire
-                        ? 'Affecter l’impression'
-                        : 'Demander l’impression',
-                    onPressed: widget.impressionEnCours
-                        ? null
-                        : () => widget.onDemander(produit),
-                    icon: const Icon(Icons.send_outlined),
-                  ),
+                  trailing: widget.proprietaire || widget.onDemanderLot == null
+                      ? IconButton(
+                          tooltip: widget.proprietaire
+                              ? 'Affecter l’impression'
+                              : 'Demander l’impression',
+                          onPressed: widget.impressionEnCours
+                              ? null
+                              : () => widget.onDemander(produit),
+                          icon: const Icon(Icons.send_outlined),
+                        )
+                      : null,
                 ),
               );
             },
@@ -1454,7 +1640,8 @@ class _CatalogueReimpressionEtiquettesState
                                   onTap: widget.impressionEnCours
                                       ? null
                                       : () {
-                                          if (!widget.proprietaire) {
+                                          if (!widget.proprietaire &&
+                                              widget.onDemanderLot == null) {
                                             widget.onDemander(produit);
                                           } else if (estSelectionne) {
                                             setState(
@@ -1531,24 +1718,26 @@ class _CatalogueReimpressionEtiquettesState
                                           onPressed: widget.impressionEnCours
                                               ? null
                                               : () {
-                                                  if (widget.proprietaire) {
+                                                  if (!widget.proprietaire &&
+                                                      widget.onDemanderLot ==
+                                                          null) {
+                                                    widget.onDemander(produit);
+                                                  } else {
                                                     _modifierSelection(
                                                       produit,
                                                       !estSelectionne,
                                                     );
-                                                  } else {
-                                                    widget.onDemander(produit);
                                                   }
                                                 },
                                           icon: Icon(
-                                            widget.proprietaire &&
-                                                    estSelectionne
+                                            estSelectionne
                                                 ? Icons.check
                                                 : Icons.add,
                                             size: 17,
                                           ),
                                           label: Text(
-                                            !widget.proprietaire
+                                            !widget.proprietaire &&
+                                                    widget.onDemanderLot == null
                                                 ? 'Demander'
                                                 : estSelectionne
                                                 ? 'Ajouté'
@@ -1557,9 +1746,7 @@ class _CatalogueReimpressionEtiquettesState
                                           style: OutlinedButton.styleFrom(
                                             foregroundColor: accent,
                                             side: BorderSide(
-                                              color:
-                                                  widget.proprietaire &&
-                                                      estSelectionne
+                                              color: estSelectionne
                                                   ? accent
                                                   : const Color(0xFF94A3B8),
                                             ),
@@ -1589,7 +1776,9 @@ class _CatalogueReimpressionEtiquettesState
   }
 
   Widget _panneauFileImpression(List<Produit> selectionnes) {
-    if (!widget.proprietaire) return _panneauDemandesGestionnaire();
+    if (!widget.proprietaire) {
+      return _panneauDemandesGestionnaire(selectionnes);
+    }
     const accent = Color(0xFF1B4332);
     final nombreEtiquettes = _nombreEtiquettes(selectionnes);
     final produitApercu = selectionnes.cast<Produit?>().firstWhere(
@@ -1897,6 +2086,17 @@ class _CatalogueReimpressionEtiquettesState
               style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 7),
+            if (selectionnes.isNotEmpty) ...[
+              OutlinedButton.icon(
+                key: const ValueKey('assign-selected'),
+                onPressed: widget.impressionEnCours
+                    ? null
+                    : () => _envoyerSelection(selectionnes),
+                icon: const Icon(Icons.send_outlined, size: 18),
+                label: Text('Affecter le lot (${selectionnes.length})'),
+              ),
+              const SizedBox(height: 6),
+            ],
             FilledButton.icon(
               key: const ValueKey('print-selected'),
               onPressed: widget.impressionEnCours || nombreEtiquettes == 0
@@ -1918,7 +2118,7 @@ class _CatalogueReimpressionEtiquettesState
     );
   }
 
-  Widget _panneauDemandesGestionnaire() {
+  Widget _panneauDemandesGestionnaire(List<Produit> selectionnes) {
     const accent = Color(0xFF1B4332);
     final demandes = widget.demandesAImprimer;
     final demandeApercu = demandes.cast<Map<String, dynamic>?>().firstWhere(
@@ -1940,6 +2140,32 @@ class _CatalogueReimpressionEtiquettesState
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (selectionnes.isNotEmpty) ...[
+              Text(
+                'SÉLECTION À DEMANDER (${selectionnes.length})',
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 5),
+              Text(
+                selectionnes.map((produit) => produit.nom).join(' · '),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 8),
+              FilledButton.icon(
+                key: const ValueKey('request-selected'),
+                onPressed: widget.impressionEnCours
+                    ? null
+                    : () => _envoyerSelection(selectionnes),
+                icon: const Icon(Icons.send_outlined, size: 18),
+                label: Text('Envoyer au propriétaire (${selectionnes.length})'),
+              ),
+              const Divider(height: 22),
+            ],
             Text(
               'DEMANDES À IMPRIMER (${demandes.length})',
               style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w800),

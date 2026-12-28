@@ -1498,6 +1498,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     CadreNavigation.fermerMenu(context, dansCadre: _dansCadre);
     switch (entree) {
       case 'Tableau de bord':
+      case 'Tableau de bord commerce':
         if (_dansCadre && ModalRoute.of(context)?.isCurrent == false) {
           await Navigator.push(
             context,
@@ -2653,8 +2654,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-              entree('Tableau de bord', Icons.dashboard),
               _enteteSectionMenu('COMMERCE'),
+              entree('Tableau de bord commerce', Icons.dashboard),
               entree('Articles & stock', Icons.inventory),
               entree('Imports en attente', Icons.pending_actions),
               entree('Simulation d\'objectif', Icons.track_changes),
@@ -2861,12 +2862,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
+              _enteteSectionMenu('COMMERCE'),
               ListTile(
                 leading: const Icon(Icons.dashboard),
-                title: const Text('Tableau de bord'),
-                onTap: () => ouvrirMenuAdmin('Tableau de bord'),
+                title: const Text('Tableau de bord commerce'),
+                onTap: () => ouvrirMenuAdmin('Tableau de bord commerce'),
               ),
-              _enteteSectionMenu('COMMERCE'),
               PopupMenuButton(
                 onSelected: (value) => ouvrirMenuAdmin(value),
                 itemBuilder: (BuildContext context) => [

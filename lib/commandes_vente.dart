@@ -8457,11 +8457,15 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
     }
   }
 
-  Future<void> _envoyerRecuClient() async {
+  Future<void> _envoyerRecuClient({bool copier = false}) async {
     if (!_recuEnvoyable || _contactEnCours) return;
     setState(() => _contactEnCours = true);
     try {
-      await envoyerRecuClient(context, widget.commande['id'].toString());
+      await envoyerRecuClient(
+        context,
+        widget.commande['id'].toString(),
+        copier: copier,
+      );
     } finally {
       if (mounted) setState(() => _contactEnCours = false);
     }
@@ -8469,15 +8473,27 @@ class _DetailCommandeVentePageState extends State<DetailCommandeVentePage> {
 
   Widget _lienRecuClient() => _administrateur
       ? const SizedBox.shrink()
-      : TextButton.icon(
-          onPressed: _contactEnCours || !_recuEnvoyable
-              ? null
-              : _envoyerRecuClient,
-          icon: const Icon(Icons.send_outlined, size: 16),
-          label: const Text(
-            'Envoyer le reçu au client',
-            style: TextStyle(decoration: TextDecoration.underline),
-          ),
+      : Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            TextButton.icon(
+              onPressed: _contactEnCours || !_recuEnvoyable
+                  ? null
+                  : _envoyerRecuClient,
+              icon: const Icon(Icons.send_outlined, size: 16),
+              label: const Text(
+                'Envoyer le reçu au client',
+                style: TextStyle(decoration: TextDecoration.underline),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.copy_outlined, size: 18),
+              tooltip: 'Copier le lien du reçu',
+              onPressed: _contactEnCours || !_recuEnvoyable
+                  ? null
+                  : () => _envoyerRecuClient(copier: true),
+            ),
+          ],
         );
 
   Future<void> _chargerDemandeContact() async {

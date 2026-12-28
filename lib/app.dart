@@ -1,3 +1,4 @@
+import 'navigation_modules.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -23,6 +24,7 @@ import 'notification_service.dart';
 import 'navigation_notifications.dart';
 import 'liens_partage.dart';
 import 'reception_collaborative.dart';
+import 'inactivity_guard.dart';
 import 'recu_public.dart';
 import 'catalogue_public_editor.dart';
 import 'affiliation_public.dart';
@@ -151,7 +153,7 @@ Future<void> actualiserCaNet() async {
 }
 
 Widget pagePourRole(String role, {Employe? employe}) {
-  if (employe?.lectureSeule == true) {
+  if (employe?.lectureSeule == true && employe?.commerce != false) {
     return ConsultationSansGroupePage(employe: employe!);
   }
   if (role == 'PROPRIETAIRE' ||
@@ -162,7 +164,7 @@ Widget pagePourRole(String role, {Employe? employe}) {
       'GESTIONNAIRE' => (vertC, 'Menu gestionnaire'),
       _ => (bleuNuit, 'Menu administrateur'),
     };
-    return Builder(
+    final cadre = Builder(
       builder: (context) => CadreNavigation(
         barre: AppBar(
           backgroundColor: couleur,
@@ -198,6 +200,9 @@ Widget pagePourRole(String role, {Employe? employe}) {
         ),
       ),
     );
+    return employe != null && role != 'ADMINISTRATEUR'
+        ? NavigationModules(employe: employe, commerce: cadre)
+        : cadre;
   }
   return NavigationNotifications(
     role: role,
@@ -405,6 +410,21 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
     super.dispose();
   }
 
+  void _retourConnexionApresInactivite() {
+    Donnees.produits = [];
+    Donnees.ventesJour = [];
+    Donnees.depenses = [];
+    Donnees.approvisionnements = [];
+    Donnees.caMois = [];
+    Donnees.mouvementsCa = [];
+    GestionEmployes.liste = [];
+    Donnees.vendeuseActive = '';
+    _navigatorKey.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const MobileStyleWelcomePage()),
+      (_) => false,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -419,7 +439,11 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
         appBarTheme: themeBarrePage,
       ),
       builder: (context, child) {
-        final contenu = cadreApplication(context, child);
+        final contenucadre = InactivityGuard(
+          onTimeout: _retourConnexionApresInactivite,
+          child: cadreApplication(context, child),
+        );
+        final contenu = contenucadre;
         if (!_proposerInstallationApk) return contenu;
         return Stack(
           fit: StackFit.expand,
@@ -557,7 +581,15 @@ class _DivinaEntryPageState extends State<DivinaEntryPage> {
         }
         return;
       }
-      if (employe.lectureSeule) {
+      if (!employe.commerce) {
+        Donnees.produits = [];
+        GestionEmployes.liste = [];
+        Donnees.ventesJour = [];
+        Donnees.caMois = [];
+        Donnees.mouvementsCa = [];
+        Donnees.depenses = [];
+        Donnees.approvisionnements = [];
+      } else if (employe.lectureSeule) {
         await chargerDonneesLectureSeule();
       } else {
         await chargerDonneesDivina(role);
@@ -946,7 +978,8 @@ class _PasswordSetupPageState extends State<PasswordSetupPage> {
         role: widget.employe.role,
         service: BiometricLoginService(),
       );
-      await chargerDonneesDivina(widget.employe.role);
+      if (widget.employe.commerce)
+        await chargerDonneesDivina(widget.employe.role);
       Donnees.vendeuseActive = widget.employe.prenom;
       if (mounted) {
         Navigator.pushReplacement(
@@ -1241,7 +1274,15 @@ class _MobileStyleWelcomePageState extends State<MobileStyleWelcomePage> {
         role: roleEmploye,
         service: biometrie,
       );
-      if (employe.lectureSeule) {
+      if (!employe.commerce) {
+        Donnees.produits = [];
+        GestionEmployes.liste = [];
+        Donnees.ventesJour = [];
+        Donnees.caMois = [];
+        Donnees.mouvementsCa = [];
+        Donnees.depenses = [];
+        Donnees.approvisionnements = [];
+      } else if (employe.lectureSeule) {
         await chargerDonneesLectureSeule();
       } else {
         await chargerDonneesDivina(roleEmploye);
@@ -1661,6 +1702,7 @@ class Employe {
   bool actif;
   bool authentifie;
   String? groupeId;
+  bool commerce;
   bool lectureSeule;
   Employe({
     required this.id,
@@ -1672,6 +1714,7 @@ class Employe {
     required this.dateEntree,
     this.authentifie = true,
     this.groupeId,
+    this.commerce = true,
     this.lectureSeule = false,
   });
 }

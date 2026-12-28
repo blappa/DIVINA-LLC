@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -6,11 +7,9 @@ import 'package:flutter/material.dart';
 import 'app.dart';
 import 'articles_stock.dart';
 import 'cadre_navigation.dart';
-import 'commandes_vente.dart';
-import 'demandes_publicitaires.dart';
 import 'messages_erreur.dart';
 import 'notifications_demandes_code_barres.dart';
-import 'notifications_employes.dart';
+import 'notification_service.dart';
 import 'supabase_service.dart';
 
 /// Cloche de la barre de profil : demandes de code-barres non lues.
@@ -32,6 +31,10 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
   List<Map<String, dynamic>> _notifications = [];
   List<Map<String, dynamic>> _demandesPublicitaires = [];
   List<Map<String, dynamic>> _notificationsVente = [];
+  List<Map<String, dynamic>> _notificationsDepenses = [];
+  List<Map<String, dynamic>> _notificationsApprovisionnement = [];
+  List<Map<String, dynamic>> _notificationsLivraison = [];
+  List<Map<String, dynamic>> _notificationsImmobilier = [];
   Map<String, dynamic>? _selection;
   Timer? _timer;
   bool _erreur = false;
@@ -45,7 +48,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
   @override
   void initState() {
     super.initState();
-    unawaited(_charger());
+    unawaited(_charger(inclureImmobilier: true));
     _timer = Timer.periodic(
       const Duration(seconds: 30),
       (_) => unawaited(_charger()),
@@ -58,7 +61,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
     super.dispose();
   }
 
-  Future<void> _charger() async {
+  Future<void> _charger({bool inclureImmobilier = false}) async {
     try {
       _demandesPublicitaires = await Supa.getNotificationsDemandesPublicitaires(
         nonLues: true,
@@ -71,6 +74,66 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
           await Supa.getNotificationsCommandesVenteNonNotifiees();
     } catch (error) {
       debugPrint('Alertes de commandes indisponibles : $error');
+    }
+    try {
+      _notificationsDepenses = await Supa.getNotificationsDepenses();
+    } catch (error) {
+      debugPrint('Alertes de dépenses indisponibles : $error');
+    }
+    try {
+      _notificationsApprovisionnement =
+          await Supa.getNotificationsApprovisionnement();
+    } catch (error) {
+      debugPrint('Alertes de réapprovisionnement indisponibles : $error');
+    }
+    try {
+      _notificationsLivraison = await Supa.getNotificationsLivraisons();
+    } catch (error) {
+      debugPrint('Alertes de livraison indisponibles : $error');
+    }
+    if (inclureImmobilier) {
+      try {
+        final proprietaires =
+            await Supa.getImmobilierProprietairesAccessibles();
+        final listesLocataires = await Future.wait(
+          proprietaires.map(
+            (proprietaire) => Supa.getImmobilierLocataires(
+              proprietaire['proprietaire_id'].toString(),
+            ),
+          ),
+        );
+        final locataires = listesLocataires
+            .expand((lignes) => lignes)
+            .where((locataire) => locataire['archive'] != true)
+            .toList();
+        final notificationsParLocataire = await Future.wait(
+          locataires.map((locataire) async {
+            final notifications =
+                await Supa.getNotificationsImmobilierLocataire(
+                  locataire['id'].toString(),
+                );
+            return notifications
+                .where((notification) => notification['lue_le'] == null)
+                .map(
+                  (notification) => {
+                    ...notification,
+                    'locataire_nom':
+                        '${locataire['prenom'] ?? ''} ${locataire['nom'] ?? ''}'
+                            .trim(),
+                  },
+                );
+          }),
+        );
+        final notificationsUniques = <String, Map<String, dynamic>>{};
+        for (final notification in notificationsParLocataire.expand(
+          (lignes) => lignes,
+        )) {
+          notificationsUniques[notification['id'].toString()] = notification;
+        }
+        _notificationsImmobilier = notificationsUniques.values.toList();
+      } catch (error) {
+        debugPrint('Alertes immobilières indisponibles : $error');
+      }
     }
     try {
       final notifications = await Supa.getNotificationsDemandesCodeBarres();
@@ -96,7 +159,11 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
   List<Map<String, dynamic>> get _nonLues =>
       _notifications.where((n) => n['lue_le'] == null).toList()
         ..addAll(_demandesPublicitaires)
-        ..addAll(_notificationsVente);
+        ..addAll(_notificationsVente)
+        ..addAll(_notificationsDepenses)
+        ..addAll(_notificationsApprovisionnement)
+        ..addAll(_notificationsLivraison)
+        ..addAll(_notificationsImmobilier);
 
   int get _articlesStockBas =>
       Donnees.produits.where((p) => p.stock < 5).length;
@@ -170,7 +237,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
       _selection = null;
     });
     _portail.show();
-    unawaited(_charger());
+    unawaited(_charger(inclureImmobilier: true));
   }
 
   void _fermer() {
@@ -194,6 +261,35 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
     _fermer();
     await CadreNavigation.ouvrirPage<void>(context, page);
     if (mounted) await _charger();
+  }
+
+  Future<void> _ouvrirElementAlerte({
+    required String type,
+    required String id,
+    required Future<void> Function() marquerLue,
+    Map<String, Object?> supplement = const {},
+  }) async {
+    try {
+      await marquerLue();
+      if (!mounted) return;
+      if (supplement['notification_id'] != null) {
+        _notificationsImmobilier.removeWhere(
+          (notification) =>
+              notification['id'].toString() ==
+              supplement['notification_id'].toString(),
+        );
+      }
+      _fermer();
+      NotificationService.ouvrirDepuisNotification(
+        jsonEncode({'type': type, 'id': id, ...supplement}),
+      );
+      await _charger();
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Ouverture impossible : ${texteErreur(error)}')),
+      );
+    }
   }
 
   Future<void> _selectionner(Map<String, dynamic> notification) async {
@@ -373,6 +469,163 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
     ),
   );
 
+  Widget _ligneAlerte({
+    required IconData icone,
+    required String titre,
+    String? detail,
+    required Future<void> Function() ouvrir,
+    Color couleur = bleuNuit,
+  }) => ListTile(
+    dense: true,
+    visualDensity: VisualDensity.compact,
+    leading: Icon(icone, color: couleur),
+    title: Text(titre, maxLines: 2, overflow: TextOverflow.ellipsis),
+    subtitle: detail == null || detail.isEmpty
+        ? null
+        : Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis),
+    trailing: const Icon(Icons.chevron_right),
+    onTap: () => unawaited(ouvrir()),
+  );
+
+  Widget _contenuAlertes() {
+    final codeBarres = _lignesFenetre;
+    final aucuneAlerte =
+        _demandesPublicitaires.isEmpty &&
+        _notificationsVente.isEmpty &&
+        _notificationsDepenses.isEmpty &&
+        _notificationsApprovisionnement.isEmpty &&
+        _notificationsLivraison.isEmpty &&
+        _notificationsImmobilier.isEmpty &&
+        _articlesStockBas == 0 &&
+        codeBarres.isEmpty;
+    if (aucuneAlerte)
+      return const Center(child: Text('Aucune nouvelle alerte'));
+
+    return ListView(
+      padding: const EdgeInsets.all(8),
+      children: [
+        if (_articlesStockBas > 0)
+          _ligneAlerte(
+            icone: Icons.inventory_2_outlined,
+            couleur: Colors.deepOrange,
+            titre: 'Rupture ou stock faible',
+            detail: '$_articlesStockBas article(s) à surveiller',
+            ouvrir: () => _ouvrirPageAlerte(
+              ArticlesStockPage(role: widget.role, stockBasInitial: true),
+            ),
+          ),
+        for (final notification in _demandesPublicitaires)
+          _ligneAlerte(
+            icone: Icons.shopping_bag_outlined,
+            titre: notification['message']?.toString() ?? 'Commande client',
+            detail: 'Demande client',
+            ouvrir: () => _ouvrirElementAlerte(
+              type: 'demande_publicite',
+              id: notification['id'].toString(),
+              marquerLue: () => Supa.lireNotificationDemandePublicitaire(
+                notification['id'].toString(),
+              ),
+            ),
+          ),
+        for (final notification in _notificationsVente)
+          _ligneAlerte(
+            icone: Icons.receipt_long_outlined,
+            titre: notification['message']?.toString() ?? 'Commande de vente',
+            detail: 'Commande de vente',
+            ouvrir: () => _ouvrirElementAlerte(
+              type: 'commande',
+              id: notification['commande_vente_id'].toString(),
+              marquerLue: () => Supa.marquerNotificationCommandeVente(
+                notification['id'].toString(),
+              ),
+            ),
+          ),
+        for (final notification in _notificationsDepenses)
+          _ligneAlerte(
+            icone: Icons.payments_outlined,
+            titre: notification['message']?.toString() ?? 'Dépense à traiter',
+            detail: 'Dépense',
+            ouvrir: () => _ouvrirElementAlerte(
+              type: 'depense',
+              id: notification['depense_id'].toString(),
+              marquerLue: () => Supa.marquerNotificationDepense(
+                notification['id'].toString(),
+              ),
+            ),
+          ),
+        for (final notification in _notificationsApprovisionnement)
+          _ligneAlerte(
+            icone: Icons.inventory_outlined,
+            titre: notification['message']?.toString() ?? 'Réapprovisionnement',
+            detail: 'Demande de réapprovisionnement',
+            ouvrir: () => _ouvrirElementAlerte(
+              type: 'approvisionnement',
+              id: notification['demande_id'].toString(),
+              marquerLue: () => Supa.marquerNotificationApprovisionnement(
+                notification['id'].toString(),
+              ),
+            ),
+          ),
+        for (final notification in _notificationsLivraison)
+          _ligneAlerte(
+            icone: Icons.local_shipping_outlined,
+            titre: notification['message']?.toString() ?? 'Livraison',
+            detail: 'Commande à livrer',
+            ouvrir: () => _ouvrirElementAlerte(
+              type: 'livraison',
+              id: notification['commande_id'].toString(),
+              marquerLue: () => Supa.marquerNotificationLivraison(
+                notification['id'].toString(),
+              ),
+            ),
+          ),
+        for (final notification in _notificationsImmobilier)
+          _ligneAlerte(
+            icone: Icons.apartment_outlined,
+            titre: notification['titre']?.toString() ?? 'Rappel immobilier',
+            detail:
+                '${notification['locataire_nom']} · '
+                '${notification['message']} · ${notification['date_cible']}',
+            ouvrir: () => _ouvrirElementAlerte(
+              type: 'immobilier_locataire',
+              id: notification['locataire_id'].toString(),
+              supplement: {'notification_id': notification['id'].toString()},
+              marquerLue: () => Supa.marquerNotificationImmobilierLue(
+                notification['id'].toString(),
+              ),
+            ),
+          ),
+        for (final notification in codeBarres)
+          ListTile(
+            dense: true,
+            visualDensity: VisualDensity.compact,
+            selected: notification['id'] == _selection?['id'],
+            selectedTileColor: const Color(0xFFEAF0F8),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+            leading: const Icon(Icons.qr_code_2, color: bleuNuit),
+            title: Text(
+              notification['produit']?.toString() ?? 'Article',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            subtitle: Text(
+              'Code-barres · ${notification['demandeur_nom']} · '
+              '${_statut(notification['statut'])}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _lectureEnCours == null
+                ? () => unawaited(_selectionner(notification))
+                : null,
+          ),
+      ],
+    );
+  }
+
   Widget _fenetrePrincipale(double largeur, double hauteur) => SizedBox(
     width: largeur,
     height: hauteur,
@@ -386,183 +639,18 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
             icon: const Icon(Icons.refresh, size: 18),
             label: const Text('Alertes indisponibles — réessayer'),
           ),
-        Expanded(
-          child: _lignesFenetre.isEmpty
-              ? (_demandesPublicitaires.isEmpty &&
-                        _notificationsVente.isEmpty &&
-                        _articlesStockBas == 0
-                    ? const Center(child: Text('Aucune nouvelle alerte'))
-                    : ListView(
-                        padding: const EdgeInsets.all(8),
-                        children: [
-                          if (_demandesPublicitaires.isNotEmpty)
-                            ListTile(
-                              dense: true,
-                              leading: const Icon(
-                                Icons.shopping_bag_outlined,
-                                color: bleuNuit,
-                              ),
-                              title: const Text('Commandes de clients'),
-                              subtitle: Text(
-                                '${_demandesPublicitaires.length} nouvelle(s) demande(s)',
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => unawaited(
-                                _ouvrirPageAlerte(
-                                  const NotificationsDemandesPublicitairesPage(),
-                                ),
-                              ),
-                            ),
-                          if (_notificationsVente.isNotEmpty)
-                            ListTile(
-                              dense: true,
-                              leading: const Icon(
-                                Icons.receipt_long_outlined,
-                                color: bleuNuit,
-                              ),
-                              title: const Text('Commandes de vente'),
-                              subtitle: Text(
-                                '${_notificationsVente.length} notification(s)',
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => unawaited(
-                                _ouvrirPageAlerte(
-                                  CommandesVentePage(role: widget.role),
-                                ),
-                              ),
-                            ),
-                          if (_articlesStockBas > 0)
-                            ListTile(
-                              dense: true,
-                              leading: const Icon(
-                                Icons.inventory_2_outlined,
-                                color: Colors.deepOrange,
-                              ),
-                              title: const Text('Rupture ou stock faible'),
-                              subtitle: Text(
-                                '${_articlesStockBas} article(s) à surveiller',
-                              ),
-                              trailing: const Icon(Icons.chevron_right),
-                              onTap: () => unawaited(
-                                _ouvrirPageAlerte(
-                                  ArticlesStockPage(role: widget.role),
-                                ),
-                              ),
-                            ),
-                          ListTile(
-                            dense: true,
-                            leading: const Icon(
-                              Icons.notifications_none,
-                              color: bleuNuit,
-                            ),
-                            title: const Text('Autres notifications'),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: () => unawaited(
-                              _ouvrirPageAlerte(
-                                NotificationsEmployePage(role: widget.role),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ))
-              : ListView(
-                  padding: const EdgeInsets.all(8),
-                  children: [
-                    if (_demandesPublicitaires.isNotEmpty)
-                      ListTile(
-                        dense: true,
-                        leading: const Icon(
-                          Icons.shopping_bag_outlined,
-                          color: bleuNuit,
-                        ),
-                        title: const Text('Commandes de clients'),
-                        subtitle: Text(
-                          '${_demandesPublicitaires.length} nouvelle(s) demande(s)',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => unawaited(
-                          _ouvrirPageAlerte(
-                            const NotificationsDemandesPublicitairesPage(),
-                          ),
-                        ),
-                      ),
-                    if (_notificationsVente.isNotEmpty)
-                      ListTile(
-                        dense: true,
-                        leading: const Icon(
-                          Icons.receipt_long_outlined,
-                          color: bleuNuit,
-                        ),
-                        title: const Text('Commandes de vente'),
-                        subtitle: Text(
-                          '${_notificationsVente.length} notification(s)',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => unawaited(
-                          _ouvrirPageAlerte(
-                            CommandesVentePage(role: widget.role),
-                          ),
-                        ),
-                      ),
-                    if (_articlesStockBas > 0)
-                      ListTile(
-                        dense: true,
-                        leading: const Icon(
-                          Icons.inventory_2_outlined,
-                          color: Colors.deepOrange,
-                        ),
-                        title: const Text('Rupture ou stock faible'),
-                        subtitle: Text(
-                          '${_articlesStockBas} article(s) à surveiller',
-                        ),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => unawaited(
-                          _ouvrirPageAlerte(
-                            ArticlesStockPage(role: widget.role),
-                          ),
-                        ),
-                      ),
-                    for (final notification in _lignesFenetre)
-                      ListTile(
-                        dense: true,
-                        visualDensity: VisualDensity.compact,
-                        selected: notification['id'] == _selection?['id'],
-                        selectedTileColor: const Color(0xFFEAF0F8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        leading: const Icon(Icons.qr_code_2, color: bleuNuit),
-                        title: Text(
-                          notification['produit']?.toString() ?? 'Article',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontWeight: FontWeight.w700),
-                        ),
-                        subtitle: Text(
-                          'Code-barres · ${notification['demandeur_nom']} · '
-                          '${_statut(notification['statut'])}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        onTap: _lectureEnCours == null
-                            ? () => unawaited(_selectionner(notification))
-                            : null,
-                      ),
-                  ],
-                ),
-        ),
+        Expanded(child: _contenuAlertes()),
         const Divider(height: 1, color: Color(0xFFE5E7EB)),
         SizedBox(
           width: largeur,
           child: TextButton(
             onPressed: () => unawaited(_ouvrir(null)),
-            child: const Text('Voir toutes les demandes'),
+            child: const Text('Voir toutes les demandes de code-barres'),
           ),
         ),
       ],
     ),
   );
-
   Widget _detail(String titre, Object? valeur) => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: Column(

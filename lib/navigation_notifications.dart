@@ -15,6 +15,7 @@ import 'notification_service.dart';
 import 'push_service.dart';
 import 'notifications_employes.dart';
 import 'notifications_demandes_code_barres.dart';
+import 'immobilier.dart';
 import 'reimpression_etiquettes.dart';
 import 'simulation_objectif.dart';
 import 'supabase_service.dart';
@@ -280,6 +281,13 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
         destination = DepensesJourPage(
           role: widget.role,
           depenseInitialeId: id,
+        );
+      } else if (type == 'immobilier_locataire') {
+        destination = ImmobilierPage(
+          role: widget.role,
+          section: 'Locataires',
+          locataireInitialId: id,
+          notificationInitialeId: donnees['notification_id']?.toString(),
         );
       } else if (type == 'approvisionnement') {
         if (widget.role != 'PROPRIETAIRE' && widget.role != 'GESTIONNAIRE') {

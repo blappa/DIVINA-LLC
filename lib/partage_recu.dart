@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -6,11 +7,22 @@ import 'messages_erreur.dart';
 import 'supabase_service.dart';
 import 'whatsapp.dart';
 
-Future<void> envoyerRecuClient(BuildContext context, String commandeId) async {
+Future<void> envoyerRecuClient(
+  BuildContext context,
+  String commandeId, {
+  bool copier = false,
+}) async {
   final messenger = ScaffoldMessenger.of(context);
   try {
     final donnees = await Supa.preparerRecuPublic(commandeId);
     final lien = lienRecuPublic(donnees['jeton'] as String);
+    if (copier) {
+      await Clipboard.setData(ClipboardData(text: lien.toString()));
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Lien du reçu copié.')),
+      );
+      return;
+    }
     final whatsapp = lienWhatsApp(
       donnees['telephone'] as String,
       message:

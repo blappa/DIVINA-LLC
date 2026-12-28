@@ -31,6 +31,7 @@ class ArticlesStockPage extends StatefulWidget {
     this.onImportProducts,
     this.onEditArticle,
     this.codeInitial,
+    this.stockBasInitial = false,
   });
 
   final String role;
@@ -40,6 +41,7 @@ class ArticlesStockPage extends StatefulWidget {
 
   /// Article à afficher à l'ouverture, depuis une notification.
   final String? codeInitial;
+  final bool stockBasInitial;
 
   @override
   State<ArticlesStockPage> createState() => _ArticlesStockPageState();
@@ -198,6 +200,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
   String? _codeRechercheExacte;
   String? _fournisseurId;
   bool _stockVide = false;
+  late bool _stockBas = widget.stockBasInitial;
   bool _sansPhoto = false;
   bool _sansPrixVente = false;
   DateTimeRange? _dates;
@@ -251,6 +254,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     if (infos == null) {
       return produits.where((produit) {
         if (_stockVide && produit.stock != 0) return false;
+        if (_stockBas && produit.stock >= 5) return false;
         if (_sansPrixVente && (produit.prixVente ?? 0) > 0) return false;
         return true;
       }).toList();
@@ -263,6 +267,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
       if (_fournisseurId != null && info.fournisseurId != _fournisseurId)
         return false;
       if (_stockVide && produit.stock != 0) return false;
+      if (_stockBas && produit.stock >= 5) return false;
       if (_sansPrixVente && (produit.prixVente ?? 0) > 0) return false;
       if (_sansPhoto && info.nombrePhotos != 0) return false;
       if (_dates != null) {
@@ -458,9 +463,10 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     children: [
       ChoiceChip(
         label: const Text('Tous'),
-        selected: !_stockVide && !_sansPhoto,
+        selected: !_stockVide && !_stockBas && !_sansPhoto,
         onSelected: (_) => setState(() {
           _stockVide = false;
+          _stockBas = false;
           _sansPhoto = false;
         }),
         visualDensity: VisualDensity.compact,
@@ -470,6 +476,17 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
         selected: _stockVide && !_sansPhoto,
         onSelected: (_) => setState(() {
           _stockVide = !_stockVide || _sansPhoto;
+          _stockBas = false;
+          _sansPhoto = false;
+        }),
+        visualDensity: VisualDensity.compact,
+      ),
+      ChoiceChip(
+        label: const Text('Rupture ou stock faible'),
+        selected: _stockBas,
+        onSelected: (value) => setState(() {
+          _stockBas = value;
+          _stockVide = false;
           _sansPhoto = false;
         }),
         visualDensity: VisualDensity.compact,
@@ -481,6 +498,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
           setState(() {
             _sansPhoto = !_sansPhoto || _stockVide;
             _stockVide = false;
+            _stockBas = false;
           });
           if (_sansPhoto && _infos == null) unawaited(_chargerInfos());
         },
@@ -572,7 +590,20 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Stock vide'),
                       value: _stockVide,
-                      onChanged: (value) => setState(() => _stockVide = value),
+                      onChanged: (value) => setState(() {
+                        _stockVide = value;
+                        if (value) _stockBas = false;
+                      }),
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Rupture ou stock faible'),
+                      subtitle: const Text('Stock inférieur à 5'),
+                      value: _stockBas,
+                      onChanged: (value) => setState(() {
+                        _stockBas = value;
+                        if (value) _stockVide = false;
+                      }),
                     ),
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
@@ -702,6 +733,7 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                     onPressed: () => setState(() {
                       _fournisseurId = null;
                       _stockVide = false;
+                      _stockBas = false;
                       _sansPhoto = false;
                       _dates = null;
                       _prixMin.clear();

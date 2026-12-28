@@ -1,3 +1,4 @@
+import 'droits_modules.dart';
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
 
@@ -456,6 +457,14 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (widget.administrateur) ...[
+                        _sectionFormulaire(
+                          titre: 'Droits d’accès',
+                          icone: Icons.admin_panel_settings_outlined,
+                          enfants: const [DroitsModules()],
+                        ),
+                        const SizedBox(height: 16),
+                      ],
                       if (_erreur != null) ...[
                         Container(
                           padding: const EdgeInsets.all(12),
@@ -534,7 +543,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                             Text(
                               _moduleImmobilierActif
                                   ? 'Cochez les gestionnaires autorisés à ouvrir le menu Immobilier. Ils gardent les droits et restrictions propres à leur profil.'
-                                  : 'L’administrateur doit d’abord activer le module Immobilier pour votre profil. Vous pouvez préparer ici les accès de vos gestionnaires.',
+                                  : 'L’administrateur doit d’abord activer le module Immobilier pour votre profil. Vos gestionnaires conservent leurs accès existants.',
                               style: const TextStyle(
                                 color: Color(0xFF5B6472),
                                 fontSize: 12,
@@ -557,7 +566,8 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                                   contentPadding: EdgeInsets.zero,
                                   value: gestionnaire['actif'] == true,
                                   onChanged:
-                                      _gestionnaireImmobilierEnCours != null
+                                      !_moduleImmobilierActif ||
+                                          _gestionnaireImmobilierEnCours != null
                                       ? null
                                       : (actif) =>
                                             _changerAccesGestionnaireImmobilier(
