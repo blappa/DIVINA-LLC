@@ -19,7 +19,11 @@ import 'supabase_service.dart';
 
 Future<void> notifierNouveauxCodesBarres() async {
   final employe = await Supa.getEmployeConnecte();
-  if (employe != null) {
+  if (employe == null ||
+      !(await Supa.accesModulesAlertes(employe.role)).commerce) {
+    return;
+  }
+  {
     final demandes = await Supa.getDemandesReimpressionEtiquette();
     final lots = <String, List<Map<String, dynamic>>>{};
     for (final demande in demandes.where(
@@ -186,6 +190,11 @@ Future<void> verifierNotificationsTelephone() async {
     debugPrint('Échec de synchronisation des notifications : $error');
   }
   try {
+    final employe = await Supa.getEmployeConnecte();
+    if (employe == null ||
+        !(await Supa.accesModulesAlertes(employe.role)).immobilier) {
+      return;
+    }
     for (final action in await Supa.getNotificationsActionsImmobilier()) {
       final id = action['id'].toString();
       if (!await PushService.estCouvert(id, 'immobilier_action')) {

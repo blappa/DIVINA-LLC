@@ -45,6 +45,24 @@ const _emplacementsDepense = <String, String>{
 
 bool _profilLocataireEtenduSession = false;
 
+@visibleForTesting
+String statutSaisieFactureImmobiliere(int attendu, int recu) => recu <= 0
+    ? 'Ouvert'
+    : recu < attendu
+    ? 'Insuffisant'
+    : 'Payé';
+
+@visibleForTesting
+bool historiqueLocataireDefilable(
+  int notifications,
+  int contrats,
+  int paiements,
+) =>
+    notifications > 5 ||
+    contrats > 5 ||
+    paiements > 5 ||
+    notifications + contrats + paiements > 7;
+
 class ImmobilierPage extends StatefulWidget {
   const ImmobilierPage({
     super.key,
@@ -211,7 +229,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         _chargerPourProprietaires(Supa.getImmobilierPaiements),
         _chargerPourProprietaires(Supa.getImmobilierDepenses),
         if (_gestionnaire) Supa.getResumeImmobilierGestionnaire(),
-        if (_proprietaire) Supa.getActionsImmobilierEnAttente(),
+        if (_proprietaire || _administrateur)
+          Supa.getActionsImmobilierEnAttente(),
       ]);
       if (!mounted) return;
       var index = 5;
@@ -226,7 +245,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         _paiements = resultats[index++];
         _depenses = resultats[index++];
         if (_gestionnaire) _resumeGestionnaire = resultats[index++];
-        if (_proprietaire) {
+        if (_proprietaire || _administrateur) {
           _actionsEnAttente = List<Map<String, dynamic>>.from(resultats[index]);
         }
         _erreur = null;
@@ -362,32 +381,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       .toList();
 
   bool _locataireOccupeToujours(Map<String, dynamic> locataire) {
-    if (locataire['archive'] == true || locataire['date_sortie'] != null) {
-      return false;
-    }
-    final locataireId = locataire['id']?.toString();
-    if (locataireId == null || locataireId.isEmpty) return true;
-    final contrats =
-        _contrats
-            .where(
-              (contrat) =>
-                  contrat['locataire_id']?.toString() == locataireId &&
-                  contrat['archive'] != true,
-            )
-            .toList()
-          ..sort((a, b) {
-            final dateA = _date(a['date_debut']) ?? _date(a['created_at']);
-            final dateB = _date(b['date_debut']) ?? _date(b['created_at']);
-            return (dateA ?? DateTime(1900)).compareTo(dateB ?? DateTime(1900));
-          });
-    if (contrats.isEmpty) return true;
-    final dernierContrat = contrats.last;
-    final fin = _date(dernierContrat['date_fin']);
-    final now = heureCameroun(DateTime.now());
-    final today = DateTime(now.year, now.month, now.day);
-    return dernierContrat['statut'] != 'TERMINE' &&
-        (fin == null ||
-            !DateTime(fin.year, fin.month, fin.day).isBefore(today));
+    return locataire['archive'] != true && locataire['date_sortie'] == null;
   }
 
   String _statutLogementAffiche(Map<String, dynamic> logement) {
@@ -758,7 +752,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   icon: const Icon(Icons.build_outlined),
                   label: const Text('NOUVELLE DÉPENSE'),
                 ),
-              if (_proprietaire && _actionsEnAttente.isNotEmpty)
+              if ((_proprietaire || _administrateur) &&
+                  _actionsEnAttente.isNotEmpty)
                 FilledButton.icon(
                   onPressed: () =>
                       _ouvrirActionImmobilier(_actionsEnAttente.first),
@@ -769,7 +764,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           ),
         ),
         const SizedBox(height: 14),
-        if (_proprietaire && _actionsEnAttente.isNotEmpty) ...[
+        if ((_proprietaire || _administrateur) &&
+            _actionsEnAttente.isNotEmpty) ...[
           _panneauActionsEnAttente(),
           const SizedBox(height: 12),
         ],
@@ -1115,7 +1111,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }
 
   Future<void> _ouvrirActionImmobilier(Map<String, dynamic> action) async {
-    if (!_proprietaire) return;
+    if (!_proprietaire && !_administrateur) return;
     final motif = TextEditingController();
     var enCours = false;
     var traitee = false;
@@ -1219,6 +1215,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                           actionId: action['id'].toString(),
                           accepter: false,
                           motif: motif.text.trim(),
+                          modificationLocataire:
+                              action['type_action'] == 'LOCATAIRE_MODIFIER',
                         );
                         traitee = true;
                         if (dialogContext.mounted) Navigator.pop(dialogContext);
@@ -1261,6 +1259,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                           actionId: action['id'].toString(),
                           accepter: true,
                           montantRemboursementCaution: montant,
+                          modificationLocataire:
+                              action['type_action'] == 'LOCATAIRE_MODIFIER',
                         );
                         traitee = true;
                         if (dialogContext.mounted) Navigator.pop(dialogContext);
@@ -1325,8 +1325,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     };
     final libelleStatut = switch (status) {
       'RETARD' => '$retard j de retard',
-      'CLOTURE' => 'Clôturé',
-      'CONTRAT_EXPIRE' => 'Contrat expiré',
+      'CLOTURE' => 'Sans contrat · clôturé',
+      'CONTRAT_EXPIRE' => 'Sans contrat',
       'CONTRAT_A_VENIR' => 'Contrat à venir',
       'SANS_CONTRAT' => 'Sans contrat',
       _ => 'En règle',
@@ -1540,16 +1540,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     await _marquerNotificationVue(notification);
   }
 
-  bool _locataireModifiable(Map<String, dynamic> row) {
-    if (!_gestionnaire) return true;
-    final id = (row['id'] ?? row['locataire_id'])?.toString();
-    return !_contrats.any(
-      (contract) =>
-          contract['locataire_id']?.toString() == id &&
-          contract['archive'] != true &&
-          contract['confirme_par_proprietaire'] == true,
-    );
-  }
+  bool _locataireModifiable(Map<String, dynamic> row) => true;
 
   bool _locataireArchivageAutorise(Map<String, dynamic> row) {
     if (_administrateur) return true;
@@ -1590,6 +1581,30 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       text: row['whatsapp']?.toString() ?? '',
     );
     final email = TextEditingController(text: row['email']?.toString() ?? '');
+    final carte = TextEditingController(
+      text: row['numero_carte_identite']?.toString() ?? '',
+    );
+    final lieuCarte = TextEditingController(
+      text: row['lieu_delivrance_carte']?.toString() ?? '',
+    );
+    final travail = TextEditingController(
+      text: row['lieu_travail']?.toString() ?? '',
+    );
+    final fonction = TextEditingController(
+      text: row['fonction']?.toString() ?? '',
+    );
+    DateTime? dateCarte = _date(row['date_delivrance_carte']);
+    var logementId = row['logement_id']?.toString();
+    final logementsChoix = _logements
+        .where(
+          (unit) =>
+              unit['id']?.toString() == logementId ||
+              (_responsable(unit) == _responsable(row) &&
+                  _logementsDisponibles.any(
+                    (disponible) => disponible['id'] == unit['id'],
+                  )),
+        )
+        .toList();
     final deposit = TextEditingController(
       text: '${row['montant_caution'] ?? 0}',
     );
@@ -1612,6 +1627,28 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     Text(formError!, style: const TextStyle(color: Colors.red)),
                     const SizedBox(height: 8),
                   ],
+                  DropdownButtonFormField<String>(
+                    initialValue:
+                        logementsChoix.any(
+                          (unit) => unit['id']?.toString() == logementId,
+                        )
+                        ? logementId
+                        : null,
+                    decoration: const InputDecoration(labelText: 'Logement *'),
+                    items: [
+                      for (final unit in logementsChoix)
+                        DropdownMenuItem(
+                          value: unit['id'].toString(),
+                          child: Text(
+                            '${_nomImmeublePourUnit(unit)} · ${unit['reference']}',
+                          ),
+                        ),
+                    ],
+                    onChanged: saving
+                        ? null
+                        : (value) => refresh(() => logementId = value),
+                  ),
+                  const SizedBox(height: 10),
                   _champ(firstName, 'Prénom'),
                   const SizedBox(height: 10),
                   _champ(lastName, 'Nom'),
@@ -1621,6 +1658,35 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   _champ(whatsapp, 'WhatsApp'),
                   const SizedBox(height: 10),
                   _champ(email, 'E-mail'),
+                  const SizedBox(height: 10),
+                  _champ(carte, 'Numéro de carte d’identité *'),
+                  const SizedBox(height: 10),
+                  OutlinedButton.icon(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            final today = heureCameroun(DateTime.now());
+                            final date = await showDatePicker(
+                              context: dialogContext,
+                              initialDate: dateCarte ?? today,
+                              firstDate: DateTime(1900),
+                              lastDate: today,
+                            );
+                            if (date != null) refresh(() => dateCarte = date);
+                          },
+                    icon: const Icon(Icons.event_outlined),
+                    label: Text(
+                      dateCarte == null
+                          ? 'Date de délivrance de la carte *'
+                          : 'Délivrée le : ${_jour(dateCarte)}',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  _champ(lieuCarte, 'Lieu de délivrance *'),
+                  const SizedBox(height: 10),
+                  _champ(travail, 'Lieu de travail (facultatif)'),
+                  const SizedBox(height: 10),
+                  _champ(fonction, 'Fonction (facultatif)'),
                   if (!_gestionnaire) ...[
                     const SizedBox(height: 10),
                     _champ(deposit, 'Caution prévue (FCFA)', nombre: true),
@@ -1653,10 +1719,14 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   ? null
                   : () async {
                       if (firstName.text.trim().isEmpty ||
-                          lastName.text.trim().isEmpty) {
+                          lastName.text.trim().isEmpty ||
+                          logementId == null ||
+                          carte.text.trim().isEmpty ||
+                          dateCarte == null ||
+                          lieuCarte.text.trim().isEmpty) {
                         refresh(
                           () => formError =
-                              'Le prénom et le nom sont obligatoires.',
+                              'Renseignez le logement, le nom et les informations obligatoires de la carte d’identité.',
                         );
                         return;
                       }
@@ -1674,6 +1744,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                             telephone: phone.text,
                             whatsapp: whatsapp.text,
                             email: email.text,
+                            logementId: logementId!,
+                            numeroCarteIdentite: carte.text,
+                            dateDelivranceCarte: dateCarte!,
+                            lieuDelivranceCarte: lieuCarte.text,
+                            lieuTravail: travail.text,
+                            fonction: fonction.text,
                             montantCaution: _gestionnaire
                                 ? null
                                 : int.tryParse(
@@ -1717,6 +1793,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       phone,
       whatsapp,
       email,
+      carte,
+      lieuCarte,
+      travail,
+      fonction,
       deposit,
     ]) {
       controller.dispose();
@@ -2862,8 +2942,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                       dialogContext: dialogContext,
                     ),
                   contractRows(),
-                  const Divider(height: 12),
-                  paymentRows(),
+                  if (!_gestionnaire) ...[
+                    const Divider(height: 12),
+                    paymentRows(),
+                  ],
                 ],
               ),
               action: IconButton(
@@ -2910,12 +2992,20 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   : null,
             ),
           };
-          final Widget rightPanel = switch (ongletProfil) {
-            'Documents' => panel('Historique des paiements', paymentRows()),
-            'Contrats' => panel('Historique des paiements', paymentRows()),
-            'Paiements' => panel('Contrats', contractRows()),
-            _ => panel('Documents', documentRows()),
-          };
+          final Widget rightPanel = _gestionnaire
+              ? panel('Documents', documentRows())
+              : switch (ongletProfil) {
+                  'Documents' => panel(
+                    'Historique des paiements',
+                    paymentRows(),
+                  ),
+                  'Contrats' => panel(
+                    'Historique des paiements',
+                    paymentRows(),
+                  ),
+                  'Paiements' => panel('Contrats', contractRows()),
+                  _ => panel('Documents', documentRows()),
+                };
 
           return Dialog(
             insetPadding: EdgeInsets.symmetric(
@@ -3248,10 +3338,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 10),
                     child: Row(
                       children: [
-                        for (final tab in const [
+                        for (final tab in [
                           ('Historique', Icons.schedule),
                           ('Contrats', Icons.description_outlined),
-                          ('Paiements', Icons.payments_outlined),
+                          if (!_gestionnaire)
+                            ('Paiements', Icons.payments_outlined),
                           ('Documents', Icons.folder_outlined),
                         ])
                           Padding(
@@ -4023,8 +4114,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           notificationsPanel(),
           const Divider(height: 20),
           contractsPanel(),
-          const Divider(height: 20),
-          paymentsPanel(),
+          if (!_gestionnaire) ...[const Divider(height: 20), paymentsPanel()],
         ],
       ),
       'Contrats' => contractsPanel(),
@@ -4038,14 +4128,22 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       'Historique' =>
         _notificationsProfilLocataire.length +
             contracts.length +
-            payments.length,
+            (_gestionnaire ? 0 : payments.length),
       'Contrats' => contracts.length,
       'Paiements' => payments.length,
       'Factures et charges' => tenantBills.length,
       'Documents' => documents.length,
       _ => tenantDues.length,
     };
-    final Widget contenuOngletAvecDefilement = nombreEntreesOnglet > 6
+    final historiqueLong = historiqueLocataireDefilable(
+      _notificationsProfilLocataire.length,
+      contracts.length,
+      _gestionnaire ? 0 : payments.length,
+    );
+    final Widget contenuOngletAvecDefilement =
+        (_ongletProfilLocataire == 'Historique'
+            ? historiqueLong
+            : nombreEntreesOnglet > 6)
         ? SizedBox(
             height: compact ? 360 : 430,
             child: Scrollbar(
@@ -4103,19 +4201,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                       : null,
                   icon: const Icon(Icons.edit_outlined, size: 15),
                   label: const Text('Modifier le profil'),
-                ),
-              if (_locataireSelectionneId != null)
-                IconButton(
-                  tooltip: 'Imprimer l’historique en PDF',
-                  onPressed: () => _imprimerHistoriqueProfilLocataire(
-                    locataire,
-                    contracts: contracts,
-                    payments: payments,
-                    dues: tenantDues,
-                    bills: tenantBills,
-                    documents: documents,
-                  ),
-                  icon: const Icon(Icons.print_outlined, size: 18),
                 ),
               IconButton(
                 tooltip: 'Fermer le profil',
@@ -4286,11 +4371,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                for (final tab in const [
+                for (final tab in [
                   ('Historique', Icons.schedule),
                   ('Contrats', Icons.description_outlined),
-                  ('Échéances', Icons.event_outlined),
-                  ('Paiements', Icons.payments_outlined),
+                  if (!_gestionnaire) ('Échéances', Icons.event_outlined),
+                  if (!_gestionnaire) ('Paiements', Icons.payments_outlined),
                   ('Factures et charges', Icons.receipt_long_outlined),
                   ('Documents', Icons.folder_outlined),
                 ])
@@ -4338,7 +4423,25 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 : 'Historique du locataire',
             sousTitre: '',
             action:
-                _ongletProfilLocataire == 'Documents' && _peutModifierDossiers
+                const {
+                  'Historique',
+                  'Paiements',
+                  'Échéances',
+                }.contains(_ongletProfilLocataire)
+                ? IconButton(
+                    tooltip: 'Imprimer en PDF',
+                    onPressed: () => _imprimerHistoriqueProfilLocataire(
+                      locataire,
+                      contracts: contracts,
+                      payments: payments,
+                      dues: tenantDues,
+                      bills: tenantBills,
+                      documents: documents,
+                      onglet: _ongletProfilLocataire,
+                    ),
+                    icon: const Icon(Icons.print_outlined, size: 20),
+                  )
+                : _ongletProfilLocataire == 'Documents' && _peutModifierDossiers
                 ? FilledButton.icon(
                     onPressed: () async {
                       await _ajouterDocumentLocataire(locataire);
@@ -4363,7 +4466,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 : _ongletProfilLocataire == 'Contrats' &&
                       _peutCreerDossierLocatif &&
                       openBills.isEmpty &&
-                      contracts.isEmpty
+                      (contracts.isEmpty || locataire['date_sortie'] != null)
                 ? FilledButton.icon(
                     onPressed: () => _nouveauContrat(locataire),
                     icon: const Icon(Icons.add, size: 15),
@@ -5486,6 +5589,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       final end = _date(row['date_fin']);
       return row['archive'] != true &&
           row['locataire_id']?.toString() == tenantId &&
+          row['statut'] == 'ACTIF' &&
           end != null &&
           !DateTime(
             end.year,
@@ -5924,6 +6028,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     required List<Map<String, dynamic>> dues,
     required List<Map<String, dynamic>> bills,
     required List<Map<String, dynamic>> documents,
+    String onglet = 'Historique',
   }) async {
     final events =
         <({DateTime? date, String type, String details, String amount})>[];
@@ -5942,18 +6047,30 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       ));
     }
 
-    for (final contract in contracts) {
+    for (final contract
+        in onglet == 'Historique' ? contracts : <Map<String, dynamic>>[]) {
       addEvent(
         date: contract['date_debut'] ?? contract['created_at'],
         type: 'Contrat',
         details:
             '${_jour(contract['date_debut'])} au ${_jour(contract['date_fin'])} · statut ${contract['statut'] ?? '—'}',
-        amount:
-            'Attendu ${_montant(contract['montant_total_attendu'])} FCFA\n'
-            'Versé ${_montant(contract['montant_verse'])} FCFA · reste ${_montant(contract['montant_restant'])} FCFA',
+        amount: !_financeVisible
+            ? ''
+            : 'Attendu ${_montant(contract['montant_total_attendu'])} FCFA\n'
+                  'Versé ${_montant(contract['montant_verse'])} FCFA · reste ${_montant(contract['montant_restant'])} FCFA',
       );
+      if (contract['date_cloture'] != null) {
+        addEvent(
+          date: contract['date_cloture'],
+          type: 'Clôture',
+          details: _libelleStatutContrat(contract['statut']?.toString()),
+        );
+      }
     }
-    for (final payment in payments) {
+    for (final payment
+        in !_gestionnaire && (onglet == 'Historique' || onglet == 'Paiements')
+            ? payments
+            : <Map<String, dynamic>>[]) {
       final reference = payment['reference_transaction']?.toString().trim();
       addEvent(
         date: payment['date_paiement'] ?? payment['created_at'],
@@ -5964,37 +6081,29 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         amount: '${_montant(payment['montant'])} FCFA',
       );
     }
-    for (final due in dues) {
+    for (final due
+        in !_gestionnaire && onglet == 'Échéances'
+            ? dues
+            : <Map<String, dynamic>>[]) {
       addEvent(
         date: due['date_limite'] ?? due['created_at'],
         type: 'Échéance',
         details:
             '${due['libelle'] ?? 'Loyer'} · statut ${due['statut'] ?? '—'}',
-        amount:
-            'Attendu ${_montant(due['montant'])} FCFA · reste ${_montant(due['montant_restant'])} FCFA',
+        amount: !_financeVisible
+            ? ''
+            : 'Payé ${_montant(due['montant_paye'])} / ${_montant(due['montant_attendu'])} FCFA · reste ${_montant(due['montant_restant'])} FCFA',
       );
     }
-    for (final bill in bills) {
-      addEvent(
-        date: bill['date_limite'] ?? bill['created_at'],
-        type: 'Facture',
-        details:
-            '${bill['reference'] ?? ''} ${bill['libelle'] ?? 'Facture'} · statut ${bill['statut'] ?? '—'}',
-        amount:
-            'Attendu ${_montant(bill['montant'])} FCFA · versé ${_montant(bill['montant_paye'])} FCFA · reste ${_montant(bill['montant_restant'])} FCFA',
-      );
-    }
-    for (final document in documents) {
-      addEvent(
-        date: document['date'] ?? document['date_document'],
-        type: 'Document',
-        details:
-            '${document['titre'] ?? 'Document'} · ${document['categorie'] ?? 'Pièce jointe'}',
-      );
-    }
-    for (final notification in _notificationsProfilLocataire.where(
-      (row) => row['locataire_id']?.toString() == locataire['id']?.toString(),
-    )) {
+    for (final notification
+        in (onglet == 'Historique'
+                ? _notificationsProfilLocataire
+                : <Map<String, dynamic>>[])
+            .where(
+              (row) =>
+                  row['locataire_id']?.toString() ==
+                  locataire['id']?.toString(),
+            )) {
       addEvent(
         date: notification['date_cible'] ?? notification['created_at'],
         type: 'Rappel',
@@ -6033,7 +6142,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               ? pw.Padding(
                   padding: const pw.EdgeInsets.only(bottom: 14),
                   child: pw.Text(
-                    'DIVINA LLC · HISTORIQUE DU PROFIL LOCATAIRE',
+                    'DIVINA LLC · ${onglet.toUpperCase()} DU LOCATAIRE',
                     style: pw.TextStyle(
                       fontSize: 15,
                       fontWeight: pw.FontWeight.bold,
@@ -9506,10 +9615,21 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       );
       return;
     }
-    if (_contrats.any(
-      (row) =>
-          row['locataire_id']?.toString() == tenantId && row['archive'] != true,
-    )) {
+    final reprise = locataire['date_sortie'] != null;
+    final logementsReprise = _logementsDisponibles
+        .where((row) => _responsable(row) == ownerId)
+        .toList();
+    String? logementReprise = logementsReprise.firstOrNull?['id']?.toString();
+    if (reprise && logementsReprise.isEmpty) {
+      _message('Aucun logement disponible pour ce nouveau contrat.');
+      return;
+    }
+    if (!reprise &&
+        _contrats.any(
+          (row) =>
+              row['locataire_id']?.toString() == tenantId &&
+              row['archive'] != true,
+        )) {
       _message(
         'Ce locataire a déjà un contrat. Utilisez « Renouveler » après son expiration.',
       );
@@ -9522,7 +9642,15 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final waterIndex = TextEditingController(text: '0');
     final electricityIndex = TextEditingController(text: '0');
     final today = heureCameroun(DateTime.now());
-    DateTime start = today;
+    final sortiePrecedente = _date(locataire['date_sortie']);
+    final apresSortie = sortiePrecedente == null
+        ? today
+        : DateTime(
+            sortiePrecedente.year,
+            sortiePrecedente.month,
+            sortiePrecedente.day + 1,
+          );
+    DateTime start = apresSortie.isAfter(today) ? apresSortie : today;
     DateTime finMaxContrat(DateTime debut) => DateTime(
       debut.year + 1,
       debut.month,
@@ -9640,6 +9768,27 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                           ' ' +
                           (locataire['nom'] ?? '').toString(),
                     ),
+                    if (reprise) ...[
+                      const SizedBox(height: 10),
+                      DropdownButtonFormField<String>(
+                        initialValue: logementReprise,
+                        decoration: const InputDecoration(
+                          labelText: 'Logement disponible *',
+                        ),
+                        items: [
+                          for (final unit in logementsReprise)
+                            DropdownMenuItem(
+                              value: unit['id'].toString(),
+                              child: Text(
+                                '${_nomImmeublePourUnit(unit)} · ${unit['reference']}',
+                              ),
+                            ),
+                        ],
+                        onChanged: saving
+                            ? null
+                            : (value) => refresh(() => logementReprise = value),
+                      ),
+                    ],
                     if (formError != null) ...[
                       const SizedBox(height: 8),
                       Text(
@@ -10060,6 +10209,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                                 0,
                             documentPath: uploadedPath!,
                             justificatifPath: uploadedReceiptPath,
+                            logementReprise: reprise ? logementReprise : null,
                           );
                           if (dialogContext.mounted) {
                             Navigator.pop(dialogContext, true);
@@ -10466,7 +10616,114 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     Uint8List? fileBytes;
     PlatformFile? receiptFile;
     Uint8List? receiptBytes;
+    bool saving = false;
+    Future<void> enregistrerFacture() async {
+      final value = lireMontant(amount);
+      final receivedValue = recurrence == 'UNE_FOIS'
+          ? lireMontant(amountReceived)
+          : 0;
+      final factureOuverte = tenantId == null
+          ? null
+          : _facturesOuvertesLocataire(tenantId).firstOrNull;
+      final tenant = tenantId == null
+          ? null
+          : _chercher(
+              _locatairesActifs,
+              (e) => e['id']?.toString() == tenantId,
+            );
+      if (tenant == null || value <= 0 || label.text.trim().isEmpty) {
+        throw StateError(
+          'Renseignez le locataire, le libellé et un montant valide.',
+        );
+      }
+      String? path;
+      String? receiptPath;
+      if (file != null && fileBytes != null && fileBytes!.isNotEmpty) {
+        final extension = file!.extension?.toLowerCase() ?? 'pdf';
+        final mime = extension == 'pdf'
+            ? 'application/pdf'
+            : extension == 'png'
+            ? 'image/png'
+            : extension == 'webp'
+            ? 'image/webp'
+            : 'image/jpeg';
+        path = await Supa.televerserDocumentImmobilier(
+          proprietaireId: _responsable(tenant),
+          nomFichier: file!.name,
+          contenu: fileBytes!,
+          typeContenu: mime,
+        );
+      }
+      if (receivedValue > 0 &&
+          receiptFile != null &&
+          receiptBytes != null &&
+          receiptBytes!.isNotEmpty) {
+        final extension = receiptFile!.extension?.toLowerCase() ?? 'pdf';
+        final mime = extension == 'pdf'
+            ? 'application/pdf'
+            : extension == 'png'
+            ? 'image/png'
+            : extension == 'webp'
+            ? 'image/webp'
+            : 'image/jpeg';
+        receiptPath = await Supa.televerserDocumentImmobilier(
+          proprietaireId: _responsable(tenant),
+          nomFichier: receiptFile!.name,
+          contenu: receiptBytes!,
+          typeContenu: mime,
+        );
+      }
+      if (recurrence == 'UNE_FOIS') {
+        await Supa.creerFactureImmobiliere(
+          {
+            'proprietaire_id': _responsable(tenant),
+            'locataire_id': tenantId,
+            'logement_id': tenant['logement_id'],
+            'nature': nature,
+            'libelle': label.text.trim(),
+            'periode_debut': nature == 'LOYER'
+                ? periodeDebut.toIso8601String().split('T').first
+                : null,
+            'periode_fin': nature == 'LOYER'
+                ? periodeFin.toIso8601String().split('T').first
+                : null,
+            'date_limite': due.toIso8601String().split('T').first,
+            'montant': value,
+            'document_path': path,
+          },
+          justificatifPath: receiptPath,
+          montantRecu: receivedValue,
+          datePaiement: receivedValue > 0 ? receivedDate : null,
+          modePaiement: receivedMode,
+          observations: receivedValue > 0
+              ? factureOuverte != null
+                    ? 'Versement reçu dans une sous-facture'
+                    : 'Versement reçu dans la sous-facture 1'
+              : null,
+        );
+      } else {
+        if (contratId == null) {
+          throw StateError(
+            'Associez cette facture récurrente à un contrat en cours.',
+          );
+        }
+        await Supa.creerFactureRecurrenteImmobiliere(
+          proprietaireId: _responsable(tenant),
+          locataireId: tenantId!,
+          logementId: tenant['logement_id'].toString(),
+          contratId: contratId!,
+          nature: nature,
+          libelle: label.text.trim(),
+          premiereOccurrence: due,
+          montant: value,
+          frequence: recurrence,
+          documentPath: path,
+        );
+      }
+    }
+
     final ok = await showDialog<bool>(
+      barrierDismissible: false,
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, refresh) {
@@ -10478,13 +10735,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           final factureOuverte = facturesLieesOuvertes.isEmpty
               ? null
               : facturesLieesOuvertes.first;
-          final statutFacture = factureOuverte != null
-              ? (recu > 0 ? 'Payé' : 'Ouvert')
-              : recu <= 0
-              ? 'Ouvert'
-              : recu >= attendu
-              ? 'Payé'
-              : 'Insuffisant';
+          final statutFacture = statutSaisieFactureImmobiliere(attendu, recu);
           final couleurStatut = statutFacture == 'Payé'
               ? const Color(0xFF16A34A)
               : statutFacture == 'Insuffisant'
@@ -10783,10 +11034,21 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                           labelText: 'Montant reçu (FCFA)',
                           helperText: factureOuverte == null
                               ? 'Facultatif. Laissez vide si aucun paiement n’a été reçu.'
-                              : 'Versement requis. Il sera enregistré comme une sous-facture Payé.',
+                              : 'Versement requis pour la facture ouverte.',
                           border: const OutlineInputBorder(),
                         ),
                       ),
+                      if (factureOuverte != null && recu > attendu)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: Text(
+                            'Surplus : ${_montant(recu - attendu)} FCFA. Une facture Autre frais payée sera créée.',
+                            style: const TextStyle(
+                              color: Color(0xFF697386),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
                       if (recu > 0) ...[
                         const SizedBox(height: 8),
                         DropdownButtonFormField<String>(
@@ -10900,41 +11162,45 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext, false),
+                onPressed: saving
+                    ? null
+                    : () => Navigator.pop(dialogContext, false),
                 child: const Text('ANNULER'),
               ),
               FilledButton(
-                onPressed: () {
-                  if (label.text.trim().isEmpty || attendu <= 0) {
-                    refresh(
-                      () => formError =
-                          'Renseignez le libellé et un montant attendu supérieur à zéro.',
-                    );
-                    return;
-                  }
-                  if (recu > attendu) {
-                    refresh(
-                      () => formError =
-                          'Le montant reçu ne peut pas dépasser le montant attendu.',
-                    );
-                    return;
-                  }
-                  if (factureOuverte != null && recu <= 0) {
-                    refresh(
-                      () => formError =
-                          'Saisissez un versement pour créer la sous-facture.',
-                    );
-                    return;
-                  }
-                  if (factureOuverte != null && recu > attendu) {
-                    refresh(
-                      () => formError =
-                          'Le montant reçu ne peut pas dépasser le solde ouvert.',
-                    );
-                    return;
-                  }
-                  Navigator.pop(dialogContext, true);
-                },
+                onPressed: saving
+                    ? null
+                    : () async {
+                        if (label.text.trim().isEmpty || attendu <= 0) {
+                          refresh(
+                            () => formError =
+                                'Renseignez le libellé et un montant attendu supérieur à zéro.',
+                          );
+                          return;
+                        }
+                        if (factureOuverte == null && recu > attendu) {
+                          refresh(
+                            () => formError =
+                                'Le montant reçu ne peut pas dépasser le montant attendu.',
+                          );
+                          return;
+                        }
+                        if (factureOuverte != null && recu <= 0) {
+                          refresh(
+                            () => formError =
+                                'Saisissez un versement pour créer la sous-facture.',
+                          );
+                          return;
+                        }
+                        await _soumettreFormulaireDialogue(
+                          dialogContext: dialogContext,
+                          refresh: refresh,
+                          setSaving: (value) => saving = value,
+                          setError: (value) => formError = value,
+                          operation: 'Enregistrement impossible',
+                          action: enregistrerFacture,
+                        );
+                      },
                 child: const Text('ENREGISTRER'),
               ),
             ],
@@ -10942,123 +11208,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         },
       ),
     );
-    final value = int.tryParse(amount.text.replaceAll(RegExp(r'[^0-9]'), ''));
-    final factureOuverte = tenantId == null
-        ? null
-        : _facturesOuvertesLocataire(tenantId).firstOrNull;
-    final receivedValue = recurrence == 'UNE_FOIS'
-        ? lireMontant(amountReceived)
-        : 0;
-    final tenant = tenantId == null
-        ? null
-        : _chercher(_locatairesActifs, (e) => e['id']?.toString() == tenantId);
-    if (ok == true &&
-        tenant != null &&
-        value != null &&
-        value > 0 &&
-        receivedValue <= value &&
-        label.text.trim().isNotEmpty) {
-      await _executerAction(
-        () async {
-          String? path;
-          String? receiptPath;
-          if (file != null && fileBytes != null && fileBytes!.isNotEmpty) {
-            final extension = file!.extension?.toLowerCase() ?? 'pdf';
-            final mime = extension == 'pdf'
-                ? 'application/pdf'
-                : extension == 'png'
-                ? 'image/png'
-                : extension == 'webp'
-                ? 'image/webp'
-                : 'image/jpeg';
-            path = await Supa.televerserDocumentImmobilier(
-              proprietaireId: _responsable(tenant),
-              nomFichier: file!.name,
-              contenu: fileBytes!,
-              typeContenu: mime,
-            );
-          }
-          if (receivedValue > 0 &&
-              receiptFile != null &&
-              receiptBytes != null &&
-              receiptBytes!.isNotEmpty) {
-            final extension = receiptFile!.extension?.toLowerCase() ?? 'pdf';
-            final mime = extension == 'pdf'
-                ? 'application/pdf'
-                : extension == 'png'
-                ? 'image/png'
-                : extension == 'webp'
-                ? 'image/webp'
-                : 'image/jpeg';
-            receiptPath = await Supa.televerserDocumentImmobilier(
-              proprietaireId: _responsable(tenant),
-              nomFichier: receiptFile!.name,
-              contenu: receiptBytes!,
-              typeContenu: mime,
-            );
-          }
-          if (recurrence == 'UNE_FOIS') {
-            await Supa.creerFactureImmobiliere(
-              {
-                'proprietaire_id': _responsable(tenant),
-                'locataire_id': tenantId,
-                'logement_id': tenant['logement_id'],
-                'nature': nature,
-                'libelle': label.text.trim(),
-                'periode_debut': nature == 'LOYER'
-                    ? periodeDebut.toIso8601String().split('T').first
-                    : null,
-                'periode_fin': nature == 'LOYER'
-                    ? periodeFin.toIso8601String().split('T').first
-                    : null,
-                'date_limite': due.toIso8601String().split('T').first,
-                'montant': value,
-                'document_path': path,
-              },
-              justificatifPath: receiptPath,
-              montantRecu: receivedValue,
-              datePaiement: receivedValue > 0 ? receivedDate : null,
-              modePaiement: receivedMode,
-              observations: receivedValue > 0
-                  ? factureOuverte != null
-                        ? 'Versement reçu dans une sous-facture'
-                        : 'Versement reçu dans la sous-facture 1'
-                  : null,
-            );
-          } else {
-            if (contratId == null) {
-              throw StateError(
-                'Associez cette facture récurrente à un contrat en cours.',
-              );
-            }
-            await Supa.creerFactureRecurrenteImmobiliere(
-              proprietaireId: _responsable(tenant),
-              locataireId: tenantId!,
-              logementId: tenant['logement_id'].toString(),
-              contratId: contratId!,
-              nature: nature,
-              libelle: label.text.trim(),
-              premiereOccurrence: due,
-              montant: value,
-              frequence: recurrence,
-              documentPath: path,
-            );
-          }
-        },
-        recurrence == 'UNE_FOIS'
-            ? factureOuverte != null
-                  ? receivedValue == value
-                        ? 'Sous-facture Payé enregistrée. La facture mère est réglée.'
-                        : 'Sous-facture Payé enregistrée. La facture mère reste insuffisante.'
-                  : receivedValue <= 0
-                  ? 'Facture mère créée et ouverte.'
-                  : receivedValue < value
-                  ? 'Facture mère insuffisante; le premier versement est enregistré comme sous-facture Payé.'
-                  : 'Facture mère réglée; le versement est enregistré comme sous-facture Payé.'
-            : 'Récurrence enregistrée; les factures seront créées aux échéances.',
-      );
-    } else if (ok == true) {
-      _message('Renseignez le locataire, le libellé et un montant valide.');
+    if (ok == true && mounted) {
+      await _charger(afficherChargement: false);
+      if (mounted && !_gestionnaire)
+        _message('Facture et règlement enregistrés.');
     }
     label.dispose();
     amount.dispose();

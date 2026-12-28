@@ -1104,7 +1104,7 @@ class Supa {
           );
     } on StorageException catch (error) {
       final message = error.message.toLowerCase();
-      if (error.statusCode == '404' &&
+      if ((error.statusCode == '404' || error.statusCode == '400') &&
           (message.contains('object not found') ||
               message.contains('nosuchkey'))) {
         return null;
@@ -4471,6 +4471,25 @@ class Supa {
         await client.rpc('droits_modules_profils') as List,
       );
 
+  static Future<({bool commerce, bool immobilier})> accesModulesAlertes(
+    String role,
+  ) async {
+    if (role == 'ADMINISTRATEUR') {
+      return (commerce: true, immobilier: true);
+    }
+    if (role != 'PROPRIETAIRE' && role != 'GESTIONNAIRE') {
+      return (commerce: true, immobilier: false);
+    }
+    final profil = (await droitsModules()).firstOrNull;
+    if (profil == null || profil['actif'] != true) {
+      return (commerce: false, immobilier: false);
+    }
+    final immobilier =
+        profil['immobilier'] == true &&
+        (await getImmobilierProprietairesAccessibles()).isNotEmpty;
+    return (commerce: profil['commerce'] == true, immobilier: immobilier);
+  }
+
   static Future<void> changerDroitModule(
     String id,
     String module,
@@ -4525,7 +4544,19 @@ class Supa {
     required bool accepter,
     String? motif,
     int? montantRemboursementCaution,
+    bool modificationLocataire = false,
   }) async {
+    if (modificationLocataire) {
+      await client.rpc(
+        'traiter_modification_locataire_immobilier',
+        params: {
+          'p_action_id': actionId,
+          'p_accepter': accepter,
+          'p_motif': motif,
+        },
+      );
+      return;
+    }
     await client.rpc(
       'traiter_action_immobilier_gestionnaire',
       params: {
@@ -5162,6 +5193,12 @@ class Supa {
     required String whatsapp,
     required String email,
     required DateTime dateEntree,
+    required String logementId,
+    required String numeroCarteIdentite,
+    required DateTime dateDelivranceCarte,
+    required String lieuDelivranceCarte,
+    required String lieuTravail,
+    required String fonction,
     int? montantCaution,
   }) async {
     final row = await client
@@ -5181,6 +5218,15 @@ class Supa {
             'telephone': telephone.trim(),
             'whatsapp': whatsapp.trim(),
             'email': email.trim(),
+            'logement_id': logementId,
+            'numero_carte_identite': numeroCarteIdentite.trim(),
+            'date_delivrance_carte': dateDelivranceCarte
+                .toIso8601String()
+                .split('T')
+                .first,
+            'lieu_delivrance_carte': lieuDelivranceCarte.trim(),
+            'lieu_travail': lieuTravail.trim(),
+            'fonction': fonction.trim(),
             'montant_caution': montantCaution,
             'date_entree': dateEntree.toIso8601String().split('T').first,
           },
@@ -5189,7 +5235,7 @@ class Supa {
       return;
     }
     await client.rpc(
-      'modifier_locataire_immobilier',
+      'modifier_profil_locataire_immobilier',
       params: {
         'p_locataire_id': locataireId,
         'p_prenom': prenom.trim(),
@@ -5197,6 +5243,15 @@ class Supa {
         'p_telephone': telephone.trim(),
         'p_whatsapp': whatsapp.trim(),
         'p_email': email.trim(),
+        'p_logement_id': logementId,
+        'p_numero_carte_identite': numeroCarteIdentite.trim(),
+        'p_date_delivrance_carte': dateDelivranceCarte
+            .toIso8601String()
+            .split('T')
+            .first,
+        'p_lieu_delivrance_carte': lieuDelivranceCarte.trim(),
+        'p_lieu_travail': lieuTravail.trim(),
+        'p_fonction': fonction.trim(),
         'p_montant_caution': montantCaution,
         'p_date_entree': dateEntree.toIso8601String().split('T').first,
       },
@@ -5297,6 +5352,7 @@ class Supa {
     required double indexElectricite,
     required String documentPath,
     String? justificatifPath,
+    String? logementReprise,
   }) async {
     if (await _soumettreActionImmobilierGestionnaire(
           proprietaireId: proprietaireId,
@@ -5323,13 +5379,16 @@ class Supa {
             'index_electricite': indexElectricite,
             'document_path': documentPath,
             'justificatif_path': justificatifPath,
+            'logement_reprise': logementReprise,
           },
         )
         case final demande?) {
       return demande;
     }
     final result = await client.rpc(
-      'creer_contrat_initial_immobilier',
+      logementReprise == null
+          ? 'creer_contrat_initial_immobilier'
+          : 'creer_nouveau_contrat_immobilier',
       params: {
         'p_proprietaire_id': proprietaireId,
         'p_locataire_id': locataireId,
@@ -5351,6 +5410,7 @@ class Supa {
         'p_index_electricite': indexElectricite,
         'p_document_path': documentPath,
         'p_justificatif_path': justificatifPath,
+        if (logementReprise != null) 'p_logement_reprise': logementReprise,
       },
     );
     return result.toString();

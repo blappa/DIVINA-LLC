@@ -88,6 +88,7 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
     if (_synchronisationDemandesEnCours) return;
     _synchronisationDemandesEnCours = true;
     try {
+      if (!(await Supa.accesModulesAlertes(widget.role)).commerce) return;
       final notifications = await Supa.getNotificationsDemandesCodeBarres(
         nonLues: true,
       );
@@ -198,6 +199,11 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
         throw const FormatException('Notification sans élément associé.');
       }
       type = donnees['type'] as String;
+      final droits = await Supa.accesModulesAlertes(widget.role);
+      if ((type.startsWith('immobilier') && !droits.immobilier) ||
+          (!type.startsWith('immobilier') && !droits.commerce)) {
+        return;
+      }
       final id = donnees['id'] as String;
       Widget destination;
       if (type == 'simulation_partagee') {
@@ -290,8 +296,10 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           notificationInitialeId: donnees['notification_id']?.toString(),
         );
       } else if (type == 'immobilier_action') {
-        if (widget.role != 'PROPRIETAIRE') {
-          throw StateError('Seul le propriétaire peut valider cette action.');
+        if (widget.role != 'PROPRIETAIRE' && widget.role != 'ADMINISTRATEUR') {
+          throw StateError(
+            'Cette action doit être validée par le propriétaire ou l’administrateur.',
+          );
         }
         destination = ImmobilierPage(
           role: widget.role,

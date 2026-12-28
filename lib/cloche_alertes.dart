@@ -39,6 +39,9 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
   Map<String, dynamic>? _selection;
   Timer? _timer;
   bool _erreur = false;
+  bool _chargement = false;
+  bool _commerceAutorise = false;
+  bool _immobilierAutorise = false;
   bool _ouvert = false;
   bool _alignerADroite = true;
   bool _detailAGauche = true;
@@ -63,104 +66,155 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
   }
 
   Future<void> _charger({bool inclureImmobilier = false}) async {
+    if (_chargement) return;
+    _chargement = true;
     try {
-      _demandesPublicitaires = await Supa.getNotificationsDemandesPublicitaires(
-        nonLues: true,
-      );
-    } catch (error) {
-      debugPrint('Demandes clients indisponibles dans les alertes : $error');
-    }
-    try {
-      _notificationsVente =
-          await Supa.getNotificationsCommandesVenteNonNotifiees();
-    } catch (error) {
-      debugPrint('Alertes de commandes indisponibles : $error');
-    }
-    try {
-      _notificationsDepenses = await Supa.getNotificationsDepenses();
-    } catch (error) {
-      debugPrint('Alertes de dépenses indisponibles : $error');
-    }
-    try {
-      _notificationsApprovisionnement =
-          await Supa.getNotificationsApprovisionnement();
-    } catch (error) {
-      debugPrint('Alertes de réapprovisionnement indisponibles : $error');
-    }
-    try {
-      _notificationsLivraison = await Supa.getNotificationsLivraisons();
-    } catch (error) {
-      debugPrint('Alertes de livraison indisponibles : $error');
-    }
-    if (widget.role == 'PROPRIETAIRE') {
       try {
-        _actionsImmobilier = await Supa.getActionsImmobilierEnAttente();
+        final droits = await Supa.accesModulesAlertes(widget.role);
+        if (!mounted) return;
+        setState(() {
+          _commerceAutorise = droits.commerce;
+          _immobilierAutorise = droits.immobilier;
+          if (!_commerceAutorise) {
+            _selection = null;
+            _notifications = [];
+            _demandesPublicitaires = [];
+            _notificationsVente = [];
+            _notificationsDepenses = [];
+            _notificationsApprovisionnement = [];
+            _notificationsLivraison = [];
+            _erreur = false;
+          }
+          if (!_immobilierAutorise) {
+            _notificationsImmobilier = [];
+            _actionsImmobilier = [];
+          }
+        });
       } catch (error) {
-        debugPrint('Demandes immobilières à valider indisponibles : $error');
+        debugPrint('Droits des alertes indisponibles : $error');
+        return;
       }
-    }
-    if (inclureImmobilier) {
-      try {
-        final proprietaires =
-            await Supa.getImmobilierProprietairesAccessibles();
-        final listesLocataires = await Future.wait(
-          proprietaires.map(
-            (proprietaire) => Supa.getImmobilierLocataires(
-              proprietaire['proprietaire_id'].toString(),
-            ),
-          ),
-        );
-        final locataires = listesLocataires
-            .expand((lignes) => lignes)
-            .where((locataire) => locataire['archive'] != true)
-            .toList();
-        final notificationsParLocataire = await Future.wait(
-          locataires.map((locataire) async {
-            final notifications =
-                await Supa.getNotificationsImmobilierLocataire(
-                  locataire['id'].toString(),
-                );
-            return notifications
-                .where((notification) => notification['lue_le'] == null)
-                .map(
-                  (notification) => {
-                    ...notification,
-                    'locataire_nom':
-                        '${locataire['prenom'] ?? ''} ${locataire['nom'] ?? ''}'
-                            .trim(),
-                  },
-                );
-          }),
-        );
-        final notificationsUniques = <String, Map<String, dynamic>>{};
-        for (final notification in notificationsParLocataire.expand(
-          (lignes) => lignes,
-        )) {
-          notificationsUniques[notification['id'].toString()] = notification;
+      if (_commerceAutorise) {
+        try {
+          _demandesPublicitaires =
+              await Supa.getNotificationsDemandesPublicitaires(nonLues: true);
+        } catch (error) {
+          debugPrint(
+            'Demandes clients indisponibles dans les alertes : $error',
+          );
         }
-        _notificationsImmobilier = notificationsUniques.values.toList();
-      } catch (error) {
-        debugPrint('Alertes immobilières indisponibles : $error');
-      }
-    }
-    try {
-      final notifications = await Supa.getNotificationsDemandesCodeBarres();
-      if (!mounted) return;
-      setState(() {
-        _notifications = notifications;
-        final idSelection = _selection?['id'];
-        if (idSelection != null) {
-          _selection =
-              notifications
-                  .where((notification) => notification['id'] == idSelection)
-                  .firstOrNull ??
-              _selection;
+        try {
+          _notificationsVente =
+              await Supa.getNotificationsCommandesVenteNonNotifiees();
+        } catch (error) {
+          debugPrint('Alertes de commandes indisponibles : $error');
         }
+        try {
+          _notificationsDepenses = await Supa.getNotificationsDepenses();
+        } catch (error) {
+          debugPrint('Alertes de dépenses indisponibles : $error');
+        }
+        try {
+          _notificationsApprovisionnement =
+              await Supa.getNotificationsApprovisionnement();
+        } catch (error) {
+          debugPrint('Alertes de réapprovisionnement indisponibles : $error');
+        }
+        try {
+          _notificationsLivraison = await Supa.getNotificationsLivraisons();
+        } catch (error) {
+          debugPrint('Alertes de livraison indisponibles : $error');
+        }
+      } else {
+        _demandesPublicitaires = [];
+        _notificationsVente = [];
+        _notificationsDepenses = [];
+        _notificationsApprovisionnement = [];
+        _notificationsLivraison = [];
+        _notifications = [];
         _erreur = false;
-      });
-    } catch (error) {
-      debugPrint('Alertes indisponibles : $error');
-      if (mounted) setState(() => _erreur = true);
+      }
+      if (!_immobilierAutorise) {
+        _notificationsImmobilier = [];
+        _actionsImmobilier = [];
+      }
+      if (_immobilierAutorise &&
+          (widget.role == 'PROPRIETAIRE' || widget.role == 'ADMINISTRATEUR')) {
+        try {
+          _actionsImmobilier = await Supa.getActionsImmobilierEnAttente();
+        } catch (error) {
+          debugPrint('Demandes immobilières à valider indisponibles : $error');
+        }
+      }
+      if (_immobilierAutorise && inclureImmobilier) {
+        try {
+          final proprietaires =
+              await Supa.getImmobilierProprietairesAccessibles();
+          final listesLocataires = await Future.wait(
+            proprietaires.map(
+              (proprietaire) => Supa.getImmobilierLocataires(
+                proprietaire['proprietaire_id'].toString(),
+              ),
+            ),
+          );
+          final locataires = listesLocataires
+              .expand((lignes) => lignes)
+              .where((locataire) => locataire['archive'] != true)
+              .toList();
+          final notificationsParLocataire = await Future.wait(
+            locataires.map((locataire) async {
+              final notifications =
+                  await Supa.getNotificationsImmobilierLocataire(
+                    locataire['id'].toString(),
+                  );
+              return notifications
+                  .where((notification) => notification['lue_le'] == null)
+                  .map(
+                    (notification) => {
+                      ...notification,
+                      'locataire_nom':
+                          '${locataire['prenom'] ?? ''} ${locataire['nom'] ?? ''}'
+                              .trim(),
+                    },
+                  );
+            }),
+          );
+          final notificationsUniques = <String, Map<String, dynamic>>{};
+          for (final notification in notificationsParLocataire.expand(
+            (lignes) => lignes,
+          )) {
+            notificationsUniques[notification['id'].toString()] = notification;
+          }
+          _notificationsImmobilier = notificationsUniques.values.toList();
+        } catch (error) {
+          debugPrint('Alertes immobilières indisponibles : $error');
+        }
+      }
+      if (!_commerceAutorise) {
+        if (mounted) setState(() {});
+        return;
+      }
+      try {
+        final notifications = await Supa.getNotificationsDemandesCodeBarres();
+        if (!mounted) return;
+        setState(() {
+          _notifications = notifications;
+          final idSelection = _selection?['id'];
+          if (idSelection != null) {
+            _selection =
+                notifications
+                    .where((notification) => notification['id'] == idSelection)
+                    .firstOrNull ??
+                _selection;
+          }
+          _erreur = false;
+        });
+      } catch (error) {
+        debugPrint('Alertes indisponibles : $error');
+        if (mounted) setState(() => _erreur = true);
+      }
+    } finally {
+      _chargement = false;
     }
   }
 
@@ -175,7 +229,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
         ..addAll(_actionsImmobilier);
 
   int get _articlesStockBas =>
-      Donnees.produits.where((p) => p.stock < 5).length;
+      _commerceAutorise ? Donnees.produits.where((p) => p.stock < 5).length : 0;
 
   List<Map<String, dynamic>> get _lignesFenetre {
     final idSelection = _selection?['id'];
@@ -614,8 +668,11 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
             ouvrir: () => _ouvrirElementAlerte(
               type: 'immobilier_action',
               id: action['id'].toString(),
-              marquerLue: () =>
-                  Supa.marquerActionImmobilierNotifiee(action['id'].toString()),
+              marquerLue: () => widget.role == 'ADMINISTRATEUR'
+                  ? Future<void>.value()
+                  : Supa.marquerActionImmobilierNotifiee(
+                      action['id'].toString(),
+                    ),
             ),
           ),
         for (final notification in codeBarres)

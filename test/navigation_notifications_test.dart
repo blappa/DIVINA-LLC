@@ -63,6 +63,9 @@ void main() {
           );
         }
         final Object? data = switch (request.url.path) {
+          '/rest/v1/rpc/droits_modules_profils' => [
+            {'actif': true, 'commerce': true, 'immobilier': false},
+          ],
           '/rest/v1/rpc/resoudre_notification_push' => {
             'type': 'commande',
             'id': 'commande-1',

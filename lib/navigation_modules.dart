@@ -6,6 +6,7 @@ import 'immobilier.dart';
 import 'supabase_service.dart';
 import 'avatar_profil.dart';
 import 'cloche_alertes.dart';
+import 'navigation_notifications.dart';
 
 class NavigationModules extends StatefulWidget {
   const NavigationModules({
@@ -91,29 +92,6 @@ class _NavigationModulesState extends State<NavigationModules>
     if (commerce) return widget.commerce;
     final role = widget.employe.role;
     final couleur = role == 'PROPRIETAIRE' ? rougeC : vertC;
-    final commerceMenu = role == 'PROPRIETAIRE'
-        ? const <(String, IconData)>[
-            ('Tableau de bord commerce', Icons.dashboard),
-            ('Vente', Icons.shopping_cart),
-            ('Achat', Icons.shopping_bag),
-            ('Stock', Icons.inventory),
-            ('Réimprimer étiquette', Icons.local_printshop),
-            ('Historique des livraisons', Icons.history),
-            ('Dépenses', Icons.payments),
-            ('Statistiques', Icons.bar_chart),
-            ('Promotions', Icons.local_offer),
-            ('Publicité', Icons.campaign),
-          ]
-        : const <(String, IconData)>[
-            ('Tableau de bord commerce', Icons.dashboard),
-            ('Vente', Icons.shopping_cart),
-            ('Achat', Icons.shopping_bag),
-            ('Stock', Icons.inventory),
-            ('Réimprimer étiquette', Icons.local_printshop),
-            ('Dépenses', Icons.payments),
-            ('Promotions', Icons.local_offer),
-            ('Publicité', Icons.campaign),
-          ];
     return CadreNavigation(
       barre: AppBar(
         backgroundColor: couleur,
@@ -162,34 +140,6 @@ class _NavigationModulesState extends State<NavigationModules>
                       ),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                    child: Row(
-                      children: [
-                        Expanded(child: Divider(color: Colors.grey.shade400)),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 9),
-                          child: Text(
-                            'COMMERCE',
-                            style: TextStyle(
-                              color: Colors.blueGrey.shade700,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: .7,
-                            ),
-                          ),
-                        ),
-                        Expanded(child: Divider(color: Colors.grey.shade400)),
-                      ],
-                    ),
-                  ),
-                  for (final (titre, icone) in commerceMenu)
-                    ListTile(
-                      enabled: false,
-                      title: Text(titre),
-                      leading: Icon(icone),
-                      trailing: const Icon(Icons.lock_outline, size: 18),
-                    ),
                   if (immobilierDisponible) ...[
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
@@ -229,32 +179,14 @@ class _NavigationModulesState extends State<NavigationModules>
               ),
             ),
           ),
-          bottomNavigationBar: role == 'PROPRIETAIRE'
-              ? BottomNavigationBar(
-                  currentIndex: 0,
-                  selectedItemColor: rougeC,
-                  onTap: (_) {},
-                  items: const [
-                    BottomNavigationBarItem(
-                      icon: Icon(Icons.dashboard),
-                      label: 'Dashboard',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: Icon(Icons.bar_chart),
-                      label: 'Statistiques',
-                    ),
-                    BottomNavigationBarItem(
-                      icon: Icon(Icons.people),
-                      label: 'Employés',
-                    ),
-                  ],
-                )
-              : null,
           body: immobilierDisponible
-              ? ImmobilierPage(
-                  key: ValueKey(section),
-                  role: widget.employe.role,
-                  section: section,
+              ? NavigationNotifications(
+                  role: role,
+                  child: ImmobilierPage(
+                    key: ValueKey(section),
+                    role: role,
+                    section: section,
+                  ),
                 )
               : const Center(
                   child: Text(
