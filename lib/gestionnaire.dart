@@ -449,6 +449,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
       case 'Locataires':
       case 'Dépenses et charges':
       case 'Dépenses immobilières':
+      case 'Annonce et Notification':
       case 'Statistiques immobilières':
         await Navigator.push(
           context,

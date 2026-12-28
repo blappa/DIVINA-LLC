@@ -296,9 +296,11 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           notificationInitialeId: donnees['notification_id']?.toString(),
         );
       } else if (type == 'immobilier_action') {
-        if (widget.role != 'PROPRIETAIRE' && widget.role != 'ADMINISTRATEUR') {
+        if (widget.role != 'PROPRIETAIRE' &&
+            widget.role != 'ADMINISTRATEUR' &&
+            widget.role != 'GESTIONNAIRE') {
           throw StateError(
-            'Cette action doit être validée par le propriétaire ou l’administrateur.',
+            'Cette action est accessible au propriétaire, à l’administrateur et au gestionnaire.',
           );
         }
         destination = ImmobilierPage(

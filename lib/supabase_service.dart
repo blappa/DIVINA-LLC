@@ -757,6 +757,36 @@ class Supa {
     );
   }
 
+  static Future<Produit> modifierArticleAvecGroupe({
+    required String code,
+    required String nom,
+    required String montant,
+    required int prixVente,
+    required String? fournisseurId,
+    required String? fournisseurIdAttendu,
+    required String? localisation,
+    required String taux,
+    required String? groupeId,
+    required String? imageUrl,
+  }) async {
+    final result = await client.rpc(
+      'modifier_article_avec_groupe',
+      params: {
+        'p_code': code,
+        'p_nom': nom,
+        'p_montant': montant,
+        'p_prix_vente': prixVente,
+        'p_fournisseur_id': fournisseurId,
+        'p_fournisseur_id_attendu': fournisseurIdAttendu,
+        'p_taux_attendu': taux,
+        'p_localisation_attendue': localisation,
+        'p_groupe_id': groupeId,
+        'p_image_url': imageUrl,
+      },
+    );
+    return _produitCatalogue(Map<String, dynamic>.from(result as Map));
+  }
+
   static Future<void> archiverArticle(String code) async {
     await client.rpc('archiver_article', params: {'p_code': code});
   }
@@ -1186,6 +1216,11 @@ class Supa {
         .select('id, label, description, actif')
         .order('label');
     return List<Map<String, dynamic>>.from(rows);
+  }
+
+  static Future<List<Map<String, dynamic>>> getArticlesGroupes() async {
+    final result = await client.rpc('get_articles_groupes');
+    return List<Map<String, dynamic>>.from(result as List);
   }
 
   static Future<void> creerGroupe(String label, String description) async {
@@ -3751,7 +3786,7 @@ class Supa {
     final res = await client
         .from('publicites')
         .select(
-          'id, nom, nom_client, origine_recu, archive, created_at, derniere_exportation, cree_par, assigned_to, elements_import_manquants, photos_client_associees, publicite_articles(article_code, selection_order, photo_publicite), employes!cree_par(prenom, nom)',
+          'id, nom, nom_client, origine_recu, archive, articles_cibles, created_at, derniere_exportation, cree_par, assigned_to, elements_import_manquants, photos_client_associees, publicite_articles(article_code, selection_order, photo_publicite), employes!cree_par(prenom, nom)',
         )
         .eq('archive', archives)
         .order('created_at', ascending: false);
@@ -3795,9 +3830,10 @@ class Supa {
     required List<Map<String, Object>> elementsImportManquants,
     required List<Map<String, String>> photosClientAssociees,
     Map<String, String> photosPublicite = const {},
+    bool articlesCibles = false,
   }) async {
     final res = await client.rpc(
-      'enregistrer_publicite',
+      'enregistrer_publicite_avec_cibles',
       params: {
         'p_id': id,
         'p_nom': nom,
@@ -3807,6 +3843,7 @@ class Supa {
         'p_elements_import_manquants': elementsImportManquants,
         'p_photos_client_associees': photosClientAssociees,
         'p_photos_publicite': photosPublicite,
+        'p_articles_cibles': articlesCibles,
       },
     );
     return res.toString();
@@ -4466,6 +4503,57 @@ class Supa {
     return List<Map<String, dynamic>>.from(result as List);
   }
 
+  static Future<List<Map<String, dynamic>>> getAnnoncesImmobilier(
+    String proprietaireId,
+  ) async => List<Map<String, dynamic>>.from(
+    await client.rpc(
+          'lister_annonces_immobilier',
+          params: {'p_proprietaire_id': proprietaireId},
+        )
+        as List,
+  );
+
+  static Future<void> lireAnnonceImmobilier(String id) async {
+    await client.rpc('lire_annonce_immobilier', params: {'p_annonce_id': id});
+  }
+
+  static Future<void> creerAnnonceImmobilier({
+    required String proprietaireId,
+    required String categorie,
+    required String libelle,
+    required String description,
+    String? documentPath,
+  }) async {
+    if (await _soumettreActionImmobilierGestionnaire(
+          proprietaireId: proprietaireId,
+          type: 'ANNONCE_CREER',
+          titre: switch (categorie) {
+            'ANNONCE' => 'Créer une annonce',
+            'NOTIFICATION' => 'Créer une notification',
+            _ => 'Créer un élément',
+          },
+          details: libelle.trim(),
+          donnees: {
+            'categorie': categorie,
+            'libelle': libelle.trim(),
+            'description': description.trim(),
+            'document_path': documentPath,
+          },
+        ) !=
+        null)
+      return;
+    await client.rpc(
+      'creer_annonce_immobilier',
+      params: {
+        'p_proprietaire_id': proprietaireId,
+        'p_categorie': categorie,
+        'p_libelle': libelle.trim(),
+        'p_description': description.trim(),
+        'p_document_path': documentPath,
+      },
+    );
+  }
+
   static Future<List<Map<String, dynamic>>> droitsModules() async =>
       List<Map<String, dynamic>>.from(
         await client.rpc('droits_modules_profils') as List,
@@ -4536,6 +4624,27 @@ class Supa {
   static Future<List<Map<String, dynamic>>>
   getActionsImmobilierEnAttente() async {
     final result = await client.rpc('actions_immobilier_en_attente');
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<List<Map<String, dynamic>>> getActionsImmobilierGestionnaire(
+    String proprietaireId,
+  ) async {
+    final employe = await getEmployeConnecte();
+    if (employe?.role != 'GESTIONNAIRE') return const [];
+    final result = await client
+        .from('immobilier_actions_gestionnaires')
+        .select('id, type_action, titre, details, donnees, statut, soumise_le')
+        .eq('proprietaire_id', proprietaireId)
+        .eq('gestionnaire_id', employe!.id)
+        .eq('statut', 'EN_ATTENTE_PROPRIETAIRE')
+        .order('soumise_le', ascending: false);
+    return List<Map<String, dynamic>>.from(result);
+  }
+
+  static Future<List<Map<String, dynamic>>>
+  getActionsImmobilierHistorique() async {
+    final result = await client.rpc('actions_immobilier_historique');
     return List<Map<String, dynamic>>.from(result as List);
   }
 

@@ -379,7 +379,18 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
     if (destination == null || !mounted) return;
     setState(() => _exportEnCours = true);
     try {
-      final bytes = await creerExcelArticlesStock(produits, selection);
+      final groupesParCode = selection.contains(ChampExportArticle.groupe)
+          ? {
+              for (final article in await Supa.getArticlesGroupes())
+                article['code'].toString():
+                    (article['groupe_label']?.toString() ?? ''),
+            }
+          : const <String, String>{};
+      final bytes = await creerExcelArticlesStock(
+        produits,
+        selection,
+        groupesParCode: groupesParCode,
+      );
       const nom = 'articles-stock.xlsx';
       const mime =
           'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -758,61 +769,51 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
       key: ValueKey('article-row-${produit.code}'),
       margin: EdgeInsets.zero,
       clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(
-            height: mobile ? 100 : 116,
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: ColoredBox(
-                    color: const Color(0xFFF7F5F6),
-                    child: Center(
-                      child: ArticleImage(
-                        chemin: produit.imageUrl,
-                        code: produit.code,
-                        taille: mobile ? 92 : 108,
-                        nombrePhotos: _nombresPhotos[produit.code],
-                        onTap:
-                            proprietaire ||
-                                widget.role == 'GESTIONNAIRE' ||
-                                widget.role == 'ADMINISTRATEUR'
-                            ? () => _gererPhotos(produit)
-                            : null,
+      child: InkWell(
+        onTap: widget.onEditArticle == null ? null : () => _modifier(produit),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              height: mobile ? 100 : 116,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: ColoredBox(
+                      color: const Color(0xFFF7F5F6),
+                      child: Center(
+                        child: ArticleImage(
+                          chemin: produit.imageUrl,
+                          code: produit.code,
+                          taille: mobile ? 92 : 108,
+                          nombrePhotos: _nombresPhotos[produit.code],
+                        ),
                       ),
                     ),
                   ),
-                ),
-                Positioned(
-                  left: 8,
-                  top: 8,
-                  child: BadgeStockArticle(stock: produit.stock),
-                ),
-                Positioned(
-                  right: 0,
-                  top: 0,
-                  child: AlertesArticle(
-                    stock: produit.stock,
-                    controleur: _alertesArticles,
-                    code: produit.code,
-                    role: widget.role,
-                    onCodeModifie: (nouveauCode) {
-                      _appliquerNouveauCode(produit, nouveauCode);
-                      if (_infos != null) unawaited(_chargerInfos());
-                    },
+                  Positioned(
+                    left: 8,
+                    top: 8,
+                    child: BadgeStockArticle(stock: produit.stock),
                   ),
-                ),
-              ],
+                  Positioned(
+                    right: 0,
+                    top: 0,
+                    child: AlertesArticle(
+                      stock: produit.stock,
+                      controleur: _alertesArticles,
+                      code: produit.code,
+                      role: widget.role,
+                      onCodeModifie: (nouveauCode) {
+                        _appliquerNouveauCode(produit, nouveauCode);
+                        if (_infos != null) unawaited(_chargerInfos());
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Expanded(
-            child: InkWell(
-              onTap:
-                  widget.role == 'ADMINISTRATEUR' &&
-                      widget.onEditArticle != null
-                  ? () => _modifier(produit)
-                  : null,
+            Expanded(
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
                 child: Column(
@@ -919,48 +920,47 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                 ),
               ),
             ),
-          ),
-          if (proprietaire || widget.role == 'ADMINISTRATEUR')
-            const Divider(height: 1),
-          if (proprietaire || widget.role == 'ADMINISTRATEUR')
-            SizedBox(
-              height: 38,
-              child: Row(
-                children: [
-                  if (widget.role == 'ADMINISTRATEUR' &&
-                      widget.onEditArticle != null)
-                    Expanded(
-                      child: IconButton(
-                        tooltip: 'Modifier l’article',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: () => _modifier(produit),
+            if (proprietaire || widget.role == 'ADMINISTRATEUR')
+              const Divider(height: 1),
+            if (proprietaire || widget.role == 'ADMINISTRATEUR')
+              SizedBox(
+                height: 38,
+                child: Row(
+                  children: [
+                    if (widget.onEditArticle != null)
+                      Expanded(
+                        child: IconButton(
+                          tooltip: 'Modifier l’article',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.edit_outlined),
+                          onPressed: () => _modifier(produit),
+                        ),
                       ),
-                    ),
-                  if (widget.role == 'ADMINISTRATEUR')
-                    Expanded(
-                      child: IconButton(
-                        tooltip: 'Générer un nouveau code-barres',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.qr_code),
-                        onPressed: () => _modifierCodeBarres(produit),
+                    if (widget.role == 'ADMINISTRATEUR')
+                      Expanded(
+                        child: IconButton(
+                          tooltip: 'Générer un nouveau code-barres',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.qr_code),
+                          onPressed: () => _modifierCodeBarres(produit),
+                        ),
                       ),
-                    ),
-                  if (widget.role == 'ADMINISTRATEUR')
-                    Expanded(
-                      child: IconButton(
-                        tooltip: 'Supprimer l’article',
-                        visualDensity: VisualDensity.compact,
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: _archivagesEnCours.contains(produit.code)
-                            ? null
-                            : () => _archiver(produit),
+                    if (widget.role == 'ADMINISTRATEUR')
+                      Expanded(
+                        child: IconButton(
+                          tooltip: 'Supprimer l’article',
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.delete_outline),
+                          onPressed: _archivagesEnCours.contains(produit.code)
+                              ? null
+                              : () => _archiver(produit),
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1035,7 +1035,10 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
 
   Future<void> _modifier(Produit produit) async {
     final modifier = widget.onEditArticle;
-    if (widget.role != 'ADMINISTRATEUR' || modifier == null) return;
+    if (widget.role != 'ADMINISTRATEUR' && widget.role != 'PROPRIETAIRE') {
+      return;
+    }
+    if (modifier == null) return;
     await modifier(produit);
     if (mounted) {
       setState(() {});

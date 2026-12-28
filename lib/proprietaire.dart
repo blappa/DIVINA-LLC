@@ -146,6 +146,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   int navIndex = 0; // 0=Dashboard, 1=Statistiques, 2=Employes
   int _revisionGroupesAdministrateur = 0;
   bool _immobilierActif = false;
+  bool _commerceActif = true;
 
   @override
   void initState() {
@@ -177,8 +178,14 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     try {
       final accessibles = await Supa.getImmobilierProprietairesAccessibles();
       final actif = accessibles.isNotEmpty;
-      if (mounted && _immobilierActif != actif) {
-        setState(() => _immobilierActif = actif);
+      final droits = await Supa.droitsModules();
+      final commerce = droits.firstOrNull?['commerce'] == true;
+      if (mounted &&
+          (_immobilierActif != actif || _commerceActif != commerce)) {
+        setState(() {
+          _immobilierActif = actif;
+          _commerceActif = commerce;
+        });
         CadreNavigation.actualiserMenu(context);
         if (!actif) {
           final navigation = Navigator.of(context);
@@ -1250,6 +1257,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       final taux = await Supa.getTauxChangeUsd();
       final fournisseurs = await Supa.getFournisseursDetails();
       final associations = await Supa.getFournisseursArticlesSimulation();
+      final groupes = await Supa.getGroupes();
+      final articlesGroupes = await Supa.getArticlesGroupes();
       if (!mounted) return;
       if (taux == null) {
         throw StateError(
@@ -1274,6 +1283,22 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       if (fournisseurInitial != null && fournisseurChoisi == null) {
         fournisseurId = null;
       }
+      final groupeInitial = articlesGroupes
+          .where((ligne) => ligne['code']?.toString() == article.code)
+          .firstOrNull;
+      String? groupeId = groupeInitial?['groupe_id']?.toString();
+      final groupesDisponibles = [
+        ...groupes.where((groupe) => groupe['actif'] == true),
+        if (groupeInitial != null &&
+            groupeId != null &&
+            !groupes.any((groupe) => groupe['id']?.toString() == groupeId))
+          {
+            'id': groupeId,
+            'label': groupeInitial['groupe_label']?.toString() ?? 'Groupe',
+            'actif': false,
+          },
+      ];
+      String? imageUrl = article.imageUrl;
       final etranger = fournisseurChoisi?['localisation'] == 'ETRANGER';
       prixAchat.text = etranger
           ? (article.prixAchatUsd == null
@@ -1381,11 +1406,60 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                         validator: (value) =>
                             _validerEntierNonNegatif(value, 'Le prix de vente'),
                       ),
+                      DropdownButtonFormField<String>(
+                        initialValue: groupeId ?? '',
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Groupe (facultatif)',
+                        ),
+                        items: [
+                          const DropdownMenuItem(
+                            value: '',
+                            child: Text('Aucun groupe - visible par tous'),
+                          ),
+                          for (final groupe in groupesDisponibles)
+                            DropdownMenuItem(
+                              value: groupe['id'].toString(),
+                              child: Text(
+                                '${groupe['label']}${groupe['actif'] == true ? '' : ' (inactif)'}',
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) => setDialogState(
+                          () => groupeId = value == null || value.isEmpty
+                              ? null
+                              : value,
+                        ),
+                      ),
                       const SizedBox(height: 12),
                       ArticleImage(
-                        chemin: article.imageUrl,
+                        chemin: imageUrl,
                         code: article.code,
                         taille: 64,
+                      ),
+                      TextButton.icon(
+                        onPressed: () async {
+                          await Navigator.of(dialogContext).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => GalerieArticlePage(
+                                code: article.code,
+                                photoInitiale: imageUrl,
+                                gestion: true,
+                              ),
+                            ),
+                          );
+                          final photos = await Supa.getPhotosArticle(
+                            article.code,
+                          );
+                          final principale = photos
+                              .where((photo) => photo.principale)
+                              .firstOrNull;
+                          setDialogState(
+                            () => imageUrl = principale?.chemin ?? imageUrl,
+                          );
+                        },
+                        icon: const Icon(Icons.photo_library_outlined),
+                        label: const Text('Gérer les photos'),
                       ),
                       const Text('Gérez les photos depuis Articles & stock.'),
                     ],
@@ -1407,6 +1481,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     'prixVente': prixVente.text.trim(),
                     'fournisseurId': fournisseurId,
                     'localisation': fournisseurChoisi?['localisation'],
+                    'groupeId': groupeId,
+                    'imageUrl': imageUrl,
                   });
                 },
                 child: const Text('ENREGISTRER'),
@@ -1420,7 +1496,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       if (!mounted) return;
       if (valeurs == null) return;
 
-      final articleModifie = await Supa.modifierArticleFournisseur(
+      final articleModifie = await Supa.modifierArticleAvecGroupe(
         code: article.code,
         nom: valeurs['nom']! as String,
         montant: normaliserDecimal(
@@ -1432,6 +1508,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         fournisseurIdAttendu: fournisseurInitial,
         localisation: valeurs['localisation'] as String?,
         taux: taux,
+        groupeId: valeurs['groupeId'] as String?,
+        imageUrl: valeurs['imageUrl'] as String?,
       );
       if (!mounted) return;
       setState(() {
@@ -1542,6 +1620,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       case 'Locataires':
       case 'Dépenses et charges':
       case 'Dépenses immobilières':
+      case 'Annonce et Notification':
       case 'Statistiques immobilières':
         await Navigator.push(
           context,
@@ -2520,7 +2599,20 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         throw StateError('Le propriétaire doit appartenir à un groupe.');
       }
       groupeProprietaire = groupe;
-      final employes = await Supa.getEmployes();
+      final List<Map<String, dynamic>> droits = widget.administrateur
+          ? const []
+          : await Supa.droitsModules();
+      final commerceActif =
+          widget.administrateur || droits.firstOrNull?['commerce'] == true;
+      final tousLesEmployes = await Supa.getEmployes();
+      final employes = commerceActif
+          ? tousLesEmployes
+          : tousLesEmployes
+                .where(
+                  (employe) =>
+                      employe.role != 'VENDEUR' && employe.role != 'LIVREUR',
+                )
+                .toList();
       final groupes = await Supa.getGroupes();
       if (!mounted) return;
       setState(() {
@@ -2803,10 +2895,16 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   void onNavTap(int i) {
     if (i == 1) {
       setState(() => navIndex = 1);
+      final statistique = !_commerceActif && _immobilierActif
+          ? ImmobilierPage(
+              role: 'PROPRIETAIRE',
+              section: 'Statistiques immobilières',
+            )
+          : const StatistiquesPage();
       unawaited(
         Navigator.push<void>(
           context,
-          MaterialPageRoute<void>(builder: (_) => const StatistiquesPage()),
+          MaterialPageRoute<void>(builder: (_) => statistique),
         ).then((_) {
           if (mounted) setState(() => navIndex = 0);
         }),
@@ -2819,6 +2917,20 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       return;
     }
     setState(() => navIndex = 0);
+    if (!_commerceActif && _immobilierActif) {
+      unawaited(
+        Navigator.push<void>(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => const ImmobilierPage(
+              role: 'PROPRIETAIRE',
+              section: 'Tableau de bord immobilier',
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     if (_dashboardScrollController.hasClients) {
       unawaited(
         _dashboardScrollController.animateTo(

@@ -17,7 +17,8 @@ enum ChampExportArticle {
   prixVente('Prix de vente (FCFA)'),
   prixAchat('Prix d’achat'),
   fournisseur('Fournisseur'),
-  categorie('Catégorie');
+  categorie('Catégorie'),
+  groupe('Groupe');
 
   const ChampExportArticle(this.libelle);
   final String libelle;
@@ -47,6 +48,7 @@ Future<Uint8List> creerExcelArticlesStock(
   List<Produit> produits,
   Set<ChampExportArticle> selection, {
   Future<Uint8List> Function(String)? chargerPhoto,
+  Map<String, String> groupesParCode = const {},
 }) async {
   final champs = ChampExportArticle.values.where(selection.contains).toList();
   if (champs.isEmpty) throw ArgumentError('Sélectionnez au moins un champ.');
@@ -94,6 +96,7 @@ Future<Uint8List> creerExcelArticlesStock(
                 : '',
           ChampExportArticle.fournisseur => produit.fournisseur ?? '',
           ChampExportArticle.categorie => produit.categorie,
+          ChampExportArticle.groupe => groupesParCode[produit.code] ?? '',
         },
     ]);
   }

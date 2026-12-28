@@ -134,17 +134,11 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
         _notifications = [];
         _erreur = false;
       }
-      if (!_immobilierAutorise) {
-        _notificationsImmobilier = [];
-        _actionsImmobilier = [];
-      }
-      if (_immobilierAutorise &&
-          (widget.role == 'PROPRIETAIRE' || widget.role == 'ADMINISTRATEUR')) {
-        try {
-          _actionsImmobilier = await Supa.getActionsImmobilierEnAttente();
-        } catch (error) {
-          debugPrint('Demandes immobilières à valider indisponibles : $error');
-        }
+      if (!_immobilierAutorise) _notificationsImmobilier = [];
+      try {
+        _actionsImmobilier = await Supa.getNotificationsActionsImmobilier();
+      } catch (error) {
+        debugPrint('Alertes immobilières indisponibles : $error');
       }
       if (_immobilierAutorise && inclureImmobilier) {
         try {
@@ -664,15 +658,13 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
             icone: Icons.fact_check_outlined,
             titre:
                 action['titre']?.toString() ?? 'Action immobilière à valider',
-            detail: action['details']?.toString() ?? 'Demande du gestionnaire',
+            detail: action['message']?.toString() ?? 'Demande immobilière',
             ouvrir: () => _ouvrirElementAlerte(
               type: 'immobilier_action',
-              id: action['id'].toString(),
-              marquerLue: () => widget.role == 'ADMINISTRATEUR'
-                  ? Future<void>.value()
-                  : Supa.marquerActionImmobilierNotifiee(
-                      action['id'].toString(),
-                    ),
+              id: (action['action_id'] ?? action['id']).toString(),
+              marquerLue: () => Supa.marquerActionImmobilierNotifiee(
+                (action['action_id'] ?? action['id']).toString(),
+              ),
             ),
           ),
         for (final notification in codeBarres)

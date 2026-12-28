@@ -22,6 +22,7 @@ const sectionsNavigationImmobilier = <(String, IconData)>[
   ('Immeubles et logements', Icons.apartment_outlined),
   ('Locataires', Icons.people_alt_outlined),
   ('Dépenses immobilières', Icons.money_off_csred_outlined),
+  ('Annonce et Notification', Icons.campaign_outlined),
   ('Statistiques immobilières', Icons.query_stats_outlined),
 ];
 
@@ -98,8 +99,22 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   List<Map<String, dynamic>> _factures = [];
   List<Map<String, dynamic>> _paiements = [];
   List<Map<String, dynamic>> _depenses = [];
+  List<Map<String, dynamic>> _annonces = [];
+  String? _annonceSelectionneeId;
+  String _categorieAnnonce = 'ANNONCE';
+  Timer? _annoncesTimer;
+  bool _actualisationAnnonces = false;
   List<Map<String, dynamic>> _resumeGestionnaire = [];
   List<Map<String, dynamic>> _actionsEnAttente = [];
+  List<Map<String, dynamic>> _actionsImmobilier = [];
+  String? _actionSelectionneeId;
+  String? _actionDocumentOuvertPath;
+  String? _actionDecisionEnCoursId;
+  String? _actionErreur;
+  final TextEditingController _actionMotifRefusController =
+      TextEditingController();
+  final TextEditingController _actionRemboursementCautionController =
+      TextEditingController();
   String? _locataireSelectionneId;
   bool _notificationProfilInitialeTraitee = false;
   bool _actionInitialeTraitee = false;
@@ -153,14 +168,36 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       _ongletProfilLocataire = 'Historique';
     }
     unawaited(_charger());
+    _annoncesTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => unawaited(_actualiserAnnonces()),
+    );
   }
 
   @override
   void dispose() {
+    _annoncesTimer?.cancel();
     _profilLocataireTabScrollController.dispose();
     _situationLocatairesScrollController.dispose();
     _montantRemboursementCautionController.dispose();
+    _actionMotifRefusController.dispose();
+    _actionRemboursementCautionController.dispose();
     super.dispose();
+  }
+
+  Future<void> _actualiserAnnonces() async {
+    if (_actualisationAnnonces || _proprietaires.isEmpty) return;
+    _actualisationAnnonces = true;
+    try {
+      final annonces = await _chargerPourProprietaires(
+        Supa.getAnnoncesImmobilier,
+      );
+      if (mounted) setState(() => _annonces = annonces);
+    } catch (error) {
+      debugPrint('Actualisation des annonces impossible : $error');
+    } finally {
+      _actualisationAnnonces = false;
+    }
   }
 
   Future<List<Map<String, dynamic>>> _chargerPourProprietaires(
@@ -228,9 +265,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         _chargerPourProprietaires(Supa.getImmobilierEcheances),
         _chargerPourProprietaires(Supa.getImmobilierPaiements),
         _chargerPourProprietaires(Supa.getImmobilierDepenses),
+        _chargerPourProprietaires(Supa.getAnnoncesImmobilier),
         if (_gestionnaire) Supa.getResumeImmobilierGestionnaire(),
-        if (_proprietaire || _administrateur)
-          Supa.getActionsImmobilierEnAttente(),
+        Supa.getActionsImmobilierHistorique(),
       ]);
       if (!mounted) return;
       var index = 5;
@@ -244,15 +281,19 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         _echeances = resultats[index++];
         _paiements = resultats[index++];
         _depenses = resultats[index++];
+        _annonces = resultats[index++];
         if (_gestionnaire) _resumeGestionnaire = resultats[index++];
-        if (_proprietaire || _administrateur) {
-          _actionsEnAttente = List<Map<String, dynamic>>.from(resultats[index]);
-        }
+        _actionsImmobilier = List<Map<String, dynamic>>.from(
+          resultats[index++],
+        );
+        _actionsEnAttente = _actionsImmobilier
+            .where((action) => action['statut'] == 'EN_ATTENTE_PROPRIETAIRE')
+            .toList();
         _erreur = null;
         _chargement = false;
       });
       if (!_actionInitialeTraitee && widget.actionInitialeId != null) {
-        final action = _actionsEnAttente
+        final action = _actionsImmobilier
             .where((row) => row['id']?.toString() == widget.actionInitialeId)
             .firstOrNull;
         _actionInitialeTraitee = true;
@@ -543,21 +584,493 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 ],
               ),
             ),
+            if (_section == 'Tableau de bord immobilier') ...[
+              IconButton(
+                tooltip: 'Notifications non lues',
+                onPressed: () => setState(() {
+                  _categorieAnnonce = 'NOTIFICATION';
+                  _section = 'Annonce et Notification';
+                }),
+                icon: Badge(
+                  label: Text(
+                    '${_annonces.where((item) => item['categorie'] == 'NOTIFICATION' && item['lue'] != true).length}',
+                  ),
+                  child: const Icon(Icons.notifications_none),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Annonces non lues',
+                onPressed: () => setState(() {
+                  _categorieAnnonce = 'ANNONCE';
+                  _section = 'Annonce et Notification';
+                }),
+                icon: Badge(
+                  label: Text(
+                    '${_annonces.where((item) => item['categorie'] == 'ANNONCE' && item['lue'] != true).length}',
+                  ),
+                  child: const Icon(Icons.campaign_outlined),
+                ),
+              ),
+            ],
           ],
         ),
       ],
     ),
   );
 
-  Widget _contenuSection() => _administrateur && _proprietaireId == null
-      ? const Center(child: Text('Aucun propriétaire enregistré.'))
-      : switch (_section) {
-          'Tableau de bord immobilier' => _dashboard(),
-          'Immeubles et logements' => _sectionImmeubles(),
-          'Locataires' => _sectionLocataires(),
-          'Dépenses immobilières' => _sectionDepenses(),
-          _ => _sectionStatistiques(),
-        };
+  Widget _contenuSection() {
+    final section = _administrateur && _proprietaireId == null
+        ? const Center(child: Text('Aucun propriétaire enregistré.'))
+        : switch (_section) {
+            'Tableau de bord immobilier' => _dashboard(),
+            'Immeubles et logements' => _sectionImmeubles(),
+            'Locataires' => _sectionLocataires(),
+            'Dépenses immobilières' => _sectionDepenses(),
+            'Annonce et Notification' => _sectionAnnonces(),
+            _ => _sectionStatistiques(),
+          };
+    if (_actionSelectionneeId == null) return section;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _panneauActionImmobilierSelectionnee(),
+        const SizedBox(height: 12),
+        section,
+      ],
+    );
+  }
+
+  String _libelleCategorieAnnonce(String categorie) => switch (categorie) {
+    'NOTIFICATION' => 'Notification',
+    'AUTRE' => 'Autre',
+    _ => 'Annonce',
+  };
+
+  Widget _sectionAnnonces() {
+    final lignes =
+        _annonces
+            .where((item) => item['categorie'] == _categorieAnnonce)
+            .toList()
+          ..sort(
+            (a, b) => (b['created_at']?.toString() ?? '').compareTo(
+              a['created_at']?.toString() ?? '',
+            ),
+          );
+    final annonceSelectionnee =
+        lignes
+            .where((item) => item['id']?.toString() == _annonceSelectionneeId)
+            .firstOrNull ??
+        lignes.firstOrNull;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _titreSection(
+          'Annonces et notifications',
+          'Informations immobilières partagées',
+          action: FilledButton.icon(
+            onPressed: _creerAnnonce,
+            icon: const Icon(Icons.add),
+            label: Text(
+              'Créer ${_libelleCategorieAnnonce(_categorieAnnonce).toLowerCase()}',
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final (categorie, label) in const [
+                ('ANNONCE', 'Annonces'),
+                ('NOTIFICATION', 'Notifications'),
+                ('AUTRE', 'Autre'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(label),
+                    selected: _categorieAnnonce == categorie,
+                    onSelected: (_) => setState(() {
+                      _categorieAnnonce = categorie;
+                      _annonceSelectionneeId = null;
+                    }),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final petiteLargeur = constraints.maxWidth < 760;
+            final hauteurListe = petiteLargeur ? 300.0 : 620.0;
+            final hauteurApercu = petiteLargeur ? 560.0 : 620.0;
+            final liste = _panneauListeAnnonces(lignes, annonceSelectionnee);
+            final details = _panneauDetailAnnonce(annonceSelectionnee);
+            if (petiteLargeur) {
+              return Column(
+                children: [
+                  SizedBox(height: hauteurListe, child: liste),
+                  const SizedBox(height: 12),
+                  SizedBox(height: hauteurApercu, child: details),
+                ],
+              );
+            }
+            return SizedBox(
+              height: hauteurListe,
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(width: 360, child: liste),
+                  const SizedBox(width: 12),
+                  Expanded(child: details),
+                ],
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _panneauListeAnnonces(
+    List<Map<String, dynamic>> lignes,
+    Map<String, dynamic>? annonceSelectionnee,
+  ) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: lignes.isEmpty
+        ? Center(child: _messageVide('Aucun élément enregistré.'))
+        : ListView.separated(
+            padding: const EdgeInsets.all(8),
+            itemCount: lignes.length,
+            separatorBuilder: (_, _) => const SizedBox(height: 4),
+            itemBuilder: (context, index) {
+              final item = lignes[index];
+              final selectionnee =
+                  item['id']?.toString() ==
+                  annonceSelectionnee?['id']?.toString();
+              return Card(
+                margin: EdgeInsets.zero,
+                color: selectionnee
+                    ? Theme.of(context).colorScheme.primaryContainer
+                    : null,
+                child: ListTile(
+                  selected: selectionnee,
+                  leading: Icon(
+                    _categorieAnnonce == 'NOTIFICATION'
+                        ? Icons.notifications_outlined
+                        : _categorieAnnonce == 'AUTRE'
+                        ? Icons.description_outlined
+                        : Icons.campaign_outlined,
+                  ),
+                  title: Text(
+                    item['libelle']?.toString() ?? '—',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    _dateHeureCameroun(item['created_at']),
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  trailing: (item['document_path']?.toString() ?? '').isEmpty
+                      ? null
+                      : const Icon(Icons.attach_file),
+                  onTap: () => unawaited(_selectionnerAnnonce(item)),
+                ),
+              );
+            },
+          ),
+  );
+
+  Widget _panneauDetailAnnonce(Map<String, dynamic>? item) => Card(
+    clipBehavior: Clip.antiAlias,
+    child: item == null
+        ? const Center(child: Text('Sélectionnez un élément à gauche.'))
+        : Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        item['libelle']?.toString() ?? '—',
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    if ((item['document_path']?.toString() ?? '').isNotEmpty)
+                      FilledButton.tonalIcon(
+                        onPressed: () => _telechargerDocumentAnnonce(
+                          item['document_path'].toString(),
+                        ),
+                        icon: const Icon(Icons.download_outlined),
+                        label: const Text('Télécharger'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${_libelleCategorieAnnonce(item['categorie']?.toString() ?? '')} · ${_dateHeureCameroun(item['created_at'])}',
+                  style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                ),
+                if (item['lue'] != true) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    'En attente du propriétaire',
+                    style: TextStyle(
+                      color: Colors.grey.shade600,
+                      fontSize: 12,
+                      fontStyle: FontStyle.italic,
+                    ),
+                  ),
+                ],
+                if ((item['description']?.toString() ?? '').isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(item['description'].toString()),
+                ],
+                const SizedBox(height: 12),
+                Expanded(
+                  child: (item['document_path']?.toString() ?? '').isEmpty
+                      ? Container(
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF5F6F8),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: const Text('Aucun document joint.'),
+                        )
+                      : ClipRRect(
+                          borderRadius: BorderRadius.circular(12),
+                          child: _apercuDocumentImmobilier(
+                            item['document_path'].toString(),
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+  );
+
+  Future<void> _selectionnerAnnonce(Map<String, dynamic> item) async {
+    final id = item['id']?.toString();
+    if (id == null) return;
+    if (_annonceSelectionneeId != id && mounted) {
+      setState(() => _annonceSelectionneeId = id);
+    }
+    if (item['lue'] != true && item['peut_marquer'] == true) {
+      try {
+        await Supa.lireAnnonceImmobilier(id);
+        if (!mounted) return;
+        setState(() {
+          item['lue'] = true;
+          for (final annonce in _annonces) {
+            if (annonce['id'] == item['id']) annonce['lue'] = true;
+          }
+        });
+      } catch (error) {
+        if (mounted) {
+          _message('Lecture non enregistrée : ${texteErreur(error)}');
+        }
+      }
+    }
+  }
+
+  Future<void> _telechargerDocumentAnnonce(String chemin) async {
+    try {
+      final url = await Supa.urlDocumentImmobilier(chemin, telecharger: true);
+      if (!await launchUrl(
+        Uri.parse(url),
+        mode: LaunchMode.externalApplication,
+      )) {
+        throw StateError('Téléchargement impossible.');
+      }
+    } catch (error) {
+      if (mounted) {
+        _message('Téléchargement impossible : ${texteErreur(error)}');
+      }
+    }
+  }
+
+  Future<void> _creerAnnonce() async {
+    if (_proprietaireId == null) return;
+    final libelle = TextEditingController();
+    final description = TextEditingController();
+    final categorie = _categorieAnnonce;
+    String ownerId = _proprietaireId!;
+    PlatformFile? fichier;
+    Uint8List? contenu;
+    String? chemin;
+    String? ownerTeleversement;
+    String? erreur;
+    bool saving = false;
+    final ok = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, refresh) => AlertDialog(
+          title: Text(
+            'Créer ${_libelleCategorieAnnonce(categorie).toLowerCase()}',
+          ),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (erreur != null) ...[
+                    Text(erreur!, style: const TextStyle(color: Colors.red)),
+                    const SizedBox(height: 8),
+                  ],
+                  if (_proprietaires.length > 1) ...[
+                    DropdownButtonFormField<String>(
+                      initialValue: ownerId,
+                      decoration: const InputDecoration(
+                        labelText: 'Propriétaire',
+                      ),
+                      items: [
+                        for (final owner in _proprietaires)
+                          DropdownMenuItem(
+                            value: owner['proprietaire_id'].toString(),
+                            child: Text(
+                              owner['nom']?.toString() ?? 'Propriétaire',
+                            ),
+                          ),
+                      ],
+                      onChanged: saving
+                          ? null
+                          : (value) => refresh(() {
+                              ownerId = value ?? ownerId;
+                            }),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  TextField(
+                    controller: libelle,
+                    maxLength: 200,
+                    decoration: const InputDecoration(
+                      labelText: 'Libellé *',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: description,
+                    maxLines: 4,
+                    decoration: const InputDecoration(
+                      labelText: 'Description',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            final selection = await FilePicker.pickFiles(
+                              type: FileType.custom,
+                              allowedExtensions: const [
+                                'pdf',
+                                'jpg',
+                                'jpeg',
+                                'png',
+                                'webp',
+                              ],
+                            );
+                            if (selection.isEmpty) return;
+                            final choisi = selection.first;
+                            final bytes = await choisi.readAsBytes();
+                            if (!dialogContext.mounted) return;
+                            refresh(() {
+                              fichier = choisi;
+                              contenu = bytes;
+                              chemin = null;
+                              ownerTeleversement = null;
+                            });
+                          },
+                    icon: const Icon(Icons.attach_file),
+                    label: Text(
+                      fichier?.name ?? 'Importer un document (facultatif)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving
+                  ? null
+                  : () => Navigator.pop(dialogContext, false),
+              child: const Text('ANNULER'),
+            ),
+            FilledButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      if (libelle.text.trim().isEmpty) {
+                        refresh(() => erreur = 'Le libellé est obligatoire.');
+                        return;
+                      }
+                      await _soumettreFormulaireDialogue(
+                        dialogContext: dialogContext,
+                        refresh: refresh,
+                        setSaving: (value) => saving = value,
+                        setError: (value) => erreur = value,
+                        action: () async {
+                          if (fichier != null &&
+                              contenu != null &&
+                              (chemin == null ||
+                                  ownerTeleversement != ownerId)) {
+                            final extension =
+                                fichier!.extension?.toLowerCase() ?? 'pdf';
+                            chemin = await Supa.televerserDocumentImmobilier(
+                              proprietaireId: ownerId,
+                              nomFichier: fichier!.name,
+                              contenu: contenu!,
+                              typeContenu: switch (extension) {
+                                'png' => 'image/png',
+                                'webp' => 'image/webp',
+                                'jpg' || 'jpeg' => 'image/jpeg',
+                                _ => 'application/pdf',
+                              },
+                            );
+                            ownerTeleversement = ownerId;
+                          }
+                          await Supa.creerAnnonceImmobilier(
+                            proprietaireId: ownerId,
+                            categorie: categorie,
+                            libelle: libelle.text,
+                            description: description.text,
+                            documentPath: chemin,
+                          );
+                        },
+                      );
+                    },
+              child: saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('ENREGISTRER'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true && mounted) {
+      await _charger(afficherChargement: false);
+      if (mounted && !_gestionnaire) _message('Élément enregistré.');
+    }
+    libelle.dispose();
+    description.dispose();
+  }
 
   Widget _titreSection(
     String titre,
@@ -757,14 +1270,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   onPressed: _nouvelleDepense,
                   icon: const Icon(Icons.build_outlined),
                   label: const Text('NOUVELLE DÉPENSE'),
-                ),
-              if ((_proprietaire || _administrateur) &&
-                  _actionsEnAttente.isNotEmpty)
-                FilledButton.icon(
-                  onPressed: () =>
-                      _ouvrirActionImmobilier(_actionsEnAttente.first),
-                  icon: const Icon(Icons.fact_check_outlined),
-                  label: Text('À valider (${_actionsEnAttente.length})'),
                 ),
             ],
           ),
@@ -1104,11 +1609,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     return _panneau(
       titre: 'Actions du gestionnaire à valider',
       sousTitre: '${_actionsEnAttente.length} demande(s) en attente',
-      contenu: _actionsEnAttente.length > 6
+      contenu: _actionsEnAttente.length > 4
           ? SizedBox(
-              height: 360,
+              height: 320,
               child: Scrollbar(
                 thumbVisibility: true,
+                interactive: true,
                 child: SingleChildScrollView(child: rows),
               ),
             )
@@ -1117,186 +1623,255 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }
 
   Future<void> _ouvrirActionImmobilier(Map<String, dynamic> action) async {
-    if (!_proprietaire && !_administrateur) return;
-    final motif = TextEditingController();
-    var enCours = false;
-    var traitee = false;
-    String? erreur;
-    final estCloture = action['type_action'] == 'LOCATAIRE_CLOTURER';
+    if (!_proprietaire && !_administrateur && !_gestionnaire) return;
+    final type = action['type_action']?.toString() ?? '';
     final donnees = action['donnees'] is Map
         ? Map<String, dynamic>.from(action['donnees'] as Map)
         : <String, dynamic>{};
-    final remboursementCaution = TextEditingController(
-      text: donnees['montant_remboursement']?.toString() ?? '0',
+    var locataireId = donnees['locataire_id']?.toString();
+    final contratId = donnees['contrat_id']?.toString();
+    if ((locataireId == null || locataireId.isEmpty) && contratId != null) {
+      locataireId = _chercher(
+        _contrats,
+        (contrat) => contrat['id']?.toString() == contratId,
+      )?['locataire_id']?.toString();
+    }
+    final locataire = _chercher(
+      _locataires,
+      (row) => row['id']?.toString() == locataireId,
     );
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, refresh) => AlertDialog(
-          title: Text(action['titre']?.toString() ?? 'Action immobilière'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(action['details']?.toString() ?? ''),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Soumise le ${_dateHeureCameroun(action['soumise_le'])}',
-                    style: const TextStyle(color: Color(0xFF697386)),
-                  ),
-                  const Divider(height: 22),
-                  for (final entry in donnees.entries)
-                    if (entry.value != null &&
-                        entry.value.toString().trim().isNotEmpty &&
-                        !entry.key.toLowerCase().contains('path'))
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 7),
-                        child: Text(
-                          '${entry.key.replaceAll('_', ' ')} : ${entry.value}',
-                        ),
-                      ),
-                  for (final entry in donnees.entries)
-                    if (entry.key.toLowerCase().contains('path') &&
-                        entry.value?.toString().trim().isNotEmpty == true)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: TextButton.icon(
-                          onPressed: () =>
-                              _ouvrirDocumentLocataire(entry.value.toString()),
-                          icon: const Icon(Icons.open_in_new),
-                          label: Text(
-                            'Ouvrir ${entry.key.replaceAll('_', ' ')}',
-                          ),
-                        ),
-                      ),
-                  if (estCloture) ...[
-                    const SizedBox(height: 8),
-                    TextField(
-                      controller: remboursementCaution,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Caution à rembourser (FCFA)',
-                        prefixText: '− ',
-                        prefixStyle: TextStyle(
-                          color: Color(0xFFB42318),
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ),
-                  ],
-                  if (erreur != null) ...[
-                    const SizedBox(height: 8),
-                    Text(erreur!, style: const TextStyle(color: Colors.red)),
-                  ],
-                  if (!enCours)
-                    TextField(
-                      controller: motif,
-                      maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'Motif si refus (facultatif)',
-                      ),
-                    ),
-                ],
+    setState(() {
+      _actionSelectionneeId = action['id']?.toString();
+      _actionDocumentOuvertPath = null;
+      _actionErreur = null;
+      _actionMotifRefusController.clear();
+      _actionRemboursementCautionController.text =
+          donnees['montant_remboursement']?.toString() ?? '0';
+      _section = type.startsWith('IMMEUBLE_') || type.startsWith('LOGEMENT_')
+          ? 'Immeubles et logements'
+          : type.startsWith('LOCATAIRE_') ||
+                type.startsWith('CONTRAT_') ||
+                type.startsWith('FACTURE_')
+          ? 'Locataires'
+          : 'Tableau de bord immobilier';
+      if (locataire == null) {
+        _locataireSelectionneId = null;
+        _profilLocataireEtendu = false;
+        _profilLocataireEtenduSession = false;
+      }
+    });
+    if (locataire != null) {
+      await _selectionnerLocataire(locataire);
+      if (mounted) {
+        setState(() {
+          _profilLocataireEtendu = true;
+          _profilLocataireEtenduSession = true;
+          _ongletProfilLocataire = type.startsWith('CONTRAT_')
+              ? 'Contrats'
+              : type.startsWith('FACTURE_')
+              ? 'Factures et charges'
+              : 'Historique';
+        });
+      }
+    }
+  }
+
+  Future<void> _deciderActionImmobilier(
+    Map<String, dynamic> action, {
+    required bool accepter,
+  }) async {
+    final actionId = action['id']?.toString();
+    if (actionId == null || _actionDecisionEnCoursId != null) return;
+    final estCloture = action['type_action'] == 'LOCATAIRE_CLOTURER';
+    final montant = estCloture
+        ? int.tryParse(
+            _actionRemboursementCautionController.text.replaceAll(
+              RegExp(r'[^0-9]'),
+              '',
+            ),
+          )
+        : null;
+    if (accepter && estCloture && montant == null) {
+      setState(() => _actionErreur = 'Saisissez un montant valide.');
+      return;
+    }
+    setState(() {
+      _actionDecisionEnCoursId = actionId;
+      _actionErreur = null;
+    });
+    try {
+      await Supa.traiterActionImmobilierGestionnaire(
+        actionId: actionId,
+        accepter: accepter,
+        motif: _actionMotifRefusController.text.trim(),
+        montantRemboursementCaution: montant,
+        modificationLocataire: action['type_action'] == 'LOCATAIRE_MODIFIER',
+      );
+      await _charger(afficherChargement: false);
+      if (mounted) _message('Décision enregistrée.');
+    } catch (error) {
+      if (mounted) setState(() => _actionErreur = texteErreur(error));
+    } finally {
+      if (mounted) setState(() => _actionDecisionEnCoursId = null);
+    }
+  }
+
+  Widget _panneauActionImmobilierSelectionnee() {
+    final action = _actionsImmobilier
+        .where((row) => row['id']?.toString() == _actionSelectionneeId)
+        .firstOrNull;
+    if (action == null || !_peutModifierDossiers) {
+      return const SizedBox.shrink();
+    }
+    final type = action['type_action']?.toString() ?? '';
+    final donnees = action['donnees'] is Map
+        ? Map<String, dynamic>.from(action['donnees'] as Map)
+        : <String, dynamic>{};
+    final statut = action['statut']?.toString();
+    final enAttente = statut == 'EN_ATTENTE_PROPRIETAIRE';
+    final documents = donnees.entries
+        .where(
+          (entry) =>
+              entry.key.toLowerCase().contains('path') &&
+              entry.value?.toString().trim().isNotEmpty == true,
+        )
+        .toList();
+    final champs = donnees.entries
+        .where(
+          (entry) =>
+              entry.value != null &&
+              entry.value.toString().trim().isNotEmpty &&
+              !entry.key.toLowerCase().contains('path') &&
+              !entry.key.toLowerCase().endsWith('_id'),
+        )
+        .toList();
+    return _panneau(
+      titre: action['titre']?.toString() ?? 'Demande immobilière',
+      sousTitre: action['details']?.toString() ?? '',
+      action: IconButton(
+        tooltip: 'Fermer la demande',
+        onPressed: () => setState(() {
+          _actionSelectionneeId = null;
+          _actionDocumentOuvertPath = null;
+          _actionErreur = null;
+        }),
+        icon: const Icon(Icons.close),
+      ),
+      contenu: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: Alignment.centerLeft,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(20),
+              onTap: documents.isEmpty
+                  ? null
+                  : () => setState(() {
+                      final path = documents.first.value.toString();
+                      _actionDocumentOuvertPath =
+                          _actionDocumentOuvertPath == path ? null : path;
+                    }),
+              child: _badge(
+                _libelleStatutActionImmobilier(statut),
+                _couleurStatutActionImmobilier(statut),
               ),
             ),
           ),
-          actions: [
-            TextButton(
-              onPressed: enCours ? null : () => Navigator.pop(dialogContext),
-              child: const Text('FERMER'),
+          const SizedBox(height: 8),
+          Text(
+            'Soumise le ${_dateHeureCameroun(action['soumise_le'])}',
+            style: const TextStyle(color: Color(0xFF6B7280), fontSize: 12),
+          ),
+          for (final champ in champs)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Text(
+                '${champ.key.replaceAll('_', ' ')} : ${champ.value}',
+                style: const TextStyle(fontSize: 13),
+              ),
             ),
-            OutlinedButton.icon(
-              onPressed: enCours
-                  ? null
-                  : () async {
-                      refresh(() {
-                        enCours = true;
-                        erreur = null;
-                      });
-                      try {
-                        await Supa.traiterActionImmobilierGestionnaire(
-                          actionId: action['id'].toString(),
-                          accepter: false,
-                          motif: motif.text.trim(),
-                          modificationLocataire:
-                              action['type_action'] == 'LOCATAIRE_MODIFIER',
-                        );
-                        traitee = true;
-                        if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      } catch (error) {
-                        refresh(() {
-                          enCours = false;
-                          erreur = 'Refus impossible : ${texteErreur(error)}';
-                        });
-                      }
-                    },
-              icon: const Icon(Icons.close),
-              label: const Text('Refuser'),
+          for (final document in documents) ...[
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  final path = document.value.toString();
+                  _actionDocumentOuvertPath = _actionDocumentOuvertPath == path
+                      ? null
+                      : path;
+                }),
+                icon: const Icon(Icons.menu_book_outlined),
+                label: Text(
+                  '${_actionDocumentOuvertPath == document.value.toString() ? 'Fermer' : 'Lire'} ${document.key.replaceAll('_path', '').replaceAll('_', ' ')}',
+                ),
+              ),
             ),
-            FilledButton.icon(
-              onPressed: enCours
-                  ? null
-                  : () async {
-                      refresh(() {
-                        enCours = true;
-                        erreur = null;
-                      });
-                      try {
-                        final montant = estCloture
-                            ? int.tryParse(
-                                remboursementCaution.text.replaceAll(
-                                  RegExp(r'[^0-9]'),
-                                  '',
-                                ),
-                              )
-                            : null;
-                        if (estCloture && montant == null) {
-                          refresh(() {
-                            enCours = false;
-                            erreur =
-                                'Saisissez un montant de remboursement valide.';
-                          });
-                          return;
-                        }
-                        await Supa.traiterActionImmobilierGestionnaire(
-                          actionId: action['id'].toString(),
-                          accepter: true,
-                          montantRemboursementCaution: montant,
-                          modificationLocataire:
-                              action['type_action'] == 'LOCATAIRE_MODIFIER',
-                        );
-                        traitee = true;
-                        if (dialogContext.mounted) Navigator.pop(dialogContext);
-                      } catch (error) {
-                        refresh(() {
-                          enCours = false;
-                          erreur =
-                              'Validation impossible : ${texteErreur(error)}';
-                        });
-                      }
-                    },
-              icon: enCours
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.check),
-              label: const Text('Valider'),
+            if (_actionDocumentOuvertPath == document.value.toString())
+              SizedBox(
+                height: 360,
+                child: _apercuDocumentImmobilier(document.value.toString()),
+              ),
+          ],
+          if (enAttente &&
+              (_proprietaire || _administrateur) &&
+              type == 'LOCATAIRE_CLOTURER') ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _actionRemboursementCautionController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Caution à rembourser (FCFA)',
+                prefixText: '− ',
+              ),
             ),
           ],
-        ),
+          if (enAttente && (_proprietaire || _administrateur)) ...[
+            const SizedBox(height: 10),
+            TextField(
+              controller: _actionMotifRefusController,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: 'Motif si rejet (facultatif)',
+              ),
+            ),
+            if (_actionErreur != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _actionErreur!,
+                style: const TextStyle(color: Color(0xFFB42318)),
+              ),
+            ],
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _actionDecisionEnCoursId == null
+                      ? () => _deciderActionImmobilier(action, accepter: false)
+                      : null,
+                  icon: const Icon(Icons.close),
+                  label: const Text('Rejeter'),
+                ),
+                FilledButton.icon(
+                  onPressed: _actionDecisionEnCoursId == null
+                      ? () => _deciderActionImmobilier(action, accepter: true)
+                      : null,
+                  icon: _actionDecisionEnCoursId == action['id']?.toString()
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.check),
+                  label: const Text('Valider'),
+                ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
-    motif.dispose();
-    remboursementCaution.dispose();
-    if (traitee && mounted) {
-      await _charger(afficherChargement: false);
-      _message('Décision enregistrée.');
-    }
   }
 
   Widget _ligneSituation(
@@ -1331,7 +1906,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     };
     final libelleStatut = switch (status) {
       'RETARD' => '$retard j de retard',
-      'CLOTURE' => 'Sans contrat · clôturé',
+      'CLOTURE' => 'Clôturé',
       'CONTRAT_EXPIRE' => 'Sans contrat',
       'CONTRAT_A_VENIR' => 'Contrat à venir',
       'SANS_CONTRAT' => 'Sans contrat',
@@ -1342,97 +1917,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         : '${_nomImmeublePourLocataire(locataireId)} · ${_referenceLogementPourLocataire(locataireId)}';
     final selectionne =
         selectionDansListe && _locataireSelectionneId == locataireId;
-    return ListTile(
-      selected: selectionne,
-      selectedTileColor: const Color(0xFFF7E9EC),
-      selectedColor: const Color(0xFF9F2034),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(8),
-        side: BorderSide(
-          color: selectionne ? const Color(0xFF9F2034) : Colors.transparent,
-          width: selectionne ? 1.2 : 0,
-        ),
-      ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-      leading: CircleAvatar(
-        backgroundColor: (selectionne ? const Color(0xFF9F2034) : couleur)
-            .withValues(alpha: .12),
-        child: Icon(
-          selectionne
-              ? Icons.person_pin_circle_outlined
-              : status == 'RETARD'
-              ? Icons.priority_high
-              : status == 'CLOTURE'
-              ? Icons.task_alt
-              : status == 'CONTRAT_ACTIF' || status == 'EN_REGLE'
-              ? Icons.check
-              : Icons.description_outlined,
-          color: selectionne ? const Color(0xFF9F2034) : couleur,
-        ),
-      ),
-      title: Text(
-        nom.isEmpty ? 'Locataire' : nom,
-        style: TextStyle(
-          color: selectionne ? const Color(0xFF9F2034) : null,
-          fontWeight: FontWeight.w800,
-        ),
-      ),
-      subtitle: Text(detail),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-            decoration: BoxDecoration(
-              color: couleur.withValues(alpha: .12),
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  libelleStatut,
-                  style: TextStyle(
-                    color: couleur,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 12,
-                  ),
-                ),
-                const SizedBox(width: 2),
-                const Icon(Icons.chevron_right, size: 17),
-              ],
-            ),
-          ),
-          if (_peutModifierDossiers)
-            PopupMenuButton<String>(
-              tooltip: 'Actions du locataire',
-              onSelected: (action) {
-                if (action == 'MODIFIER') {
-                  _modifierLocataire(row);
-                } else {
-                  _archiverLocataire(row);
-                }
-              },
-              itemBuilder: (context) => [
-                PopupMenuItem(
-                  value: 'MODIFIER',
-                  enabled: _locataireModifiable(row),
-                  child: const Text('Modifier le locataire'),
-                ),
-                PopupMenuItem(
-                  value: 'SUPPRIMER',
-                  enabled: _locataireArchivageAutorise(row),
-                  child: const Text('Archiver le locataire'),
-                ),
-                if (!_locataireArchivageAutorise(row))
-                  const PopupMenuItem<String>(
-                    enabled: false,
-                    child: Text('Verrouillé par un contrat confirmé'),
-                  ),
-              ],
-            ),
-        ],
-      ),
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
       onTap: () {
         final tenant = _chercher(
           _locataires,
@@ -1449,6 +1935,125 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           unawaited(_ouvrirProfilLocataire(tenant));
         }
       },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        decoration: BoxDecoration(
+          color: selectionne ? const Color(0xFFF7E9EC) : null,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: selectionne ? const Color(0xFF9F2034) : Colors.transparent,
+            width: selectionne ? 1.2 : 0,
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            SizedBox(
+              width: 40,
+              height: 40,
+              child: CircleAvatar(
+                backgroundColor:
+                    (selectionne ? const Color(0xFF9F2034) : couleur)
+                        .withValues(alpha: .12),
+                child: Icon(
+                  selectionne
+                      ? Icons.person_pin_circle_outlined
+                      : status == 'RETARD'
+                      ? Icons.priority_high
+                      : status == 'CLOTURE'
+                      ? Icons.task_alt
+                      : status == 'CONTRAT_ACTIF' || status == 'EN_REGLE'
+                      ? Icons.check
+                      : Icons.description_outlined,
+                  color: selectionne ? const Color(0xFF9F2034) : couleur,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    nom.isEmpty ? 'Locataire' : nom,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selectionne ? const Color(0xFF9F2034) : null,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    detail,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFF6B7280),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+              decoration: BoxDecoration(
+                color: couleur.withValues(alpha: .12),
+                borderRadius: BorderRadius.circular(18),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    libelleStatut,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: TextStyle(
+                      color: couleur,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  const Icon(Icons.chevron_right, size: 17),
+                ],
+              ),
+            ),
+            if (_peutModifierDossiers)
+              PopupMenuButton<String>(
+                tooltip: 'Actions du locataire',
+                onSelected: (action) {
+                  if (action == 'MODIFIER') {
+                    _modifierLocataire(row);
+                  } else {
+                    _archiverLocataire(row);
+                  }
+                },
+                itemBuilder: (context) => [
+                  PopupMenuItem(
+                    value: 'MODIFIER',
+                    enabled: _locataireModifiable(row),
+                    child: const Text('Modifier le locataire'),
+                  ),
+                  PopupMenuItem(
+                    value: 'SUPPRIMER',
+                    enabled: _locataireArchivageAutorise(row),
+                    child: const Text('Archiver le locataire'),
+                  ),
+                  if (!_locataireArchivageAutorise(row))
+                    const PopupMenuItem<String>(
+                      enabled: false,
+                      child: Text('Verrouillé par un contrat confirmé'),
+                    ),
+                ],
+              ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -3581,6 +4186,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               : null,
         ),
         const SizedBox(height: 12),
+        if (_actionsDossiersLocataires.isNotEmpty) ...[
+          _panneauSuiviActionsDossiers(),
+          const SizedBox(height: 12),
+        ],
         LayoutBuilder(
           builder: (context, constraints) {
             final profileExpanded =
@@ -3606,6 +4215,55 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       ],
     );
   }
+
+  List<Map<String, dynamic>> get _actionsDossiersLocataires =>
+      _actionsImmobilier.where((action) {
+        final type = action['type_action']?.toString() ?? '';
+        return type.startsWith('LOCATAIRE_') || type.startsWith('CONTRAT_');
+      }).toList();
+
+  Widget _panneauSuiviActionsDossiers() => _panneau(
+    titre: 'Suivi des demandes locataires et contrats',
+    sousTitre: '${_actionsDossiersLocataires.length} demande(s)',
+    contenu: Column(
+      children: [
+        for (final action in _actionsDossiersLocataires)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.assignment_outlined),
+            title: Text(action['titre']?.toString() ?? 'Demande immobilière'),
+            subtitle: Text(
+              '${action['details'] ?? ''} · ${_dateHeureCameroun(action['soumise_le'])}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: _badge(
+              _libelleStatutActionImmobilier(action['statut']?.toString()),
+              _couleurStatutActionImmobilier(action['statut']?.toString()),
+            ),
+            onTap: () => _ouvrirActionHistoriqueDansProfil(action),
+          ),
+      ],
+    ),
+  );
+
+  String _libelleStatutActionImmobilier(String? statut) => switch (statut) {
+    'EN_ATTENTE_PROPRIETAIRE' => _gestionnaire ? 'En attente' : 'À valider',
+    'VALIDEE' => 'Validé',
+    'REFUSEE' => 'Rejeté',
+    _ => 'Brouillon',
+  };
+
+  Color _couleurStatutActionImmobilier(String? statut) => switch (statut) {
+    'EN_ATTENTE_PROPRIETAIRE' => const Color(0xFFD97706),
+    'VALIDEE' => const Color(0xFF16A34A),
+    'REFUSEE' => const Color(0xFFDC2626),
+    _ => const Color(0xFF64748B),
+  };
+
+  Future<void> _ouvrirActionHistoriqueDansProfil(Map<String, dynamic> action) =>
+      _ouvrirActionImmobilier(action);
 
   Widget _panneauProfilLocataire() {
     final compact = MediaQuery.sizeOf(context).width < 720;
@@ -3654,6 +4312,23 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     }
 
     final tenantId = locataire['id']?.toString();
+    final actionsLocataire = _actionsImmobilier.where((action) {
+      final donnees = action['donnees'] is Map
+          ? action['donnees'] as Map
+          : const <Object?, Object?>{};
+      return donnees['locataire_id']?.toString() == tenantId;
+    }).toList();
+    final derniereActionLocataire = actionsLocataire.firstOrNull;
+    final contratInitialEnAttente = _actionsImmobilier.any((action) {
+      if (action['type_action'] != 'CONTRAT_INITIAL' ||
+          action['statut'] != 'EN_ATTENTE_PROPRIETAIRE') {
+        return false;
+      }
+      final donnees = action['donnees'] is Map
+          ? action['donnees'] as Map
+          : const <Object?, Object?>{};
+      return donnees['locataire_id']?.toString() == tenantId;
+    });
     final contracts =
         _contrats
             .where((row) => row['locataire_id']?.toString() == tenantId)
@@ -3866,42 +4541,97 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       ],
     );
 
-    Widget contractsPanel() => Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        if (openBills.isNotEmpty) ...[
-          _alerteFacturesOuvertes(openBills),
-          const SizedBox(height: 10),
+    Widget contractsPanel() {
+      final demandesContrat = _actionsImmobilier.where((action) {
+        final type = action['type_action']?.toString() ?? '';
+        if (!type.startsWith('CONTRAT_')) return false;
+        final donnees = action['donnees'] is Map
+            ? action['donnees'] as Map
+            : const <Object?, Object?>{};
+        return donnees['locataire_id']?.toString() == tenantId &&
+            action['statut'] == 'EN_ATTENTE_PROPRIETAIRE';
+      }).toList();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (openBills.isNotEmpty) ...[
+            _alerteFacturesOuvertes(openBills),
+            const SizedBox(height: 10),
+          ],
+          if (demandesContrat.isNotEmpty) ...[
+            for (final action in demandesContrat)
+              Builder(
+                builder: (context) {
+                  final donnees = action['donnees'] is Map
+                      ? action['donnees'] as Map
+                      : const <Object?, Object?>{};
+                  final path = donnees['document_path']?.toString();
+                  return ListTile(
+                    dense: true,
+                    selected: action['id']?.toString() == _actionSelectionneeId,
+                    selectedTileColor: const Color(0xFFFFF7E6),
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(
+                      Icons.description_outlined,
+                      color: Color(0xFFD97706),
+                      size: 18,
+                    ),
+                    title: Text(
+                      'Contrat du ${_jour(donnees['date_debut'])} au ${_jour(donnees['date_fin'])}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    subtitle: Text(
+                      action['details']?.toString() ??
+                          'Contrat soumis à validation',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    trailing: InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => setState(() {
+                        _actionSelectionneeId = action['id']?.toString();
+                        _actionDocumentOuvertPath = path;
+                      }),
+                      child: _badge('À valider', const Color(0xFFD97706)),
+                    ),
+                    onTap: () => _ouvrirActionImmobilier(
+                      Map<String, dynamic>.from(action),
+                    ),
+                  );
+                },
+              ),
+          ],
+          if (contracts.isEmpty && demandesContrat.isEmpty)
+            _messageVide('Aucun contrat enregistré.')
+          else
+            for (final contract in contracts)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(
+                  Icons.description_outlined,
+                  color: red,
+                  size: 18,
+                ),
+                title: Text(
+                  '${_jour(contract['date_debut'])} → ${_jour(contract['date_fin'])}',
+                  style: const TextStyle(fontSize: 12),
+                ),
+                subtitle: Text(
+                  _financeVisible
+                      ? 'Total ${_montant(contract['montant_total_attendu'])} FCFA · versé ${_montant(contract['montant_verse'])} FCFA · reste ${_montant(contract['montant_restant'])} FCFA${_resumeVersementInitial(contract)}'
+                      : 'Contrat ${contract['confirme_par_proprietaire'] == true ? 'confirmé par le propriétaire' : 'à confirmer'}',
+                  style: const TextStyle(fontSize: 11),
+                ),
+                trailing: _badge(
+                  _libelleStatutContrat(contract['statut']?.toString()),
+                  red,
+                ),
+              ),
         ],
-        if (contracts.isEmpty)
-          _messageVide('Aucun contrat enregistré.')
-        else
-          for (final contract in contracts)
-            ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(
-                Icons.description_outlined,
-                color: red,
-                size: 18,
-              ),
-              title: Text(
-                '${_jour(contract['date_debut'])} → ${_jour(contract['date_fin'])}',
-                style: const TextStyle(fontSize: 12),
-              ),
-              subtitle: Text(
-                _financeVisible
-                    ? 'Total ${_montant(contract['montant_total_attendu'])} FCFA · versé ${_montant(contract['montant_verse'])} FCFA · reste ${_montant(contract['montant_restant'])} FCFA${_resumeVersementInitial(contract)}'
-                    : 'Contrat ${contract['confirme_par_proprietaire'] == true ? 'confirmé par le propriétaire' : 'à confirmer'}',
-                style: const TextStyle(fontSize: 11),
-              ),
-              trailing: _badge(
-                _libelleStatutContrat(contract['statut']?.toString()),
-                red,
-              ),
-            ),
-      ],
-    );
+      );
+    }
 
     Widget duePanel() => tenantDues.isEmpty
         ? _messageVide('Aucune échéance enregistrée.')
@@ -3938,79 +4668,130 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             ],
           );
 
-    Widget invoicesPanel() => tenantBills.isEmpty
-        ? _messageVide('Aucune facture ni charge enregistrée.')
-        : Column(
-            children: [
-              for (final bill in tenantBills)
-                Column(
-                  children: [
-                    ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
-                        bill['nature'] == 'LOYER'
-                            ? Icons.payments_outlined
-                            : bill['nature'] == 'EAU'
-                            ? Icons.water_drop_outlined
-                            : bill['nature'] == 'ELECTRICITE'
-                            ? Icons.bolt_outlined
-                            : Icons.receipt_long_outlined,
-                        color: red,
+    Widget invoicesPanel() {
+      final demandesFactures = _actionsImmobilier.where((action) {
+        final type = action['type_action']?.toString() ?? '';
+        if (!type.startsWith('FACTURE_')) return false;
+        final donnees = action['donnees'] is Map
+            ? action['donnees'] as Map
+            : const <Object?, Object?>{};
+        return donnees['locataire_id']?.toString() == tenantId &&
+            action['statut'] == 'EN_ATTENTE_PROPRIETAIRE';
+      }).toList();
+      if (tenantBills.isEmpty && demandesFactures.isEmpty) {
+        return _messageVide('Aucune facture ni charge enregistrée.');
+      }
+      return Column(
+        children: [
+          for (final action in demandesFactures)
+            Builder(
+              builder: (context) {
+                final donnees = action['donnees'] is Map
+                    ? action['donnees'] as Map
+                    : const <Object?, Object?>{};
+                final path = donnees['document_path']?.toString();
+                return ListTile(
+                  dense: true,
+                  selected: action['id']?.toString() == _actionSelectionneeId,
+                  selectedTileColor: const Color(0xFFFFF7E6),
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(
+                    Icons.receipt_long_outlined,
+                    color: Color(0xFFD97706),
+                  ),
+                  title: Text(
+                    donnees['libelle']?.toString() ?? 'Facture soumise',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  subtitle: Text(
+                    action['details']?.toString() ?? 'Facture à valider',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  trailing: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () => setState(() {
+                      _actionSelectionneeId = action['id']?.toString();
+                      _actionDocumentOuvertPath = path;
+                    }),
+                    child: _badge('À valider', const Color(0xFFD97706)),
+                  ),
+                  onTap: () => _ouvrirActionImmobilier(
+                    Map<String, dynamic>.from(action),
+                  ),
+                );
+              },
+            ),
+          for (final bill in tenantBills)
+            Column(
+              children: [
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    bill['nature'] == 'LOYER'
+                        ? Icons.payments_outlined
+                        : bill['nature'] == 'EAU'
+                        ? Icons.water_drop_outlined
+                        : bill['nature'] == 'ELECTRICITE'
+                        ? Icons.bolt_outlined
+                        : Icons.receipt_long_outlined,
+                    color: red,
+                  ),
+                  title: Text(
+                    bill['libelle']?.toString() ?? _natureFacture(bill),
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  subtitle: Text(
+                    '${_natureFacture(bill)} · Réf. ${bill['reference'] ?? '—'}'
+                    '${bill['facture_precedente_id'] == null ? '' : ' · Suite de ${_referenceFactureLiee(bill)}'}'
+                    ' · ${_resumeMontantsFacture(bill)} · échéance ${_jour(bill['date_limite'])}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  trailing: Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 2,
+                    children: [
+                      _badge(
+                        _factureInsuffisante(bill)
+                            ? 'Insuffisant'
+                            : bill['statut'] == 'PAYEE'
+                            ? 'Payée'
+                            : _factureOuverte(bill)
+                            ? 'Ouverte'
+                            : bill['statut'] == 'RETARD'
+                            ? 'En retard'
+                            : bill['statut'] == 'EN_ATTENTE'
+                            ? 'En attente'
+                            : 'À venir',
+                        _factureInsuffisante(bill)
+                            ? const Color(0xFFDC2626)
+                            : bill['statut'] == 'PAYEE'
+                            ? const Color(0xFF16A34A)
+                            : _factureOuverte(bill)
+                            ? const Color(0xFFD97706)
+                            : bill['statut'] == 'RETARD'
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFFD97706),
                       ),
-                      title: Text(
-                        bill['libelle']?.toString() ?? _natureFacture(bill),
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      subtitle: Text(
-                        '${_natureFacture(bill)} · Réf. ${bill['reference'] ?? '—'}'
-                        '${bill['facture_precedente_id'] == null ? '' : ' · Suite de ${_referenceFactureLiee(bill)}'}'
-                        ' · ${_resumeMontantsFacture(bill)} · échéance ${_jour(bill['date_limite'])}',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      trailing: Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 2,
-                        children: [
-                          _badge(
-                            _factureInsuffisante(bill)
-                                ? 'Insuffisant'
-                                : bill['statut'] == 'PAYEE'
-                                ? 'Payée'
-                                : _factureOuverte(bill)
-                                ? 'Ouverte'
-                                : bill['statut'] == 'RETARD'
-                                ? 'En retard'
-                                : bill['statut'] == 'EN_ATTENTE'
-                                ? 'En attente'
-                                : 'À venir',
-                            _factureInsuffisante(bill)
-                                ? const Color(0xFFDC2626)
-                                : bill['statut'] == 'PAYEE'
-                                ? const Color(0xFF16A34A)
-                                : _factureOuverte(bill)
-                                ? const Color(0xFFD97706)
-                                : bill['statut'] == 'RETARD'
-                                ? const Color(0xFFDC2626)
-                                : const Color(0xFFD97706),
+                      if (bill['document_path']?.toString().isNotEmpty == true)
+                        IconButton(
+                          tooltip: 'Ouvrir la facture',
+                          onPressed: () => _ouvrirDocumentLocataire(
+                            bill['document_path'].toString(),
                           ),
-                          if (bill['document_path']?.toString().isNotEmpty ==
-                              true)
-                            IconButton(
-                              tooltip: 'Ouvrir la facture',
-                              onPressed: () => _ouvrirDocumentLocataire(
-                                bill['document_path'].toString(),
-                              ),
-                              icon: const Icon(Icons.open_in_new, size: 16),
-                            ),
-                        ],
-                      ),
-                    ),
-                    _sectionSousFactures(bill, compact: true),
-                  ],
+                          icon: const Icon(Icons.open_in_new, size: 16),
+                        ),
+                    ],
+                  ),
                 ),
-            ],
-          );
+                _sectionSousFactures(bill, compact: true),
+              ],
+            ),
+        ],
+      );
+    }
 
     Widget paymentsPanel() {
       if (payments.isEmpty) return _messageVide('Aucun paiement enregistré.');
@@ -4184,6 +4965,15 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   style: TextStyle(color: ink, fontWeight: FontWeight.w800),
                 ),
               ),
+              if (derniereActionLocataire != null)
+                _badge(
+                  _libelleStatutActionImmobilier(
+                    derniereActionLocataire['statut']?.toString(),
+                  ),
+                  _couleurStatutActionImmobilier(
+                    derniereActionLocataire['statut']?.toString(),
+                  ),
+                ),
               if (_locataireSelectionneId != null && !compact)
                 IconButton(
                   tooltip: _profilLocataireEtendu
@@ -4471,6 +5261,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   )
                 : _ongletProfilLocataire == 'Contrats' &&
                       _peutCreerDossierLocatif &&
+                      !contratInitialEnAttente &&
                       openBills.isEmpty &&
                       (contracts.isEmpty || locataire['date_sortie'] != null)
                 ? FilledButton.icon(
@@ -4630,7 +5421,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     value: 'CONFIRMER',
                     child: Text('Confirmer le contrat'),
                   ),
-                if (_proprietaire && row['confirme_par_proprietaire'] == true)
+                if ((_proprietaire || _administrateur) &&
+                    _contratReouvrable(row))
                   const PopupMenuItem(
                     value: 'REOUVRIR',
                     child: Text('Invalider la confirmation et rouvrir'),
@@ -4668,14 +5460,44 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }
 
   bool _contratModifiable(Map<String, dynamic> row) {
-    if (_administrateur) return true;
-    if (_gestionnaire) return row['confirme_par_proprietaire'] != true;
-    final raw = row['created_at']?.toString();
-    if (raw == null) return false;
-    final created = DateTime.tryParse(raw);
-    return created != null &&
-        DateTime.now().toUtc().difference(created.toUtc()) <=
-            const Duration(hours: 24);
+    final statut = row['statut']?.toString();
+    final dateFin = _date(row['date_fin']);
+    final todayNow = heureCameroun(DateTime.now());
+    final today = DateTime(todayNow.year, todayNow.month, todayNow.day);
+    if (statut == 'TERMINE' ||
+        statut == 'RESILIE' ||
+        statut == 'RUPTURE' ||
+        (dateFin != null && dateFin.isBefore(today))) {
+      return false;
+    }
+    if (_administrateur || _proprietaire) return true;
+    if (_gestionnaire) {
+      if (row['confirme_par_proprietaire'] != true) return true;
+      final contratId = row['id']?.toString();
+      return _actionsImmobilier.any((action) {
+        if (action['type_action'] != 'CONTRAT_MODIFIER' ||
+            action['statut'] != 'REFUSEE') {
+          return false;
+        }
+        final donnees = action['donnees'] is Map
+            ? action['donnees'] as Map
+            : const <Object?, Object?>{};
+        return donnees['contrat_id']?.toString() == contratId;
+      });
+    }
+    return false;
+  }
+
+  bool _contratReouvrable(Map<String, dynamic> row) {
+    if (row['confirme_par_proprietaire'] != true) return false;
+    final statut = row['statut']?.toString();
+    final dateFin = _date(row['date_fin']);
+    final todayNow = heureCameroun(DateTime.now());
+    final today = DateTime(todayNow.year, todayNow.month, todayNow.day);
+    return statut != 'TERMINE' &&
+        statut != 'RESILIE' &&
+        statut != 'RUPTURE' &&
+        (dateFin == null || !dateFin.isBefore(today));
   }
 
   Future<void> _modifierContrat(Map<String, dynamic> row) async {
@@ -4911,7 +5733,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }
 
   Future<void> _invaliderConfirmationContrat(Map<String, dynamic> row) async {
-    if (!_proprietaire || row['confirme_par_proprietaire'] != true) return;
+    if ((!_proprietaire && !_administrateur) ||
+        row['confirme_par_proprietaire'] != true ||
+        !_contratReouvrable(row)) {
+      return;
+    }
     final ok = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -9085,6 +9911,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       ),
     );
     if (tenantId?.startsWith('EN_ATTENTE_PROPRIETAIRE:') == true) {
+      await _charger(afficherChargement: false);
       _message('Profil soumis au propriétaire, en attente de validation.');
     } else if (tenantId != null) {
       await _charger(afficherChargement: false);
@@ -9227,7 +10054,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               ((end.year - start.year) * 12 +
                       end.month -
                       start.month +
-                      (end.day >= start.day ? 1 : 0))
+                      (end.day > start.day ? 1 : 0))
                   .clamp(1, 1200)
                   .toInt();
           final interval = switch (frequency) {
@@ -9609,6 +10436,19 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final tenantId = locataire['id']?.toString();
     final ownerId = _responsable(locataire);
     if (tenantId == null || tenantId.isEmpty) return;
+    if (_actionsImmobilier.any((action) {
+      if (action['type_action'] != 'CONTRAT_INITIAL' ||
+          action['statut'] != 'EN_ATTENTE_PROPRIETAIRE') {
+        return false;
+      }
+      final donnees = action['donnees'] is Map
+          ? action['donnees'] as Map
+          : const <Object?, Object?>{};
+      return donnees['locataire_id']?.toString() == tenantId;
+    })) {
+      _message('Le contrat est déjà en attente de validation du propriétaire.');
+      return;
+    }
     final facturesOuvertes = _facturesOuvertesLocataire(tenantId);
     if (facturesOuvertes.isNotEmpty) {
       final total = facturesOuvertes.fold<int>(
@@ -9666,7 +10506,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         ((fin.year - debut.year) * 12 +
                 fin.month -
                 debut.month +
-                (fin.day >= debut.day ? 1 : 0))
+                (fin.day > debut.day ? 1 : 0))
             .clamp(1, 1200)
             .toInt();
     int moisDansSequence(String? sequence, int duree) => switch (sequence) {
@@ -10120,7 +10960,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                             ((end.year - start.year) * 12 +
                                     end.month -
                                     start.month +
-                                    (end.day >= start.day ? 1 : 0))
+                                    (end.day > start.day ? 1 : 0))
                                 .clamp(1, 1200)
                                 .toInt();
                         final interval = switch (frequency) {

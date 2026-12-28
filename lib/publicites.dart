@@ -315,6 +315,7 @@ PubliciteEditeurPage _editeurPublicite(
   id: publicite?['id']?.toString(),
   nomInitial: publicite?['nom']?.toString() ?? '',
   nomClientInitial: publicite?['nom_client']?.toString() ?? '',
+  articlesCiblesInitial: publicite?['articles_cibles'] == true,
   codesInitiaux: codes,
   photosPubliciteInitiales: _photosPublicite(publicite),
   role: role,
@@ -2050,6 +2051,7 @@ class PubliciteEditeurPage extends StatefulWidget {
     this.id,
     this.nomInitial = '',
     this.nomClientInitial = '',
+    this.articlesCiblesInitial = false,
     this.codesInitiaux = const [],
     this.elementsInitiaux = const [],
     this.photosPubliciteInitiales = const {},
@@ -2062,6 +2064,7 @@ class PubliciteEditeurPage extends StatefulWidget {
   final String? id;
   final String nomInitial;
   final String nomClientInitial;
+  final bool articlesCiblesInitial;
   final List<String> codesInitiaux;
   final List<ElementImportManquant> elementsInitiaux;
   final Map<String, String> photosPubliciteInitiales;
@@ -2092,6 +2095,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   final _nomClientCtrl = TextEditingController();
   final _rechercheCtrl = TextEditingController();
   final Set<String> _selection = {};
+  bool _articlesCibles = false;
   final Map<String, String> _photosPublicite = {};
   final List<ElementImportManquant> _elementsManquants = [];
   final Map<String, Uint8List> _photosImportManquantes = {};
@@ -2112,6 +2116,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
     super.initState();
     _nomCtrl.text = widget.nomInitial;
     _nomClientCtrl.text = widget.nomClientInitial;
+    _articlesCibles = widget.articlesCiblesInitial;
     _idPublicite = widget.id;
     _selection.addAll(widget.codesInitiaux);
     _photosPublicite.addAll(widget.photosPubliciteInitiales);
@@ -2300,9 +2305,18 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   Future<void> _charger() async {
     try {
       final catalogue = await _catalogue();
+      final articlesGroupes = await Supa.getArticlesGroupes();
+      final codesPublics = articlesGroupes
+          .where((article) => article['groupe_id'] == null)
+          .map((article) => article['code'].toString())
+          .toSet();
+      final cataloguePublic = catalogue
+          .where((article) => codesPublics.contains(article.code))
+          .toList();
       if (!mounted) return;
       setState(() {
-        _catalogueComplet = catalogue;
+        _catalogueComplet = cataloguePublic;
+        _selection.removeWhere((code) => !codesPublics.contains(code));
         _chargement = false;
       });
     } catch (error) {
@@ -2614,6 +2628,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
               .map((photo) => photo.toJson())
               .toList(),
           photosPublicite: _photosPubliciteSelectionnees,
+          articlesCibles: _articlesCibles,
         );
       }
     } on Exception catch (error) {
@@ -2715,6 +2730,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                 .map((photo) => photo.toJson())
                 .toList(),
             photosPublicite: _photosPubliciteSelectionnees,
+            articlesCibles: _articlesCibles,
           );
       _idPublicite = await enregistrer(signalerPhotosEnAttente: true);
       if (_photosImportManquantes.isNotEmpty ||
@@ -2810,6 +2826,19 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                             ),
                           ),
                           const SizedBox(height: 8),
+                          CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            value: _articlesCibles,
+                            title: const Text('Articles ciblés'),
+                            subtitle: const Text(
+                              'Le lien public affichera uniquement les articles cochés ci-dessous.',
+                            ),
+                            onChanged: _occupe
+                                ? null
+                                : (value) => setState(
+                                    () => _articlesCibles = value ?? false,
+                                  ),
+                          ),
                           if (_demande != null) ...[
                             TextField(
                               controller: _nomDemandeCtrl,

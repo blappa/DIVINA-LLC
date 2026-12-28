@@ -283,6 +283,9 @@ List<ProduitExcel> lireProduitsExcel(
   final categorieColumn = miseAJour
       ? colonne(const ['categorie'], 'Catégorie', obligatoire: false)
       : null;
+  final groupeColumn = miseAJour
+      ? colonne(const ['groupe', 'group'], 'Groupe', obligatoire: false)
+      : null;
   final entetePrix = usdColumn == null
       ? ''
       : headerColumns.entries
@@ -387,6 +390,7 @@ List<ProduitExcel> lireProduitsExcel(
     final venteText = (row.cells[venteColumn] ?? '').trim();
     final fournisseur = (row.cells[fournisseurColumn] ?? '').trim();
     final categorie = (row.cells[categorieColumn] ?? '').trim();
+    final groupe = (row.cells[groupeColumn] ?? '').trim();
     final image = rowImages[row.number];
     if (miseAJour) {
       if (row.cells.values.every((value) => value.trim().isEmpty) &&
@@ -438,6 +442,7 @@ List<ProduitExcel> lireProduitsExcel(
               'devise': devisePrix.group(1)!.toUpperCase(),
             if (fournisseur.isNotEmpty) 'fournisseur': fournisseur,
             if (categorie.isNotEmpty) 'categorie': categorie,
+            if (groupeColumn != null) 'groupe': groupe,
           },
         ),
       );
