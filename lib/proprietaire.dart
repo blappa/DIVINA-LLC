@@ -146,6 +146,8 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   int navIndex = 0; // 0=Dashboard, 1=Statistiques, 2=Employes
   int _revisionGroupesAdministrateur = 0;
   bool _immobilierActif = false;
+  bool _verificationAccesImmobilierConfirmee = false;
+  int _reponsesImmobilierSansAcces = 0;
   bool _commerceActif = true;
   bool _verificationAccesImmobilierEnCours = false;
 
@@ -181,6 +183,13 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     try {
       final accessibles = await Supa.getImmobilierProprietairesAccessibles();
       final actif = accessibles.isNotEmpty;
+      if (actif) {
+        _reponsesImmobilierSansAcces = 0;
+      } else {
+        _reponsesImmobilierSansAcces++;
+      }
+      final accesConfirme = actif || _reponsesImmobilierSansAcces >= 2;
+      if (!accesConfirme) return;
       final droits = await Supa.droitsModules();
       final profilProprietaire = droits
           .where(
@@ -190,9 +199,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           .firstOrNull;
       final commerce = profilProprietaire?['commerce'] == true;
       if (mounted &&
-          (_immobilierActif != actif || _commerceActif != commerce)) {
+          (_immobilierActif != actif ||
+              _commerceActif != commerce ||
+              !_verificationAccesImmobilierConfirmee)) {
         setState(() {
           _immobilierActif = actif;
+          _verificationAccesImmobilierConfirmee = true;
           _commerceActif = commerce;
         });
         CadreNavigation.actualiserMenu(context);
@@ -1818,7 +1830,10 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   );
 
   Widget _blocNavigationImmobilier(ValueChanged<String> selectionner) {
-    final disponible = widget.administrateur || _immobilierActif;
+    final disponible =
+        widget.administrateur ||
+        _immobilierActif ||
+        !_verificationAccesImmobilierConfirmee;
     if (!disponible) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3160,7 +3175,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   title: Text(entree.$1),
                   onTap: () => ouvrirMenuAdmin(entree.$1),
                 ),
-              if (widget.administrateur || _immobilierActif)
+              if (widget.administrateur ||
+                  _immobilierActif ||
+                  !_verificationAccesImmobilierConfirmee)
                 _menuImmobilierProprietaire(),
               PopupMenuButton(
                 itemBuilder: (BuildContext context) => [

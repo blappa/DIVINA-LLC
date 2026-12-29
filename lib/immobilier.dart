@@ -1896,6 +1896,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   );
 
   Widget _panneauActionImmobilierSelectionnee() {
+    const muted = Color(0xFF64748B);
     final action = _actionsImmobilier
         .where((row) => row['id']?.toString() == _actionSelectionneeId)
         .firstOrNull;
@@ -1924,6 +1925,52 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               !entry.key.toLowerCase().endsWith('_id'),
         )
         .toList();
+    const libellesChamps = <String, String>{
+      'nom': 'Nom',
+      'prenom': 'Prénom',
+      'telephone': 'Téléphone',
+      'whatsapp': 'WhatsApp',
+      'email': 'Courriel',
+      'date_entree': 'Date d’entrée',
+      'date_delivrance_carte': 'Date de délivrance',
+      'lieu_delivrance_carte': 'Lieu de délivrance',
+      'numero_carte_identite': 'Numéro de carte d’identité',
+      'lieu_travail': 'Lieu de travail',
+      'fonction': 'Fonction',
+    };
+    String libelleChamp(String cle) {
+      final connu = libellesChamps[cle];
+      if (connu != null) return connu;
+      final brut = cle.replaceAll('_', ' ');
+      return brut.isEmpty
+          ? cle
+          : '${brut[0].toUpperCase()}${brut.substring(1)}';
+    }
+
+    String valeurChamp(MapEntry<String, dynamic> champ) {
+      final valeur = champ.value;
+      if (valeur is bool) return valeur ? 'Oui' : 'Non';
+      if (champ.key.startsWith('date_')) return _jour(valeur);
+      return valeur.toString();
+    }
+
+    String resumeAction() {
+      var resume = action['details']?.toString().trim() ?? '';
+      for (final logement in _logements) {
+        final id = logement['id']?.toString();
+        if (id == null || id.isEmpty || !resume.contains(id)) continue;
+        final reference = logement['reference']?.toString().trim();
+        final nom = logement['nom']?.toString().trim();
+        final libelle = nom != null && nom.isNotEmpty
+            ? nom
+            : reference != null && reference.isNotEmpty
+            ? reference
+            : 'Logement';
+        resume = resume.replaceAll(id, libelle);
+      }
+      return resume;
+    }
+
     if (type == 'CONTRAT_INITIAL') {
       return _panneauContratInitial(
         action: action,
@@ -1935,7 +1982,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     }
     return _panneau(
       titre: action['titre']?.toString() ?? 'Demande immobilière',
-      sousTitre: action['details']?.toString() ?? '',
+      sousTitre: resumeAction(),
       action: IconButton(
         tooltip: 'Fermer la demande',
         onPressed: () => setState(() {
@@ -1948,37 +1995,128 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       contenu: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Align(
-            alignment: Alignment.centerLeft,
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: documents.isEmpty
-                  ? null
-                  : () => setState(() {
-                      final path = documents.first.value.toString();
-                      _actionDocumentOuvertPath =
-                          _actionDocumentOuvertPath == path ? null : path;
-                    }),
-              child: _badgeStatutActionImmobilier(statut),
+          Row(
+            children: [
+              _badgeStatutActionImmobilier(statut),
+              const SizedBox(width: 10),
+              const Icon(Icons.schedule_outlined, size: 15, color: muted),
+              const SizedBox(width: 5),
+              Expanded(
+                child: Text(
+                  'Soumise le ${_dateHeureCameroun(action['soumise_le'])}',
+                  style: const TextStyle(color: muted, fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (champs.isNotEmpty)
+            Container(
+              padding: const EdgeInsets.all(13),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.badge_outlined,
+                        color: Color(0xFF5B4BA1),
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        type.startsWith('LOCATAIRE_')
+                            ? 'Informations du locataire'
+                            : type.startsWith('FACTURE_')
+                            ? 'Informations de la facture'
+                            : 'Détails de la demande',
+                        style: const TextStyle(
+                          color: Color(0xFF0F172A),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  LayoutBuilder(
+                    builder: (context, contraintes) {
+                      final colonnes = contraintes.maxWidth >= 680
+                          ? 3
+                          : contraintes.maxWidth >= 420
+                          ? 2
+                          : 1;
+                      final largeur =
+                          (contraintes.maxWidth - 10 * (colonnes - 1)) /
+                          colonnes;
+                      return Wrap(
+                        spacing: 10,
+                        runSpacing: 10,
+                        children: [
+                          for (final champ in champs)
+                            SizedBox(
+                              width: largeur,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 9,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    color: const Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      libelleChamp(champ.key),
+                                      style: const TextStyle(
+                                        color: Color(0xFF64748B),
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      valeurChamp(champ),
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Color(0xFF0F172A),
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
           if (type.startsWith('CONTRAT_'))
-            _comparaisonDonneesRejetees(action, donnees, afficher: enAttente),
-          Text(
-            'Soumise le ${_dateHeureCameroun(action['soumise_le'])}',
-            style: const TextStyle(color: Color(0xFF6B7280), fontSize: 12),
-          ),
-          for (final champ in champs)
             Padding(
-              padding: const EdgeInsets.only(top: 5),
-              child: Text(
-                '${champ.key.replaceAll('_', ' ')} : ${champ.value}',
-                style: const TextStyle(fontSize: 13),
+              padding: const EdgeInsets.only(top: 12),
+              child: _comparaisonDonneesRejetees(
+                action,
+                donnees,
+                afficher: enAttente,
               ),
             ),
           for (final document in documents) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             Align(
               alignment: Alignment.centerLeft,
               child: OutlinedButton.icon(
@@ -1994,11 +2132,16 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 ),
               ),
             ),
-            if (_actionDocumentOuvertPath == document.value.toString())
-              SizedBox(
-                height: 360,
-                child: _apercuDocumentImmobilier(document.value.toString()),
+            if (_actionDocumentOuvertPath == document.value.toString()) ...[
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: SizedBox(
+                  height: 360,
+                  child: _apercuDocumentImmobilier(document.value.toString()),
+                ),
               ),
+            ],
           ],
           if (enAttente &&
               (_proprietaire || _administrateur) &&

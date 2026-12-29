@@ -5,7 +5,14 @@ import 'messages_erreur.dart';
 import 'supabase_service.dart';
 
 class FormulaireValidationVentes extends StatefulWidget {
-  const FormulaireValidationVentes({super.key});
+  const FormulaireValidationVentes({
+    super.key,
+    this.onModification,
+    this.indisponible = false,
+  });
+
+  final VoidCallback? onModification;
+  final bool indisponible;
 
   @override
   State<FormulaireValidationVentes> createState() =>
@@ -106,7 +113,12 @@ class FormulaireValidationVentesState
             'Désactivé : votre validation est exigée pour toutes les ventes.',
           ),
           value: _autorisees,
-          onChanged: (value) => setState(() => _autorisees = value),
+          onChanged: widget.indisponible
+              ? null
+              : (value) {
+                  setState(() => _autorisees = value);
+                  widget.onModification?.call();
+                },
         ),
         const Divider(),
         const Text(
@@ -249,13 +261,18 @@ class FormulaireValidationVentesState
           Switch(
             value: autorisee,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            onChanged: (value) => setState(() {
-              if (value) {
-                _exclusions.remove(employe.id);
-              } else {
-                _exclusions.add(employe.id);
-              }
-            }),
+            onChanged: widget.indisponible
+                ? null
+                : (value) {
+                    setState(() {
+                      if (value) {
+                        _exclusions.remove(employe.id);
+                      } else {
+                        _exclusions.add(employe.id);
+                      }
+                    });
+                    widget.onModification?.call();
+                  },
           ),
         ],
       ),
@@ -331,9 +348,7 @@ class _VentesDirectesPageState extends State<VentesDirectesPage> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Validation des ventes'),
-    ),
+    appBar: AppBar(title: const Text('Validation des ventes')),
     body: _chargement
         ? const Center(child: CircularProgressIndicator())
         : _erreur != null

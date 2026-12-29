@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'droits_modules.dart';
 import 'package:flutter/material.dart';
 import 'package:pdf/pdf.dart';
@@ -27,6 +29,8 @@ class ConfigurationPage extends StatefulWidget {
 class _ConfigurationPageState extends State<ConfigurationPage> {
   bool _chargement = true;
   bool _enregistrement = false;
+  bool _sauvegardeEnAttente = false;
+  bool _configurationEnregistree = false;
   bool _chargementFormat = false;
   bool _formatCharge = false;
   String? _erreur;
@@ -40,6 +44,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   PdfPageFormat? _formatEtiquette;
   var _formatKey = GlobalKey<FormulaireFormatEtiquettesState>();
   final _validationKey = GlobalKey<FormulaireValidationVentesState>();
+  Timer? _sauvegardeTimer;
 
   final _tauxUsdCtrl = TextEditingController();
   final _coefficientVenteCtrl = TextEditingController();
@@ -123,6 +128,23 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
     setState(() {
       _erreur = erreur;
       _chargement = false;
+      _configurationEnregistree = erreur == null;
+    });
+  }
+
+  void _programmerEnregistrement() {
+    if (!mounted || _chargement || _chargementFormat || _enregistrement) {
+      return;
+    }
+    _sauvegardeTimer?.cancel();
+    setState(() {
+      _sauvegardeEnAttente = true;
+      _configurationEnregistree = false;
+      _erreur = null;
+    });
+    _sauvegardeTimer = Timer(const Duration(milliseconds: 850), () {
+      _sauvegardeTimer = null;
+      unawaited(_enregistrerConfigurations());
     });
   }
 
@@ -165,27 +187,9 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
 
   Future<void> _choisirGroupe(String? groupeId) async {
     if (groupeId == null || groupeId == _groupeId) return;
-    if (_groupeId != null) {
-      final confirme = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Changer de groupe'),
-          content: const Text(
-            'Les modifications non enregistrées du format seront perdues.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('ANNULER'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('CHANGER'),
-            ),
-          ],
-        ),
-      );
-      if (confirme != true || !mounted) return;
+    if (_sauvegardeEnAttente || _sauvegardeTimer != null) {
+      await _enregistrerConfigurations();
+      if (!mounted || _erreur != null) return;
     }
     setState(() {
       _chargementFormat = true;
@@ -213,8 +217,17 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   }
 
   Future<void> _enregistrerConfigurations() async {
+    if (_chargement ||
+        _enregistrement ||
+        _chargementFormat ||
+        (_formatRequis && !_formatCharge)) {
+      return;
+    }
+    _sauvegardeTimer?.cancel();
+    _sauvegardeTimer = null;
     setState(() {
       _enregistrement = true;
+      _sauvegardeEnAttente = false;
       _erreur = null;
     });
     try {
@@ -265,15 +278,8 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
         );
       }
 
-      if (taux != null) {
-        if (coefficient != null) {
-          await _actualiserPrixEtEnregistrerCoefficient(taux, coefficient);
-        } else {
-          await Supa.definirTauxChangeUsd(taux);
-        }
-      } else if (coefficient != null) {
-        await Supa.definirCoefficientVente(coefficient);
-      }
+      if (taux != null) await Supa.definirTauxChangeUsd(taux);
+      if (coefficient != null) await Supa.definirCoefficientVente(coefficient);
 
       // Enregistrer le format des étiquettes
       final ancien = _formatEtiquette;
@@ -285,28 +291,13 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       }
 
       if (!mounted) return;
-      setState(() => _enregistrement = false);
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Succès'),
-          content: const Text('Configurations enregistrées avec succès'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('OK'),
-            ),
-          ],
-        ),
-      );
-      // Recharger les configurations depuis Supabase pour sync
-      if (mounted) {
-        setState(() => _chargement = true);
-        await _chargerConfigurations();
-      }
+      setState(() => _configurationEnregistree = true);
     } catch (error) {
       if (!mounted) return;
-      setState(() => _erreur = texteErreur(error));
+      setState(() {
+        _erreur = texteErreur(error);
+        _configurationEnregistree = false;
+      });
     } finally {
       if (mounted) setState(() => _enregistrement = false);
     }
@@ -371,8 +362,40 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
     return 'Aperçu : 10 USD × $coefficient × $taux FCFA = $montantFormate FCFA';
   }
 
+  Widget _indicateurEnregistrement() {
+    final enregistre = _configurationEnregistree && !_sauvegardeEnAttente;
+    final couleur = enregistre
+        ? const Color(0xFF15803D)
+        : const Color(0xFF475569);
+    final libelle = _enregistrement
+        ? 'Enregistrement des modifications…'
+        : _sauvegardeEnAttente
+        ? 'Modifications en attente…'
+        : enregistre
+        ? 'Enregistrement automatique activé · Tout est à jour'
+        : 'Enregistrement automatique activé';
+    return Row(
+      children: [
+        Icon(
+          _enregistrement || _sauvegardeEnAttente
+              ? Icons.sync
+              : enregistre
+              ? Icons.check_circle_outline
+              : Icons.cloud_outlined,
+          size: 18,
+          color: couleur,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(libelle, style: TextStyle(color: couleur, fontSize: 12)),
+        ),
+      ],
+    );
+  }
+
   @override
   void dispose() {
+    _sauvegardeTimer?.cancel();
     _tauxUsdCtrl.dispose();
     _coefficientVenteCtrl.dispose();
     _tauxAffiliationCtrl.dispose();
@@ -396,56 +419,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
           preferredSize: Size.fromHeight(1),
           child: Divider(height: 1, color: Color(0xFFE5E7EB)),
         ),
-        actions: [
-          if (MediaQuery.sizeOf(context).width < 520)
-            IconButton(
-              tooltip: 'ENREGISTRER',
-              onPressed:
-                  _chargement ||
-                      _enregistrement ||
-                      _chargementFormat ||
-                      (_formatRequis && !_formatCharge)
-                  ? null
-                  : _enregistrerConfigurations,
-              icon: _enregistrement
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.save_outlined),
-            )
-          else
-            Padding(
-              padding: const EdgeInsetsDirectional.only(end: 12),
-              child: FilledButton.icon(
-                onPressed:
-                    _chargement ||
-                        _enregistrement ||
-                        _chargementFormat ||
-                        (_formatRequis && !_formatCharge)
-                    ? null
-                    : _enregistrerConfigurations,
-                style: FilledButton.styleFrom(
-                  backgroundColor: rougeC,
-                  foregroundColor: Colors.white,
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                ),
-                icon: _enregistrement
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.save_outlined, size: 18),
-                label: const Text('ENREGISTRER'),
-              ),
-            ),
-        ],
+        actions: const [],
       ),
       backgroundColor: const Color(0xFFF5F6F8),
       body: _chargement
@@ -466,6 +440,8 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                         ),
                         const SizedBox(height: 16),
                       ],
+                      _indicateurEnregistrement(),
+                      const SizedBox(height: 12),
                       if (_erreur != null) ...[
                         Container(
                           padding: const EdgeInsets.all(12),
@@ -506,13 +482,20 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                                 subtitle: const Text(
                                   'Les affiliés pourront partager les publicités et consulter leurs commissions.',
                                 ),
-                                onChanged: (value) =>
-                                    setState(() => _affiliationActive = value),
+                                onChanged: _enregistrement
+                                    ? null
+                                    : (value) {
+                                        setState(
+                                          () => _affiliationActive = value,
+                                        );
+                                        _programmerEnregistrement();
+                                      },
                               ),
                               const SizedBox(height: 8),
                               TextField(
                                 controller: _tauxAffiliationCtrl,
-                                enabled: _affiliationActive,
+                                enabled: _affiliationActive && !_enregistrement,
+                                onChanged: (_) => _programmerEnregistrement(),
                                 scrollPadding: const EdgeInsets.only(
                                   top: 24,
                                   bottom: 180,
@@ -537,7 +520,11 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                           titre: 'Validation des ventes & Permissions',
                           icone: Icons.verified_user_outlined,
                           enfants: [
-                            FormulaireValidationVentes(key: _validationKey),
+                            FormulaireValidationVentes(
+                              key: _validationKey,
+                              onModification: _programmerEnregistrement,
+                              indisponible: _enregistrement,
+                            ),
                           ],
                         ),
                         const SizedBox(height: 16),
@@ -800,6 +787,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                                   indisponible:
                                       _chargementFormat || _enregistrement,
                                   compact: true,
+                                  onModification: _programmerEnregistrement,
                                 );
                                 if (contraintes.maxWidth < 600) {
                                   return Column(
@@ -844,7 +832,11 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
       const SizedBox(height: 6),
       TextFormField(
         controller: controller,
-        onChanged: (_) => setState(() {}),
+        enabled: !_enregistrement,
+        onChanged: (_) {
+          setState(() {});
+          _programmerEnregistrement();
+        },
         decoration: InputDecoration(
           hintText: hint,
           suffixText: suffix,

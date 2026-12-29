@@ -47,6 +47,8 @@ class _GestionnairePageState extends State<GestionnairePage>
   int livraisonsEnAttente = 0;
   int commandesFournisseursEnAttente = 0;
   bool _immobilierDisponible = false;
+  bool _verificationAccesImmobilierConfirmee = false;
+  int _reponsesImmobilierSansAcces = 0;
   bool _verificationAccesImmobilierEnCours = false;
   List<Map<String, dynamic>> _ventesGroupe = [];
   List<Map<String, dynamic>> _depensesGroupe = [];
@@ -101,10 +103,22 @@ class _GestionnairePageState extends State<GestionnairePage>
       final proprietaires = await Supa.getImmobilierProprietairesAccessibles();
       if (!mounted) return;
       final disponible = proprietaires.isNotEmpty;
-      if (_immobilierDisponible != disponible) {
-        setState(() => _immobilierDisponible = disponible);
+      if (disponible) {
+        _reponsesImmobilierSansAcces = 0;
+      } else {
+        _reponsesImmobilierSansAcces++;
+      }
+      final accesConfirme = disponible || _reponsesImmobilierSansAcces >= 2;
+      if (!accesConfirme) return;
+      if (_immobilierDisponible != disponible ||
+          !_verificationAccesImmobilierConfirmee) {
+        final retirerAcces = _immobilierDisponible && !disponible;
+        setState(() {
+          _immobilierDisponible = disponible;
+          _verificationAccesImmobilierConfirmee = true;
+        });
         CadreNavigation.actualiserMenu(context);
-        if (!disponible) {
+        if (retirerAcces) {
           final navigation = Navigator.of(context);
           if (navigation.canPop()) {
             navigation.popUntil((route) => route.isFirst);
@@ -141,7 +155,9 @@ class _GestionnairePageState extends State<GestionnairePage>
   );
 
   Widget _blocNavigationImmobilier() {
-    if (!_immobilierDisponible) return const SizedBox.shrink();
+    if (!_immobilierDisponible && _verificationAccesImmobilierConfirmee) {
+      return const SizedBox.shrink();
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -725,7 +741,9 @@ class _GestionnairePageState extends State<GestionnairePage>
                   title: Text(entree.$1),
                   onTap: () => ouvrirMenuGestionnaire(entree.$1),
                 ),
-              if (_immobilierDisponible) _blocNavigationImmobilier(),
+              if (_immobilierDisponible ||
+                  !_verificationAccesImmobilierConfirmee)
+                _blocNavigationImmobilier(),
             ],
           ),
         ),

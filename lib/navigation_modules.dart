@@ -27,6 +27,8 @@ class _NavigationModulesState extends State<NavigationModules>
   bool immobilierDisponible = false;
   bool enCours = false;
   String section = sectionsNavigationImmobilier.first.$1;
+  StateSetter? _rafraichirPageNavigation;
+  BuildContext? _contextePageNavigation;
   @override
   void initState() {
     super.initState();
@@ -69,13 +71,17 @@ class _NavigationModulesState extends State<NavigationModules>
           (await Supa.getImmobilierProprietairesAccessibles()).isNotEmpty;
       final changementCommerce = autorise != commerce;
       final changementImmobilier = immobilierAutorise != immobilierDisponible;
-      if (!changementCommerce && !changementImmobilier) return;
+      if (!changementCommerce && !changementImmobilier) {
+        _rafraichirNavigationVisible();
+        return;
+      }
       if (autorise) await chargerDonneesDivina(widget.employe.role);
       if (mounted) {
         setState(() {
           commerce = autorise;
           immobilierDisponible = immobilierAutorise;
         });
+        _rafraichirNavigationVisible();
         if (!immobilierAutorise) {
           final navigation = Navigator.of(context);
           if (navigation.canPop()) {
@@ -88,6 +94,13 @@ class _NavigationModulesState extends State<NavigationModules>
     } finally {
       enCours = false;
     }
+  }
+
+  void _rafraichirNavigationVisible() {
+    final contexte = _contextePageNavigation;
+    if (contexte == null || !contexte.mounted) return;
+    _rafraichirPageNavigation?.call(() {});
+    CadreNavigation.actualiserMenu(contexte);
   }
 
   @override
@@ -121,29 +134,31 @@ class _NavigationModulesState extends State<NavigationModules>
         ],
       ),
       pageInitiale: (cle) => StatefulBuilder(
-        builder: (context, refresh) => Scaffold(
-          key: cle,
-          drawer: Drawer(
-            child: SafeArea(
-              top: false,
-              child: ListView(
-                padding: EdgeInsets.zero,
-                children: [
-                  DrawerHeader(
-                    decoration: BoxDecoration(color: couleur),
-                    child: const Center(
-                      child: Text(
-                        'DIVINA LLC',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 22,
-                          fontWeight: FontWeight.w900,
+        builder: (context, refresh) {
+          _rafraichirPageNavigation = refresh;
+          _contextePageNavigation = context;
+          return Scaffold(
+            key: cle,
+            drawer: Drawer(
+              child: SafeArea(
+                top: false,
+                child: ListView(
+                  padding: EdgeInsets.zero,
+                  children: [
+                    DrawerHeader(
+                      decoration: BoxDecoration(color: couleur),
+                      child: const Center(
+                        child: Text(
+                          'DIVINA LLC',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 22,
+                            fontWeight: FontWeight.w900,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  if (immobilierDisponible) ...[
                     Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                       child: Row(
@@ -179,25 +194,25 @@ class _NavigationModulesState extends State<NavigationModules>
                         },
                       ),
                   ],
-                ],
+                ),
               ),
             ),
-          ),
-          body: immobilierDisponible
-              ? NavigationNotifications(
-                  role: role,
-                  child: ImmobilierPage(
-                    key: ValueKey(section),
+            body: immobilierDisponible
+                ? NavigationNotifications(
                     role: role,
-                    section: section,
+                    child: ImmobilierPage(
+                      key: ValueKey(section),
+                      role: role,
+                      section: section,
+                    ),
+                  )
+                : const Center(
+                    child: Text(
+                      'Le module Immobilier n’est pas activé pour ce profil.',
+                    ),
                   ),
-                )
-              : const Center(
-                  child: Text(
-                    'Le module Immobilier n’est pas activé pour ce profil.',
-                  ),
-                ),
-        ),
+          );
+        },
       ),
     );
   }

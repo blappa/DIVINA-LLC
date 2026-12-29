@@ -967,6 +967,7 @@ class FormulaireFormatEtiquettes extends StatefulWidget {
     this.indisponible = false,
     this.avecBoutonEnregistrer = true,
     this.compact = false,
+    this.onModification,
   });
 
   final PdfPageFormat? formatEnregistre;
@@ -974,6 +975,7 @@ class FormulaireFormatEtiquettes extends StatefulWidget {
   final bool indisponible;
   final bool avecBoutonEnregistrer;
   final bool compact;
+  final VoidCallback? onModification;
 
   @override
   State<FormulaireFormatEtiquettes> createState() =>
@@ -1087,6 +1089,7 @@ class FormulaireFormatEtiquettesState
         _hauteur.text = '30';
       }
     });
+    widget.onModification?.call();
   }
 
   Widget _champsDimensions() => Form(
@@ -1103,6 +1106,7 @@ class FormulaireFormatEtiquettesState
               child: TextFormField(
                 controller: _largeur,
                 enabled: !widget.indisponible && !_enregistrement,
+                onChanged: (_) => widget.onModification?.call(),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -1115,6 +1119,7 @@ class FormulaireFormatEtiquettesState
               child: TextFormField(
                 controller: _hauteur,
                 enabled: !widget.indisponible && !_enregistrement,
+                onChanged: (_) => widget.onModification?.call(),
                 keyboardType: const TextInputType.numberWithOptions(
                   decimal: true,
                 ),
@@ -1224,10 +1229,13 @@ class FormulaireFormatEtiquettesState
           value: _formatPersonnalise,
           onChanged: widget.indisponible || _enregistrement
               ? null
-              : (value) => setState(() {
-                  _formatPersonnalise = value;
-                  _formatChoisi = value ? 'PERSONNALISE' : 'A4';
-                }),
+              : (value) {
+                  setState(() {
+                    _formatPersonnalise = value;
+                    _formatChoisi = value ? 'PERSONNALISE' : 'A4';
+                  });
+                  widget.onModification?.call();
+                },
         ),
         if (dimensionsPersonnalisees) _champsDimensions(),
         if (widget.avecBoutonEnregistrer)
