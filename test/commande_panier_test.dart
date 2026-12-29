@@ -228,6 +228,16 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        if (request.url.path == '/rest/v1/rpc/droits_modules_profils') {
+          return http.Response(
+            jsonEncode([
+              {'id': 'proprietaire-test', 'commerce': true},
+            ]),
+            200,
+            request: request,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         if (request.url.path == '/rest/v1/rpc/get_remises_articles' ||
             request.url.path == '/rest/v1/rpc/count_brouillons_vente') {
           return http.Response(
@@ -293,6 +303,36 @@ void main() {
       expect(_champsPrixVente(), findsOneWidget);
     });
   }
+
+  testWidgets('commande mobile garde les champs lisibles avec le clavier', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('A', 'Article test', 900, 2, 'Divers', 400)];
+
+    await tester.pumpWidget(
+      const MaterialApp(home: NouvelleCommandeVentePage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+
+    final champs = find.byType(TextFormField);
+    expect(champs, findsAtLeastNWidgets(3));
+    await tester.tap(champs.first);
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pumpAndSettle();
+
+    final telephone = tester.getRect(champs.at(1));
+    final adresse = tester.getRect(champs.at(2));
+    expect(telephone.bottom, lessThanOrEqualTo(adresse.top));
+    expect(adresse.bottom, lessThan(530));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('photo search lets the user choose the order photo', (
     tester,

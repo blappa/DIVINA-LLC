@@ -2785,6 +2785,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   Widget build(BuildContext context) {
     final produits = filtrerArticles(_catalogueComplet, _recherche);
     final adresse = widget.origineRecu ? null : _adresseLien(_lien);
+    final clavierOuvert = MediaQuery.viewInsetsOf(context).bottom > 0;
     final page = Scaffold(
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
@@ -2811,8 +2812,8 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
           : Column(
               children: [
                 Flexible(
-                  flex: 2,
-                  fit: FlexFit.loose,
+                  flex: clavierOuvert ? 3 : 2,
+                  fit: clavierOuvert ? FlexFit.tight : FlexFit.loose,
                   child: SingleChildScrollView(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
@@ -3011,7 +3012,7 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                   ),
                 ),
                 Expanded(
-                  flex: 3,
+                  flex: clavierOuvert ? 2 : 3,
                   child: ListView.builder(
                     keyboardDismissBehavior:
                         ScrollViewKeyboardDismissBehavior.onDrag,
@@ -3110,32 +3111,33 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                     },
                   ),
                 ),
-                SafeArea(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: _occupe ? null : _enregistrer,
-                            icon: const Icon(Icons.save_outlined),
-                            label: const Text('ENREGISTRER'),
-                          ),
-                        ),
-                        if (!widget.origineRecu && adresse == null) ...[
-                          const SizedBox(width: 8),
+                if (!clavierOuvert)
+                  SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Row(
+                        children: [
                           Expanded(
-                            child: FilledButton.icon(
-                              onPressed: _occupe ? null : _publier,
-                              icon: const Icon(Icons.public),
-                              label: Text('PUBLIER (${_selection.length})'),
+                            child: OutlinedButton.icon(
+                              onPressed: _occupe ? null : _enregistrer,
+                              icon: const Icon(Icons.save_outlined),
+                              label: const Text('ENREGISTRER'),
                             ),
                           ),
+                          if (!widget.origineRecu && adresse == null) ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: FilledButton.icon(
+                                onPressed: _occupe ? null : _publier,
+                                icon: const Icon(Icons.public),
+                                label: Text('PUBLIER (${_selection.length})'),
+                              ),
+                            ),
+                          ],
                         ],
-                      ],
+                      ),
                     ),
                   ),
-                ),
               ],
             ),
     );

@@ -89,6 +89,7 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
     this.aideRecherche,
     this.scannerRecherche,
     this.scannerActionRecherche,
+    this.hauteurMaxResultats,
   });
 
   final List<Widget> actionsRecherche;
@@ -100,6 +101,7 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
   final String? aideRecherche;
   final bool? scannerRecherche;
   final Future<void> Function()? scannerActionRecherche;
+  final double? hauteurMaxResultats;
   final Iterable<T> articles;
   final String Function(T article) texteRecherche;
   final Widget Function(BuildContext context, T article) construire;
@@ -114,6 +116,7 @@ class ListeArticlesFiltrable<T> extends StatefulWidget {
 
 class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
   final TextEditingController _controleurInterne = TextEditingController();
+  final ScrollController _controleurResultats = ScrollController();
 
   TextEditingController get _controleurRecherche =>
       widget.controleurRecherche ?? _controleurInterne;
@@ -143,6 +146,7 @@ class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
   void dispose() {
     _controleurRecherche.removeListener(_actualiserRecherche);
     _controleurInterne.dispose();
+    _controleurResultats.dispose();
     super.dispose();
   }
 
@@ -157,15 +161,36 @@ class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
   Widget build(BuildContext context) {
     final rechercheActuelle = _controleurRecherche.text;
     final articles = widget.articles.toList();
-    final correspondances = articles.where(
-      (article) => correspondRechercheArticle(
-        widget.texteRecherche(article),
-        rechercheActuelle,
-      ),
-    );
+    final correspondances = articles
+        .where(
+          (article) => correspondRechercheArticle(
+            widget.texteRecherche(article),
+            rechercheActuelle,
+          ),
+        )
+        .toList();
     final supplementaires =
         widget.resultatsSupplementaires?.call(context, rechercheActuelle) ??
         const [];
+    final enfantsResultats = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final article in articles)
+          Visibility(
+            key: ObjectKey(article),
+            visible: correspondRechercheArticle(
+              widget.texteRecherche(article),
+              rechercheActuelle,
+            ),
+            maintainState: true,
+            child: widget.construire(context, article),
+          ),
+        ...supplementaires,
+      ],
+    );
+    final resultatLimite =
+        widget.hauteurMaxResultats != null &&
+        correspondances.length + supplementaires.length > 5;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -218,17 +243,21 @@ class _ListeArticlesFiltrableState<T> extends State<ListeArticlesFiltrable<T>> {
             padding: EdgeInsets.symmetric(vertical: 12),
             child: Text('Aucun article trouvé.'),
           ),
-        for (final article in articles)
-          Visibility(
-            key: ObjectKey(article),
-            visible: correspondRechercheArticle(
-              widget.texteRecherche(article),
-              rechercheActuelle,
+        if (resultatLimite)
+          SizedBox(
+            height: widget.hauteurMaxResultats,
+            child: Scrollbar(
+              controller: _controleurResultats,
+              thumbVisibility: true,
+              child: SingleChildScrollView(
+                controller: _controleurResultats,
+                primary: false,
+                child: enfantsResultats,
+              ),
             ),
-            maintainState: true,
-            child: widget.construire(context, article),
-          ),
-        ...supplementaires,
+          )
+        else
+          enfantsResultats,
       ],
     );
   }

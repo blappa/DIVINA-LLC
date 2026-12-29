@@ -1366,6 +1366,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   ListeArticlesFiltrable<MapEntry<int, _LigneTopStatistique>>(
                     articles: classement.asMap().entries,
                     scannerRecherche: true,
+                    hauteurMaxResultats: 560,
                     texteRecherche: (entry) =>
                         entry.value.locataire?.nom ??
                         '${entry.value.article?.nom ?? ''} ${entry.value.article?.code ?? ''}',

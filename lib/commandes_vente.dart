@@ -2867,6 +2867,14 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
   @override
   Widget build(BuildContext context) {
     if (!_chargement && _erreur == null) _synchroniserLignes();
+    final ecranEtroit = MediaQuery.sizeOf(context).width < 600;
+    final titre = _editionCommande
+        ? 'MODIFIER LA COMMANDE'
+        : widget.brouillon == null
+        ? ecranEtroit
+              ? 'NOUVELLE COMMANDE'
+              : 'NOUVELLE COMMANDE DE VENTE'
+        : 'MODIFIER LE CATALOGUE';
     final produitsChoisis = _catalogueAvecHistorique
         .where((produit) => _quantites.containsKey(produit.code))
         .toList();
@@ -2880,13 +2888,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
       backgroundColor: fond,
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        title: Text(
-          _editionCommande
-              ? 'MODIFIER LA COMMANDE'
-              : widget.brouillon == null
-              ? 'NOUVELLE COMMANDE DE VENTE'
-              : 'MODIFIER LE CATALOGUE',
-        ),
+        title: Text(titre),
         actions: [
           if (_nouvelleSaisieLocale)
             IconButton(
@@ -2916,6 +2918,35 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                 const livraisonEndKey = ValueKey<String>('vente-livraison-end');
                 const recapStartKey = ValueKey<String>('vente-recap-start');
                 const actionsStartKey = ValueKey<String>('vente-actions-start');
+                final champTelephone = TextFormField(
+                  controller: _telephoneCtrl,
+                  enabled: !_enregistrement,
+                  keyboardType: TextInputType.phone,
+                  validator: (value) =>
+                      (value ?? '').trim().isNotEmpty &&
+                          lienWhatsApp(value) == null
+                      ? 'Numéro invalide'
+                      : null,
+                  decoration: InputDecoration(
+                    labelText: _editionCommande && !_proprietaire
+                        ? 'Proposer un numéro'
+                        : 'Téléphone (facultatif)',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                );
+                final champAdresse = TextFormField(
+                  controller: _adresseCtrl,
+                  enabled: !_enregistrement,
+                  decoration: const InputDecoration(
+                    labelText: 'Adresse de livraison *',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  validator: (value) => value == null || value.trim().isEmpty
+                      ? 'L’adresse de livraison est obligatoire'
+                      : null,
+                );
                 final contenu = <Widget>[
                   TextFormField(
                     controller: _clientCtrl,
@@ -2929,46 +2960,19 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                         : null,
                   ),
                   const SizedBox(height: 8),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(
-                        child: TextFormField(
-                          controller: _telephoneCtrl,
-                          enabled: !_enregistrement,
-                          keyboardType: TextInputType.phone,
-                          validator: (value) =>
-                              (value ?? '').trim().isNotEmpty &&
-                                  lienWhatsApp(value) == null
-                              ? 'Numéro invalide'
-                              : null,
-                          decoration: InputDecoration(
-                            labelText: _editionCommande && !_proprietaire
-                                ? 'Proposer un numéro'
-                                : 'Téléphone (facultatif)',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: TextFormField(
-                          controller: _adresseCtrl,
-                          enabled: !_enregistrement,
-                          decoration: const InputDecoration(
-                            labelText: 'Adresse de livraison *',
-                            border: OutlineInputBorder(),
-                            isDense: true,
-                          ),
-                          validator: (value) =>
-                              value == null || value.trim().isEmpty
-                              ? 'L’adresse de livraison est obligatoire'
-                              : null,
-                        ),
-                      ),
-                    ],
-                  ),
+                  if (constraints.maxWidth < 600) ...[
+                    champTelephone,
+                    const SizedBox(height: 8),
+                    champAdresse,
+                  ] else
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: champTelephone),
+                        const SizedBox(width: 12),
+                        Expanded(child: champAdresse),
+                      ],
+                    ),
                   if (_editionCommande && !_proprietaire)
                     const Text(
                       'Laissez le numéro vide pour conserver le contact actuel. Tout nouveau numéro sera soumis au propriétaire.',
@@ -3143,6 +3147,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                               SizedBox(
                                                 width: 160,
                                                 child: DropdownButtonFormField<String>(
+                                                  isExpanded: true,
                                                   initialValue:
                                                       ligne.taille ?? '',
                                                   decoration:
@@ -4018,11 +4023,7 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
                                 primary: false,
                                 keyboardDismissBehavior:
                                     ScrollViewKeyboardDismissBehavior.onDrag,
-                                padding: EdgeInsets.only(
-                                  bottom:
-                                      MediaQuery.viewInsetsOf(context).bottom +
-                                      20,
-                                ),
+                                padding: const EdgeInsets.only(bottom: 20),
                                 child: Column(
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,

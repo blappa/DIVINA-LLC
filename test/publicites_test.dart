@@ -437,6 +437,33 @@ void main() {
 
   tearDownAll(() => SharePlatform.instance = anciennePlateforme);
 
+  testWidgets('éditeur publicitaire reste visible avec le clavier ouvert', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final anciensProduits = Donnees.produits;
+    addTearDown(() => Donnees.produits = anciensProduits);
+    Donnees.produits = [Produit('A', 'Article test', 900, 2, 'Divers', 400)];
+
+    await tester.pumpWidget(
+      const MaterialApp(home: PubliciteEditeurPage(role: 'PROPRIETAIRE')),
+    );
+    await tester.pumpAndSettle();
+
+    final champNom = find.byType(TextField).first;
+    await tester.tap(champNom);
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+    await tester.pumpAndSettle();
+
+    expect(tester.getRect(champNom).bottom, lessThan(530));
+    expect(find.text('ENREGISTRER'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('les articles publicitaires affichent leurs alertes', (
     tester,
   ) async {

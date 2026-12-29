@@ -92,6 +92,22 @@ bool contratEnAttentePourLocataire(
 }
 
 @visibleForTesting
+bool contratImmobilierVerrouilleParFinOuCloture({
+  required String? statut,
+  required bool confirmeParProprietaire,
+  required DateTime? dateFin,
+  required DateTime aujourdHui,
+}) {
+  if (!confirmeParProprietaire) return false;
+  final today = DateTime(aujourdHui.year, aujourdHui.month, aujourdHui.day);
+  final fin = dateFin == null
+      ? null
+      : DateTime(dateFin.year, dateFin.month, dateFin.day);
+  return const {'TERMINE', 'RESILIE', 'RUPTURE'}.contains(statut) ||
+      (fin != null && fin.isBefore(today));
+}
+
+@visibleForTesting
 Map<String, dynamic>? derniereActionProfilLocataire(
   String? locataireId,
   List<Map<String, dynamic>> actions,
@@ -7169,14 +7185,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }
 
   bool _contratModifiable(Map<String, dynamic> row) {
-    final statut = row['statut']?.toString();
-    final dateFin = _date(row['date_fin']);
-    final todayNow = heureCameroun(DateTime.now());
-    final today = DateTime(todayNow.year, todayNow.month, todayNow.day);
-    if (statut == 'TERMINE' ||
-        statut == 'RESILIE' ||
-        statut == 'RUPTURE' ||
-        (dateFin != null && dateFin.isBefore(today))) {
+    if (contratImmobilierVerrouilleParFinOuCloture(
+      statut: row['statut']?.toString(),
+      confirmeParProprietaire: row['confirme_par_proprietaire'] == true,
+      dateFin: _date(row['date_fin']),
+      aujourdHui: heureCameroun(DateTime.now()),
+    )) {
       return false;
     }
     if (_administrateur || _proprietaire) return true;

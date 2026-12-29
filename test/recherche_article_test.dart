@@ -353,4 +353,44 @@ void main() {
     await tester.pump();
     expect(find.text('Aucun article trouvé.'), findsOneWidget);
   });
+
+  testWidgets('les résultats ont une barre visible au-delà de cinq', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(400, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    Widget liste(int nombre) => MaterialApp(
+      home: Scaffold(
+        body: ListeArticlesFiltrable<String>(
+          articles: [for (var i = 1; i <= nombre; i++) 'Article $i'],
+          hauteurMaxResultats: 180,
+          texteRecherche: (article) => article,
+          construire: (context, article) =>
+              SizedBox(height: 60, child: Text(article)),
+        ),
+      ),
+    );
+
+    await tester.pumpWidget(liste(6));
+    expect(find.byType(Scrollbar), findsOneWidget);
+    expect(
+      tester.widget<Scrollbar>(find.byType(Scrollbar)).thumbVisibility,
+      isTrue,
+    );
+    final defilement = find.descendant(
+      of: find.byType(Scrollbar),
+      matching: find.byType(Scrollable),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Article 6'),
+      100,
+      scrollable: defilement.first,
+    );
+
+    await tester.pumpWidget(liste(5));
+    expect(find.byType(Scrollbar), findsNothing);
+  });
 }
