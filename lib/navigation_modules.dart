@@ -51,7 +51,10 @@ class _NavigationModulesState extends State<NavigationModules>
     if (enCours) return;
     enCours = true;
     try {
-      final p = (await Supa.droitsModules()).firstOrNull;
+      final profils = await Supa.droitsModules();
+      final p = profils
+          .where((profil) => profil['id']?.toString() == widget.employe.id)
+          .firstOrNull;
       if (!mounted) return;
       if (p == null || p['actif'] != true) {
         await fermerSession(

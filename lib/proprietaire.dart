@@ -147,6 +147,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   int _revisionGroupesAdministrateur = 0;
   bool _immobilierActif = false;
   bool _commerceActif = true;
+  bool _verificationAccesImmobilierEnCours = false;
 
   @override
   void initState() {
@@ -175,11 +176,19 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   }
 
   Future<void> _verifierAccesImmobilier() async {
+    if (_verificationAccesImmobilierEnCours) return;
+    _verificationAccesImmobilierEnCours = true;
     try {
       final accessibles = await Supa.getImmobilierProprietairesAccessibles();
       final actif = accessibles.isNotEmpty;
       final droits = await Supa.droitsModules();
-      final commerce = droits.firstOrNull?['commerce'] == true;
+      final profilProprietaire = droits
+          .where(
+            (profil) =>
+                profil['role']?.toString().toUpperCase() == 'PROPRIETAIRE',
+          )
+          .firstOrNull;
+      final commerce = profilProprietaire?['commerce'] == true;
       if (mounted &&
           (_immobilierActif != actif || _commerceActif != commerce)) {
         setState(() {
@@ -194,7 +203,11 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           }
         }
       }
-    } catch (_) {}
+    } catch (_) {
+      // Garder le dernier état confirmé et réessayer au prochain cycle.
+    } finally {
+      _verificationAccesImmobilierEnCours = false;
+    }
   }
 
   @override

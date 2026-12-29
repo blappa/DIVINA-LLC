@@ -275,6 +275,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   String? _groupeProprietaireId;
   bool _groupesCharges = false;
   bool _chargement = false;
+  bool _afficherArchives = false;
   bool _calculEnCours = false;
   double? _progressionCalcul;
   bool _initialisation = true;
@@ -282,7 +283,12 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
   List<Map<String, dynamic>> _simulations = [];
   String? _groupeFiltreListe;
   List<Map<String, dynamic>> get _simulationsAffichees => _simulations
-      .where((s) => correspondGroupe(_groupeFiltreListe, s['groupe_id']))
+      .where(
+        (s) =>
+            ((s['archive_le'] != null) == _afficherArchives) &&
+            (!widget.administrateur ||
+                correspondGroupe(_groupeFiltreListe, s['groupe_id'])),
+      )
       .toList();
   String? _simulationSelectionneeId;
   bool _ouvertureSimulationEnCours = false;
@@ -2072,7 +2078,13 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
 
   Future<void> _supprimerSimulation(Map<String, dynamic> simulation) async {
     if (simulation['verrouillee'] == true ||
-        simulation['bon_commande_cree'] == true) {
+        simulation['bon_commande_cree'] == true ||
+        simulation['archive_le'] != null ||
+        const {
+          'ECHOUEE',
+          'REUSSIE',
+          'REUSSIE_EN_RETARD',
+        }.contains(simulation['statut_calcul'])) {
       return;
     }
     final confirmer = await showDialog<bool>(
@@ -2139,6 +2151,86 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
           content: Text(
             'Impossible de supprimer la simulation : ${texteErreur(error)}',
           ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _archiverSimulation(Map<String, dynamic> simulation) async {
+    final statut = simulation['statut_calcul'];
+    if (simulation['archive_le'] != null ||
+        !const {'ECHOUEE', 'REUSSIE', 'REUSSIE_EN_RETARD'}.contains(statut)) {
+      return;
+    }
+    try {
+      await Supa.archiverSimulationObjectif(simulation['id'].toString());
+      await _chargerHistorique();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Simulation déplacée dans les archives.'),
+          ),
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Archivage impossible : ${texteErreur(error)}')),
+      );
+    }
+  }
+
+  bool _simulationArchiveePurgeable(Map<String, dynamic> simulation) {
+    final archiveLe = lireHeureCameroun(simulation['archive_le']);
+    if (archiveLe == null) return false;
+    final dateLimite = DateTime(
+      archiveLe.year + 1,
+      archiveLe.month,
+      archiveLe.day,
+      archiveLe.hour,
+      archiveLe.minute,
+      archiveLe.second,
+    );
+    return !DateTime.now().isBefore(dateLimite);
+  }
+
+  Future<void> _supprimerSimulationArchivee(
+    Map<String, dynamic> simulation,
+  ) async {
+    if (!_simulationArchiveePurgeable(simulation)) return;
+    final confirmer = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Supprimer définitivement cette archive ?'),
+        content: const Text(
+          'La simulation archivée depuis au moins un an sera définitivement supprimée.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('ANNULER'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('SUPPRIMER'),
+          ),
+        ],
+      ),
+    );
+    if (confirmer != true) return;
+    try {
+      await Supa.supprimerSimulationObjectif(simulation['id'].toString());
+      await _chargerHistorique();
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Archive supprimée.')));
+      }
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Suppression impossible : ${texteErreur(error)}'),
         ),
       );
     }
@@ -2870,7 +2962,7 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                     children: [
                                       Expanded(
                                         child: Text(
-                                          'SIMULATIONS ENREGISTRÉES (${_simulationsAffichees.length})',
+                                          '${_afficherArchives ? 'ARCHIVES DES SIMULATIONS' : 'SIMULATIONS ENREGISTRÉES'} (${_simulationsAffichees.length})',
                                           style: const TextStyle(
                                             fontWeight: FontWeight.w900,
                                             color: bleuNuit,
@@ -2878,13 +2970,28 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                           ),
                                         ),
                                       ),
-                                      SizedBox(
-                                        width: 260,
-                                        child: FiltreGroupe(
-                                          valeur: _groupeFiltreListe,
-                                          onChanged: (v) => setState(
-                                            () => _groupeFiltreListe = v,
+                                      if (widget.administrateur)
+                                        SizedBox(
+                                          width: 260,
+                                          child: FiltreGroupe(
+                                            valeur: _groupeFiltreListe,
+                                            onChanged: (v) => setState(
+                                              () => _groupeFiltreListe = v,
+                                            ),
                                           ),
+                                        ),
+                                      IconButton(
+                                        tooltip: _afficherArchives
+                                            ? 'Simulations actives'
+                                            : 'Archives',
+                                        onPressed: () => setState(
+                                          () => _afficherArchives =
+                                              !_afficherArchives,
+                                        ),
+                                        icon: Icon(
+                                          _afficherArchives
+                                              ? Icons.arrow_back
+                                              : Icons.archive_outlined,
                                         ),
                                       ),
                                     ],
@@ -2895,24 +3002,42 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                         CrossAxisAlignment.stretch,
                                     children: [
                                       Text(
-                                        'SIMULATIONS ENREGISTRÉES (${_simulationsAffichees.length})',
+                                        '${_afficherArchives ? 'ARCHIVES DES SIMULATIONS' : 'SIMULATIONS ENREGISTRÉES'} (${_simulationsAffichees.length})',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w900,
                                           color: bleuNuit,
                                           fontSize: 16,
                                         ),
                                       ),
-                                      Align(
-                                        alignment: Alignment.centerRight,
-                                        child: SizedBox(
-                                          width: 260,
-                                          child: FiltreGroupe(
-                                            valeur: _groupeFiltreListe,
-                                            onChanged: (v) => setState(
-                                              () => _groupeFiltreListe = v,
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.end,
+                                        children: [
+                                          if (widget.administrateur)
+                                            SizedBox(
+                                              width: 260,
+                                              child: FiltreGroupe(
+                                                valeur: _groupeFiltreListe,
+                                                onChanged: (v) => setState(
+                                                  () => _groupeFiltreListe = v,
+                                                ),
+                                              ),
+                                            ),
+                                          IconButton(
+                                            tooltip: _afficherArchives
+                                                ? 'Simulations actives'
+                                                : 'Archives',
+                                            onPressed: () => setState(
+                                              () => _afficherArchives =
+                                                  !_afficherArchives,
+                                            ),
+                                            icon: Icon(
+                                              _afficherArchives
+                                                  ? Icons.arrow_back
+                                                  : Icons.archive_outlined,
                                             ),
                                           ),
-                                        ),
+                                        ],
                                       ),
                                     ],
                                   ),
@@ -2959,6 +3084,17 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                               : '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
                                           final statut =
                                               simulation['statut_calcul'];
+                                          final archivee =
+                                              simulation['archive_le'] != null;
+                                          final statutTermine = const {
+                                            'ECHOUEE',
+                                            'REUSSIE',
+                                            'REUSSIE_EN_RETARD',
+                                          }.contains(statut);
+                                          final archivePurgeable =
+                                              _simulationArchiveePurgeable(
+                                                simulation,
+                                              );
                                           final libelleStatut =
                                               switch (statut) {
                                                 'A_VENIR' => 'À venir',
@@ -3275,7 +3411,9 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                                                   .visibility_outlined,
                                                       ),
                                                     ),
-                                                    if (!widget.administrateur)
+                                                    if (!widget
+                                                            .administrateur &&
+                                                        !archivee)
                                                       IconButton(
                                                         tooltip: verrouillee
                                                             ? 'Simulation verrouillée'
@@ -3296,7 +3434,41 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                                           Icons.edit_outlined,
                                                         ),
                                                       ),
-                                                    if (!widget.administrateur)
+                                                    if (archivee)
+                                                      IconButton(
+                                                        tooltip:
+                                                            archivePurgeable
+                                                            ? 'Supprimer l’archive'
+                                                            : 'Suppression disponible après un an',
+                                                        onPressed:
+                                                            archivePurgeable
+                                                            ? () =>
+                                                                  _supprimerSimulationArchivee(
+                                                                    simulation,
+                                                                  )
+                                                            : null,
+                                                        icon: Icon(
+                                                          Icons.delete_outline,
+                                                          color:
+                                                              archivePurgeable
+                                                              ? Colors.red
+                                                              : Colors.grey,
+                                                        ),
+                                                      )
+                                                    else if (statutTermine)
+                                                      IconButton(
+                                                        tooltip: 'Archiver',
+                                                        onPressed: () =>
+                                                            _archiverSimulation(
+                                                              simulation,
+                                                            ),
+                                                        icon: const Icon(
+                                                          Icons
+                                                              .archive_outlined,
+                                                        ),
+                                                      )
+                                                    else if (!widget
+                                                        .administrateur)
                                                       IconButton(
                                                         tooltip: verrouillee
                                                             ? 'Simulation verrouillée'
@@ -3320,7 +3492,8 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                                   mainAxisAlignment:
                                                       MainAxisAlignment.end,
                                                   children: [
-                                                    if (!widget
+                                                    if (!archivee &&
+                                                        !widget
                                                             .administrateur &&
                                                         statut == 'ANNULEE')
                                                       IconButton(
@@ -3333,7 +3506,8 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
                                                           Icons.restart_alt,
                                                         ),
                                                       ),
-                                                    if (!widget
+                                                    if (!archivee &&
+                                                        !widget
                                                             .administrateur &&
                                                         (statut == 'ECHOUEE' ||
                                                             statut ==

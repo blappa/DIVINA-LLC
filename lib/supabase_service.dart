@@ -4372,6 +4372,13 @@ class Supa {
     );
   }
 
+  static Future<void> archiverSimulationObjectif(String id) async {
+    await client.rpc(
+      'archiver_simulation_objectif',
+      params: {'p_simulation_id': id},
+    );
+  }
+
   static Future<List<Map<String, dynamic>>>
   getDemandesReimpressionEtiquette() async {
     final result = await client.rpc('get_demandes_reimpression_etiquette');
@@ -4668,6 +4675,37 @@ class Supa {
     return result.toString();
   }
 
+  static Future<String> enregistrerBrouillonActionImmobiliere({
+    String? actionId,
+    required String proprietaireId,
+    required String typeAction,
+    required String titre,
+    required String details,
+    required Map<String, dynamic> donnees,
+  }) async {
+    final result = await client.rpc(
+      'enregistrer_brouillon_action_immobiliere',
+      params: {
+        'p_action_id': actionId,
+        'p_proprietaire_id': proprietaireId,
+        'p_type_action': typeAction,
+        'p_titre': titre,
+        'p_details': details,
+        'p_donnees': donnees,
+      },
+    );
+    return result.toString();
+  }
+
+  static Future<void> soumettreBrouillonActionImmobiliere(
+    String actionId,
+  ) async {
+    await client.rpc(
+      'soumettre_brouillon_action_immobiliere',
+      params: {'p_action_id': actionId},
+    );
+  }
+
   static Future<void> soumettreBrouillonContratImmobilier(
     String actionId,
   ) async {
@@ -4720,6 +4758,16 @@ class Supa {
         'p_motif': motif,
         'p_montant_remboursement': montantRemboursementCaution,
       },
+    );
+  }
+
+  static Future<void> validerContratImmobilierModifie({
+    required String actionId,
+    required Map<String, dynamic> modifications,
+  }) async {
+    await client.rpc(
+      'valider_contrat_immobilier_modifie',
+      params: {'p_action_id': actionId, 'p_modifications': modifications},
     );
   }
 

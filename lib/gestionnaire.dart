@@ -37,7 +37,8 @@ class GestionnairePage extends StatefulWidget {
   State<GestionnairePage> createState() => _GestionnairePageState();
 }
 
-class _GestionnairePageState extends State<GestionnairePage> {
+class _GestionnairePageState extends State<GestionnairePage>
+    with WidgetsBindingObserver {
   bool get _dansCadre => widget.integreAuCadre || widget.cleCadre != null;
   bool synchro = false;
   bool enLigne = true;
@@ -46,6 +47,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
   int livraisonsEnAttente = 0;
   int commandesFournisseursEnAttente = 0;
   bool _immobilierDisponible = false;
+  bool _verificationAccesImmobilierEnCours = false;
   List<Map<String, dynamic>> _ventesGroupe = [];
   List<Map<String, dynamic>> _depensesGroupe = [];
   bool _chargementIndicateurs = true;
@@ -60,6 +62,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     unawaited(_actualiserNotifications());
     unawaited(_verifierAccesImmobilier());
     unawaited(_actualiserEtatConnexion());
@@ -84,19 +87,20 @@ class _GestionnairePageState extends State<GestionnairePage> {
     });
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_verifierAccesImmobilier());
+    }
+  }
+
   Future<void> _verifierAccesImmobilier() async {
+    if (_verificationAccesImmobilierEnCours) return;
+    _verificationAccesImmobilierEnCours = true;
     try {
-      final profils = await Supa.droitsModules();
-      final profilGestionnaire = profils
-          .where(
-            (profil) =>
-                profil['role']?.toString().toUpperCase() == 'GESTIONNAIRE',
-          )
-          .firstOrNull;
+      final proprietaires = await Supa.getImmobilierProprietairesAccessibles();
       if (!mounted) return;
-      final disponible =
-          profilGestionnaire?['actif'] == true &&
-          profilGestionnaire?['immobilier'] == true;
+      final disponible = proprietaires.isNotEmpty;
       if (_immobilierDisponible != disponible) {
         setState(() => _immobilierDisponible = disponible);
         CadreNavigation.actualiserMenu(context);
@@ -109,6 +113,8 @@ class _GestionnairePageState extends State<GestionnairePage> {
       }
     } catch (_) {
       // Garder le dernier état confirmé et réessayer au prochain cycle.
+    } finally {
+      _verificationAccesImmobilierEnCours = false;
     }
   }
 
@@ -154,6 +160,7 @@ class _GestionnairePageState extends State<GestionnairePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     unawaited(_connectivite?.cancel());
     _notificationsTimer?.cancel();
     _dashboardScrollController.dispose();
