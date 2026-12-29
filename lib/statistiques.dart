@@ -32,9 +32,40 @@ typedef TopProduit = ({
   String? image,
 });
 
+class _TopLocataireStat {
+  const _TopLocataireStat({
+    required this.id,
+    required this.nom,
+    required this.enRegle,
+    required this.joursRetard,
+    required this.echeancesPayees,
+    required this.montantVerse,
+  });
+
+  final String id;
+  final String nom;
+  final bool enRegle;
+  final int joursRetard;
+  final int echeancesPayees;
+  final int montantVerse;
+}
+
+class _LigneTopStatistique {
+  const _LigneTopStatistique.article(TopProduit valeur)
+    : article = valeur,
+      locataire = null;
+  const _LigneTopStatistique.locataire(_TopLocataireStat valeur)
+    : article = null,
+      locataire = valeur;
+
+  final TopProduit? article;
+  final _TopLocataireStat? locataire;
+}
+
 List<TopProduit> calculerTopProduits(
   List<Map<String, dynamic>> ventes, {
   DateTime? maintenant,
+  int limite = 10,
 }) {
   final produits = <String, TopProduit>{};
   for (final vente in ventesProduitsDernier30Jours(
@@ -61,7 +92,27 @@ List<TopProduit> calculerTopProduits(
       final parTotal = b.total.compareTo(a.total);
       return parTotal != 0 ? parTotal : a.nom.compareTo(b.nom);
     });
-  return classement.take(5).toList();
+  return classement.take(limite).toList();
+}
+
+List<_LigneTopStatistique> _composerTopStatistiques(
+  List<TopProduit> produits,
+  List<_TopLocataireStat> locataires,
+) {
+  final places = List<_LigneTopStatistique?>.filled(10, null);
+  final locatairesRetenus = locataires.take(2).toList();
+  if (locatairesRetenus.length >= 2) {
+    places[1] = _LigneTopStatistique.locataire(locatairesRetenus[0]);
+    places[5] = _LigneTopStatistique.locataire(locatairesRetenus[1]);
+  } else if (locatairesRetenus.length == 1) {
+    places[4] = _LigneTopStatistique.locataire(locatairesRetenus.single);
+  }
+  var indexProduit = 0;
+  for (var index = 0; index < places.length; index++) {
+    if (places[index] != null || indexProduit >= produits.length) continue;
+    places[index] = _LigneTopStatistique.article(produits[indexProduit++]);
+  }
+  return places.whereType<_LigneTopStatistique>().toList(growable: false);
 }
 
 int? calculerBeneficePeriode(
@@ -282,6 +333,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
   Map<String, int> soldesComptes = {};
   List<Map<String, dynamic>> historiqueMouvements = [];
   List<Map<String, dynamic>> ventesComptables = [];
+  bool _immobilierActif = false;
+  List<_TopLocataireStat> _topLocatairesImmobilier = [];
   bool chargementSoldes = false;
   bool chargementHistorique = false;
   bool _actualisationEnCours = false;
@@ -314,6 +367,189 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     super.dispose();
   }
 
+  DateTime? _jourStatistique(Object? valeur) {
+    final date = lireHeureCameroun(valeur);
+    return date == null ? null : DateTime(date.year, date.month, date.day);
+  }
+
+  List<Map<String, dynamic>> _mouvementsCaImmobilier() {
+    if (!_immobilierActif) return const [];
+    final resultat = <Map<String, dynamic>>[];
+    for (final mouvement in historiqueMouvements) {
+      final estImmobilier =
+          mouvement['source_transaction'] == 'IMMOBILIER' ||
+          mouvement['immobilier_paiement_id'] != null ||
+          mouvement['immobilier_depense_id'] != null;
+      if (!estImmobilier ||
+          mouvement['immobilier_paiement_id'] == null ||
+          mouvement['nature_versement'] == 'CAUTION') {
+        continue;
+      }
+      final type = mouvement['type'];
+      if (type != 'VERSEMENT' && type != 'RETRAIT') continue;
+      final montant = (mouvement['montant'] as num?)?.toInt() ?? 0;
+      final date = mouvement['date_comptable'] ?? mouvement['created_at'];
+      resultat.add({
+        ...mouvement,
+        'created_at': date,
+        'total': type == 'VERSEMENT' ? montant : -montant,
+      });
+    }
+    return resultat;
+  }
+
+  List<Map<String, dynamic>> _mouvementsCaStatistiques() => [
+    ...Donnees.mouvementsCa,
+    ..._mouvementsCaImmobilier(),
+  ];
+
+  List<Map<String, dynamic>> _caParMois(
+    List<Map<String, dynamic>> mouvements,
+    DateTime maintenant,
+  ) {
+    final totaux = <String, int>{};
+    for (final mouvement in mouvements) {
+      final date = lireHeureCameroun(mouvement['created_at']);
+      if (date == null) continue;
+      final mois = '${date.year}-${date.month.toString().padLeft(2, '0')}';
+      totaux[mois] =
+          (totaux[mois] ?? 0) + ((mouvement['total'] as num?)?.toInt() ?? 0);
+    }
+    for (final date in [
+      DateTime(maintenant.year, maintenant.month - 1),
+      DateTime(maintenant.year, maintenant.month),
+    ]) {
+      final mois = '${date.year}-${date.month.toString().padLeft(2, '0')}';
+      totaux.putIfAbsent(mois, () => 0);
+    }
+    return totaux.entries
+        .map((entree) => {'mois': entree.key, 'ca': entree.value})
+        .toList()
+      ..sort((a, b) => (a['mois'] as String).compareTo(b['mois'] as String));
+  }
+
+  Future<({bool actif, List<_TopLocataireStat> locataires})>
+  _chargerLocatairesTopImmobilier() async {
+    try {
+      final proprietaires = await Supa.getImmobilierProprietairesAccessibles();
+      final ids = proprietaires
+          .where((row) => row['actif_module'] == true)
+          .map((row) => row['proprietaire_id']?.toString())
+          .whereType<String>()
+          .where((id) => id.isNotEmpty)
+          .toSet();
+      if (ids.isEmpty) return (actif: false, locataires: <_TopLocataireStat>[]);
+
+      final aujourdhui = heureCameroun(DateTime.now());
+      final jourActuel = DateTime(
+        aujourdhui.year,
+        aujourdhui.month,
+        aujourdhui.day,
+      );
+      final donneesProprietaires = await Future.wait(
+        ids.map((id) async {
+          try {
+            return await Future.wait<List<Map<String, dynamic>>>([
+              Supa.getImmobilierLocataires(id),
+              Supa.getImmobilierContrats(id),
+              Supa.getImmobilierEcheances(id),
+            ]);
+          } catch (error) {
+            debugPrint('Classement des locataires immobiliers : $error');
+            return <List<Map<String, dynamic>>>[[], [], []];
+          }
+        }),
+      );
+      final locatairesParId = <String, _TopLocataireStat>{};
+      for (final donnees in donneesProprietaires) {
+        final locataires = donnees[0];
+        final contrats = donnees[1];
+        final echeances = donnees[2];
+        for (final locataire in locataires) {
+          if (locataire['archive'] == true ||
+              locataire['date_sortie'] != null) {
+            continue;
+          }
+          final id = locataire['id']?.toString();
+          if (id == null || id.isEmpty) continue;
+          final contratsActifs = contrats.where((contrat) {
+            if (contrat['locataire_id']?.toString() != id ||
+                contrat['archive'] == true ||
+                contrat['statut'] != 'ACTIF') {
+              return false;
+            }
+            final debut = _jourStatistique(contrat['date_debut']);
+            final fin = _jourStatistique(contrat['date_fin']);
+            return debut != null &&
+                fin != null &&
+                !debut.isAfter(jourActuel) &&
+                !fin.isBefore(jourActuel);
+          }).toList();
+          if (contratsActifs.isEmpty) continue;
+          final idsContrats = contratsActifs
+              .map((contrat) => contrat['id']?.toString())
+              .whereType<String>()
+              .toSet();
+          final echeancesActives = echeances.where((echeance) {
+            return echeance['locataire_id']?.toString() == id &&
+                idsContrats.contains(echeance['contrat_id']?.toString()) &&
+                echeance['logement_desactive'] != true &&
+                echeance['contrat_supprime'] != true;
+          }).toList();
+          final echeancesEnRetard = echeancesActives.where((echeance) {
+            return ((echeance['montant_restant'] as num?)?.toInt() ?? 0) > 0 &&
+                ((echeance['jours_retard'] as num?)?.toInt() ?? 0) > 0;
+          }).toList();
+          final joursRetard = echeancesEnRetard.fold<int>(
+            0,
+            (maximum, echeance) => math.max(
+              maximum,
+              (echeance['jours_retard'] as num?)?.toInt() ?? 0,
+            ),
+          );
+          final echeancesPayees = echeancesActives.where((echeance) {
+            final dateLimite = _jourStatistique(echeance['date_limite']);
+            return dateLimite != null &&
+                !dateLimite.isAfter(jourActuel) &&
+                ((echeance['montant_restant'] as num?)?.toInt() ?? 0) == 0;
+          }).length;
+          final montantVerse = echeancesActives.fold<int>(
+            0,
+            (total, echeance) =>
+                total + ((echeance['montant_paye'] as num?)?.toInt() ?? 0),
+          );
+          final nom = '${locataire['prenom'] ?? ''} ${locataire['nom'] ?? ''}'
+              .trim();
+          locatairesParId.putIfAbsent(
+            id,
+            () => _TopLocataireStat(
+              id: id,
+              nom: nom.isEmpty ? 'Locataire' : nom,
+              enRegle: joursRetard == 0,
+              joursRetard: joursRetard,
+              echeancesPayees: echeancesPayees,
+              montantVerse: montantVerse,
+            ),
+          );
+        }
+      }
+      final classement = locatairesParId.values.toList()
+        ..sort((a, b) {
+          if (a.enRegle != b.enRegle) return a.enRegle ? -1 : 1;
+          final retards = a.joursRetard.compareTo(b.joursRetard);
+          if (retards != 0) return retards;
+          final echeances = b.echeancesPayees.compareTo(a.echeancesPayees);
+          if (echeances != 0) return echeances;
+          final versements = b.montantVerse.compareTo(a.montantVerse);
+          return versements != 0 ? versements : a.nom.compareTo(b.nom);
+        });
+      return (actif: true, locataires: classement);
+    } catch (error) {
+      debugPrint('Classement des locataires immobiliers : $error');
+      return (actif: false, locataires: <_TopLocataireStat>[]);
+    }
+  }
+
   Future<void> _chargerDonneesTresorerie() async {
     if (_actualisationEnCours) return;
     _actualisationEnCours = true;
@@ -329,12 +565,15 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       }
       final historique = await Supa.getHistoriqueMouvements();
       final ventes = await Supa.getVentesComptables();
+      final immobilier = await _chargerLocatairesTopImmobilier();
       await actualiserCaNet();
       if (!mounted) return;
       setState(() {
         soldesComptes = soldes;
         historiqueMouvements = historique;
         ventesComptables = ventes;
+        _immobilierActif = immobilier.actif;
+        _topLocatairesImmobilier = immobilier.locataires;
         chargementSoldes = false;
         chargementHistorique = false;
       });
@@ -367,7 +606,11 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     return '${montant.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]} ')} FCFA';
   }
 
-  Map<DateTime, int> _caParJourDansPeriode(DateTime debut, DateTime fin) {
+  Map<DateTime, int> _caParJourDansPeriode(
+    DateTime debut,
+    DateTime fin,
+    List<Map<String, dynamic>> mouvementsCa,
+  ) {
     final resultats = <DateTime, int>{};
     var dateActuelle = DateTime(debut.year, debut.month, debut.day);
     final dateLimite = DateTime(
@@ -381,7 +624,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       dateActuelle = dateActuelle.add(const Duration(days: 1));
     }
 
-    for (final vente in Donnees.mouvementsCa) {
+    for (final vente in mouvementsCa) {
       final date = lireHeureCameroun(vente['created_at']);
       if (date == null) continue;
       final dateJour = DateTime(date.year, date.month, date.day);
@@ -396,7 +639,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
             DateTime(fin.year, fin.month, fin.day).add(const Duration(days: 1)),
           )) {
         resultats[dateJour] =
-            (resultats[dateJour] ?? 0) + (vente['total'] as int? ?? 0);
+            (resultats[dateJour] ?? 0) +
+            ((vente['total'] as num?)?.toInt() ?? 0);
       }
     }
 
@@ -465,7 +709,10 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     return commandes.map((jour, ids) => MapEntry(jour, ids.length));
   }
 
-  void _afficherVentesDuJour(DateTime jour) {
+  void _afficherVentesDuJour(
+    DateTime jour,
+    List<Map<String, dynamic>> mouvementsImmobiliers,
+  ) {
     final groupes = <String, List<Map<String, dynamic>>>{};
     var index = 0;
     for (final vente in ventesComptables) {
@@ -489,14 +736,18 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       groupes.putIfAbsent(cle, () => []).add(vente);
       index++;
     }
-    if (groupes.isEmpty) return;
+    final paiementsImmobiliers = mouvementsImmobiliers.where((mouvement) {
+      final date = _jourStatistique(mouvement['created_at']);
+      return date != null && date == DateTime(jour.year, jour.month, jour.day);
+    }).toList();
+    if (groupes.isEmpty && paiementsImmobiliers.isEmpty) return;
     final commandes = groupes.keys.any((cle) => cle.startsWith('commande:'))
         ? Supa.getCommandesVente()
         : Future.value(<Map<String, dynamic>>[]);
     showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Ventes du ${DateFormat('dd/MM/yyyy').format(jour)}'),
+        title: Text('Transactions du ${DateFormat('dd/MM/yyyy').format(jour)}'),
         content: SizedBox(
           width: double.maxFinite,
           child: FutureBuilder<List<Map<String, dynamic>>>(
@@ -516,6 +767,33 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
               return ListView(
                 shrinkWrap: true,
                 children: [
+                  for (final mouvement in paiementsImmobiliers)
+                    ListTile(
+                      leading: const Icon(
+                        Icons.apartment_outlined,
+                        color: Color(0xFF0F766E),
+                      ),
+                      title: Text(
+                        mouvement['locataire']?.toString().trim().isNotEmpty ==
+                                true
+                            ? mouvement['locataire'].toString()
+                            : 'Paiement immobilier',
+                      ),
+                      subtitle: Text(
+                        [
+                              mouvement['immeuble']?.toString(),
+                              mouvement['logement']?.toString(),
+                              mouvement['nature_versement']?.toString(),
+                            ]
+                            .whereType<String>()
+                            .where((valeur) => valeur.isNotEmpty)
+                            .join(' · '),
+                      ),
+                      trailing: Text(
+                        '${_formatMontant((mouvement['total'] as num?)?.toInt() ?? 0)}',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
                   for (final entree in groupes.entries)
                     Builder(
                       builder: (context) {
@@ -573,7 +851,10 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     );
   }
 
-  List<Map<String, dynamic>> _ventesDeLaSemaine([int semainesPrecedentes = 0]) {
+  List<Map<String, dynamic>> _ventesDeLaSemaine(
+    List<Map<String, dynamic>> mouvementsCa, [
+    int semainesPrecedentes = 0,
+  ]) {
     final maintenant = heureCameroun(DateTime.now());
     final debut = maintenant.subtract(
       Duration(days: maintenant.weekday - 1 + semainesPrecedentes * 7),
@@ -584,13 +865,13 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     for (var i = 0; i < 7; i++) {
       final jour = DateTime(debut.year, debut.month, debut.day + i);
       int total = 0;
-      for (final vente in Donnees.mouvementsCa) {
+      for (final vente in mouvementsCa) {
         final date = lireHeureCameroun(vente['created_at']);
         if (date != null &&
             date.year == jour.year &&
             date.month == jour.month &&
             date.day == jour.day) {
-          total += (vente['total'] as num).toInt();
+          total += (vente['total'] as num?)?.toInt() ?? 0;
         }
       }
       resultats.add({'jour': jours[i], 'total': total});
@@ -601,7 +882,8 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
   @override
   Widget build(BuildContext context) {
     final maintenant = heureCameroun(DateTime.now());
-    final caMois = Donnees.caMois;
+    final mouvementsCa = _mouvementsCaStatistiques();
+    final caMois = _caParMois(mouvementsCa, maintenant);
     final totalMoisCourant = caMois.isEmpty ? 0 : caMois.last['ca'] as int;
     final totalMoisPrecedent = caMois.length < 2
         ? 0
@@ -623,12 +905,12 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       _periodesPrecedentesCa + 1,
     );
     final totalPeriode = _totalCaMouvementsPeriode(
-      Donnees.mouvementsCa,
+      mouvementsCa,
       debutPeriode,
       finPeriode,
     );
     final totalPeriodePrecedente = _totalCaMouvementsPeriode(
-      Donnees.mouvementsCa,
+      mouvementsCa,
       debutPeriodePrecedente,
       debutPeriode,
     );
@@ -640,16 +922,20 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       1,
       (maximum, e) => math.max(maximum, e['ca'] as int),
     );
-    final ventesSemaineActuelle = _ventesDeLaSemaine();
+    final ventesSemaineActuelle = _ventesDeLaSemaine(mouvementsCa);
     final ventesSemaine = _semainesPrecedentes == 0
         ? ventesSemaineActuelle
-        : _ventesDeLaSemaine(_semainesPrecedentes);
+        : _ventesDeLaSemaine(mouvementsCa, _semainesPrecedentes);
     final maxJour = ventesSemaine.fold<int>(
       1,
       (maximum, e) => math.max(maximum, e['total'] as int),
     );
 
     final tops = calculerTopProduits(ventesComptables);
+    final classement = _composerTopStatistiques(
+      tops,
+      _immobilierActif ? _topLocatairesImmobilier : const [],
+    );
     final articlesParCode = {for (final p in Donnees.produits) p.code: p};
 
     final debutSemaineGraphique =
@@ -1065,7 +1351,9 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 const SizedBox(height: 16),
                 // ===== SECTION TOPS =====
                 Text(
-                  '5 Tops (30 derniers jours)',
+                  _immobilierActif
+                      ? 'Top 10 · Articles et locataires'
+                      : 'Top 10 des articles (30 derniers jours)',
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontWeight: FontWeight.w900,
@@ -1073,16 +1361,21 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   ),
                 ),
                 const SizedBox(height: 12),
-                // Liste des 5 produits les plus vendus
-                if (tops.isNotEmpty)
-                  ListeArticlesFiltrable<MapEntry<int, TopProduit>>(
-                    articles: tops.asMap().entries,
+                // Mélange les articles et les locataires les plus réguliers.
+                if (classement.isNotEmpty)
+                  ListeArticlesFiltrable<MapEntry<int, _LigneTopStatistique>>(
+                    articles: classement.asMap().entries,
                     scannerRecherche: true,
                     texteRecherche: (entry) =>
-                        '${entry.value.nom} ${entry.value.code}',
+                        entry.value.locataire?.nom ??
+                        '${entry.value.article?.nom ?? ''} ${entry.value.article?.code ?? ''}',
                     construire: (context, entry) {
                       final idx = entry.key;
-                      final produit = entry.value;
+                      final locataire = entry.value.locataire;
+                      if (locataire != null) {
+                        return _carteTopLocataire(idx, locataire);
+                      }
+                      final produit = entry.value.article!;
                       final produitArticle = articlesParCode[produit.code];
                       final image = produitArticle?.imageUrl ?? produit.image;
 
@@ -1254,7 +1547,9 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   const Card(
                     child: Padding(
                       padding: EdgeInsets.all(16),
-                      child: Center(child: Text('Aucune vente de produit')),
+                      child: Center(
+                        child: Text('Aucun article ni locataire à classer'),
+                      ),
                     ),
                   ),
                 const SizedBox(height: 12),
@@ -1278,7 +1573,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   ),
                   child: Builder(
                     builder: (context) {
-                      return _buildCalendrierMensuel();
+                      return _buildCalendrierMensuel(mouvementsCa);
                     },
                   ),
                 ),
@@ -1291,7 +1586,75 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     );
   }
 
-  Widget _buildCalendrierMensuel() {
+  Widget _carteTopLocataire(int rang, _TopLocataireStat locataire) {
+    final couleurRang = rang == 0
+        ? dore
+        : rang == 1
+        ? Colors.grey.shade400
+        : rang == 2
+        ? Colors.orange.shade400
+        : Colors.blue.shade200;
+    final statut = locataire.enRegle
+        ? 'En règle'
+        : 'Retard · ${locataire.joursRetard} j';
+    final couleurStatut = locataire.enRegle
+        ? const Color(0xFF15803D)
+        : const Color(0xFFB91C1C);
+    return Card(
+      margin: const EdgeInsets.only(bottom: 12),
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            CircleAvatar(
+              backgroundColor: couleurRang,
+              child: Text(
+                '${rang + 1}',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            CircleAvatar(
+              backgroundColor: const Color(0xFFEFF6FF),
+              child: Icon(Icons.person_outline, color: bleuNuit),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    locataire.nom,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Locataire · $statut',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: couleurStatut,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    '${locataire.echeancesPayees} échéances réglées · ${_formatMontant(locataire.montantVerse)}',
+                    style: const TextStyle(fontSize: 11, color: Colors.grey),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCalendrierMensuel(List<Map<String, dynamic>> mouvementsCa) {
     // Calendrier toujours pour le mois affiché (moisAffiche)
     final annee = moisAffiche.year;
     final mois = moisAffiche.month;
@@ -1302,7 +1665,18 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     final joursAvant = premierDuMois.weekday % 7;
 
     // Calculer CA et commandes pour le mois affiché
-    final caParJourMois = _caParJourDansPeriode(premierDuMois, dernierDuMois);
+    final caParJourMois = _caParJourDansPeriode(
+      premierDuMois,
+      dernierDuMois,
+      mouvementsCa,
+    );
+    final mouvementsCaImmobilier = _mouvementsCaImmobilier();
+    final immobilierParJour = <DateTime, int>{};
+    for (final mouvement in mouvementsCaImmobilier) {
+      final date = _jourStatistique(mouvement['created_at']);
+      if (date == null) continue;
+      immobilierParJour[date] = (immobilierParJour[date] ?? 0) + 1;
+    }
     final quantitesParJourMois = _quantitesParJourDansPeriode(
       premierDuMois,
       dernierDuMois,
@@ -1482,12 +1856,16 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
             final ca = caParJourMois[dateCell] ?? 0;
             final quantite = quantitesParJourMois[dateCell] ?? 0;
             final nombreCommandes = commandesParJourMois[dateCell] ?? 0;
+            final nombrePaiementsImmobiliers = immobilierParJour[dateCell] ?? 0;
             final estAujourdhui =
                 dateCell.year == heureCameroun(DateTime.now()).year &&
                 dateCell.month == heureCameroun(DateTime.now()).month &&
                 dateCell.day == heureCameroun(DateTime.now()).day;
 
-            final aDesVentes = nombreCommandes > 0 || ca != 0;
+            final aDesVentes =
+                nombreCommandes > 0 ||
+                nombrePaiementsImmobiliers > 0 ||
+                ca != 0;
             final couleurTexte = estAujourdhui ? Colors.white : bleuNuit;
             return Container(
               margin: const EdgeInsets.all(3),
@@ -1507,7 +1885,10 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 child: InkWell(
                   borderRadius: BorderRadius.circular(8),
                   onTap: aDesVentes
-                      ? () => _afficherVentesDuJour(dateCell)
+                      ? () => _afficherVentesDuJour(
+                          dateCell,
+                          mouvementsCaImmobilier,
+                        )
                       : null,
                   child: Padding(
                     padding: const EdgeInsets.all(2),
@@ -1522,7 +1903,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                             color: couleurTexte,
                           ),
                         ),
-                        if (aDesVentes)
+                        if (nombreCommandes > 0)
                           FittedBox(
                             child: Text(
                               '$nombreCommandes cmd',
@@ -1532,7 +1913,17 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                               ),
                             ),
                           ),
-                        if (aDesVentes)
+                        if (nombrePaiementsImmobiliers > 0)
+                          FittedBox(
+                            child: Text(
+                              '$nombrePaiementsImmobiliers immo',
+                              style: TextStyle(
+                                fontSize: 8,
+                                color: couleurTexte,
+                              ),
+                            ),
+                          ),
+                        if (quantite > 0 || nombrePaiementsImmobiliers > 0)
                           FittedBox(
                             child: Text(
                               'C.A. ${_formatMontantCourt(ca)} FCFA',

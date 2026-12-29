@@ -25,7 +25,9 @@ class _NavigationModulesState extends State<NavigationModules>
   Timer? timer;
   late bool commerce = widget.employe.commerce;
   bool immobilierDisponible = false;
+  bool _verificationImmobilierConfirmee = false;
   bool enCours = false;
+  int _reponsesProfilInactif = 0;
   String section = sectionsNavigationImmobilier.first.$1;
   StateSetter? _rafraichirPageNavigation;
   BuildContext? _contextePageNavigation;
@@ -59,6 +61,8 @@ class _NavigationModulesState extends State<NavigationModules>
           .firstOrNull;
       if (!mounted) return;
       if (p == null || p['actif'] != true) {
+        _reponsesProfilInactif++;
+        if (_reponsesProfilInactif < 2) return;
         await fermerSession(
           context,
           messageInitial:
@@ -66,11 +70,21 @@ class _NavigationModulesState extends State<NavigationModules>
         );
         return;
       }
+      _reponsesProfilInactif = 0;
       final autorise = p['commerce'] == true;
-      final immobilierAutorise =
-          (await Supa.getImmobilierProprietairesAccessibles()).isNotEmpty;
+      final immobilierAutorise = p['immobilier'] == true;
+      if (!autorise && !immobilierAutorise) {
+        await fermerSession(
+          context,
+          messageInitial:
+              'Profil bloqu\u00e9. Aucun module n\u2019est activ\u00e9 pour ce profil. Contactez un administrateur.',
+        );
+        return;
+      }
       final changementCommerce = autorise != commerce;
-      final changementImmobilier = immobilierAutorise != immobilierDisponible;
+      final changementImmobilier =
+          immobilierAutorise != immobilierDisponible ||
+          !_verificationImmobilierConfirmee;
       if (!changementCommerce && !changementImmobilier) {
         _rafraichirNavigationVisible();
         return;
@@ -80,6 +94,7 @@ class _NavigationModulesState extends State<NavigationModules>
         setState(() {
           commerce = autorise;
           immobilierDisponible = immobilierAutorise;
+          _verificationImmobilierConfirmee = true;
         });
         _rafraichirNavigationVisible();
         if (!immobilierAutorise) {
@@ -105,7 +120,10 @@ class _NavigationModulesState extends State<NavigationModules>
 
   @override
   Widget build(BuildContext context) {
-    if (commerce) return widget.commerce;
+    if (commerce ||
+        (widget.employe.role == 'PROPRIETAIRE' && immobilierDisponible)) {
+      return widget.commerce;
+    }
     final role = widget.employe.role;
     final couleur = role == 'PROPRIETAIRE' ? rougeC : vertC;
     return CadreNavigation(
@@ -159,45 +177,59 @@ class _NavigationModulesState extends State<NavigationModules>
                         ),
                       ),
                     ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                      child: Row(
-                        children: [
-                          Expanded(child: Divider(color: Colors.grey.shade400)),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 9),
-                            child: Text(
-                              'IMMOBILIER',
-                              style: TextStyle(
-                                color: Colors.blueGrey.shade700,
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                letterSpacing: .7,
+                    if (immobilierDisponible ||
+                        !_verificationImmobilierConfirmee) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Divider(color: Colors.grey.shade400),
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                              ),
+                              child: Text(
+                                'IMMOBILIER',
+                                style: TextStyle(
+                                  color: Colors.blueGrey.shade700,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: .7,
+                                ),
                               ),
                             ),
-                          ),
-                          Expanded(child: Divider(color: Colors.grey.shade400)),
-                        ],
+                            Expanded(
+                              child: Divider(color: Colors.grey.shade400),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    for (final (titre, icone)
-                        in sectionsNavigationImmobilierPourRole(role))
-                      ListTile(
-                        title: Text(titre),
-                        leading: Icon(icone),
-                        selected: section == titre,
-                        onTap: () {
-                          CadreNavigation.fermerMenu(context, dansCadre: true);
-                          CadreNavigation.revenirPageInitiale(context);
-                          refresh(() => section = titre);
-                          CadreNavigation.actualiserMenu(context);
-                        },
-                      ),
+                      for (final (titre, icone)
+                          in sectionsNavigationImmobilierPourRole(role))
+                        ListTile(
+                          title: Text(titre),
+                          leading: Icon(icone),
+                          selected: section == titre,
+                          onTap: () {
+                            CadreNavigation.fermerMenu(
+                              context,
+                              dansCadre: true,
+                            );
+                            CadreNavigation.revenirPageInitiale(context);
+                            refresh(() => section = titre);
+                            CadreNavigation.actualiserMenu(context);
+                          },
+                        ),
+                    ],
                   ],
                 ),
               ),
             ),
-            body: immobilierDisponible
+            body: !_verificationImmobilierConfirmee
+                ? const Center(child: CircularProgressIndicator())
+                : immobilierDisponible
                 ? NavigationNotifications(
                     role: role,
                     child: ImmobilierPage(

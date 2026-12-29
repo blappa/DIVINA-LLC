@@ -147,7 +147,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   int _revisionGroupesAdministrateur = 0;
   bool _immobilierActif = false;
   bool _verificationAccesImmobilierConfirmee = false;
-  int _reponsesImmobilierSansAcces = 0;
+  String? _idProprietaireConnecte;
   bool _commerceActif = true;
   bool _verificationAccesImmobilierEnCours = false;
 
@@ -181,34 +181,37 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     if (_verificationAccesImmobilierEnCours) return;
     _verificationAccesImmobilierEnCours = true;
     try {
-      final accessibles = await Supa.getImmobilierProprietairesAccessibles();
-      final actif = accessibles.isNotEmpty;
-      if (actif) {
-        _reponsesImmobilierSansAcces = 0;
-      } else {
-        _reponsesImmobilierSansAcces++;
+      final idProprietaire =
+          _idProprietaireConnecte ?? (await Supa.getEmployeConnecte())?.id;
+      if (idProprietaire == null) {
+        throw StateError('Profil propriétaire introuvable.');
       }
-      final accesConfirme = actif || _reponsesImmobilierSansAcces >= 2;
-      if (!accesConfirme) return;
+      _idProprietaireConnecte = idProprietaire;
       final droits = await Supa.droitsModules();
       final profilProprietaire = droits
           .where(
             (profil) =>
+                profil['id']?.toString() == idProprietaire &&
                 profil['role']?.toString().toUpperCase() == 'PROPRIETAIRE',
           )
           .firstOrNull;
-      final commerce = profilProprietaire?['commerce'] == true;
+      if (profilProprietaire == null) return;
+      final immobilierRecu = profilProprietaire['immobilier'] == true;
+      final commerceRecu = profilProprietaire['commerce'] == true;
+      final verificationImmobilierConfirmee = true;
       if (mounted &&
-          (_immobilierActif != actif ||
-              _commerceActif != commerce ||
-              !_verificationAccesImmobilierConfirmee)) {
+          (_immobilierActif != immobilierRecu ||
+              _commerceActif != commerceRecu ||
+              _verificationAccesImmobilierConfirmee !=
+                  verificationImmobilierConfirmee)) {
         setState(() {
-          _immobilierActif = actif;
-          _verificationAccesImmobilierConfirmee = true;
-          _commerceActif = commerce;
+          _immobilierActif = immobilierRecu;
+          _verificationAccesImmobilierConfirmee =
+              verificationImmobilierConfirmee;
+          _commerceActif = commerceRecu;
         });
         CadreNavigation.actualiserMenu(context);
-        if (!actif) {
+        if (!immobilierRecu) {
           final navigation = Navigator.of(context);
           if (navigation.canPop()) {
             navigation.popUntil((route) => route.isFirst);
@@ -2627,11 +2630,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         throw StateError('Le propriétaire doit appartenir à un groupe.');
       }
       groupeProprietaire = groupe;
-      final List<Map<String, dynamic>> droits = widget.administrateur
-          ? const []
-          : await Supa.droitsModules();
-      final commerceActif =
-          widget.administrateur || droits.firstOrNull?['commerce'] == true;
+      final commerceActif = widget.administrateur || profil?.commerce == true;
       final tousLesEmployes = await Supa.getEmployes();
       final employes = commerceActif
           ? tousLesEmployes
@@ -2799,6 +2798,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               entree('Notifications', Icons.notifications_outlined),
               const Divider(),
               entree('Journal d’audit', Icons.history),
+              _enteteSectionMenu('PROFIL ET PARAMÈTRES'),
               entree('Configuration', Icons.settings),
             ],
           ),
@@ -3025,198 +3025,212 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   ),
                 ),
               ),
-              _enteteSectionMenu('COMMERCE'),
-              ListTile(
-                leading: const Icon(Icons.dashboard),
-                title: const Text('Tableau de bord commerce'),
-                onTap: () => ouvrirMenuAdmin('Tableau de bord commerce'),
-              ),
-              PopupMenuButton(
-                onSelected: (value) => ouvrirMenuAdmin(value),
-                itemBuilder: (BuildContext context) => [
-                  const PopupMenuItem(
-                    value: 'Vendre',
-                    child: Row(
-                      children: [
-                        Icon(Icons.point_of_sale),
-                        SizedBox(width: 8),
-                        Text('Vendre'),
-                      ],
-                    ),
-                  ),
-                  if (const bool.fromEnvironment('BROUILLONS_VENTE'))
+              if (_commerceActif) ...[
+                _enteteSectionMenu('COMMERCE'),
+                ListTile(
+                  leading: const Icon(Icons.dashboard),
+                  title: const Text('Tableau de bord commerce'),
+                  onTap: () => ouvrirMenuAdmin('Tableau de bord commerce'),
+                ),
+                PopupMenuButton(
+                  onSelected: (value) => ouvrirMenuAdmin(value),
+                  itemBuilder: (BuildContext context) => [
                     const PopupMenuItem(
-                      value: 'Mes catalogues',
+                      value: 'Vendre',
                       child: Row(
                         children: [
-                          Icon(Icons.drafts_outlined),
+                          Icon(Icons.point_of_sale),
                           SizedBox(width: 8),
-                          Flexible(child: Text('Mes catalogues')),
+                          Text('Vendre'),
                         ],
                       ),
                     ),
-                  const PopupMenuItem(
-                    value: 'Commandes de vente',
-                    child: Row(
-                      children: [
-                        Icon(Icons.local_shipping),
-                        SizedBox(width: 8),
-                        Flexible(child: Text('Commandes de vente')),
-                      ],
+                    if (const bool.fromEnvironment('BROUILLONS_VENTE'))
+                      const PopupMenuItem(
+                        value: 'Mes catalogues',
+                        child: Row(
+                          children: [
+                            Icon(Icons.drafts_outlined),
+                            SizedBox(width: 8),
+                            Flexible(child: Text('Mes catalogues')),
+                          ],
+                        ),
+                      ),
+                    const PopupMenuItem(
+                      value: 'Commandes de vente',
+                      child: Row(
+                        children: [
+                          Icon(Icons.local_shipping),
+                          SizedBox(width: 8),
+                          Flexible(child: Text('Commandes de vente')),
+                        ],
+                      ),
                     ),
+                  ],
+                  child: ListTile(
+                    leading: const Icon(Icons.shopping_cart),
+                    title: const Text('Vente'),
+                    trailing: const Icon(Icons.arrow_right),
                   ),
-                ],
-                child: ListTile(
-                  leading: const Icon(Icons.shopping_cart),
-                  title: const Text('Vente'),
-                  trailing: const Icon(Icons.arrow_right),
                 ),
-              ),
-              PopupMenuButton(
-                constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
-                onSelected: (value) => ouvrirMenuAdmin(value),
-                itemBuilder: (BuildContext context) => [
-                  const PopupMenuItem(
-                    value: 'Commandes fournisseurs',
-                    child: Row(
-                      children: [
-                        Icon(Icons.pending_actions),
-                        SizedBox(width: 8),
-                        Flexible(child: Text('Commandes fournisseurs')),
-                      ],
-                    ),
+                PopupMenuButton(
+                  constraints: const BoxConstraints(
+                    minWidth: 240,
+                    maxWidth: 280,
                   ),
-                  const PopupMenuItem(
-                    value: 'Fournisseurs',
-                    child: Row(
-                      children: [
-                        Icon(Icons.location_city),
-                        SizedBox(width: 8),
-                        Text('Fournisseurs'),
-                      ],
+                  onSelected: (value) => ouvrirMenuAdmin(value),
+                  itemBuilder: (BuildContext context) => [
+                    const PopupMenuItem(
+                      value: 'Commandes fournisseurs',
+                      child: Row(
+                        children: [
+                          Icon(Icons.pending_actions),
+                          SizedBox(width: 8),
+                          Flexible(child: Text('Commandes fournisseurs')),
+                        ],
+                      ),
                     ),
+                    const PopupMenuItem(
+                      value: 'Fournisseurs',
+                      child: Row(
+                        children: [
+                          Icon(Icons.location_city),
+                          SizedBox(width: 8),
+                          Text('Fournisseurs'),
+                        ],
+                      ),
+                    ),
+                  ],
+                  child: ListTile(
+                    leading: const Icon(Icons.shopping_bag),
+                    title: const Text('Achat'),
+                    trailing: const Icon(Icons.arrow_right),
                   ),
-                ],
-                child: ListTile(
-                  leading: const Icon(Icons.shopping_bag),
-                  title: const Text('Achat'),
-                  trailing: const Icon(Icons.arrow_right),
                 ),
-              ),
-              PopupMenuButton(
-                constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
-                onSelected: (value) => ouvrirMenuAdmin(value),
-                itemBuilder: (BuildContext context) => [
-                  const PopupMenuItem(
-                    value: 'Articles & stock',
-                    child: Row(
-                      children: [
-                        Icon(Icons.category),
-                        SizedBox(width: 8),
-                        Flexible(child: Text('Articles & stock')),
-                      ],
-                    ),
+                PopupMenuButton(
+                  constraints: const BoxConstraints(
+                    minWidth: 240,
+                    maxWidth: 280,
                   ),
-                  const PopupMenuItem(
-                    value: 'Imports en attente',
-                    child: Row(
-                      children: [
-                        Icon(Icons.pending_actions),
-                        SizedBox(width: 8),
-                        Flexible(child: Text('Imports en attente')),
-                      ],
+                  onSelected: (value) => ouvrirMenuAdmin(value),
+                  itemBuilder: (BuildContext context) => [
+                    const PopupMenuItem(
+                      value: 'Articles & stock',
+                      child: Row(
+                        children: [
+                          Icon(Icons.category),
+                          SizedBox(width: 8),
+                          Flexible(child: Text('Articles & stock')),
+                        ],
+                      ),
                     ),
-                  ),
-                  const PopupMenuItem(
-                    value: 'Approvisionner le stock',
-                    child: Row(
-                      children: [
-                        Icon(Icons.inventory_2),
-                        SizedBox(width: 8),
-                        Flexible(child: Text('Approvisionner le stock')),
-                      ],
+                    const PopupMenuItem(
+                      value: 'Imports en attente',
+                      child: Row(
+                        children: [
+                          Icon(Icons.pending_actions),
+                          SizedBox(width: 8),
+                          Flexible(child: Text('Imports en attente')),
+                        ],
+                      ),
                     ),
+                    const PopupMenuItem(
+                      value: 'Approvisionner le stock',
+                      child: Row(
+                        children: [
+                          Icon(Icons.inventory_2),
+                          SizedBox(width: 8),
+                          Flexible(child: Text('Approvisionner le stock')),
+                        ],
+                      ),
+                    ),
+                  ],
+                  child: ListTile(
+                    leading: const Icon(Icons.inventory),
+                    title: const Text('Stock'),
+                    trailing: const Icon(Icons.arrow_right),
                   ),
-                ],
-                child: ListTile(
-                  leading: const Icon(Icons.inventory),
-                  title: const Text('Stock'),
-                  trailing: const Icon(Icons.arrow_right),
                 ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.local_printshop),
-                title: const Text('Réimprimer étiquette'),
-                onTap: () => ouvrirMenuAdmin('Réimprimer étiquette'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.history),
-                title: const Text('Historique des livraisons'),
-                onTap: () => ouvrirMenuAdmin('Historique des livraisons'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.payments),
-                title: const Text('Dépenses'),
-                onTap: () => ouvrirMenuAdmin('Dépenses'),
-              ),
-              ListTile(
-                leading: const Icon(Icons.track_changes),
-                title: const Text('Simulation d\'objectif'),
-                onTap: () => _ouvrirSimulationObjectif(),
-              ),
-              Divider(),
-              for (final entree in const [
-                ('Statistiques', Icons.bar_chart),
-                ('Promotions', Icons.local_offer),
-                ('Publicité', Icons.campaign),
-              ])
                 ListTile(
-                  leading: Icon(entree.$2),
-                  title: Text(entree.$1),
-                  onTap: () => ouvrirMenuAdmin(entree.$1),
+                  leading: const Icon(Icons.local_printshop),
+                  title: const Text('Réimprimer étiquette'),
+                  onTap: () => ouvrirMenuAdmin('Réimprimer étiquette'),
                 ),
+                ListTile(
+                  leading: const Icon(Icons.history),
+                  title: const Text('Historique des livraisons'),
+                  onTap: () => ouvrirMenuAdmin('Historique des livraisons'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.payments),
+                  title: const Text('Dépenses'),
+                  onTap: () => ouvrirMenuAdmin('Dépenses'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.track_changes),
+                  title: const Text('Simulation d\'objectif'),
+                  onTap: () => _ouvrirSimulationObjectif(),
+                ),
+                Divider(),
+                for (final entree in const [
+                  ('Statistiques', Icons.bar_chart),
+                  ('Promotions', Icons.local_offer),
+                  ('Publicité', Icons.campaign),
+                ])
+                  ListTile(
+                    leading: Icon(entree.$2),
+                    title: Text(entree.$1),
+                    onTap: () => ouvrirMenuAdmin(entree.$1),
+                  ),
+              ],
               if (widget.administrateur ||
                   _immobilierActif ||
                   !_verificationAccesImmobilierConfirmee)
                 _menuImmobilierProprietaire(),
-              PopupMenuButton(
-                itemBuilder: (BuildContext context) => [
-                  PopupMenuItem(
-                    value: 'Mes employés',
-                    child: const Row(
-                      children: [
-                        Icon(Icons.person_add),
-                        SizedBox(width: 8),
-                        Expanded(child: Text('Mes employés')),
-                      ],
+              if (widget.administrateur ||
+                  _commerceActif ||
+                  _immobilierActif ||
+                  !_verificationAccesImmobilierConfirmee) ...[
+                _enteteSectionMenu('PROFIL ET PARAMÈTRES'),
+                PopupMenuButton(
+                  itemBuilder: (BuildContext context) => [
+                    PopupMenuItem(
+                      value: 'Mes employés',
+                      child: const Row(
+                        children: [
+                          Icon(Icons.person_add),
+                          SizedBox(width: 8),
+                          Expanded(child: Text('Mes employés')),
+                        ],
+                      ),
+                      onTap: () {
+                        ouvrirMenuAdmin('Mes employés');
+                      },
                     ),
-                    onTap: () {
-                      ouvrirMenuAdmin('Mes employés');
-                    },
-                  ),
-                  PopupMenuItem(
-                    value: 'Configuration',
-                    child: const Row(
-                      children: [
-                        Icon(Icons.tune),
-                        SizedBox(width: 8),
-                        Text('Configuration'),
-                      ],
+                    PopupMenuItem(
+                      value: 'Configuration',
+                      child: const Row(
+                        children: [
+                          Icon(Icons.tune),
+                          SizedBox(width: 8),
+                          Text('Configuration'),
+                        ],
+                      ),
+                      onTap: () async {
+                        // Laisser le PopupMenuButton se fermer naturellement
+                        Future.delayed(Duration.zero, () {
+                          _ouvrirConfiguration();
+                        });
+                      },
                     ),
-                    onTap: () async {
-                      // Laisser le PopupMenuButton se fermer naturellement
-                      Future.delayed(Duration.zero, () {
-                        _ouvrirConfiguration();
-                      });
-                    },
+                  ],
+                  child: const ListTile(
+                    leading: Icon(Icons.settings),
+                    title: Text('Paramètres'),
+                    trailing: Icon(Icons.arrow_right),
                   ),
-                ],
-                child: const ListTile(
-                  leading: Icon(Icons.settings),
-                  title: Text('Paramètres'),
-                  trailing: Icon(Icons.arrow_right),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -4426,6 +4440,13 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
+              ),
+            ),
+          if (!_commerceActif && _immobilierActif)
+            const Positioned.fill(
+              child: ImmobilierPage(
+                role: 'PROPRIETAIRE',
+                section: 'Tableau de bord immobilier',
               ),
             ),
         ],

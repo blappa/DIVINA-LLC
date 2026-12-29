@@ -38,6 +38,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   List<Map<String, dynamic>> _groupes = [];
   List<Map<String, dynamic>> _gestionnairesImmobilier = [];
   String? _gestionnaireImmobilierEnCours;
+  bool _moduleCommerceActif = false;
   bool _moduleImmobilierActif = false;
   bool _proprietaireActif = false;
   bool _affiliationActive = false;
@@ -57,7 +58,8 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
     _chargerConfigurations();
   }
 
-  bool get _formatRequis => !widget.administrateur || _groupeId != null;
+  bool get _formatRequis =>
+      widget.administrateur ? _groupeId != null : _moduleCommerceActif;
 
   Future<void> _chargerConfigurations() async {
     String? erreur;
@@ -66,18 +68,23 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
         final employe = await Supa.getEmployeConnecte();
         if (employe?.role == 'PROPRIETAIRE') {
           _proprietaireActif = true;
+          final droits = await Supa.droitsModules();
+          final profil = droits
+              .where(
+                (row) =>
+                    row['id']?.toString() == employe?.id &&
+                    row['role']?.toString().toUpperCase() == 'PROPRIETAIRE',
+              )
+              .firstOrNull;
+          _moduleCommerceActif = profil?['commerce'] == true;
+          _moduleImmobilierActif = profil?['immobilier'] == true;
           final configuration = await Supa.getConfigurationAffiliation();
           _affiliationActive = configuration['actif'] == true;
           _tauxAffiliationCtrl.text = configuration['taux']?.toString() ?? '0';
-          final accessibles =
-              await Supa.getImmobilierProprietairesAccessibles();
-          _moduleImmobilierActif = accessibles.any(
-            (row) =>
-                row['proprietaire_id']?.toString() == employe?.id &&
-                row['actif_module'] == true,
-          );
-          _gestionnairesImmobilier =
-              await Supa.getImmobilierGestionnairesAccessibles();
+          if (_moduleImmobilierActif) {
+            _gestionnairesImmobilier =
+                await Supa.getImmobilierGestionnairesAccessibles();
+          }
         }
       } catch (error) {
         erreur ??=
@@ -470,7 +477,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                       ],
                       // Réglages propres à un groupe : absents pour l'administrateur.
                       if (!widget.administrateur) ...[
-                        if (_proprietaireActif) ...[
+                        if (_proprietaireActif && _moduleCommerceActif) ...[
                           _sectionFormulaire(
                             titre: 'Commissions d’affiliation',
                             icone: Icons.campaign_outlined,
@@ -516,18 +523,20 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                           ),
                           const SizedBox(height: 16),
                         ],
-                        _sectionFormulaire(
-                          titre: 'Validation des ventes & Permissions',
-                          icone: Icons.verified_user_outlined,
-                          enfants: [
-                            FormulaireValidationVentes(
-                              key: _validationKey,
-                              onModification: _programmerEnregistrement,
-                              indisponible: _enregistrement,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
+                        if (_moduleCommerceActif) ...[
+                          _sectionFormulaire(
+                            titre: 'Validation des ventes & Permissions',
+                            icone: Icons.verified_user_outlined,
+                            enfants: [
+                              FormulaireValidationVentes(
+                                key: _validationKey,
+                                onModification: _programmerEnregistrement,
+                                indisponible: _enregistrement,
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                        ],
                         if (_proprietaireActif && _moduleImmobilierActif) ...[
                           _sectionFormulaire(
                             titre: 'Accès Immobilier pour les gestionnaires',
@@ -715,103 +724,106 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                             ),
                           ],
                         ),
-                      const SizedBox(height: 16),
-                      _sectionFormulaire(
-                        titre: 'Dimensions des étiquettes',
-                        icone: Icons.straighten,
-                        enfants: [
-                          if (widget.administrateur &&
-                              widget.groupeId == null) ...[
-                            DropdownButton<String>(
-                              key: const Key('configuration-groupe'),
-                              value: _groupeId,
-                              isExpanded: true,
-                              hint: const Text('Sélectionnez un groupe'),
-                              items: [
-                                for (final groupe in _groupes)
-                                  DropdownMenuItem(
-                                    value: groupe['id'].toString(),
-                                    child: Text(groupe['label'].toString()),
-                                  ),
-                              ],
-                              onChanged: _enregistrement || _chargementFormat
-                                  ? null
-                                  : _choisirGroupe,
-                            ),
-                            const SizedBox(height: 12),
-                          ],
-                          if (_chargementFormat)
-                            const LinearProgressIndicator(),
-                          if (!_formatRequis)
-                            const Text(
-                              'Sélectionnez un groupe pour configurer ses étiquettes.',
-                            )
-                          else if (!_formatCharge) ...[
-                            const Text(
-                              'Le format des étiquettes est indisponible.',
-                            ),
-                            TextButton(
-                              onPressed: () {
-                                setState(() => _chargement = true);
-                                _chargerConfigurations();
-                              },
-                              child: const Text('RÉESSAYER'),
-                            ),
-                          ] else
-                            LayoutBuilder(
-                              builder: (context, contraintes) {
-                                const description = Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      'Format d’étiquette par défaut',
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                      ),
+                      if (widget.administrateur || _moduleCommerceActif) ...[
+                        const SizedBox(height: 16),
+                        _sectionFormulaire(
+                          titre: 'Dimensions des étiquettes',
+                          icone: Icons.straighten,
+                          enfants: [
+                            if (widget.administrateur &&
+                                widget.groupeId == null) ...[
+                              DropdownButton<String>(
+                                key: const Key('configuration-groupe'),
+                                value: _groupeId,
+                                isExpanded: true,
+                                hint: const Text('Sélectionnez un groupe'),
+                                items: [
+                                  for (final groupe in _groupes)
+                                    DropdownMenuItem(
+                                      value: groupe['id'].toString(),
+                                      child: Text(groupe['label'].toString()),
                                     ),
-                                    SizedBox(height: 4),
-                                    Text(
-                                      'Appliqué aux étiquettes du groupe concerné.',
-                                      style: TextStyle(
-                                        color: Colors.black54,
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ],
-                                );
-                                final selection = FormulaireFormatEtiquettes(
-                                  key: _formatKey,
-                                  avecBoutonEnregistrer: false,
-                                  formatEnregistre: _formatEtiquette,
-                                  onEnregistrerFormat: (_) async {},
-                                  indisponible:
-                                      _chargementFormat || _enregistrement,
-                                  compact: true,
-                                  onModification: _programmerEnregistrement,
-                                );
-                                if (contraintes.maxWidth < 600) {
-                                  return Column(
+                                ],
+                                onChanged: _enregistrement || _chargementFormat
+                                    ? null
+                                    : _choisirGroupe,
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            if (_chargementFormat)
+                              const LinearProgressIndicator(),
+                            if (!_formatRequis)
+                              const Text(
+                                'Sélectionnez un groupe pour configurer ses étiquettes.',
+                              )
+                            else if (!_formatCharge) ...[
+                              const Text(
+                                'Le format des étiquettes est indisponible.',
+                              ),
+                              TextButton(
+                                onPressed: () {
+                                  setState(() => _chargement = true);
+                                  _chargerConfigurations();
+                                },
+                                child: const Text('RÉESSAYER'),
+                              ),
+                            ] else
+                              LayoutBuilder(
+                                builder: (context, contraintes) {
+                                  const description = Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.start,
                                     children: [
-                                      description,
-                                      const SizedBox(height: 12),
-                                      selection,
+                                      Text(
+                                        'Format d’étiquette par défaut',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      ),
+                                      SizedBox(height: 4),
+                                      Text(
+                                        'Appliqué aux étiquettes du groupe concerné.',
+                                        style: TextStyle(
+                                          color: Colors.black54,
+                                          fontSize: 12,
+                                        ),
+                                      ),
                                     ],
                                   );
-                                }
-                                return Row(
-                                  children: [
-                                    const Expanded(child: description),
-                                    const SizedBox(width: 20),
-                                    SizedBox(width: 240, child: selection),
-                                  ],
-                                );
-                              },
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 20),
+                                  final selection = FormulaireFormatEtiquettes(
+                                    key: _formatKey,
+                                    avecBoutonEnregistrer: false,
+                                    formatEnregistre: _formatEtiquette,
+                                    onEnregistrerFormat: (_) async {},
+                                    indisponible:
+                                        _chargementFormat || _enregistrement,
+                                    compact: true,
+                                    onModification: _programmerEnregistrement,
+                                  );
+                                  if (contraintes.maxWidth < 600) {
+                                    return Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        description,
+                                        const SizedBox(height: 12),
+                                        selection,
+                                      ],
+                                    );
+                                  }
+                                  return Row(
+                                    children: [
+                                      const Expanded(child: description),
+                                      const SizedBox(width: 20),
+                                      SizedBox(width: 240, child: selection),
+                                    ],
+                                  );
+                                },
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 20),
+                      ],
                     ],
                   ),
                 ),

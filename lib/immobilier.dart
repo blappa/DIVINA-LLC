@@ -176,6 +176,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   String? _contratProfilOuvertId;
   final ScrollController _profilLocataireTabScrollController =
       ScrollController();
+  final ScrollController _immobilierScrollController = ScrollController();
   final ScrollController _situationLocatairesScrollController =
       ScrollController();
   String _periodeStats = 'Ce mois';
@@ -235,6 +236,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   void dispose() {
     _annoncesTimer?.cancel();
     _profilLocataireTabScrollController.dispose();
+    _immobilierScrollController.dispose();
     _situationLocatairesScrollController.dispose();
     _montantRemboursementCautionController.dispose();
     _actionMotifRefusController.dispose();
@@ -577,6 +579,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                         child: RefreshIndicator(
                           onRefresh: () => _charger(afficherChargement: false),
                           child: ListView(
+                            controller: _immobilierScrollController,
                             padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                             children: [_contenuSection()],
                           ),
@@ -1714,6 +1717,17 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         });
       }
     }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _immobilierScrollController.hasClients) {
+        unawaited(
+          _immobilierScrollController.animateTo(
+            0,
+            duration: const Duration(milliseconds: 350),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      }
+    });
   }
 
   Future<void> _deciderActionImmobilier(
@@ -1748,11 +1762,159 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         modificationLocataire: action['type_action'] == 'LOCATAIRE_MODIFIER',
       );
       await _charger(afficherChargement: false);
-      if (mounted) _message('Décision enregistrée.');
+      if (mounted) {
+        if (accepter) setState(() => _actionSelectionneeId = null);
+        _message('Décision enregistrée.');
+      }
     } catch (error) {
       if (mounted) setState(() => _actionErreur = texteErreur(error));
     } finally {
       if (mounted) setState(() => _actionDecisionEnCoursId = null);
+    }
+  }
+
+  Widget _commandesDecisionAction(
+    Map<String, dynamic> action, {
+    required bool enAttente,
+  }) {
+    if (!enAttente || !(_proprietaire || _administrateur)) {
+      return const SizedBox.shrink();
+    }
+    final actionId = action['id']?.toString();
+    final enCoursDecision = _actionDecisionEnCoursId == actionId;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TextField(
+          controller: _actionMotifRefusController,
+          maxLines: 2,
+          scrollPadding: const EdgeInsets.only(top: 24, bottom: 180),
+          decoration: const InputDecoration(
+            labelText: 'Motif si rejet (facultatif)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        if (_actionErreur != null) ...[
+          const SizedBox(height: 6),
+          Text(
+            _actionErreur!,
+            style: const TextStyle(color: Color(0xFFB42318)),
+          ),
+        ],
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            OutlinedButton.icon(
+              onPressed: enCoursDecision
+                  ? null
+                  : () => _deciderActionImmobilier(action, accepter: false),
+              icon: const Icon(Icons.close),
+              label: const Text('Rejeter'),
+            ),
+            FilledButton.icon(
+              onPressed: enCoursDecision
+                  ? null
+                  : () => _deciderActionImmobilier(action, accepter: true),
+              icon: enCoursDecision
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.check),
+              label: const Text('Valider'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  bool _peutCorrigerActionRejetee(Map<String, dynamic> action) {
+    if (action['statut'] != 'REFUSEE' || !_peutModifierDossiers) return false;
+    return const {
+      'LOCATAIRE_CREER',
+      'CONTRAT_CREER',
+      'CONTRAT_INITIAL',
+      'CONTRAT_PROLONGER',
+      'CONTRAT_MODIFIER',
+      'FACTURE_CREER',
+      'FACTURE_RECURRENTE_CREER',
+    }.contains(action['type_action']);
+  }
+
+  Future<void> _corrigerActionRejetee(Map<String, dynamic> action) async {
+    if (!_peutCorrigerActionRejetee(action)) return;
+    final type = action['type_action']?.toString() ?? '';
+    final donnees = action['donnees'] is Map
+        ? Map<String, dynamic>.from(action['donnees'] as Map)
+        : <String, dynamic>{};
+    final tenantId = donnees['locataire_id']?.toString();
+    final tenant = _chercher(
+      _locataires,
+      (row) => row['id']?.toString() == tenantId,
+    );
+    switch (type) {
+      case 'LOCATAIRE_CREER':
+        await _nouveauLocataire(actionExistante: action);
+      case 'CONTRAT_INITIAL':
+        if (tenant == null) {
+          _message('Le locataire de cette demande est introuvable.');
+          return;
+        }
+        await _nouveauContrat(tenant, actionExistante: action);
+      case 'CONTRAT_CREER':
+        await _modifierDemandeContratAncien(action);
+      case 'CONTRAT_PROLONGER':
+        final precedent = _chercher(
+          _contrats,
+          (row) =>
+              row['id']?.toString() ==
+              donnees['contrat_precedent_id']?.toString(),
+        );
+        if (precedent == null) {
+          _message('Le contrat précédent de cette demande est introuvable.');
+          return;
+        }
+        await _prolongerContratImmobilier(precedent, actionExistante: action);
+      case 'CONTRAT_MODIFIER':
+        final contrat = _chercher(
+          _contrats,
+          (row) => row['id']?.toString() == donnees['contrat_id']?.toString(),
+        );
+        if (contrat == null) {
+          _message('Le contrat à corriger est introuvable.');
+          return;
+        }
+        await _modifierContrat(contrat, actionExistante: action);
+      case 'FACTURE_CREER':
+      case 'FACTURE_RECURRENTE_CREER':
+        if (tenant == null) {
+          _message('Le locataire de cette facture est introuvable.');
+          return;
+        }
+        await _nouvelleFacture(
+          locataireInitial: tenant,
+          actionExistante: action,
+        );
+      default:
+        return;
+    }
+
+    if (!_proprietaire && !_administrateur) return;
+    final actionId = action['id']?.toString();
+    if (actionId == null) return;
+    await _charger(afficherChargement: false);
+    final actionSoumise = _chercher(
+      _actionsImmobilier,
+      (row) =>
+          row['id']?.toString() == actionId &&
+          row['statut'] == 'EN_ATTENTE_PROPRIETAIRE',
+    );
+    if (actionSoumise != null && mounted) {
+      await _deciderActionImmobilier(actionSoumise, accepter: true);
     }
   }
 
@@ -1983,14 +2145,25 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     return _panneau(
       titre: action['titre']?.toString() ?? 'Demande immobilière',
       sousTitre: resumeAction(),
-      action: IconButton(
-        tooltip: 'Fermer la demande',
-        onPressed: () => setState(() {
-          _actionSelectionneeId = null;
-          _actionDocumentOuvertPath = null;
-          _actionErreur = null;
-        }),
-        icon: const Icon(Icons.close),
+      action: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (_peutCorrigerActionRejetee(action))
+            IconButton(
+              tooltip: 'Corriger cette demande',
+              onPressed: () => _corrigerActionRejetee(action),
+              icon: const Icon(Icons.edit_outlined),
+            ),
+          IconButton(
+            tooltip: 'Fermer la demande',
+            onPressed: () => setState(() {
+              _actionSelectionneeId = null;
+              _actionDocumentOuvertPath = null;
+              _actionErreur = null;
+            }),
+            icon: const Icon(Icons.close),
+          ),
+        ],
       ),
       contenu: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2010,6 +2183,22 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             ],
           ),
           const SizedBox(height: 14),
+          if (enAttente &&
+              (_proprietaire || _administrateur) &&
+              type == 'LOCATAIRE_CLOTURER') ...[
+            TextField(
+              controller: _actionRemboursementCautionController,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Caution à rembourser (FCFA)',
+                prefixText: '− ',
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+          _commandesDecisionAction(action, enAttente: enAttente),
+          if (enAttente && (_proprietaire || _administrateur))
+            const SizedBox(height: 12),
           if (champs.isNotEmpty)
             Container(
               padding: const EdgeInsets.all(13),
@@ -2112,7 +2301,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               child: _comparaisonDonneesRejetees(
                 action,
                 donnees,
-                afficher: enAttente,
+                afficher: enAttente || statut == 'REFUSEE',
               ),
             ),
           for (final document in documents) ...[
@@ -2142,62 +2331,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 ),
               ),
             ],
-          ],
-          if (enAttente &&
-              (_proprietaire || _administrateur) &&
-              type == 'LOCATAIRE_CLOTURER') ...[
-            const SizedBox(height: 8),
-            TextField(
-              controller: _actionRemboursementCautionController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Caution à rembourser (FCFA)',
-                prefixText: '− ',
-              ),
-            ),
-          ],
-          if (enAttente && (_proprietaire || _administrateur)) ...[
-            const SizedBox(height: 10),
-            TextField(
-              controller: _actionMotifRefusController,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Motif si rejet (facultatif)',
-              ),
-            ),
-            if (_actionErreur != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                _actionErreur!,
-                style: const TextStyle(color: Color(0xFFB42318)),
-              ),
-            ],
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _actionDecisionEnCoursId == null
-                      ? () => _deciderActionImmobilier(action, accepter: false)
-                      : null,
-                  icon: const Icon(Icons.close),
-                  label: const Text('Rejeter'),
-                ),
-                FilledButton.icon(
-                  onPressed: _actionDecisionEnCoursId == null
-                      ? () => _deciderActionImmobilier(action, accepter: true)
-                      : null,
-                  icon: _actionDecisionEnCoursId == action['id']?.toString()
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check),
-                  label: const Text('Valider'),
-                ),
-              ],
-            ),
           ],
         ],
       ),
@@ -2311,10 +2444,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         donnees[cle] == null ? '—' : '${_montant(donnees[cle])} FCFA';
     final referenceVersement =
         donnees['reference_versement']?.toString().trim() ?? '';
-    final motifStyle = OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
-      borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
-    );
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -2349,6 +2478,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   ],
                 ),
               ),
+              if (_peutCorrigerActionRejetee(action))
+                IconButton(
+                  tooltip: 'Corriger cette demande',
+                  onPressed: () => _corrigerActionRejetee(action),
+                  icon: const Icon(Icons.edit_outlined, color: muted),
+                ),
               IconButton(
                 tooltip: 'Fermer la demande',
                 onPressed: () => setState(() {
@@ -2384,7 +2519,14 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             ],
           ),
           const SizedBox(height: 16),
-          _comparaisonDonneesRejetees(action, donnees, afficher: enAttente),
+          _commandesDecisionAction(action, enAttente: enAttente),
+          if (enAttente && (_proprietaire || _administrateur))
+            const SizedBox(height: 12),
+          _comparaisonDonneesRejetees(
+            action,
+            donnees,
+            afficher: enAttente || statut == 'REFUSEE',
+          ),
           carte(
             titre: 'Finances & Paiement',
             icone: Icons.account_balance_wallet_outlined,
@@ -2501,67 +2643,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 child: _apercuDocumentImmobilier(document.value.toString()),
               ),
             ],
-          ],
-          if (enAttente && (_proprietaire || _administrateur)) ...[
-            const SizedBox(height: 16),
-            const Text(
-              'Motif si rejet (facultatif)',
-              style: TextStyle(
-                color: Color(0xFF334155),
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _actionMotifRefusController,
-              maxLines: 3,
-              scrollPadding: const EdgeInsets.only(top: 24, bottom: 180),
-              decoration: InputDecoration(
-                hintText: 'Motif si rejet (facultatif)...',
-                filled: true,
-                fillColor: Colors.white,
-                border: motifStyle,
-                enabledBorder: motifStyle,
-                focusedBorder: motifStyle.copyWith(
-                  borderSide: const BorderSide(color: violet, width: 1.4),
-                ),
-              ),
-            ),
-            if (_actionErreur != null) ...[
-              const SizedBox(height: 6),
-              Text(
-                _actionErreur!,
-                style: const TextStyle(color: Color(0xFFB42318)),
-              ),
-            ],
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: _actionDecisionEnCoursId == null
-                      ? () => _deciderActionImmobilier(action, accepter: false)
-                      : null,
-                  icon: const Icon(Icons.close),
-                  label: const Text('Rejeter'),
-                ),
-                FilledButton.icon(
-                  onPressed: _actionDecisionEnCoursId == null
-                      ? () => _deciderActionImmobilier(action, accepter: true)
-                      : null,
-                  icon: _actionDecisionEnCoursId == actionId
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.check),
-                  label: const Text('Valider'),
-                ),
-              ],
-            ),
           ],
         ],
       ),
@@ -5040,6 +5121,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         final type = action['type_action']?.toString() ?? '';
         return (type.startsWith('LOCATAIRE_') || type.startsWith('CONTRAT_')) &&
             (action['statut'] == 'EN_ATTENTE_PROPRIETAIRE' ||
+                action['statut'] == 'REFUSEE' ||
                 (type == 'LOCATAIRE_CREER' && action['statut'] == 'BROUILLON'));
       }).toList();
 
@@ -5783,24 +5865,36 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                               IconButton(
                                 tooltip: 'Modifier le contrat',
                                 icon: const Icon(Icons.edit_outlined, size: 18),
-                                onPressed: () =>
-                                    switch (action['type_action']) {
-                                      'CONTRAT_INITIAL' => _nouveauContrat(
+                                onPressed: () {
+                                  if (action['statut'] == 'REFUSEE' &&
+                                      (_proprietaire || _administrateur)) {
+                                    _corrigerActionRejetee(action);
+                                    return;
+                                  }
+                                  switch (action['type_action']) {
+                                    case 'CONTRAT_INITIAL':
+                                      _nouveauContrat(
                                         locataire,
                                         actionExistante: action,
-                                      ),
-                                      'CONTRAT_PROLONGER' =>
-                                        _prolongerContratImmobilier(
-                                          contratPrecedent!,
-                                          actionExistante: action,
-                                        ),
-                                      'CONTRAT_CREER' =>
-                                        _modifierDemandeContratAncien(action),
-                                      _ => _modifierContrat(
+                                      );
+                                      break;
+                                    case 'CONTRAT_PROLONGER':
+                                      _prolongerContratImmobilier(
+                                        contratPrecedent!,
+                                        actionExistante: action,
+                                      );
+                                      break;
+                                    case 'CONTRAT_CREER':
+                                      _modifierDemandeContratAncien(action);
+                                      break;
+                                    default:
+                                      _modifierContrat(
                                         contratModifie!,
                                         actionExistante: action,
-                                      ),
-                                    },
+                                      );
+                                      break;
+                                  }
+                                },
                               ),
                             if (_peutSupprimerDemandeImmobiliere(action))
                               IconButton(
@@ -6044,14 +6138,24 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                             action['statut']?.toString(),
                           ),
                           if (action['statut'] == 'BROUILLON' ||
-                              (_gestionnaire && action['statut'] == 'REFUSEE'))
+                              (action['statut'] == 'REFUSEE' &&
+                                  (_gestionnaire ||
+                                      _proprietaire ||
+                                      _administrateur)))
                             IconButton(
                               tooltip: 'Modifier la facture',
                               icon: const Icon(Icons.edit_outlined, size: 18),
-                              onPressed: () => _nouvelleFacture(
-                                locataireInitial: locataire,
-                                actionExistante: action,
-                              ),
+                              onPressed: () {
+                                if (action['statut'] == 'REFUSEE' &&
+                                    (_proprietaire || _administrateur)) {
+                                  _corrigerActionRejetee(action);
+                                } else {
+                                  _nouvelleFacture(
+                                    locataireInitial: locataire,
+                                    actionExistante: action,
+                                  );
+                                }
+                              },
                             ),
                           if (_peutSupprimerDemandeImmobiliere(action))
                             IconButton(
@@ -13717,6 +13821,50 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           },
         );
         await Supa.soumettreBrouillonActionImmobiliere(actionId);
+      } else if (actionExistante != null &&
+          actionExistante['statut'] == 'REFUSEE' &&
+          (_proprietaire || _administrateur)) {
+        final typeAction = recurrence == 'UNE_FOIS'
+            ? 'FACTURE_CREER'
+            : 'FACTURE_RECURRENTE_CREER';
+        await Supa.enregistrerBrouillonActionImmobiliere(
+          actionId: actionExistante['id'].toString(),
+          proprietaireId: _responsable(tenant),
+          typeAction: typeAction,
+          titre: 'Créer une facture immobilière',
+          details: '${label.text.trim()} · $value FCFA',
+          donnees: {
+            'proprietaire_id': _responsable(tenant),
+            'locataire_id': tenantId,
+            'logement_id': tenant['logement_id'],
+            'nature': nature,
+            'type_contrat': factureTypeContrat,
+            'libelle': label.text.trim(),
+            'montant': value,
+            'date_limite': due.toIso8601String().split('T').first,
+            'periode_debut': nature == 'LOYER' || factureTypeContrat
+                ? periodeDebut.toIso8601String().split('T').first
+                : null,
+            'periode_fin': nature == 'LOYER' || factureTypeContrat
+                ? periodeFin.toIso8601String().split('T').first
+                : null,
+            'document_path': path,
+            'justificatif_path': receiptPath,
+            'montant_recu': receivedValue,
+            'date_paiement': receivedValue > 0
+                ? receivedDate.toIso8601String().split('T').first
+                : null,
+            'mode_paiement': receivedMode,
+            if (recurrence != 'UNE_FOIS') ...{
+              'premiere_occurrence': due.toIso8601String().split('T').first,
+              'frequence': recurrence,
+              'contrat_id': contratId,
+            },
+          },
+        );
+        await Supa.soumettreBrouillonActionImmobiliere(
+          actionExistante['id'].toString(),
+        );
       } else if (actionExistante != null) {
         await Supa.resoumettreFactureImmobiliere(
           actionExistante['id'].toString(),
