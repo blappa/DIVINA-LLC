@@ -57,12 +57,14 @@ String statutSaisieFactureImmobiliere(int attendu, int recu) => recu <= 0
 bool historiqueLocataireDefilable(
   int notifications,
   int contrats,
-  int paiements,
-) =>
+  int paiements, [
+  int recus = 0,
+]) =>
     notifications > 5 ||
     contrats > 5 ||
     paiements > 5 ||
-    notifications + contrats + paiements > 7;
+    recus > 5 ||
+    notifications + contrats + paiements + recus > 7;
 
 @visibleForTesting
 bool contratEnAttentePourLocataire(
@@ -90,6 +92,48 @@ bool contratEnAttentePourLocataire(
         );
   });
 }
+
+@visibleForTesting
+Map<String, dynamic>? dernierContratClotureLocataire(
+  String? locataireId,
+  List<Map<String, dynamic>> contrats,
+) {
+  if (locataireId == null) return null;
+  final clotures =
+      contrats.where((contrat) {
+        return contrat['locataire_id']?.toString() == locataireId &&
+            contrat['archive'] != true &&
+            (const {
+                  'TERMINE',
+                  'RESILIE',
+                  'RUPTURE',
+                }.contains(contrat['statut']?.toString()) ||
+                contrat['date_cloture'] != null);
+      }).toList()..sort((a, b) {
+        final dateA = (a['date_cloture'] ?? a['date_fin'] ?? '').toString();
+        final dateB = (b['date_cloture'] ?? b['date_fin'] ?? '').toString();
+        final dateOrder = dateB.compareTo(dateA);
+        return dateOrder != 0
+            ? dateOrder
+            : (b['created_at'] ?? '').toString().compareTo(
+                (a['created_at'] ?? '').toString(),
+              );
+      });
+  return clotures.firstOrNull;
+}
+
+@visibleForTesting
+bool recuCautionValidePourContrat(
+  String? contratId,
+  List<Map<String, dynamic>> recus,
+) =>
+    contratId != null &&
+    recus.any(
+      (recu) =>
+          recu['contrat_id']?.toString() == contratId &&
+          recu['type'] == 'REMBOURSEMENT_CAUTION' &&
+          recu['statut'] == 'VALIDEE',
+    );
 
 @visibleForTesting
 bool contratImmobilierVerrouilleParFinOuCloture({
@@ -159,6 +203,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   List<Map<String, dynamic>> _echeances = [];
   List<Map<String, dynamic>> _factures = [];
   List<Map<String, dynamic>> _paiements = [];
+  List<Map<String, dynamic>> _recus = [];
   List<Map<String, dynamic>> _depenses = [];
   List<Map<String, dynamic>> _annonces = [];
   String? _annonceSelectionneeId;
@@ -174,8 +219,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   String? _actionErreur;
   final TextEditingController _actionMotifRefusController =
       TextEditingController();
-  final TextEditingController _actionRemboursementCautionController =
-      TextEditingController();
   String? _locataireSelectionneId;
   bool _notificationProfilInitialeTraitee = false;
   bool _actionInitialeTraitee = false;
@@ -183,8 +226,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   bool _afficherClotureLocataire = false;
   String _typeClotureLocataire = 'RESILIE';
   String? _erreurClotureLocataire;
-  final TextEditingController _montantRemboursementCautionController =
-      TextEditingController();
   List<Map<String, dynamic>> _documentsProfilLocataire = [];
   List<Map<String, dynamic>> _notificationsProfilLocataire = [];
   bool _chargementDocumentsProfil = false;
@@ -254,9 +295,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     _profilLocataireTabScrollController.dispose();
     _immobilierScrollController.dispose();
     _situationLocatairesScrollController.dispose();
-    _montantRemboursementCautionController.dispose();
     _actionMotifRefusController.dispose();
-    _actionRemboursementCautionController.dispose();
     super.dispose();
   }
 
@@ -348,6 +387,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         ),
         _chargerPourProprietaires(Supa.getImmobilierEcheances),
         _chargerPourProprietaires(Supa.getImmobilierPaiements),
+        _chargerPourProprietaires(Supa.getImmobilierRecus),
         _chargerPourProprietaires(Supa.getImmobilierDepenses),
         _chargerPourProprietaires(Supa.getAnnoncesImmobilier),
         if (_gestionnaire) Supa.getResumeImmobilierGestionnaire(),
@@ -364,6 +404,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         _contrats = resultats[4];
         _echeances = resultats[index++];
         _paiements = resultats[index++];
+        _recus = resultats[index++];
         _depenses = resultats[index++];
         _annonces = resultats[index++];
         if (_gestionnaire) _resumeGestionnaire = resultats[index++];
@@ -1324,7 +1365,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         ),
         const SizedBox(height: 14),
         if ((_proprietaire || _administrateur) &&
-            _actionsEnAttente.isNotEmpty) ...[
+            (_actionsEnAttente.isNotEmpty || _recusEnAttente.isNotEmpty)) ...[
           _panneauActionsEnAttente(),
           const SizedBox(height: 12),
         ],
@@ -1663,12 +1704,32 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               ],
             ),
           ),
+        for (final recu in _recusEnAttente)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(
+              Icons.receipt_long_outlined,
+              color: Color(0xFFB45309),
+            ),
+            title: Text('Reçu ${recu['reference'] ?? ''} · à valider'),
+            subtitle: Text(
+              '${_nomLocataireRecu(recu)} · ${recu['description'] ?? ''}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: TextButton(
+              onPressed: () => _ouvrirRecuEnAttente(recu),
+              child: const Text('Ouvrir'),
+            ),
+          ),
       ],
     );
+    final total = _actionsEnAttente.length + _recusEnAttente.length;
     return _panneau(
       titre: 'Actions du gestionnaire à valider',
-      sousTitre: '${_actionsEnAttente.length} demande(s) en attente',
-      contenu: _actionsEnAttente.length > 4
+      sousTitre: '$total demande(s) en attente',
+      contenu: total > 4
           ? SizedBox(
               height: 320,
               child: Scrollbar(
@@ -1679,6 +1740,45 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             )
           : rows,
     );
+  }
+
+  String _nomLocataireRecu(Map<String, dynamic> recu) {
+    final locataire = _chercher(
+      _locataires,
+      (row) => row['id']?.toString() == recu['locataire_id']?.toString(),
+    );
+    return '${locataire?['prenom'] ?? ''} ${locataire?['nom'] ?? ''}'.trim();
+  }
+
+  Future<void> _ouvrirRecuEnAttente(Map<String, dynamic> recu) async {
+    final locataire = _chercher(
+      _locataires,
+      (row) => row['id']?.toString() == recu['locataire_id']?.toString(),
+    );
+    if (locataire == null) {
+      _message('Le profil locataire du reçu est introuvable.');
+      return;
+    }
+    setState(() {
+      _section = 'Locataires';
+      _profilLocataireEtendu = true;
+      _profilLocataireEtenduSession = true;
+    });
+    await _selectionnerLocataire(locataire);
+    if (!mounted) return;
+    setState(() {
+      _profilLocataireEtendu = true;
+      _profilLocataireEtenduSession = true;
+      _ongletProfilLocataire = 'Reçus';
+      _contratProfilOuvertId = 'recu:${recu['id']}';
+    });
+    if (_immobilierScrollController.hasClients) {
+      await _immobilierScrollController.animateTo(
+        0,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      );
+    }
   }
 
   Future<void> _ouvrirActionImmobilier(Map<String, dynamic> action) async {
@@ -1704,8 +1804,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       _actionDocumentOuvertPath = null;
       _actionErreur = null;
       _actionMotifRefusController.clear();
-      _actionRemboursementCautionController.text =
-          donnees['montant_remboursement']?.toString() ?? '0';
       _section = type.startsWith('IMMEUBLE_') || type.startsWith('LOGEMENT_')
           ? 'Immeubles et logements'
           : type.startsWith('LOCATAIRE_') ||
@@ -1753,18 +1851,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final actionId = action['id']?.toString();
     if (actionId == null || _actionDecisionEnCoursId != null) return;
     final estCloture = action['type_action'] == 'LOCATAIRE_CLOTURER';
-    final montant = estCloture
-        ? int.tryParse(
-            _actionRemboursementCautionController.text.replaceAll(
-              RegExp(r'[^0-9]'),
-              '',
-            ),
-          )
-        : null;
-    if (accepter && estCloture && montant == null) {
-      setState(() => _actionErreur = 'Saisissez un montant valide.');
-      return;
-    }
+    final montant = estCloture ? 0 : null;
     setState(() {
       _actionDecisionEnCoursId = actionId;
       _actionErreur = null;
@@ -2199,19 +2286,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             ],
           ),
           const SizedBox(height: 14),
-          if (enAttente &&
-              (_proprietaire || _administrateur) &&
-              type == 'LOCATAIRE_CLOTURER') ...[
-            TextField(
-              controller: _actionRemboursementCautionController,
-              keyboardType: TextInputType.number,
-              decoration: const InputDecoration(
-                labelText: 'Caution à rembourser (FCFA)',
-                prefixText: '− ',
-              ),
-            ),
-            const SizedBox(height: 8),
-          ],
           _commandesDecisionAction(action, enAttente: enAttente),
           if (enAttente && (_proprietaire || _administrateur))
             const SizedBox(height: 12),
@@ -2861,8 +2935,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         _afficherClotureLocataire = false;
         _typeClotureLocataire = 'RESILIE';
         _erreurClotureLocataire = null;
-        _montantRemboursementCautionController.text =
-            _montantRemboursementEstime(tenantId).toString();
       }
       _locataireSelectionneId = tenantId;
       _documentsProfilLocataire = [];
@@ -2897,6 +2969,240 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       if (!mounted || _locataireSelectionneId != tenantId) return;
       setState(() => _chargementDocumentsProfil = false);
       _message('Documents indisponibles : ${texteErreur(error)}');
+    }
+  }
+
+  Future<void> _creerRecuLocataire(Map<String, dynamic> locataire) async {
+    final tenantId = locataire['id']?.toString();
+    if (tenantId == null || !_peutCreerDossierLocatif) return;
+    final contratCloture = dernierContratClotureLocataire(tenantId, _contrats);
+    final idRecu = Uuid().v4().replaceAll('-', '').toUpperCase();
+    final reference = '${idRecu.substring(0, 2)}-${idRecu.substring(2, 4)}';
+    final description = TextEditingController();
+    final montant = TextEditingController(text: '0');
+    var type = contratCloture == null ? 'AUTRE' : 'REMBOURSEMENT_CAUTION';
+    var compte = 'ESPECE';
+    var erreur = '';
+    try {
+      final valeurs =
+          await showDialog<
+            ({String type, int montant, String compte, String description})
+          >(
+            context: context,
+            builder: (dialogContext) => StatefulBuilder(
+              builder: (dialogContext, actualiser) => AlertDialog(
+                title: const Text('Créer un reçu locataire'),
+                content: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      InputDecorator(
+                        decoration: const InputDecoration(
+                          labelText: 'Référence',
+                          border: OutlineInputBorder(),
+                        ),
+                        child: Text(reference),
+                      ),
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        initialValue: type,
+                        decoration: const InputDecoration(
+                          labelText: 'Type',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: [
+                          if (contratCloture != null)
+                            const DropdownMenuItem(
+                              value: 'REMBOURSEMENT_CAUTION',
+                              child: Text('Remboursement caution'),
+                            ),
+                          const DropdownMenuItem(
+                            value: 'AUTRE',
+                            child: Text('Autres'),
+                          ),
+                        ],
+                        onChanged: (value) => actualiser(() {
+                          type = value ?? 'AUTRE';
+                          erreur = '';
+                        }),
+                      ),
+                      if (type == 'REMBOURSEMENT_CAUTION') ...[
+                        const SizedBox(height: 12),
+                        InputDecorator(
+                          decoration: const InputDecoration(
+                            labelText: 'Caution du contrat précédent',
+                            border: OutlineInputBorder(),
+                          ),
+                          child: Text(
+                            '${_montant(contratCloture?['montant_caution'])} FCFA',
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: montant,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            signed: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Montant remboursé (FCFA)',
+                            helperText:
+                                'Un montant positif débite la trésorerie; un montant négatif la crédite.',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        DropdownButtonFormField<String>(
+                          initialValue: compte,
+                          decoration: const InputDecoration(
+                            labelText: 'Compte de trésorerie',
+                            border: OutlineInputBorder(),
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'ESPECE',
+                              child: Text('Espèce'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'MOMO',
+                              child: Text('MoMo'),
+                            ),
+                          ],
+                          onChanged: (value) =>
+                              actualiser(() => compte = value ?? 'ESPECE'),
+                        ),
+                      ],
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: description,
+                        maxLines: 3,
+                        decoration: const InputDecoration(
+                          labelText: 'Description',
+                          border: OutlineInputBorder(),
+                        ),
+                      ),
+                      if (erreur.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          erreur,
+                          style: const TextStyle(color: Color(0xFFB42318)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Annuler'),
+                  ),
+                  FilledButton.icon(
+                    onPressed: () {
+                      final descriptionSaisie = description.text.trim();
+                      final montantSaisi = type == 'REMBOURSEMENT_CAUTION'
+                          ? int.tryParse(
+                              montant.text.replaceAll(RegExp(r'\s+'), ''),
+                            )
+                          : 0;
+                      if (descriptionSaisie.isEmpty || montantSaisi == null) {
+                        actualiser(
+                          () => erreur = descriptionSaisie.isEmpty
+                              ? 'La description est obligatoire.'
+                              : 'Saisissez un montant entier valide.',
+                        );
+                        return;
+                      }
+                      Navigator.pop(dialogContext, (
+                        type: type,
+                        montant: montantSaisi,
+                        compte: compte,
+                        description: descriptionSaisie,
+                      ));
+                    },
+                    icon: const Icon(Icons.save_outlined),
+                    label: const Text('Créer le reçu'),
+                  ),
+                ],
+              ),
+            ),
+          );
+      if (valeurs == null || !mounted) return;
+      await Supa.creerRecuImmobilier(
+        locataireId: tenantId,
+        reference: reference,
+        type: valeurs.type,
+        montantRemboursement: valeurs.montant,
+        compte: valeurs.compte,
+        description: valeurs.description,
+      );
+      await _charger(afficherChargement: false);
+      if (mounted) {
+        setState(() => _ongletProfilLocataire = 'Reçus');
+        _message(
+          _gestionnaire
+              ? 'Reçu soumis au propriétaire pour validation.'
+              : 'Reçu créé.',
+        );
+      }
+    } catch (error) {
+      if (mounted)
+        _message('Création du reçu impossible : ${texteErreur(error)}');
+    } finally {
+      description.dispose();
+      montant.dispose();
+    }
+  }
+
+  Future<void> _deciderRecuLocataire(
+    Map<String, dynamic> recu, {
+    required bool accepter,
+  }) async {
+    if (!_peutGerer) return;
+    final id = recu['id']?.toString();
+    if (id == null) return;
+    String? motif;
+    if (!accepter) {
+      final controller = TextEditingController();
+      try {
+        motif = await showDialog<String?>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Rejeter le reçu'),
+            content: TextField(
+              controller: controller,
+              maxLines: 3,
+              decoration: const InputDecoration(
+                labelText: 'Motif (facultatif)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Annuler'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, controller.text),
+                child: const Text('Rejeter'),
+              ),
+            ],
+          ),
+        );
+      } finally {
+        controller.dispose();
+      }
+      if (motif == null || !mounted) return;
+    }
+    try {
+      await Supa.deciderRecuImmobilier(
+        recuId: id,
+        accepter: accepter,
+        motif: motif,
+      );
+      await _charger(afficherChargement: false);
+      if (mounted) _message(accepter ? 'Reçu validé.' : 'Reçu rejeté.');
+    } catch (error) {
+      if (mounted) _message('Décision impossible : ${texteErreur(error)}');
     }
   }
 
@@ -4116,9 +4422,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     _afficherClotureLocataire = false;
     _typeClotureLocataire = 'RESILIE';
     _erreurClotureLocataire = null;
-    _montantRemboursementCautionController.text = _montantRemboursementEstime(
-      tenantId,
-    ).toString();
     var ongletProfil = 'Documents';
     String? contratProfilModalOuvertId;
     await showDialog<void>(
@@ -5141,6 +5444,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 (type == 'LOCATAIRE_CREER' && action['statut'] == 'BROUILLON'));
       }).toList();
 
+  List<Map<String, dynamic>> get _recusEnAttente => _recus
+      .where((recu) => recu['statut'] == 'EN_ATTENTE_PROPRIETAIRE')
+      .toList();
+
   Widget _panneauSuiviActionsDossiers() => _panneau(
     titre: 'Suivi des demandes locataires et contrats',
     sousTitre: '${_actionsDossiersLocataires.length} demande(s)',
@@ -5481,6 +5788,25 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               _date(a['date_paiement']) ?? DateTime(1900),
             ),
           );
+    final tenantRecus =
+        _recus
+            .where((row) => row['locataire_id']?.toString() == tenantId)
+            .toList()
+          ..sort(
+            (a, b) => (_date(b['created_at']) ?? DateTime(1900)).compareTo(
+              _date(a['created_at']) ?? DateTime(1900),
+            ),
+          );
+    final dernierContratCloture = dernierContratClotureLocataire(
+      tenantId,
+      contracts,
+    );
+    final recuCautionManquant =
+        dernierContratCloture != null &&
+        !recuCautionValidePourContrat(
+          dernierContratCloture['id']?.toString(),
+          tenantRecus,
+        );
     final tenantDues =
         _echeances
             .where((row) => row['locataire_id']?.toString() == tenantId)
@@ -5496,6 +5822,13 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             (a, b) => '${b['date_limite']}'.compareTo('${a['date_limite']}'),
           );
     final openBills = _facturesOuvertesLocataire(tenantId);
+    final recuCautionEnAttente = tenantRecus.any(
+      (recu) =>
+          recu['contrat_id']?.toString() ==
+              dernierContratCloture?['id']?.toString() &&
+          recu['type'] == 'REMBOURSEMENT_CAUTION' &&
+          recu['statut'] == 'EN_ATTENTE_PROPRIETAIRE',
+    );
     final unit = _chercher(
       _logements,
       (row) => row['id']?.toString() == locataire['logement_id']?.toString(),
@@ -6516,6 +6849,133 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             ],
           );
 
+    Widget recusPanel() => tenantRecus.isEmpty
+        ? _messageVide('Aucun reçu enregistré pour ce locataire.')
+        : Column(
+            children: [
+              for (final recu in tenantRecus)
+                Builder(
+                  builder: (context) {
+                    final id = 'recu:${recu['id']}';
+                    final ouverte = _contratProfilOuvertId == id;
+                    final estCaution = recu['type'] == 'REMBOURSEMENT_CAUTION';
+                    final montantRecu = _nombre(recu['montant_remboursement']);
+                    final caution = _nombre(recu['montant_caution']);
+                    final montantTexte = montantRecu < 0
+                        ? '−${_montant(-montantRecu)} FCFA'
+                        : '${_montant(montantRecu)} FCFA';
+                    final statut = recu['statut']?.toString();
+                    final couleur = switch (statut) {
+                      'VALIDEE' => const Color(0xFF16A34A),
+                      'REJETEE' => const Color(0xFFDC2626),
+                      _ => const Color(0xFFD97706),
+                    };
+                    return Column(
+                      children: [
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          selected: ouverte,
+                          leading: const Icon(
+                            Icons.receipt_long_outlined,
+                            color: red,
+                            size: 18,
+                          ),
+                          title: Text(
+                            '${recu['reference'] ?? 'Reçu'} · ${estCaution ? 'Remboursement caution' : 'Autres frais'}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          subtitle: Text(
+                            '${_jour(recu['created_at'])} · ${recu['description'] ?? ''}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          trailing: Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              _badge(
+                                statut == 'VALIDEE'
+                                    ? 'Validé'
+                                    : statut == 'REJETEE'
+                                    ? 'Rejeté'
+                                    : 'En attente',
+                                couleur,
+                              ),
+                              if (_peutGerer &&
+                                  statut == 'EN_ATTENTE_PROPRIETAIRE') ...[
+                                IconButton(
+                                  tooltip: 'Rejeter le reçu',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _deciderRecuLocataire(
+                                    recu,
+                                    accepter: false,
+                                  ),
+                                  icon: const Icon(Icons.close, size: 18),
+                                ),
+                                IconButton(
+                                  tooltip: 'Valider le reçu',
+                                  visualDensity: VisualDensity.compact,
+                                  onPressed: () => _deciderRecuLocataire(
+                                    recu,
+                                    accepter: true,
+                                  ),
+                                  icon: const Icon(Icons.check, size: 18),
+                                ),
+                              ],
+                              Icon(
+                                ouverte
+                                    ? Icons.keyboard_arrow_up
+                                    : Icons.keyboard_arrow_down,
+                                size: 20,
+                              ),
+                            ],
+                          ),
+                          onTap: () => _basculerDetailProfilLocataire(id),
+                        ),
+                        _tableauDetailProfilLocataire(id, [
+                          ('Référence', recu['reference']?.toString() ?? '—'),
+                          (
+                            'Type',
+                            estCaution ? 'Remboursement de caution' : 'Autres',
+                          ),
+                          if (estCaution)
+                            ('Caution du contrat', '${_montant(caution)} FCFA'),
+                          if (estCaution) ('Montant remboursé', montantTexte),
+                          if (estCaution)
+                            (
+                              'État de la caution',
+                              montantRecu < caution
+                                  ? 'Remboursement partiel · caution clôturée'
+                                  : 'Remboursement satisfait et comptant',
+                            ),
+                          (
+                            'Description',
+                            recu['description']?.toString() ?? '—',
+                          ),
+                          ('Date', _dateHeureCameroun(recu['created_at'])),
+                          (
+                            'Statut',
+                            statut == 'VALIDEE'
+                                ? 'Validé'
+                                : statut == 'REJETEE'
+                                ? 'Rejeté'
+                                : 'En attente du propriétaire',
+                          ),
+                          if ((recu['motif_rejet']?.toString() ?? '')
+                              .isNotEmpty)
+                            ('Motif du rejet', recu['motif_rejet'].toString()),
+                        ]),
+                      ],
+                    );
+                  },
+                ),
+            ],
+          );
+
     final Widget contenuOnglet = switch (_ongletProfilLocataire) {
       'Historique' => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -6523,12 +6983,15 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           notificationsPanel(),
           const Divider(height: 20),
           contractsPanel(),
+          const Divider(height: 20),
+          recusPanel(),
           if (!_gestionnaire) ...[const Divider(height: 20), paymentsPanel()],
         ],
       ),
       'Contrats' => contractsPanel(),
       'Échéances' => duePanel(),
       'Paiements' => paymentsPanel(),
+      'Reçus' => recusPanel(),
       'Factures et charges' => invoicesPanel(),
       'Documents' => documentsPanel(),
       _ => documentsPanel(),
@@ -6540,6 +7003,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             (_gestionnaire ? 0 : payments.length),
       'Contrats' => contracts.length,
       'Paiements' => payments.length,
+      'Reçus' => tenantRecus.length,
       'Factures et charges' => tenantBills.length,
       'Documents' => documents.length,
       _ => tenantDues.length,
@@ -6548,6 +7012,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       _notificationsProfilLocataire.length,
       contracts.length,
       _gestionnaire ? 0 : payments.length,
+      tenantRecus.length,
     );
     final Widget contenuOngletAvecDefilement =
         (_ongletProfilLocataire == 'Historique'
@@ -6823,6 +7288,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   ('Contrats', Icons.description_outlined),
                   if (!_gestionnaire) ('Échéances', Icons.event_outlined),
                   if (!_gestionnaire) ('Paiements', Icons.payments_outlined),
+                  ('Reçus', Icons.receipt_long_outlined),
                   ('Factures et charges', Icons.receipt_long_outlined),
                   ('Documents', Icons.folder_outlined),
                 ])
@@ -6865,6 +7331,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 ? 'Échéances du locataire'
                 : _ongletProfilLocataire == 'Factures et charges'
                 ? 'Factures et charges du locataire'
+                : _ongletProfilLocataire == 'Reçus'
+                ? 'Reçus du locataire'
                 : _ongletProfilLocataire == 'Contrats'
                 ? 'Contrats'
                 : 'Historique du locataire',
@@ -6910,6 +7378,40 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                         _nouvelleFacture(locataireInitial: locataire),
                     icon: const Icon(Icons.add, size: 15),
                     label: const Text('Créer une facture'),
+                  )
+                : _ongletProfilLocataire == 'Reçus' && _peutCreerDossierLocatif
+                ? FilledButton.icon(
+                    onPressed: () => _creerRecuLocataire(locataire),
+                    icon: const Icon(Icons.add, size: 15),
+                    label: const Text('Créer un reçu'),
+                  )
+                : _ongletProfilLocataire == 'Contrats' &&
+                      _peutCreerDossierLocatif &&
+                      recuCautionManquant &&
+                      !_afficherClotureLocataire
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: null,
+                        icon: const Icon(Icons.lock_outline, size: 15),
+                        label: const Text('Créer le contrat'),
+                      ),
+                      const SizedBox(height: 5),
+                      SizedBox(
+                        width: 300,
+                        child: Text(
+                          recuCautionEnAttente
+                              ? 'Remboursement en attente de validation du propriétaire.'
+                              : 'Créez un reçu de remboursement de la caution du contrat précédent.',
+                          textAlign: TextAlign.end,
+                          style: const TextStyle(
+                            color: Color(0xFFB42318),
+                            fontSize: 11,
+                          ),
+                        ),
+                      ),
+                    ],
                   )
                 : _ongletProfilLocataire == 'Contrats' &&
                       _peutCreerDossierLocatif &&
@@ -8240,49 +8742,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     return 'SANS_CONTRAT';
   }
 
-  int _cautionDisponibleLocataire(String tenantId) {
-    final cautions = _paiements
-        .where(
-          (row) =>
-              row['locataire_id']?.toString() == tenantId &&
-              row['nature'] == 'CAUTION' &&
-              row['sens'] == 'ENTREE',
-        )
-        .toList();
-    final idsCautions = cautions
-        .map((row) => row['id']?.toString())
-        .whereType<String>()
-        .toSet();
-    final recue = cautions.fold<int>(
-      0,
-      (total, row) => total + _nombre(row['montant']),
-    );
-    final remboursee = _paiements
-        .where(
-          (row) =>
-              row['sens'] == 'SORTIE' &&
-              idsCautions.contains(row['remboursement_de']?.toString()),
-        )
-        .fold<int>(0, (total, row) => total + _nombre(row['montant']));
-    final imputee = _factures
-        .where((row) => row['locataire_id']?.toString() == tenantId)
-        .fold<int>(
-          0,
-          (total, row) => total + _nombre(row['montant_caution_impute']),
-        );
-    final disponible = recue - remboursee - imputee;
-    return disponible > 0 ? disponible : 0;
-  }
-
-  int _montantRemboursementEstime(String tenantId) {
-    final disponible = _cautionDisponibleLocataire(tenantId);
-    final facturesOuvertes = _facturesOuvertesLocataire(
-      tenantId,
-    ).fold<int>(0, (total, row) => total + _nombre(row['montant_restant']));
-    final remboursement = disponible - facturesOuvertes;
-    return remboursement > 0 ? remboursement : 0;
-  }
-
   Widget _panneauClotureLocataire(
     Map<String, dynamic> locataire, {
     StateSetter? refreshProfil,
@@ -8332,15 +8791,22 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       (row) =>
           row['locataire_id']?.toString() == tenantId &&
           row['archive'] != true &&
-          row['statut'] == 'ACTIF',
+          row['statut'] == 'ACTIF' &&
+          row['date_cloture'] == null,
     );
     if (!aContratActif) return const SizedBox.shrink();
 
-    final cautionDisponible = _cautionDisponibleLocataire(tenantId);
     final factureOuverte = _facturesOuvertesLocataire(
       tenantId,
     ).fold<int>(0, (total, row) => total + _nombre(row['montant_restant']));
-    final remboursementEstime = _montantRemboursementEstime(tenantId);
+    final contratEnCours = _contrats
+        .where(
+          (row) =>
+              row['locataire_id']?.toString() == tenantId &&
+              row['statut'] == 'ACTIF' &&
+              row['archive'] != true,
+        )
+        .firstOrNull;
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(10),
@@ -8361,8 +8827,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 : (value) => rafraichir(() {
                     _afficherClotureLocataire = value ?? false;
                     _erreurClotureLocataire = null;
-                    _montantRemboursementCautionController.text =
-                        remboursementEstime.toString();
                   }),
             title: const Text(
               'Résiliation ou rupture anticipée',
@@ -8391,76 +8855,33 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Caution disponible ${_montant(cautionDisponible)} FCFA · factures ouvertes ${_montant(factureOuverte)} FCFA',
+              'Caution du contrat : ${_montant(contratEnCours?['montant_caution'])} FCFA · factures ouvertes ${_montant(factureOuverte)} FCFA',
               style: const TextStyle(fontSize: 11, color: Color(0xFF697386)),
             ),
             Text(
-              'Remboursement estimé : −${_montant(remboursementEstime)} FCFA',
-              style: const TextStyle(
-                color: Color(0xFFB42318),
-                fontWeight: FontWeight.w800,
+              'Après la clôture, créez le reçu de remboursement dans l’onglet « Reçus ». Sa validation enregistrera le mouvement de trésorerie.',
+              style: const TextStyle(color: Color(0xFF697386), fontSize: 11),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.icon(
+                onPressed: _enregistrement
+                    ? null
+                    : () => _confirmerClotureLocataire(
+                        locataire,
+                        refreshProfil: refreshProfil,
+                        dialogContext: dialogContext,
+                      ),
+                icon: _enregistrement
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.check_circle_outline),
+                label: const Text('Clôturer le profil'),
               ),
             ),
-            if (_proprietaire)
-              Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _montantRemboursementCautionController,
-                      keyboardType: TextInputType.number,
-                      decoration: const InputDecoration(
-                        labelText: 'Montant exact à rembourser (FCFA)',
-                        prefixText: '− ',
-                        prefixStyle: TextStyle(
-                          color: Color(0xFFB42318),
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      onChanged: (_) =>
-                          rafraichir(() => _erreurClotureLocataire = null),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip:
-                        'Clôturer le profil et enregistrer le remboursement',
-                    onPressed: _enregistrement
-                        ? null
-                        : () => _confirmerClotureLocataire(
-                            locataire,
-                            remboursementEstime,
-                            refreshProfil: refreshProfil,
-                            dialogContext: dialogContext,
-                          ),
-                    icon: _enregistrement
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(
-                            Icons.check_circle,
-                            color: Color(0xFF16803C),
-                            size: 29,
-                          ),
-                  ),
-                ],
-              )
-            else
-              Align(
-                alignment: Alignment.centerLeft,
-                child: FilledButton.icon(
-                  onPressed: _enregistrement
-                      ? null
-                      : () => _confirmerClotureLocataire(
-                          locataire,
-                          remboursementEstime,
-                          refreshProfil: refreshProfil,
-                          dialogContext: dialogContext,
-                        ),
-                  icon: const Icon(Icons.check_circle_outline),
-                  label: const Text('Soumettre au propriétaire'),
-                ),
-              ),
             if (_erreurClotureLocataire != null) ...[
               const SizedBox(height: 4),
               Text(
@@ -8475,8 +8896,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }
 
   Future<void> _confirmerClotureLocataire(
-    Map<String, dynamic> locataire,
-    int remboursementMaximum, {
+    Map<String, dynamic> locataire, {
     StateSetter? refreshProfil,
     BuildContext? dialogContext,
   }) async {
@@ -8489,21 +8909,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       }
     }
 
-    final montant = _gestionnaire
-        ? remboursementMaximum
-        : int.tryParse(
-            _montantRemboursementCautionController.text.replaceAll(
-              RegExp(r'[^0-9]'),
-              '',
-            ),
-          );
-    if (montant == null || montant < 0 || montant > remboursementMaximum) {
-      rafraichir(() {
-        _erreurClotureLocataire =
-            'Le remboursement doit être compris entre 0 et ${_montant(remboursementMaximum)} FCFA.';
-      });
-      return;
-    }
     rafraichir(() {
       _enregistrement = true;
       _erreurClotureLocataire = null;
@@ -8512,7 +8917,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       final demande = await Supa.cloturerLocataireImmobilier(
         locataireId: locataire['id'].toString(),
         typeCloture: _typeClotureLocataire,
-        montantRemboursement: montant,
+        montantRemboursement: 0,
       );
       if (!mounted) return;
       if (demande != null) {
@@ -12488,6 +12893,17 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final tenantId = locataire['id']?.toString();
     final ownerId = _responsable(locataire);
     if (tenantId == null || tenantId.isEmpty) return;
+    final contratCloture = dernierContratClotureLocataire(tenantId, _contrats);
+    if (contratCloture != null &&
+        !recuCautionValidePourContrat(
+          contratCloture['id']?.toString(),
+          _recus,
+        )) {
+      _message(
+        'Créez un reçu de remboursement de la caution du contrat précédent, puis faites-le valider par le propriétaire.',
+      );
+      return;
+    }
     if (_contratEnAttenteValidationLocataire(tenantId)) {
       _message('Le contrat est déjà en attente de validation du propriétaire.');
       return;

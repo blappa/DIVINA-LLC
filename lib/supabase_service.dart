@@ -1677,29 +1677,37 @@ class Supa {
 
   static Future<
     ({
-      int semaine,
-      int mois,
-      int annee,
+      int total,
+      int precedent,
+      int? beneficeNet,
       Map<DateTime, int> jours,
       Map<DateTime, int> commandes,
       Map<DateTime, int> quantites,
     })
   >
-  getCaAdministrateurGroupe(String groupeId, DateTime mois) async {
+  getCaAdministrateurGroupe(
+    String groupeId,
+    DateTime mois, {
+    required String periode,
+    required DateTime debutPeriode,
+  }) async {
     final debut = DateTime(mois.year, mois.month);
-    final date =
-        '${debut.year.toString().padLeft(4, '0')}-'
-        '${debut.month.toString().padLeft(2, '0')}-01';
     final result = await client.rpc(
-      'dashboard_ca_administrateur_groupe',
-      params: {'p_groupe_id': groupeId, 'p_mois': date},
+      'dashboard_ca_detail_administrateur_groupe',
+      params: {
+        'p_groupe_id': groupeId,
+        'p_mois': _jourIso(debut),
+        'p_periode': periode,
+        'p_date': _jourIso(debutPeriode),
+      },
     );
     bool entier(Object? valeur) =>
         valeur is num && valeur.isFinite && valeur == valeur.truncateToDouble();
     if (result is! Map ||
-        !entier(result['ca_semaine']) ||
-        !entier(result['ca_mois']) ||
-        !entier(result['ca_annee']) ||
+        !entier(result['ca_periode']) ||
+        !entier(result['ca_precedent']) ||
+        !result.containsKey('benefice_net') ||
+        (result['benefice_net'] != null && !entier(result['benefice_net'])) ||
         result['jours'] is! List) {
       throw const FormatException('Chiffre d’affaires du groupe invalide.');
     }
@@ -1726,13 +1734,35 @@ class Supa {
       quantites[jour] = (ligne['quantite'] as num? ?? 0).toInt();
     }
     return (
-      semaine: (result['ca_semaine'] as num).toInt(),
-      mois: (result['ca_mois'] as num).toInt(),
-      annee: (result['ca_annee'] as num).toInt(),
+      total: (result['ca_periode'] as num).toInt(),
+      precedent: (result['ca_precedent'] as num).toInt(),
+      beneficeNet: (result['benefice_net'] as num?)?.toInt(),
       jours: jours,
       commandes: commandes,
       quantites: quantites,
     );
+  }
+
+  static String _jourIso(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
+
+  static Future<List<Map<String, dynamic>>>
+  consulterVentesCalendrierAdministrateur(
+    String groupeId,
+    DateTime jour, {
+    String? commandeId,
+  }) async {
+    final result = await client.rpc(
+      'consulter_ventes_calendrier_administrateur',
+      params: {
+        'p_groupe_id': groupeId,
+        'p_jour': _jourIso(jour),
+        if (commandeId != null) 'p_commande_id': commandeId,
+      },
+    );
+    return List<Map<String, dynamic>>.from(result as List);
   }
 
   static Future<
@@ -2390,8 +2420,14 @@ class Supa {
         .eq('id', id);
   }
 
-  static Future<List<Map<String, dynamic>>> getCommandesFournisseurs() async {
-    final res = await client.rpc('get_bons_fournisseurs_devise');
+  static Future<List<Map<String, dynamic>>> getCommandesFournisseurs({
+    bool administrateur = false,
+  }) async {
+    final res = await client.rpc(
+      administrateur
+          ? 'consulter_bons_fournisseurs_administrateur'
+          : 'get_bons_fournisseurs_devise',
+    );
     return List<Map<String, dynamic>>.from(res as List);
   }
 
@@ -2674,10 +2710,13 @@ class Supa {
   }
 
   static Future<List<Map<String, dynamic>>> getLignesCommandeFournisseur(
-    String commandeId,
-  ) async {
+    String commandeId, {
+    bool administrateur = false,
+  }) async {
     final result = await client.rpc(
-      'get_lignes_bon_fournisseur_devise',
+      administrateur
+          ? 'consulter_lignes_bon_fournisseur_administrateur'
+          : 'get_lignes_bon_fournisseur_devise',
       params: {'p_commande_id': commandeId},
     );
     return List<Map<String, dynamic>>.from(result as List);
@@ -4895,6 +4934,42 @@ class Supa {
   static Future<List<Map<String, dynamic>>> getImmobilierPaiements(
     String proprietaireId,
   ) => _getImmobilierRows('immobilier_paiements', proprietaireId);
+
+  static Future<List<Map<String, dynamic>>> getImmobilierRecus(
+    String proprietaireId,
+  ) => _getImmobilierRows('immobilier_recus', proprietaireId);
+
+  static Future<String> creerRecuImmobilier({
+    required String locataireId,
+    required String reference,
+    required String type,
+    required int montantRemboursement,
+    required String compte,
+    required String description,
+  }) async =>
+      await client.rpc(
+            'creer_recu_immobilier',
+            params: {
+              'p_locataire_id': locataireId,
+              'p_reference': reference,
+              'p_type': type,
+              'p_montant_remboursement': montantRemboursement,
+              'p_compte': compte,
+              'p_description': description,
+            },
+          )
+          as String;
+
+  static Future<void> deciderRecuImmobilier({
+    required String recuId,
+    required bool accepter,
+    String? motif,
+  }) async {
+    await client.rpc(
+      'decider_recu_immobilier',
+      params: {'p_recu_id': recuId, 'p_accepter': accepter, 'p_motif': motif},
+    );
+  }
 
   static Future<List<Map<String, dynamic>>> getImmobilierDepenses(
     String proprietaireId,

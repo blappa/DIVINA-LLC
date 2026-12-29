@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:intl/intl.dart';
 
 import 'heure_cameroun.dart';
 import 'messages_erreur.dart';
@@ -169,13 +170,19 @@ class _TableauAdministrateurGroupesState
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final couleurs = theme.colorScheme;
+    final contourGroupe = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(12),
+      borderSide: BorderSide(color: couleurs.outlineVariant),
+    );
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('Groupe', style: Theme.of(context).textTheme.titleLarge),
+            Text('Groupe', style: theme.textTheme.titleLarge),
             const SizedBox(height: 12),
             FutureBuilder<List<Map<String, dynamic>>>(
               future: _groupes,
@@ -201,17 +208,40 @@ class _TableauAdministrateurGroupesState
                 }
                 final groupes = snapshot.requireData;
                 if (groupes.isEmpty) return const Text('Aucun groupe.');
-                return DropdownButtonFormField<String>(
-                  initialValue: _groupeId,
-                  decoration: const InputDecoration(labelText: 'Groupe'),
-                  items: [
-                    for (final groupe in groupes)
-                      DropdownMenuItem(
-                        value: groupe['id'] as String,
-                        child: Text(groupe['label'] as String),
+                return Semantics(
+                  label: 'Groupe',
+                  child: DropdownButtonFormField<String>(
+                    initialValue: _groupeId,
+                    isExpanded: true,
+                    borderRadius: BorderRadius.circular(12),
+                    icon: const Icon(Icons.keyboard_arrow_down_rounded),
+                    decoration: InputDecoration(
+                      filled: true,
+                      fillColor: couleurs.surfaceContainerLow,
+                      prefixIcon: const Icon(Icons.groups_outlined),
+                      prefixIconColor: couleurs.primary,
+                      border: contourGroupe,
+                      enabledBorder: contourGroupe,
+                      focusedBorder: contourGroupe.copyWith(
+                        borderSide: BorderSide(
+                          color: couleurs.primary,
+                          width: 2,
+                        ),
                       ),
-                  ],
-                  onChanged: _choisirGroupe,
+                    ),
+                    items: [
+                      for (final groupe in groupes)
+                        DropdownMenuItem(
+                          value: groupe['id'] as String,
+                          child: Text(
+                            groupe['label'] as String,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: _choisirGroupe,
+                  ),
                 );
               },
             ),
@@ -247,11 +277,6 @@ class _TableauAdministrateurGroupesState
                   final coutJour = valeurs['cout_jour']!;
                   final depensesJour = valeurs['depenses_jour']!;
                   final recompensesJour = valeurs['recompenses_jour']!;
-                  final ventesMois = valeurs['ventes_mois']!;
-                  final beneficeMois =
-                      ventesMois -
-                      valeurs['cout_mois']! -
-                      valeurs['depenses_mois']!;
                   final profitJour = ventesJour - coutJour;
                   final marge = ventesJour == 0
                       ? 0.0
@@ -354,6 +379,14 @@ class _TableauAdministrateurGroupesState
                       ),
                       const SizedBox(height: 24),
                       if (_groupeId case final groupeId?) ...[
+                        _TresorerieGroupe(
+                          key: ValueKey(
+                            'tresorerie-$groupeId-$_versionSynchronisation',
+                          ),
+                          groupeId: groupeId,
+                          onMouvement: () => setState(() => _versionCa++),
+                        ),
+                        const SizedBox(height: 24),
                         _ChiffreAffairesGroupe(
                           key: ValueKey(
                             'ca-$groupeId-$_versionSynchronisation',
@@ -361,15 +394,6 @@ class _TableauAdministrateurGroupesState
                           groupeId: groupeId,
                           version: _versionCa,
                           montant: montant,
-                          beneficeMois: beneficeMois,
-                        ),
-                        const SizedBox(height: 24),
-                        _TresorerieGroupe(
-                          key: ValueKey(
-                            'tresorerie-$groupeId-$_versionSynchronisation',
-                          ),
-                          groupeId: groupeId,
-                          onMouvement: () => setState(() => _versionCa++),
                         ),
                       ],
                     ],
@@ -385,9 +409,9 @@ class _TableauAdministrateurGroupesState
 }
 
 typedef _CaGroupe = ({
-  int semaine,
-  int mois,
-  int annee,
+  int total,
+  int precedent,
+  int? beneficeNet,
   Map<DateTime, int> jours,
   Map<DateTime, int> commandes,
   Map<DateTime, int> quantites,
@@ -399,13 +423,11 @@ class _ChiffreAffairesGroupe extends StatefulWidget {
     required this.groupeId,
     required this.version,
     required this.montant,
-    required this.beneficeMois,
   });
 
   final String groupeId;
   final int version;
   final String Function(int) montant;
-  final int beneficeMois;
 
   @override
   State<_ChiffreAffairesGroupe> createState() => _ChiffreAffairesGroupeState();
@@ -413,7 +435,10 @@ class _ChiffreAffairesGroupe extends StatefulWidget {
 
 class _ChiffreAffairesGroupeState extends State<_ChiffreAffairesGroupe> {
   late DateTime _mois;
+  late DateTime _debutCarte;
   late Future<_CaGroupe> _donnees;
+  String _periode = 'Mois';
+  int _periodesPrecedentes = 0;
 
   @override
   void initState() {
@@ -430,7 +455,21 @@ class _ChiffreAffairesGroupeState extends State<_ChiffreAffairesGroupe> {
   }
 
   void _charger() {
-    _donnees = Supa.getCaAdministrateurGroupe(widget.groupeId, _mois);
+    _debutCarte = debutPeriodeCa(
+      heureCameroun(DateTime.now()),
+      _periode,
+      _periodesPrecedentes,
+    );
+    _donnees = Supa.getCaAdministrateurGroupe(
+      widget.groupeId,
+      _mois,
+      periode: switch (_periode) {
+        'Semaine' => 'week',
+        'Mois' => 'month',
+        _ => 'year',
+      },
+      debutPeriode: _debutCarte,
+    );
   }
 
   void _changerMois(int decalage) => setState(() {
@@ -438,174 +477,214 @@ class _ChiffreAffairesGroupeState extends State<_ChiffreAffairesGroupe> {
     _charger();
   });
 
+  void _changerPeriode(int decalage) => setState(() {
+    _periodesPrecedentes += decalage;
+    _charger();
+  });
+
+  void _ouvrirCommandesDuJour(DateTime jour) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => _VentesCalendrierAdministrateur(
+          groupeId: widget.groupeId,
+          jour: jour,
+          montant: widget.montant,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => FutureBuilder<_CaGroupe>(
     future: _donnees,
     builder: (context, snapshot) {
-      if (snapshot.connectionState != ConnectionState.done) {
-        return const Center(child: CircularProgressIndicator());
-      }
-      if (snapshot.hasError) {
-        return Column(
-          children: [
-            Text(
-              'Chiffre d’affaires indisponible : ${texteErreur(snapshot.error!)}',
-            ),
+      final chargement = snapshot.connectionState != ConnectionState.done;
+      final ca = chargement ? null : snapshot.data;
+      final erreur = !chargement && snapshot.hasError
+          ? texteErreur(snapshot.error!)
+          : null;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          CarteChiffreAffaires(
+            periode: _periode,
+            debutPeriode: _debutCarte,
+            total: ca?.total,
+            totalPrecedent: ca?.precedent,
+            benefice: ca?.beneficeNet,
+            beneficeNet: true,
+            chargementIndicateurs: chargement,
+            erreurIndicateurs: erreur,
+            onPeriodeChange: (periode) => setState(() {
+              _periode = periode;
+              _periodesPrecedentes = 0;
+              _charger();
+            }),
+            onPrecedent: () => _changerPeriode(1),
+            onSuivant: _periodesPrecedentes == 0
+                ? null
+                : () => _changerPeriode(-1),
+          ),
+          if (erreur != null)
             TextButton(
               onPressed: () => setState(_charger),
               child: const Text('RÉESSAYER'),
             ),
-          ],
-        );
-      }
-      final ca = snapshot.requireData;
-      const moisNoms = [
-        'Janvier',
-        'Février',
-        'Mars',
-        'Avril',
-        'Mai',
-        'Juin',
-        'Juillet',
-        'Août',
-        'Septembre',
-        'Octobre',
-        'Novembre',
-        'Décembre',
-      ];
-      final premier = DateTime(_mois.year, _mois.month);
-      final decalage = premier.weekday - 1;
-      final nombreJours = DateTime(_mois.year, _mois.month + 1, 0).day;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text(
-            'CHIFFRE D’AFFAIRES',
-            style: TextStyle(fontWeight: FontWeight.w900),
-          ),
-          const SizedBox(height: 12),
-          GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 12,
-            crossAxisSpacing: 12,
-            mainAxisExtent: 190,
-            children: [
-              carteIndicateurDashboard(
-                titre: 'CA Semaine',
-                valeur: widget.montant(ca.semaine),
-                sousTitre: 'Semaine en cours',
-                icone: Icons.date_range,
-                couleur: const Color(0xFF16A34A),
-              ),
-              carteIndicateurDashboard(
-                titre: 'CA Mois',
-                valeur: widget.montant(ca.mois),
-                sousTitre: 'Mois en cours',
-                icone: Icons.calendar_month,
-                couleur: const Color(0xFF2563EB),
-              ),
-              carteIndicateurDashboard(
-                titre: 'CA Année',
-                valeur: widget.montant(ca.annee),
-                sousTitre: 'Année en cours',
-                icone: Icons.bar_chart,
-                couleur: const Color(0xFF9333EA),
-              ),
-              carteIndicateurDashboard(
-                titre: 'Bénéfice Mois',
-                valeur: widget.montant(widget.beneficeMois),
-                sousTitre: 'Bénéfice net du mois',
-                icone: Icons.trending_up,
-                couleur: const Color(0xFFD97706),
-              ),
-            ],
-          ),
           const SizedBox(height: 20),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: const Color(0xFFE5E7EB)),
-            ),
-            child: Column(
-              children: [
-                const Text(
-                  '📅 Calendrier CA',
-                  style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
-                ),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    IconButton(
-                      tooltip: 'Mois précédent',
-                      onPressed: () => _changerMois(-1),
-                      icon: const Icon(Icons.chevron_left),
-                    ),
-                    Text('${moisNoms[_mois.month - 1]} ${_mois.year}'),
-                    IconButton(
-                      tooltip: 'Mois suivant',
-                      onPressed: () => _changerMois(1),
-                      icon: const Icon(Icons.chevron_right),
-                    ),
-                  ],
-                ),
-                Row(
-                  children: [
-                    for (final jour in ['L', 'M', 'M', 'J', 'V', 'S', 'D'])
-                      Expanded(child: Center(child: Text(jour))),
-                  ],
-                ),
-                GridView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: decalage + nombreJours,
-                  gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: 7,
-                    mainAxisExtent: 78,
-                  ),
-                  itemBuilder: (context, index) {
-                    final numero = index - decalage + 1;
-                    if (numero < 1) return const SizedBox.shrink();
-                    final date = DateTime(_mois.year, _mois.month, numero);
-                    final total = ca.jours[date];
-                    final commandes = ca.commandes[date] ?? 0;
-                    final quantite = ca.quantites[date] ?? 0;
-                    return Column(
-                      children: [
-                        Text('$numero'),
-                        if (total != null)
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              widget.montant(total),
-                              style: const TextStyle(fontSize: 10),
-                            ),
-                          ),
-                        if (commandes > 0)
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            child: Text(
-                              '$commandes cmd · $quantite art.',
-                              style: const TextStyle(
-                                fontSize: 8,
-                                color: Color(0xFF64748B),
-                              ),
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                ),
-              ],
-            ),
+          CalendrierChiffreAffaires(
+            moisAffiche: _mois,
+            caParJourMois: snapshot.data?.jours ?? const {},
+            commandesParJourMois: snapshot.data?.commandes ?? const {},
+            quantitesParJourMois: snapshot.data?.quantites ?? const {},
+            onMoisPrecedent: () => _changerMois(-1),
+            onMoisSuivant: () => _changerMois(1),
+            onJour: _ouvrirCommandesDuJour,
           ),
         ],
       );
     },
   );
+}
+
+class _VentesCalendrierAdministrateur extends StatefulWidget {
+  const _VentesCalendrierAdministrateur({
+    required this.groupeId,
+    required this.jour,
+    required this.montant,
+    this.commandeId,
+  });
+
+  final String groupeId;
+  final DateTime jour;
+  final String Function(int) montant;
+  final String? commandeId;
+
+  @override
+  State<_VentesCalendrierAdministrateur> createState() =>
+      _VentesCalendrierAdministrateurState();
+}
+
+class _VentesCalendrierAdministrateurState
+    extends State<_VentesCalendrierAdministrateur> {
+  late Future<List<Map<String, dynamic>>> _ventes = _charger();
+
+  Future<List<Map<String, dynamic>>> _charger() =>
+      Supa.consulterVentesCalendrierAdministrateur(
+        widget.groupeId,
+        widget.jour,
+        commandeId: widget.commandeId,
+      );
+
+  String _montant(Object? montant) =>
+      montant is num ? widget.montant(montant.toInt()) : '—';
+
+  @override
+  Widget build(BuildContext context) {
+    final detail = widget.commandeId != null;
+    final jour = DateFormat('dd/MM/yyyy').format(widget.jour);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(detail ? 'Commande de vente' : 'Commandes du $jour'),
+      ),
+      body: FutureBuilder<List<Map<String, dynamic>>>(
+        future: _ventes,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState != ConnectionState.done) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          if (snapshot.hasError) {
+            return Center(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(texteErreur(snapshot.error!)),
+                    TextButton(
+                      onPressed: () => setState(() => _ventes = _charger()),
+                      child: const Text('RÉESSAYER'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }
+          final ventes = snapshot.requireData;
+          if (ventes.isEmpty) {
+            return Center(
+              child: Text(
+                detail
+                    ? 'Commande introuvable.'
+                    : 'Aucune commande de vente pour ce jour.',
+              ),
+            );
+          }
+          if (detail) return _detail(ventes.single);
+          return ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              for (final vente in ventes)
+                Card(
+                  child: ListTile(
+                    title: Text(vente['reference'].toString()),
+                    subtitle: Text(vente['client']?.toString() ?? ''),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => _VentesCalendrierAdministrateur(
+                          groupeId: widget.groupeId,
+                          jour: widget.jour,
+                          montant: widget.montant,
+                          commandeId: vente['id'].toString(),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _detail(Map<String, dynamic> vente) {
+    final lignes = List<Map<String, dynamic>>.from(vente['lignes'] as List);
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.receipt_long_outlined),
+            title: Text(vente['reference'].toString()),
+            subtitle: Text(vente['client']?.toString() ?? ''),
+          ),
+        ),
+        for (final ligne in lignes)
+          ListTile(
+            title: Text(ligne['produit'].toString()),
+            subtitle: Text(
+              [
+                if (ligne['code'] != null) ligne['code'].toString(),
+                '${ligne['quantite']} × ${_montant(ligne['prix_unitaire'])}',
+              ].join(' · '),
+            ),
+            trailing: Text(_montant(ligne['total'])),
+          ),
+        if (lignes.isEmpty)
+          const ListTile(title: Text('Aucun article dans cette commande.')),
+        const Divider(),
+        ListTile(
+          title: const Text('Frais de livraison'),
+          trailing: Text(_montant(vente['frais_livraison'])),
+        ),
+        ListTile(
+          title: const Text('Total de la commande'),
+          trailing: Text(_montant(vente['total'])),
+        ),
+      ],
+    );
+  }
 }
 
 typedef _Tresorerie = ({

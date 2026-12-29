@@ -87,7 +87,8 @@ void main() {
               {'type': 'ESPECE', 'solde': 0},
               {'type': 'MOMO', 'solde': 0},
             ];
-          case '/rest/v1/rpc/obtenir_historique_mouvements_comptable':
+          case '/rest/v1/rpc/obtenir_historique_tresorerie':
+          case '/rest/v1/rpc/immobilier_proprietaires_accessibles':
             response = [];
           case '/rest/v1/rpc/obtenir_groupes_entites':
             response = [];
@@ -191,7 +192,7 @@ void main() {
     expect(find.text('Bénéfice global : 600 FCFA'), findsOneWidget);
     expect(find.text('Marge globale : 50.0 %'), findsOneWidget);
     expect(find.textContaining('(+0.0%)'), findsOneWidget);
-    expect(find.text('+0.0% ✅'), findsOneWidget);
+    expect(find.text('Nouveau'), findsOneWidget);
     expect(find.textContaining('mois précédent à 0'), findsNothing);
     await tester.ensureVisible(find.text('Année').first);
     await tester.tap(find.text('Année').first);
@@ -762,10 +763,12 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     await tester.tap(photo);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(InteractiveViewer), findsOneWidget);
     await tester.tap(find.byIcon(Icons.close).last);
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.byType(InteractiveViewer), findsNothing);
     expect(tester.takeException(), isNull);
   });

@@ -78,15 +78,18 @@ begin
   end if;
 
   v_ca := public.dashboard_ca_administrateur_groupe(v_a, v_jour);
-  if (v_ca ->> 'ca_annee')::bigint <> 5000
-    or (v_ca ->> 'ca_mois')::bigint <> 5000
-    or (v_ca ->> 'ca_semaine')::bigint <> 5000
-    or (v_ca #>> '{jours,0,total}')::bigint <> 5000 then
-    raise exception 'Le CA du groupe A est incorrect : %', v_ca;
+  if (v_ca ->> 'ca_annee')::bigint <> 0
+    or (v_ca ->> 'ca_mois')::bigint <> 0
+    or (v_ca ->> 'ca_semaine')::bigint <> 0
+    or jsonb_array_length(v_ca -> 'jours') <> 0 then
+    raise exception 'Le dépôt manuel du groupe A ne doit pas affecter le CA : %', v_ca;
   end if;
   v_ca := public.dashboard_ca_administrateur_groupe(v_b, v_jour);
-  if (v_ca ->> 'ca_mois')::bigint <> -700 then
-    raise exception 'Le CA du groupe B doit rester isolé : %', v_ca;
+  if (v_ca ->> 'ca_annee')::bigint <> 0
+    or (v_ca ->> 'ca_mois')::bigint <> 0
+    or (v_ca ->> 'ca_semaine')::bigint <> 0
+    or jsonb_array_length(v_ca -> 'jours') <> 0 then
+    raise exception 'Le retrait manuel du groupe B ne doit pas affecter le CA : %', v_ca;
   end if;
 end
 $test$;

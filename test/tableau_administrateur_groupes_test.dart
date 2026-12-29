@@ -20,12 +20,16 @@ class _StockageTest extends GotrueAsyncStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final appels = <String>[];
-  final appelsCa = <(String, String)>[];
+  final appelsCa = <(String, String, String, String)>[];
   final mouvements = <Map<String, dynamic>>[];
   var variation = 0;
 
-  setUpAll(() async {
+  setUp(() {
+    variation = 0;
     FlutterSecureStorage.setMockInitialValues({});
+  });
+
+  setUpAll(() async {
     await Supabase.initialize(
       url: 'https://example.invalid',
       publishableKey: 'test-key',
@@ -57,15 +61,22 @@ void main() {
             'operations_sans_groupe': 0,
           };
         } else if (request.url.path ==
-            '/rest/v1/rpc/dashboard_ca_administrateur_groupe') {
+            '/rest/v1/rpc/dashboard_ca_detail_administrateur_groupe') {
           final params = jsonDecode(request.body) as Map<String, dynamic>;
           final groupe = params['p_groupe_id'] as String;
           final mois = params['p_mois'] as String;
-          appelsCa.add((groupe, mois));
+          final periode = params['p_periode'] as String;
+          final debut = params['p_date'] as String;
+          appelsCa.add((groupe, mois, periode, debut));
+          final total = switch (periode) {
+            'week' => groupe == 'g1' ? 111 : 222,
+            'month' => groupe == 'g1' ? 333 : 444,
+            _ => groupe == 'g1' ? 555 : 666,
+          };
           resultat = {
-            'ca_semaine': groupe == 'g1' ? 111 : 222,
-            'ca_mois': groupe == 'g1' ? 333 : 444,
-            'ca_annee': groupe == 'g1' ? 555 : 666,
+            'ca_periode': total,
+            'ca_precedent': 100,
+            'benefice_net': 50,
             'jours': [
               {
                 'date': '${mois.substring(0, 8)}15',
@@ -120,7 +131,6 @@ void main() {
   ) async {
     appels.clear();
     appelsCa.clear();
-    variation = 0;
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
@@ -133,9 +143,10 @@ void main() {
     expect(find.text('600 FCFA'), findsOneWidget);
     expect(find.text('60.0 %'), findsOneWidget);
     expect(find.text('520 FCFA'), findsOneWidget);
-    expect(find.text('111 FCFA'), findsOneWidget);
-    expect(find.text('CA Semaine'), findsOneWidget);
-    expect(find.text('77 FCFA'), findsOneWidget);
+    expect(find.text('333 FCFA'), findsOneWidget);
+    expect(find.text('Chiffre d’affaires - Mois'), findsOneWidget);
+    expect(find.text('Bénéfice net : 50 FCFA'), findsOneWidget);
+    expect(find.text('C.A. 77 FCFA'), findsOneWidget);
     await tester.ensureVisible(
       find.byType(DropdownButtonFormField<String>).first,
     );
@@ -144,9 +155,9 @@ void main() {
     await tester.tap(find.text('Groupe B').last);
     await tester.pumpAndSettle();
     expect(find.text('2 000 FCFA'), findsOneWidget);
-    expect(find.text('222 FCFA'), findsOneWidget);
-    expect(find.text('88 FCFA'), findsOneWidget);
-    expect(find.text('77 FCFA'), findsNothing);
+    expect(find.text('444 FCFA'), findsOneWidget);
+    expect(find.text('C.A. 88 FCFA'), findsOneWidget);
+    expect(find.text('C.A. 77 FCFA'), findsNothing);
     variation = 100;
     await tester.tap(find.text('SYNCHRONISER'));
     await tester.pumpAndSettle();
@@ -173,7 +184,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(appelsCa.last.$1, 'g1');
     expect(appelsCa.last.$2, isNot(moisInitial));
-    expect(find.text('77 FCFA'), findsOneWidget);
+    expect(find.text('C.A. 77 FCFA'), findsOneWidget);
+  });
+
+  testWidgets('la carte admin navigue sans déplacer le calendrier', (
+    tester,
+  ) async {
+    appelsCa.clear();
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(child: TableauAdministrateurGroupes()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final moisCalendrier = appelsCa.last.$2;
+    final suivante = find.byKey(const ValueKey('navigation_ca_suivante'));
+    final precedente = find.byKey(const ValueKey('navigation_ca_precedente'));
+    expect(tester.widget<IconButton>(suivante).onPressed, isNull);
+    final moisCarte = appelsCa.last.$4;
+    await tester.ensureVisible(precedente);
+    await tester.tap(precedente);
+    await tester.pumpAndSettle();
+    expect(appelsCa.last.$4, isNot(moisCarte));
+    expect(appelsCa.last.$2, moisCalendrier);
+    await tester.tap(suivante);
+    await tester.pumpAndSettle();
+    expect(appelsCa.last.$4, moisCarte);
+    final semaine = find.text('Semaine');
+    await tester.ensureVisible(semaine);
+    await tester.tap(semaine);
+    await tester.pumpAndSettle();
+    expect(appelsCa.last.$3, 'week');
+    expect(find.text('Chiffre d’affaires - Semaine'), findsOneWidget);
+    expect(find.text('111 FCFA'), findsOneWidget);
+    expect(
+      find.text('+11 FCFA (+11.0%) vs semaine précédente'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('trésorerie et historique suivent le groupe et enregistrent', (
@@ -208,9 +257,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    expect(find.text('Groupe'), findsOneWidget);
     expect(find.text('9 100 FCFA'), findsOneWidget);
     expect(find.text('Dépôt g1'), findsOneWidget);
     expect(find.text('Total des entrées'), findsNothing);
+    final historique = tester.getBottomLeft(find.text('Dépôt g1')).dy;
+    final chiffreAffaires = tester
+        .getTopLeft(find.text('Chiffre d’affaires - Mois'))
+        .dy;
+    final calendrier = tester.getTopLeft(find.text('📅 Calendrier CA')).dy;
+    expect(historique, lessThan(chiffreAffaires));
+    expect(chiffreAffaires, lessThan(calendrier));
 
     await tester.tap(find.byType(DropdownButtonFormField<String>).first);
     await tester.pumpAndSettle();

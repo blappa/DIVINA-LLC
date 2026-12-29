@@ -18,6 +18,14 @@ class CadreNavigation extends StatefulWidget {
   static bool menuFixe(BuildContext context) =>
       MediaQuery.sizeOf(context).width >= 1000;
 
+  /// Signale le clavier aux pages qui adaptent leurs commandes à sa présence.
+  static bool clavierVisible(BuildContext context) {
+    final cadre = context
+        .dependOnInheritedWidgetOfExactType<_CadreNavigationScope>();
+    return cadre?.clavierVisible ??
+        (MediaQuery.viewInsetsOf(context).bottom > 0);
+  }
+
   /// Actualise la copie du menu lorsque la page initiale change ses entrées.
   static void actualiserMenu(BuildContext context) {
     context
@@ -79,11 +87,11 @@ class _CadreNavigationState extends State<CadreNavigation> {
   Widget build(BuildContext context) {
     final fixe = CadreNavigation.menuFixe(context);
     final menu = _cleTableau.currentState?.widget.drawer;
-    final media = MediaQuery.of(context);
     const largeurMenu = 260.0;
     final afficherMenu = fixe && menu != null;
     return _CadreNavigationScope(
       menuFixe: fixe,
+      clavierVisible: MediaQuery.viewInsetsOf(context).bottom > 0,
       navigationKey: _navigation,
       actualiserMenu: _actualiserMenu,
       child: Scaffold(
@@ -95,31 +103,36 @@ class _CadreNavigationState extends State<CadreNavigation> {
           children: [
             if (afficherMenu) SizedBox(width: largeurMenu, child: menu),
             Expanded(
-              // Les pages adaptent leur mise en page à la largeur restante.
-              child: MediaQuery(
-                data: afficherMenu
-                    ? media.copyWith(
-                        size: Size(
-                          media.size.width - largeurMenu,
-                          media.size.height,
+              child: Builder(
+                builder: (context) {
+                  // Le Scaffold a déjà déduit le clavier de ce corps.
+                  final media = MediaQuery.of(context);
+                  return MediaQuery(
+                    data: afficherMenu
+                        ? media.copyWith(
+                            size: Size(
+                              media.size.width - largeurMenu,
+                              media.size.height,
+                            ),
+                          )
+                        : media,
+                    child: NavigatorPopHandler<Object?>(
+                      onPopWithResult: (result) {
+                        if (_cleCadre.currentState?.isDrawerOpen == true) {
+                          _cleCadre.currentState!.closeDrawer();
+                        } else {
+                          _navigation.currentState?.maybePop(result);
+                        }
+                      },
+                      child: Navigator(
+                        key: _navigation,
+                        onGenerateRoute: (_) => MaterialPageRoute<void>(
+                          builder: (_) => widget.pageInitiale(_cleTableau),
                         ),
-                      )
-                    : media,
-                child: NavigatorPopHandler<Object?>(
-                  onPopWithResult: (result) {
-                    if (_cleCadre.currentState?.isDrawerOpen == true) {
-                      _cleCadre.currentState!.closeDrawer();
-                    } else {
-                      _navigation.currentState?.maybePop(result);
-                    }
-                  },
-                  child: Navigator(
-                    key: _navigation,
-                    onGenerateRoute: (_) => MaterialPageRoute<void>(
-                      builder: (_) => widget.pageInitiale(_cleTableau),
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
           ],
@@ -132,15 +145,18 @@ class _CadreNavigationState extends State<CadreNavigation> {
 class _CadreNavigationScope extends InheritedWidget {
   const _CadreNavigationScope({
     required this.menuFixe,
+    required this.clavierVisible,
     required this.navigationKey,
     required this.actualiserMenu,
     required super.child,
   });
 
   final bool menuFixe;
+  final bool clavierVisible;
   final GlobalKey<NavigatorState> navigationKey;
   final VoidCallback actualiserMenu;
 
   @override
-  bool updateShouldNotify(_CadreNavigationScope oldWidget) => false;
+  bool updateShouldNotify(_CadreNavigationScope oldWidget) =>
+      clavierVisible != oldWidget.clavierVisible;
 }

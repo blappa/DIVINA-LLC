@@ -166,7 +166,7 @@ const _nomsMoisAbregesFrancais = [
   'déc.',
 ];
 
-DateTime _debutPeriodeCa(DateTime maintenant, String periode, int decalage) {
+DateTime debutPeriodeCa(DateTime maintenant, String periode, int decalage) {
   return switch (periode) {
     'Semaine' => DateTime(
       maintenant.year,
@@ -238,6 +238,539 @@ double _tailleMontantCa(int montant) {
   if (chiffres == 6) return 54;
   if (chiffres == 7) return 46;
   return 40;
+}
+
+String _formatMontant(int montant) {
+  if (montant == 0) {
+    return '0 FCFA';
+  }
+  // Formater avec séparateur de milliers
+  return '${montant.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]} ')} FCFA';
+}
+
+class CarteChiffreAffaires extends StatelessWidget {
+  const CarteChiffreAffaires({
+    super.key,
+    required this.periode,
+    required this.debutPeriode,
+    required this.total,
+    required this.totalPrecedent,
+    required this.benefice,
+    required this.onPeriodeChange,
+    required this.onPrecedent,
+    required this.onSuivant,
+    this.erreurIndicateurs,
+    this.chargementIndicateurs = false,
+    this.beneficeNet = false,
+  });
+
+  final String periode;
+  final DateTime debutPeriode;
+  final int? total;
+  final int? totalPrecedent;
+  final int? benefice;
+  final ValueChanged<String> onPeriodeChange;
+  final VoidCallback? onPrecedent;
+  final VoidCallback? onSuivant;
+  final String? erreurIndicateurs;
+  final bool chargementIndicateurs;
+  final bool beneficeNet;
+
+  @override
+  Widget build(BuildContext context) {
+    final finPeriode = _finPeriodeCa(debutPeriode, periode);
+    final totalPeriode = total ?? 0;
+    final precedent = totalPrecedent ?? 0;
+    final diff = totalPeriode - precedent;
+    final pct = precedent == 0
+        ? '0.0'
+        : (diff / precedent * 100).toStringAsFixed(1);
+    final benefice = this.benefice;
+    final libelleBenefice = beneficeNet ? 'Bénéfice net' : 'Bénéfice global';
+    final libelleMarge = beneficeNet ? 'Marge nette' : 'Marge globale';
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            children: ['Semaine', 'Mois', 'Année'].map((p) {
+              final actif = p == periode;
+              return Expanded(
+                child: GestureDetector(
+                  onTap: actif ? null : () => onPeriodeChange(p),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: actif ? bleuNuit : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      p,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: actif ? Colors.white : Colors.grey,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        const SizedBox(height: 16),
+        Container(
+          key: const ValueKey('carte_chiffre_affaires'),
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF17243A), Color(0xFF040C19)],
+            ),
+            borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: const Color(0xFF77674C)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Row(
+                children: [
+                  IconButton(
+                    key: const ValueKey('navigation_ca_precedente'),
+                    tooltip: 'Période précédente',
+                    onPressed: onPrecedent,
+                    icon: const Icon(Icons.chevron_left),
+                    style: IconButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      disabledForegroundColor: Colors.white24,
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Chiffre d’affaires - $periode',
+                          key: const ValueKey('titre_periode_ca'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          _libelleDatePeriodeCa(
+                            periode,
+                            debutPeriode,
+                            finPeriode,
+                          ),
+                          key: const ValueKey('sous_titre_periode_ca'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white54,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    key: const ValueKey('navigation_ca_suivante'),
+                    tooltip: 'Période suivante',
+                    onPressed: onSuivant,
+                    icon: const Icon(Icons.chevron_right),
+                    style: IconButton.styleFrom(
+                      foregroundColor: Colors.white70,
+                      disabledForegroundColor: Colors.white24,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  total == null ? '—' : '$totalPeriode FCFA',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: _tailleMontantCa(totalPeriode),
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 18),
+              if (total != null && totalPrecedent != null)
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      diff >= 0 ? Icons.trending_up : Icons.trending_down,
+                      color: const Color(0xFFEB454D),
+                      size: 32,
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '${diff >= 0 ? '+' : ''}${_formatMontant(diff)} '
+                        '(${diff >= 0 ? '+' : ''}$pct%) vs '
+                        '${_libelleComparaisonPeriode(periode)}',
+                        key: const ValueKey('comparaison_periode_ca'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Color(0xFFF0C777),
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              const SizedBox(height: 36),
+              if (erreurIndicateurs != null)
+                Text(
+                  'Indicateurs indisponibles : $erreurIndicateurs',
+                  style: const TextStyle(color: Colors.white70),
+                )
+              else if (chargementIndicateurs)
+                const CircularProgressIndicator()
+              else
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '$libelleBenefice : ${benefice == null ? 'indisponible (coût manquant)' : _formatMontant(benefice)}',
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                      Container(
+                        key: const ValueKey('separateur_indicateurs_ca'),
+                        width: 1,
+                        height: 32,
+                        margin: const EdgeInsets.symmetric(horizontal: 20),
+                        color: const Color(0xFFB09870),
+                      ),
+                      Text(
+                        '$libelleMarge : ${benefice == null || totalPeriode == 0 ? 'indisponible' : '${(benefice / totalPeriode * 100).toStringAsFixed(1)} %'}',
+                        style: const TextStyle(color: Colors.white70),
+                      ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class CalendrierChiffreAffaires extends StatelessWidget {
+  const CalendrierChiffreAffaires({
+    super.key,
+    required this.moisAffiche,
+    required this.caParJourMois,
+    required this.commandesParJourMois,
+    required this.quantitesParJourMois,
+    this.immobilierParJour = const {},
+    required this.onMoisPrecedent,
+    required this.onMoisSuivant,
+    required this.onJour,
+  });
+
+  final DateTime moisAffiche;
+  final Map<DateTime, int> caParJourMois;
+  final Map<DateTime, int> commandesParJourMois;
+  final Map<DateTime, int> quantitesParJourMois;
+  final Map<DateTime, int> immobilierParJour;
+  final VoidCallback onMoisPrecedent;
+  final VoidCallback onMoisSuivant;
+  final ValueChanged<DateTime> onJour;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      const Text(
+        '📅 Calendrier CA',
+        textAlign: TextAlign.center,
+        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16),
+      ),
+      const SizedBox(height: 12),
+      Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: Colors.grey.shade300),
+        ),
+        child: _grille(),
+      ),
+    ],
+  );
+
+  Widget _grille() {
+    final annee = moisAffiche.year;
+    final mois = moisAffiche.month;
+    final premierDuMois = DateTime(annee, mois);
+    final dernierDuMois = DateTime(annee, mois + 1, 0);
+    final nbreJours = dernierDuMois.day;
+    final joursAvant = premierDuMois.weekday % 7;
+    final aujourdHui = heureCameroun(DateTime.now());
+    final moisNom = _libelleDatePeriodeCa('Mois', premierDuMois, dernierDuMois);
+    return Column(
+      children: [
+        // En-tête avec navigation et période
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Column(
+            children: [
+              // Navigation mois précédent/suivant avec dates période
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Tooltip(
+                      message: 'Mois précédent',
+                      child: GestureDetector(
+                        onTap: onMoisPrecedent,
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.shade50,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.blue.shade200),
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(
+                                  Icons.chevron_left,
+                                  size: 18,
+                                  color: Colors.blue,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '${premierDuMois.day} ${premierDuMois.month}.${premierDuMois.year % 100}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  // Titre du mois
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        moisNom,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Tooltip(
+                      message: 'Mois suivant',
+                      child: GestureDetector(
+                        onTap: onMoisSuivant,
+                        child: Container(
+                          padding: const EdgeInsets.all(8),
+                          decoration: BoxDecoration(
+                            color: Colors.green.shade50,
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: Colors.green.shade200),
+                          ),
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  '${dernierDuMois.day} ${dernierDuMois.month}.${dernierDuMois.year % 100}',
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                const Icon(
+                                  Icons.chevron_right,
+                                  size: 18,
+                                  color: Colors.green,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+
+        // En-têtes des jours
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: ['D', 'L', 'M', 'M', 'J', 'V', 'S'].map((j) {
+              return Expanded(
+                child: Text(
+                  j,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 11,
+                    color: Colors.grey,
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+
+        // Grille des jours
+        GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 7,
+            childAspectRatio: 0.56,
+          ),
+          itemCount: joursAvant + nbreJours,
+          itemBuilder: (context, index) {
+            if (index < joursAvant) {
+              return Container();
+            }
+
+            final jour = index - joursAvant + 1;
+            final dateCell = DateTime(annee, mois, jour);
+            final ca = caParJourMois[dateCell] ?? 0;
+            final quantite = quantitesParJourMois[dateCell] ?? 0;
+            final nombreCommandes = commandesParJourMois[dateCell] ?? 0;
+            final nombrePaiementsImmobiliers = immobilierParJour[dateCell] ?? 0;
+            final estAujourdhui = DateUtils.isSameDay(dateCell, aujourdHui);
+
+            final aDesVentes =
+                nombreCommandes > 0 ||
+                nombrePaiementsImmobiliers > 0 ||
+                ca != 0;
+            final couleurTexte = estAujourdhui ? Colors.white : bleuNuit;
+            return Container(
+              margin: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: estAujourdhui
+                    ? Colors.blue
+                    : aDesVentes
+                    ? Colors.blue.shade50
+                    : Colors.grey.shade50,
+                borderRadius: BorderRadius.circular(8),
+                border: estAujourdhui
+                    ? Border.all(color: Colors.transparent)
+                    : Border.all(color: Colors.grey.shade200, width: 1),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  key: ValueKey(dateCell),
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: aDesVentes ? () => onJour(dateCell) : null,
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          '$jour',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11,
+                            color: couleurTexte,
+                          ),
+                        ),
+                        if (nombreCommandes > 0)
+                          FittedBox(
+                            child: Text(
+                              '$nombreCommandes cmd',
+                              style: TextStyle(
+                                fontSize: 8,
+                                color: couleurTexte,
+                              ),
+                            ),
+                          ),
+                        if (nombrePaiementsImmobiliers > 0)
+                          FittedBox(
+                            child: Text(
+                              '$nombrePaiementsImmobiliers immo',
+                              style: TextStyle(
+                                fontSize: 8,
+                                color: couleurTexte,
+                              ),
+                            ),
+                          ),
+                        if (quantite > 0 ||
+                            nombrePaiementsImmobiliers > 0 ||
+                            ca != 0)
+                          FittedBox(
+                            child: Text(
+                              'C.A. ${_formatMontantCourt(ca)} FCFA',
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.w600,
+                                color: couleurTexte,
+                              ),
+                            ),
+                          ),
+                        if (aDesVentes)
+                          FittedBox(
+                            child: Text(
+                              '$quantite ${quantite == 1 ? 'article' : 'articles'}',
+                              style: TextStyle(
+                                fontSize: 8,
+                                color: couleurTexte,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  String _formatMontantCourt(int montant) {
+    if (montant >= 1000000) {
+      return '${(montant / 1000000).toStringAsFixed(1)}M';
+    } else if (montant >= 1000) {
+      return '${(montant / 1000).toStringAsFixed(0)}k';
+    }
+    return '$montant';
+  }
 }
 
 class SoldesComptesTresorerie extends StatelessWidget {
@@ -598,14 +1131,6 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     }
   }
 
-  String _formatMontant(int montant) {
-    if (montant == 0) {
-      return '0 FCFA';
-    }
-    // Formater avec séparateur de milliers
-    return '${montant.toString().replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (Match m) => '${m[1]} ')} FCFA';
-  }
-
   Map<DateTime, int> _caParJourDansPeriode(
     DateTime debut,
     DateTime fin,
@@ -893,13 +1418,13 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
         ? (totalMoisCourant == 0 ? '+0.0%' : 'Nouveau')
         : '${differenceMois >= 0 ? '+' : ''}'
               '${(differenceMois / totalMoisPrecedent * 100).toStringAsFixed(1)}%';
-    final debutPeriode = _debutPeriodeCa(
+    final debutPeriode = debutPeriodeCa(
       maintenant,
       periode,
       _periodesPrecedentesCa,
     );
     final finPeriode = _finPeriodeCa(debutPeriode, periode);
-    final debutPeriodePrecedente = _debutPeriodeCa(
+    final debutPeriodePrecedente = debutPeriodeCa(
       maintenant,
       periode,
       _periodesPrecedentesCa + 1,
@@ -914,10 +1439,6 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       debutPeriodePrecedente,
       debutPeriode,
     );
-    final diff = totalPeriode - totalPeriodePrecedente;
-    final pct = totalPeriodePrecedente == 0
-        ? '0.0'
-        : (diff / totalPeriodePrecedente * 100).toStringAsFixed(1);
     final maxCa = caMois.fold<int>(
       1,
       (maximum, e) => math.max(maximum, e['ca'] as int),
@@ -990,196 +1511,22 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                     afficherResume: false,
                   ),
                 const SizedBox(height: 16),
-                // ===== STATISTIQUES VENTES (EXISTANT) =====
-                Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    children: ['Semaine', 'Mois', 'Année'].map((p) {
-                      final actif = p == periode;
-                      return Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            if (actif) return;
-                            setState(() {
-                              periode = p;
-                              _periodesPrecedentesCa = 0;
-                            });
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            decoration: BoxDecoration(
-                              color: actif ? bleuNuit : Colors.transparent,
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              p,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: actif ? Colors.white : Colors.grey,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  key: const ValueKey('carte_chiffre_affaires'),
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 24,
-                    vertical: 36,
-                  ),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [Color(0xFF17243A), Color(0xFF040C19)],
-                    ),
-                    borderRadius: BorderRadius.circular(28),
-                    border: Border.all(color: const Color(0xFF77674C)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: [
-                      Row(
-                        children: [
-                          IconButton(
-                            key: const ValueKey('navigation_ca_precedente'),
-                            tooltip: 'Période précédente',
-                            onPressed: () =>
-                                setState(() => _periodesPrecedentesCa++),
-                            icon: const Icon(Icons.chevron_left),
-                            style: IconButton.styleFrom(
-                              foregroundColor: Colors.white70,
-                              disabledForegroundColor: Colors.white24,
-                            ),
-                          ),
-                          Expanded(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  'Chiffre d’affaires - $periode',
-                                  key: const ValueKey('titre_periode_ca'),
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(color: Colors.white70),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  _libelleDatePeriodeCa(
-                                    periode,
-                                    debutPeriode,
-                                    finPeriode,
-                                  ),
-                                  key: const ValueKey('sous_titre_periode_ca'),
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: Colors.white54,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            key: const ValueKey('navigation_ca_suivante'),
-                            tooltip: 'Période suivante',
-                            onPressed: _periodesPrecedentesCa == 0
-                                ? null
-                                : () =>
-                                      setState(() => _periodesPrecedentesCa--),
-                            icon: const Icon(Icons.chevron_right),
-                            style: IconButton.styleFrom(
-                              foregroundColor: Colors.white70,
-                              disabledForegroundColor: Colors.white24,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 24),
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          '$totalPeriode FCFA',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: _tailleMontantCa(totalPeriode),
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 18),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            diff >= 0 ? Icons.trending_up : Icons.trending_down,
-                            color: const Color(0xFFEB454D),
-                            size: 32,
-                          ),
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              '${diff >= 0 ? '+' : ''}${_formatMontant(diff)} '
-                              '(${diff >= 0 ? '+' : ''}$pct%) vs '
-                              '${_libelleComparaisonPeriode(periode)}',
-                              key: const ValueKey('comparaison_periode_ca'),
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                color: Color(0xFFF0C777),
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 36),
-                      if (erreurTresorerie != null)
-                        Text(
-                          'Indicateurs indisponibles : $erreurTresorerie',
-                          style: const TextStyle(color: Colors.white70),
-                        )
-                      else if (chargementSoldes)
-                        const CircularProgressIndicator()
-                      else
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Bénéfice global : ${benefice == null ? 'indisponible (coût manquant)' : _formatMontant(benefice)}',
-                                style: const TextStyle(color: Colors.white70),
-                              ),
-                              Container(
-                                key: const ValueKey(
-                                  'separateur_indicateurs_ca',
-                                ),
-                                width: 1,
-                                height: 32,
-                                margin: const EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                ),
-                                color: const Color(0xFFB09870),
-                              ),
-                              Text(
-                                'Marge globale : ${benefice == null || totalPeriode == 0 ? 'indisponible' : '${(benefice / totalPeriode * 100).toStringAsFixed(1)} %'}',
-                                style: const TextStyle(color: Colors.white70),
-                              ),
-                            ],
-                          ),
-                        ),
-                    ],
-                  ),
+                CarteChiffreAffaires(
+                  periode: periode,
+                  debutPeriode: debutPeriode,
+                  total: totalPeriode,
+                  totalPrecedent: totalPeriodePrecedente,
+                  benefice: benefice,
+                  erreurIndicateurs: erreurTresorerie,
+                  chargementIndicateurs: chargementSoldes,
+                  onPeriodeChange: (p) => setState(() {
+                    periode = p;
+                    _periodesPrecedentesCa = 0;
+                  }),
+                  onPrecedent: () => setState(() => _periodesPrecedentesCa++),
+                  onSuivant: _periodesPrecedentesCa == 0
+                      ? null
+                      : () => setState(() => _periodesPrecedentesCa--),
                 ),
                 const SizedBox(height: 16),
                 Row(
@@ -1554,30 +1901,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                     ),
                   ),
                 const SizedBox(height: 12),
-                // ===== SECTION CALENDRIER =====
-                Text(
-                  '📅 Calendrier CA',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w900,
-                    fontSize: 16,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                // Calendrier
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: Colors.grey.shade300),
-                  ),
-                  child: Builder(
-                    builder: (context) {
-                      return _buildCalendrierMensuel(mouvementsCa);
-                    },
-                  ),
-                ),
+                _buildCalendrierMensuel(mouvementsCa),
                 const SizedBox(height: 10),
               ],
             ),
@@ -1662,9 +1986,6 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
     final premierDuMois = DateTime(annee, mois, 1);
     final dernierDuMois = DateTime(annee, mois + 1, 0);
 
-    final nbreJours = dernierDuMois.day;
-    final joursAvant = premierDuMois.weekday % 7;
-
     // Calculer CA et commandes pour le mois affiché
     final caParJourMois = _caParJourDansPeriode(
       premierDuMois,
@@ -1687,283 +2008,20 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
       dernierDuMois,
     );
 
-    // Formater le mois/année
-    final moisNom = [
-      'Janvier',
-      'Février',
-      'Mars',
-      'Avril',
-      'Mai',
-      'Juin',
-      'Juillet',
-      'Août',
-      'Septembre',
-      'Octobre',
-      'Novembre',
-      'Décembre',
-    ][mois - 1];
-
-    return Column(
-      children: [
-        // En-tête avec navigation et période
-        Padding(
-          padding: const EdgeInsets.only(bottom: 12),
-          child: Column(
-            children: [
-              // Navigation mois précédent/suivant avec dates période
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          moisAffiche = DateTime(
-                            moisAffiche.year,
-                            moisAffiche.month - 1,
-                          );
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Colors.blue.shade50,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.blue.shade200),
-                        ),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(
-                                Icons.chevron_left,
-                                size: 18,
-                                color: Colors.blue,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                '${premierDuMois.day} ${premierDuMois.month}.${premierDuMois.year % 100}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  // Titre du mois
-                  Expanded(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        '$moisNom $annee',
-                        style: const TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: GestureDetector(
-                      onTap: () {
-                        setState(() {
-                          moisAffiche = DateTime(
-                            moisAffiche.year,
-                            moisAffiche.month + 1,
-                          );
-                        });
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.all(8),
-                        decoration: BoxDecoration(
-                          color: Colors.green.shade50,
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(color: Colors.green.shade200),
-                        ),
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text(
-                                '${dernierDuMois.day} ${dernierDuMois.month}.${dernierDuMois.year % 100}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              const Icon(
-                                Icons.chevron_right,
-                                size: 18,
-                                color: Colors.green,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-
-        // En-têtes des jours
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: ['D', 'L', 'M', 'M', 'J', 'V', 'S'].map((j) {
-              return Expanded(
-                child: Text(
-                  j,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 11,
-                    color: Colors.grey,
-                  ),
-                ),
-              );
-            }).toList(),
-          ),
-        ),
-
-        // Grille des jours
-        GridView.builder(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 7,
-            childAspectRatio: 0.56,
-          ),
-          itemCount: joursAvant + nbreJours,
-          itemBuilder: (context, index) {
-            if (index < joursAvant) {
-              return Container();
-            }
-
-            final jour = index - joursAvant + 1;
-            final dateCell = DateTime(annee, mois, jour);
-            final ca = caParJourMois[dateCell] ?? 0;
-            final quantite = quantitesParJourMois[dateCell] ?? 0;
-            final nombreCommandes = commandesParJourMois[dateCell] ?? 0;
-            final nombrePaiementsImmobiliers = immobilierParJour[dateCell] ?? 0;
-            final estAujourdhui =
-                dateCell.year == heureCameroun(DateTime.now()).year &&
-                dateCell.month == heureCameroun(DateTime.now()).month &&
-                dateCell.day == heureCameroun(DateTime.now()).day;
-
-            final aDesVentes =
-                nombreCommandes > 0 ||
-                nombrePaiementsImmobiliers > 0 ||
-                ca != 0;
-            final couleurTexte = estAujourdhui ? Colors.white : bleuNuit;
-            return Container(
-              margin: const EdgeInsets.all(3),
-              decoration: BoxDecoration(
-                color: estAujourdhui
-                    ? Colors.blue
-                    : aDesVentes
-                    ? Colors.blue.shade50
-                    : Colors.grey.shade50,
-                borderRadius: BorderRadius.circular(8),
-                border: estAujourdhui
-                    ? Border.all(color: Colors.transparent)
-                    : Border.all(color: Colors.grey.shade200, width: 1),
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: aDesVentes
-                      ? () => _afficherVentesDuJour(
-                          dateCell,
-                          mouvementsCaImmobilier,
-                        )
-                      : null,
-                  child: Padding(
-                    padding: const EdgeInsets.all(2),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          '$jour',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 11,
-                            color: couleurTexte,
-                          ),
-                        ),
-                        if (nombreCommandes > 0)
-                          FittedBox(
-                            child: Text(
-                              '$nombreCommandes cmd',
-                              style: TextStyle(
-                                fontSize: 8,
-                                color: couleurTexte,
-                              ),
-                            ),
-                          ),
-                        if (nombrePaiementsImmobiliers > 0)
-                          FittedBox(
-                            child: Text(
-                              '$nombrePaiementsImmobiliers immo',
-                              style: TextStyle(
-                                fontSize: 8,
-                                color: couleurTexte,
-                              ),
-                            ),
-                          ),
-                        if (quantite > 0 || nombrePaiementsImmobiliers > 0)
-                          FittedBox(
-                            child: Text(
-                              'C.A. ${_formatMontantCourt(ca)} FCFA',
-                              style: TextStyle(
-                                fontSize: 9,
-                                fontWeight: FontWeight.w600,
-                                color: couleurTexte,
-                              ),
-                            ),
-                          ),
-                        if (aDesVentes)
-                          FittedBox(
-                            child: Text(
-                              '$quantite ${quantite == 1 ? 'article' : 'articles'}',
-                              style: TextStyle(
-                                fontSize: 8,
-                                color: couleurTexte,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      ],
+    return CalendrierChiffreAffaires(
+      moisAffiche: moisAffiche,
+      caParJourMois: caParJourMois,
+      commandesParJourMois: commandesParJourMois,
+      quantitesParJourMois: quantitesParJourMois,
+      immobilierParJour: immobilierParJour,
+      onMoisPrecedent: () => setState(() {
+        moisAffiche = DateTime(moisAffiche.year, moisAffiche.month - 1);
+      }),
+      onMoisSuivant: () => setState(() {
+        moisAffiche = DateTime(moisAffiche.year, moisAffiche.month + 1);
+      }),
+      onJour: (jour) => _afficherVentesDuJour(jour, mouvementsCaImmobilier),
     );
-  }
-
-  String _formatMontantCourt(int montant) {
-    if (montant >= 1000000) {
-      return '${(montant / 1000000).toStringAsFixed(1)}M';
-    } else if (montant >= 1000) {
-      return '${(montant / 1000).toStringAsFixed(0)}k';
-    }
-    return '$montant';
   }
 
   Future<String?> _chargerUrlImageArticle(String codeArticle) async {

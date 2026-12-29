@@ -154,7 +154,12 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    if (widget.administrateur) return;
+    if (widget.administrateur) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _dansCadre) CadreNavigation.actualiserMenu(context);
+      });
+      return;
+    }
     unawaited(_verifierAccesImmobilier());
     _immobilierAccessTimer = Timer.periodic(
       const Duration(seconds: 30),
@@ -2676,6 +2681,38 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
     setState(() => navIndex = 0);
   }
 
+  Widget _menuAchat(ValueChanged<String> onChoisir) => PopupMenuButton<String>(
+    constraints: const BoxConstraints(minWidth: 240, maxWidth: 280),
+    onSelected: onChoisir,
+    itemBuilder: (BuildContext context) => [
+      const PopupMenuItem(
+        value: 'Commandes fournisseurs',
+        child: Row(
+          children: [
+            Icon(Icons.pending_actions),
+            SizedBox(width: 8),
+            Flexible(child: Text('Commandes fournisseurs')),
+          ],
+        ),
+      ),
+      const PopupMenuItem(
+        value: 'Fournisseurs',
+        child: Row(
+          children: [
+            Icon(Icons.location_city),
+            SizedBox(width: 8),
+            Text('Fournisseurs'),
+          ],
+        ),
+      ),
+    ],
+    child: ListTile(
+      leading: const Icon(Icons.shopping_bag),
+      title: const Text('Achat'),
+      trailing: const Icon(Icons.arrow_right),
+    ),
+  );
+
   /// Même navigation que les autres profils : barre, menu latéral et barre
   /// du bas.
   Widget _interfaceAdministrateur() {
@@ -2698,6 +2735,9 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
         ),
       ),
       'Fournisseurs' => ouvrir(const FournisseursPage(role: 'ADMINISTRATEUR')),
+      'Commandes fournisseurs' => ouvrir(
+        const CommandesFournisseurPage(role: 'ADMINISTRATEUR'),
+      ),
       'Imports en attente' => ouvrir(const ImportsArticlesPage()),
       'Simulation d\'objectif' => ouvrir(
         const SimulationObjectifPage(administrateur: true),
@@ -2788,6 +2828,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               _enteteSectionMenu('COMMERCE'),
               entree('Tableau de bord commerce', Icons.dashboard),
               entree('Articles & stock', Icons.inventory),
+              _menuAchat(choisir),
               entree('Imports en attente', Icons.pending_actions),
               entree('Simulation d\'objectif', Icons.track_changes),
               menuImmobilier(),
@@ -3073,40 +3114,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                     trailing: const Icon(Icons.arrow_right),
                   ),
                 ),
-                PopupMenuButton(
-                  constraints: const BoxConstraints(
-                    minWidth: 240,
-                    maxWidth: 280,
-                  ),
-                  onSelected: (value) => ouvrirMenuAdmin(value),
-                  itemBuilder: (BuildContext context) => [
-                    const PopupMenuItem(
-                      value: 'Commandes fournisseurs',
-                      child: Row(
-                        children: [
-                          Icon(Icons.pending_actions),
-                          SizedBox(width: 8),
-                          Flexible(child: Text('Commandes fournisseurs')),
-                        ],
-                      ),
-                    ),
-                    const PopupMenuItem(
-                      value: 'Fournisseurs',
-                      child: Row(
-                        children: [
-                          Icon(Icons.location_city),
-                          SizedBox(width: 8),
-                          Text('Fournisseurs'),
-                        ],
-                      ),
-                    ),
-                  ],
-                  child: ListTile(
-                    leading: const Icon(Icons.shopping_bag),
-                    title: const Text('Achat'),
-                    trailing: const Icon(Icons.arrow_right),
-                  ),
-                ),
+                _menuAchat(ouvrirMenuAdmin),
                 PopupMenuButton(
                   constraints: const BoxConstraints(
                     minWidth: 240,

@@ -9,6 +9,7 @@ declare
   v_mode text;
   v_solde bigint;
   v_ca bigint;
+  v_mouvement uuid;
   v_commande uuid;
   v_reference text;
   v_vente uuid;
@@ -90,12 +91,23 @@ begin
   foreach v_compte in array array['ESPECE', 'MOMO'] loop
     select solde into strict v_solde from public.tresorerie_comptes where type = v_compte;
     select coalesce(sum(total), 0) into v_ca from public.obtenir_mouvements_ca();
-    perform public.enregistrer_mouvement_tresorerie_idempotent(
+    v_mouvement := public.enregistrer_mouvement_tresorerie_idempotent(
       gen_random_uuid(), 'VERSEMENT', 1000, null, v_compte, 'Dépôt test'
     );
     if (select solde from public.tresorerie_comptes where type = v_compte) <> v_solde + 1000
-      or (select coalesce(sum(total), 0) from public.obtenir_mouvements_ca()) <> v_ca + 1000 then
-      raise exception 'Le dépôt manuel % ne met pas à jour le CA et le solde', v_compte;
+      or not exists (select 1 from public.obtenir_historique_tresorerie() where id = v_mouvement)
+      or exists (select 1 from public.obtenir_mouvements_ca() where id = v_mouvement)
+      or (select coalesce(sum(total), 0) from public.obtenir_mouvements_ca()) <> v_ca then
+      raise exception 'Le dépôt manuel % doit affecter la trésorerie seulement', v_compte;
+    end if;
+    v_mouvement := public.enregistrer_mouvement_tresorerie_idempotent(
+      gen_random_uuid(), 'RETRAIT', 700, v_compte, null, 'Retrait test'
+    );
+    if (select solde from public.tresorerie_comptes where type = v_compte) <> v_solde + 300
+      or not exists (select 1 from public.obtenir_historique_tresorerie() where id = v_mouvement)
+      or exists (select 1 from public.obtenir_mouvements_ca() where id = v_mouvement)
+      or (select coalesce(sum(total), 0) from public.obtenir_mouvements_ca()) <> v_ca then
+      raise exception 'Le retrait manuel % doit affecter la trésorerie seulement', v_compte;
     end if;
   end loop;
 
@@ -168,6 +180,11 @@ begin
     or (select coalesce(sum(total), 0) from public.obtenir_mouvements_ca()) <> v_ca + 1000
     or (select count(*) from public.tresorerie_mouvements where commande_id = v_commande) <> 1 then
     raise exception 'La vente sans retrait ne crédite pas le CA et le solde';
+  end if;
+  update public.commandes_vente set statut = 'RETOURNEE' where id = v_commande;
+  if (select solde from public.tresorerie_comptes where type = 'ESPECE') <> v_solde
+    or (select coalesce(sum(total), 0) from public.obtenir_mouvements_ca()) <> v_ca then
+    raise exception 'Le remboursement de la vente doit réduire le solde et le CA';
   end if;
 
   perform set_config('request.jwt.claim.sub', v_manager_user::text, true);

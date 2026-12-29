@@ -2886,7 +2886,6 @@ class _NouvelleCommandeVentePageState extends State<NouvelleCommandeVentePage> {
     ];
     return Scaffold(
       backgroundColor: fond,
-      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: Text(titre),
         actions: [

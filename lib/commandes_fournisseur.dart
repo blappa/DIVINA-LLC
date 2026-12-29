@@ -2008,6 +2008,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   String? _bonEnSurbrillance;
   bool _actualisationGestionnaireEnCours = false;
   String? _erreurActualisation;
+  bool get _administrateur => widget.role == 'ADMINISTRATEUR';
 
   @override
   void initState() {
@@ -2074,11 +2075,15 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
       final donneesFournisseurs = widget.role == 'PROPRIETAIRE'
           ? await Supa.getFournisseursDetails()
           : <Map<String, dynamic>>[];
-      final donneesCommandes = await Supa.getCommandesFournisseurs();
+      final donneesCommandes = await Supa.getCommandesFournisseurs(
+        administrateur: _administrateur,
+      );
       Map<String, String> groupesBons = {};
       Map<String, String> libelles = {};
       if (widget.role == 'PROPRIETAIRE') {
         groupesBons = await Supa.getGroupesBonsFournisseurs();
+      }
+      if (widget.role == 'PROPRIETAIRE' || _administrateur) {
         libelles = {
           for (final g in await Supa.getGroupes())
             g['id'].toString(): g['label'].toString(),
@@ -2201,7 +2206,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
   }
 
   Future<void> ouvrirSousBonPourReception(Map<String, dynamic> sousBon) async {
-    if (_bonPayeEtLivre(sousBon)) {
+    if (_administrateur || _bonPayeEtLivre(sousBon)) {
       await ouvrirReception(sousBon);
     } else {
       await ouvrirSousBonDepuisPage(sousBon);
@@ -2812,7 +2817,8 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     Widget construireReception(Map<String, dynamic> bon) {
       final id = bon['id'].toString();
       final consultationForcee =
-          !lectureSeule && !_famillePretePourReception(bon);
+          _administrateur ||
+          (!lectureSeule && !_famillePretePourReception(bon));
       return ReceptionCommandePage(
         commande: bon,
         role: widget.role,
@@ -2828,10 +2834,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                 bon['statut'] == 'EN_ATTENTE'
             ? repousserLivraison
             : null,
-        nomFournisseur: nomFournisseur(
-          bon['fournisseur_id'],
-          reference: bon['reference']?.toString(),
-        ),
+        nomFournisseur: _nomFournisseurBon(bon),
         lectureSeule: lectureSeule || consultationForcee,
         consultation: consultation || consultationForcee,
         sousBons: commandes
@@ -3037,14 +3040,17 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
     }
   }
 
-  String nomFournisseur(Object? id, {String? reference}) {
+  String _nomFournisseurBon(Map<String, dynamic> bon) {
+    if (_administrateur) {
+      return bon['fournisseur_nom']?.toString() ?? 'Fournisseur';
+    }
     if (widget.role != 'PROPRIETAIRE') return 'Fournisseur';
     for (final fournisseur in fournisseurs) {
-      if (fournisseur['id'].toString() == id?.toString()) {
+      if (fournisseur['id'].toString() == bon['fournisseur_id']?.toString()) {
         return fournisseur['nom']?.toString() ?? 'Fournisseur';
       }
     }
-    return reference == 'CF-000000-0000002' ? 'Alibaba' : 'Fournisseur';
+    return bon['reference'] == 'CF-000000-0000002' ? 'Alibaba' : 'Fournisseur';
   }
 
   /// Lignes d'un bon fournisseur à exporter : pour un bon principal, les
@@ -3417,10 +3423,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
         _groupesBons[commande['id'].toString()] ?? commande['groupe_id'];
     final texte = [
       commande['reference'],
-      nomFournisseur(
-        commande['fournisseur_id'],
-        reference: commande['reference']?.toString(),
-      ),
+      _nomFournisseurBon(commande),
       _libellesGroupes[groupeId?.toString()],
     ].whereType<Object>().join(' ').toLowerCase();
     return texte.contains(recherche);
@@ -3428,6 +3431,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
 
   bool _peutOuvrirBon(Map<String, dynamic> commande) =>
       afficherArchives ||
+      _administrateur ||
       widget.role == 'PROPRIETAIRE' ||
       (_famillePretePourReception(commande) &&
           commande['reception_gestionnaire_autorisee'] == true);
@@ -3492,7 +3496,10 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
             if (id == null || id.isEmpty) {
               throw StateError('Identifiant du bon indisponible.');
             }
-            final lignes = await Supa.getLignesCommandeFournisseur(id);
+            final lignes = await Supa.getLignesCommandeFournisseur(
+              id,
+              administrateur: _administrateur,
+            );
             return MapEntry(bon, lignes);
           }),
         );
@@ -3622,6 +3629,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
 
   Widget _actionsBon(Map<String, dynamic> commande) {
     final peutVoir =
+        _administrateur ||
         widget.role == 'PROPRIETAIRE' ||
         (widget.role == 'GESTIONNAIRE' &&
             commande['reception_gestionnaire_autorisee'] == true &&
@@ -3738,10 +3746,7 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                         ),
                         Text(
                           [
-                            nomFournisseur(
-                              commande['fournisseur_id'],
-                              reference: commande['reference']?.toString(),
-                            ),
+                            _nomFournisseurBon(commande),
                             if (groupe != null) 'Groupe : $groupe',
                           ].join(' · '),
                           style: Theme.of(context).textTheme.bodySmall,
@@ -3806,9 +3811,9 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                     ),
                   ],
                   const Spacer(),
-                  if (widget.role == 'PROPRIETAIRE')
+                  if (widget.role == 'PROPRIETAIRE' || _administrateur)
                     Text(
-                      '${commande['total_devise']} ${_deviseBon(commande)}',
+                      '${commande['total_devise'] ?? '—'} ${_deviseBon(commande)}',
                       textAlign: TextAlign.right,
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
@@ -3999,7 +4004,8 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                     }
                                   },
                                 ),
-                                if (widget.role == 'PROPRIETAIRE')
+                                if (widget.role == 'PROPRIETAIRE' ||
+                                    _administrateur)
                                   FiltreGroupe(
                                     valeur: _groupeFiltre,
                                     onChanged: (v) =>
@@ -4178,11 +4184,8 @@ class _CommandesFournisseurPageState extends State<CommandesFournisseurPage> {
                                                           ),
                                                           Text(
                                                             [
-                                                              nomFournisseur(
-                                                                commande['fournisseur_id'],
-                                                                reference:
-                                                                    commande['reference']
-                                                                        ?.toString(),
+                                                              _nomFournisseurBon(
+                                                                commande,
                                                               ),
                                                               if (_libellesGroupes[(_groupesBons[commande['id']
                                                                               .toString()] ??
@@ -6943,7 +6946,6 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
     final produits = Donnees.produits;
     return Scaffold(
       backgroundColor: fond,
-      resizeToAvoidBottomInset: true,
       appBar: AppBar(title: const Text('NOUVEAU BON DE COMMANDE')),
       body: chargement
           ? const Center(child: CircularProgressIndicator())
@@ -6968,12 +6970,7 @@ class _NouveauBonCommandePageState extends State<NouveauBonCommandePage> {
               child: ListView(
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: EdgeInsets.fromLTRB(
-                  16,
-                  16,
-                  16,
-                  16 + MediaQuery.viewInsetsOf(context).bottom,
-                ),
+                padding: const EdgeInsets.all(16),
                 children: [
                   Card(
                     child: Padding(
@@ -7650,7 +7647,10 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
   Future<void> chargerLignes() async {
     final generation = ++_generationLignes;
     try {
-      final resultat = await Supa.getLignesCommandeFournisseur(commandeId);
+      final resultat = await Supa.getLignesCommandeFournisseur(
+        commandeId,
+        administrateur: widget.role == 'ADMINISTRATEUR',
+      );
       if (!mounted || generation != _generationLignes) return;
       final lignesModifiees = <String>{};
       Map<String, dynamic>? dernierScan;
@@ -8348,7 +8348,8 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
                 );
               },
             ),
-            if (widget.role == 'PROPRIETAIRE') ...[
+            if (widget.role == 'PROPRIETAIRE' ||
+                widget.role == 'ADMINISTRATEUR') ...[
               const SizedBox(height: 12),
               Wrap(
                 spacing: 8,

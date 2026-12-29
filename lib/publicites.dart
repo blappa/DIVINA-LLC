@@ -12,6 +12,7 @@ import 'app.dart';
 import 'heure_cameroun.dart';
 import 'article_image.dart';
 import 'cadre_liste_vide.dart';
+import 'cadre_navigation.dart';
 import 'commandes_vente.dart';
 import 'details_article.dart';
 import 'demandes_publicitaires.dart';
@@ -2785,9 +2786,8 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
   Widget build(BuildContext context) {
     final produits = filtrerArticles(_catalogueComplet, _recherche);
     final adresse = widget.origineRecu ? null : _adresseLien(_lien);
-    final clavierOuvert = MediaQuery.viewInsetsOf(context).bottom > 0;
+    final clavierOuvert = CadreNavigation.clavierVisible(context);
     final page = Scaffold(
-      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: Text(widget.id == null ? 'Créer une publicité' : 'Modifier'),
         actions: [
