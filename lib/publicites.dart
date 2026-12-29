@@ -2820,6 +2820,10 @@ class _PubliciteEditeurPageState extends State<PubliciteEditeurPage> {
                         children: [
                           TextField(
                             controller: _nomCtrl,
+                            scrollPadding: const EdgeInsets.only(
+                              top: 24,
+                              bottom: 180,
+                            ),
                             decoration: const InputDecoration(
                               labelText: 'Nom de la publicité (optionnel)',
                               border: OutlineInputBorder(),

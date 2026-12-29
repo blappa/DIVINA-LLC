@@ -550,10 +550,88 @@ class _CommissionAffiliationPageState extends State<CommissionAffiliationPage> {
                                 'Commission · Code ${data?['code'] ?? ''}',
                                 style: Theme.of(context).textTheme.titleMedium,
                               ),
-                              const SizedBox(height: 4),
-                              Text(
-                                'Taux du propriétaire : ${data?['taux'] ?? 0}%',
-                                style: const TextStyle(color: Colors.black54),
+                              const SizedBox(height: 14),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    colors: [
+                                      Color(0xFFE8F7EC),
+                                      Color(0xFFF4FBF5),
+                                    ],
+                                  ),
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: const Color(
+                                      0xFF16803C,
+                                    ).withValues(alpha: 0.2),
+                                  ),
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Color(0x1416803C),
+                                      blurRadius: 12,
+                                      offset: Offset(0, 4),
+                                    ),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Container(
+                                      width: 38,
+                                      height: 38,
+                                      alignment: Alignment.center,
+                                      decoration: const BoxDecoration(
+                                        shape: BoxShape.circle,
+                                        color: Color(0xFF16803C),
+                                      ),
+                                      child: const Icon(
+                                        Icons.percent,
+                                        color: Colors.white,
+                                        size: 21,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Flexible(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            'VOTRE TAUX DE COMMISSION',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: Colors.green.shade900,
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.6,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${data?['taux'] ?? 0}%',
+                                            style: TextStyle(
+                                              color: Colors.green.shade900,
+                                              fontSize: 26,
+                                              fontWeight: FontWeight.w900,
+                                              height: 1.1,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Icon(
+                                      Icons.verified_rounded,
+                                      color: Colors.green.shade700,
+                                      size: 22,
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
@@ -587,34 +665,44 @@ class _CommissionAffiliationPageState extends State<CommissionAffiliationPage> {
                       const SizedBox(height: 12),
                       LayoutBuilder(
                         builder: (context, constraints) => Wrap(
+                          alignment: WrapAlignment.center,
                           spacing: 8,
                           runSpacing: 8,
                           children: [
                             SizedBox(
-                              width: (constraints.maxWidth - 16) / 3,
+                              width: contraintesAffiliationStat(
+                                constraints.maxWidth,
+                              ),
                               child: _StatAffiliation(
                                 label: 'Montant initial',
                                 value: data?['commission_initiale'] ?? 0,
                                 suffix: 'FCFA',
                                 icon: Icons.account_balance_wallet_outlined,
+                                color: const Color(0xFF3169D5),
                               ),
                             ),
                             SizedBox(
-                              width: (constraints.maxWidth - 16) / 3,
+                              width: contraintesAffiliationStat(
+                                constraints.maxWidth,
+                              ),
                               child: _StatAffiliation(
                                 label: 'Déjà payé',
                                 value: data?['commission_payee'] ?? 0,
                                 suffix: 'FCFA',
                                 icon: Icons.payments_outlined,
+                                color: const Color(0xFF15966C),
                               ),
                             ),
                             SizedBox(
-                              width: (constraints.maxWidth - 16) / 3,
+                              width: contraintesAffiliationStat(
+                                constraints.maxWidth,
+                              ),
                               child: _StatAffiliation(
                                 label: 'Reste',
                                 value: data?['commission_restante'] ?? 0,
                                 suffix: 'FCFA',
                                 icon: Icons.savings_outlined,
+                                color: const Color(0xFFC78318),
                               ),
                             ),
                           ],
@@ -628,6 +716,7 @@ class _CommissionAffiliationPageState extends State<CommissionAffiliationPage> {
                               label: 'Commandes placées',
                               value: data?['commandes_placees'] ?? 0,
                               icon: Icons.shopping_bag_outlined,
+                              color: const Color(0xFF6657C8),
                             ),
                           ),
                           const SizedBox(width: 8),
@@ -636,6 +725,7 @@ class _CommissionAffiliationPageState extends State<CommissionAffiliationPage> {
                               label: 'Commandes livrées',
                               value: data?['commandes_vendues'] ?? 0,
                               icon: Icons.check_circle_outline,
+                              color: const Color(0xFF168C83),
                             ),
                           ),
                         ],
@@ -724,31 +814,77 @@ class _StatAffiliation extends StatelessWidget {
     required this.value,
     this.suffix,
     required this.icon,
+    required this.color,
   });
 
   final String label;
   final Object value;
   final String? suffix;
   final IconData icon;
+  final Color color;
 
   @override
   Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        children: [
-          Icon(icon, color: const Color(0xFF5B4BA1)),
-          const SizedBox(height: 7),
-          Text(
-            '$value${suffix == null ? '' : ' $suffix'}',
-            style: Theme.of(
-              context,
-            ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
-          ),
-          const SizedBox(height: 2),
-          Text(label, textAlign: TextAlign.center),
-        ],
+    color: Colors.white,
+    elevation: 2,
+    shadowColor: const Color(0x14202A3B),
+    margin: EdgeInsets.zero,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(20),
+      side: const BorderSide(color: Color(0xFFE3E7ED)),
+    ),
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 166),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.09),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Icon(icon, color: color, size: 30),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '$value${suffix == null ? '' : ' $suffix'}',
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                    color: const Color(0xFF17233B),
+                    fontWeight: FontWeight.w800,
+                    height: 1.05,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              label,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                color: const Color(0xFF667085),
+                height: 1.2,
+              ),
+            ),
+          ],
+        ),
       ),
     ),
   );
+}
+
+double contraintesAffiliationStat(double largeur) {
+  if (largeur >= 600) return (largeur - 16) / 3;
+  if (largeur >= 376) return (largeur - 8) / 2;
+  return largeur;
 }

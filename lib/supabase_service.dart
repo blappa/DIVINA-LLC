@@ -4572,9 +4572,7 @@ class Supa {
     if (profil == null || profil['actif'] != true) {
       return (commerce: false, immobilier: false);
     }
-    final immobilier =
-        profil['immobilier'] == true &&
-        (await getImmobilierProprietairesAccessibles()).isNotEmpty;
+    final immobilier = profil['immobilier'] == true;
     return (commerce: profil['commerce'] == true, immobilier: immobilier);
   }
 
@@ -4646,6 +4644,54 @@ class Supa {
   getActionsImmobilierHistorique() async {
     final result = await client.rpc('actions_immobilier_historique');
     return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<String> enregistrerBrouillonContratImmobilier({
+    String? actionId,
+    required String proprietaireId,
+    required String typeAction,
+    required String titre,
+    required String details,
+    required Map<String, dynamic> donnees,
+  }) async {
+    final result = await client.rpc(
+      'enregistrer_brouillon_contrat_immobilier',
+      params: {
+        'p_action_id': actionId,
+        'p_proprietaire_id': proprietaireId,
+        'p_type_action': typeAction,
+        'p_titre': titre,
+        'p_details': details,
+        'p_donnees': donnees,
+      },
+    );
+    return result.toString();
+  }
+
+  static Future<void> soumettreBrouillonContratImmobilier(
+    String actionId,
+  ) async {
+    await client.rpc(
+      'soumettre_brouillon_contrat_immobilier',
+      params: {'p_action_id': actionId},
+    );
+  }
+
+  static Future<void> supprimerDemandeImmobiliere(String actionId) async {
+    await client.rpc(
+      'supprimer_demande_immobiliere_rejetee',
+      params: {'p_action_id': actionId},
+    );
+  }
+
+  static Future<void> resoumettreFactureImmobiliere(
+    String actionId,
+    Map<String, dynamic> modifications,
+  ) async {
+    await client.rpc(
+      'resoumettre_facture_immobiliere_rejetee',
+      params: {'p_action_id': actionId, 'p_modifications': modifications},
+    );
   }
 
   static Future<void> traiterActionImmobilierGestionnaire({
@@ -4772,7 +4818,31 @@ class Supa {
 
   static Future<List<Map<String, dynamic>>> getImmobilierFactures(
     String proprietaireId,
-  ) => _getImmobilierRows('immobilier_v_factures', proprietaireId);
+  ) async {
+    final factures = await _getImmobilierRows(
+      'immobilier_v_factures',
+      proprietaireId,
+    );
+    final ids = factures
+        .map((f) => f['facture_recurrente_id']?.toString())
+        .whereType<String>()
+        .toSet()
+        .toList();
+    if (ids.isEmpty) return factures;
+    final series = await client
+        .from('immobilier_factures_recurrentes')
+        .select('id, frequence')
+        .eq('proprietaire_id', proprietaireId)
+        .inFilter('id', ids);
+    final frequences = {
+      for (final serie in series) serie['id'].toString(): serie['frequence'],
+    };
+    for (final facture in factures) {
+      facture['frequence_recurrence'] =
+          frequences[facture['facture_recurrente_id']?.toString()];
+    }
+    return factures;
+  }
 
   static Future<List<Map<String, dynamic>>> getImmobilierPaiements(
     String proprietaireId,
@@ -5459,37 +5529,48 @@ class Supa {
     required String referenceVersement,
     required double indexEau,
     required double indexElectricite,
-    required String documentPath,
+    String? documentPath,
     String? justificatifPath,
     String? logementReprise,
+    bool brouillon = false,
+    String? actionId,
   }) async {
+    final donnees = <String, dynamic>{
+      'locataire_id': locataireId,
+      'date_debut': dateDebut.toIso8601String().split('T').first,
+      'date_fin': dateFin.toIso8601String().split('T').first,
+      'premiere_echeance': premiereEcheance.toIso8601String().split('T').first,
+      'loyer_mensuel': loyerMensuel,
+      'montant_caution': montantCaution,
+      'frequence': frequence,
+      'montant_verse': montantVerse,
+      'versement_confirme': versementConfirme,
+      'date_versement': dateVersement.toIso8601String().split('T').first,
+      'mode_paiement': modePaiement,
+      'reference_versement': referenceVersement,
+      'index_eau': indexEau,
+      'index_electricite': indexElectricite,
+      'document_path': documentPath,
+      'justificatif_path': justificatifPath,
+      'logement_reprise': logementReprise,
+    };
+    if (brouillon) {
+      final id = await enregistrerBrouillonContratImmobilier(
+        actionId: actionId,
+        proprietaireId: proprietaireId,
+        typeAction: 'CONTRAT_INITIAL',
+        titre: 'Créer un contrat de location',
+        details: 'Contrat initial du locataire $locataireId',
+        donnees: donnees,
+      );
+      return 'BROUILLON:$id';
+    }
     if (await _soumettreActionImmobilierGestionnaire(
           proprietaireId: proprietaireId,
           type: 'CONTRAT_INITIAL',
           titre: 'Créer un contrat de location',
           details: 'Contrat initial du locataire $locataireId',
-          donnees: {
-            'locataire_id': locataireId,
-            'date_debut': dateDebut.toIso8601String().split('T').first,
-            'date_fin': dateFin.toIso8601String().split('T').first,
-            'premiere_echeance': premiereEcheance
-                .toIso8601String()
-                .split('T')
-                .first,
-            'loyer_mensuel': loyerMensuel,
-            'montant_caution': montantCaution,
-            'frequence': frequence,
-            'montant_verse': montantVerse,
-            'versement_confirme': versementConfirme,
-            'date_versement': dateVersement.toIso8601String().split('T').first,
-            'mode_paiement': modePaiement,
-            'reference_versement': referenceVersement,
-            'index_eau': indexEau,
-            'index_electricite': indexElectricite,
-            'document_path': documentPath,
-            'justificatif_path': justificatifPath,
-            'logement_reprise': logementReprise,
-          },
+          donnees: donnees,
         )
         case final demande?) {
       return demande;
@@ -5580,40 +5661,53 @@ class Supa {
     required DateTime dateVersement,
     required String modePaiement,
     required String referenceVersement,
-    required String documentPath,
+    String? documentPath,
     required double indexEau,
     required double indexElectricite,
     String? justificatifPath,
+    bool brouillon = false,
+    String? actionId,
   }) async {
     final contrat = await client
         .from('immobilier_contrats')
         .select('proprietaire_id, locataire_id')
         .eq('id', contratPrecedentId)
         .single();
+    final donnees = <String, dynamic>{
+      'contrat_precedent_id': contratPrecedentId,
+      'locataire_id': contrat['locataire_id'],
+      'date_fin': dateFin.toIso8601String().split('T').first,
+      'premiere_echeance': premiereEcheance.toIso8601String().split('T').first,
+      'loyer_mensuel': loyerMensuel,
+      'frequence': frequence,
+      'montant_verse': montantVerse,
+      'date_versement': dateVersement.toIso8601String().split('T').first,
+      'mode_paiement': modePaiement,
+      'reference_versement': referenceVersement,
+      'document_path': documentPath,
+      'index_eau': indexEau,
+      'index_electricite': indexElectricite,
+      'justificatif_path': justificatifPath,
+    };
+    if (brouillon) {
+      final id = await enregistrerBrouillonContratImmobilier(
+        actionId: actionId,
+        proprietaireId: contrat['proprietaire_id'].toString(),
+        typeAction: 'CONTRAT_PROLONGER',
+        titre: 'Renouveler un contrat de location',
+        details:
+            'Renouvellement du contrat du locataire ${contrat['locataire_id']}',
+        donnees: donnees,
+      );
+      return 'BROUILLON:$id';
+    }
     if (await _soumettreActionImmobilierGestionnaire(
           proprietaireId: contrat['proprietaire_id'].toString(),
           type: 'CONTRAT_PROLONGER',
           titre: 'Renouveler un contrat de location',
           details:
               'Renouvellement du contrat du locataire ${contrat['locataire_id']}',
-          donnees: {
-            'contrat_precedent_id': contratPrecedentId,
-            'date_fin': dateFin.toIso8601String().split('T').first,
-            'premiere_echeance': premiereEcheance
-                .toIso8601String()
-                .split('T')
-                .first,
-            'loyer_mensuel': loyerMensuel,
-            'frequence': frequence,
-            'montant_verse': montantVerse,
-            'date_versement': dateVersement.toIso8601String().split('T').first,
-            'mode_paiement': modePaiement,
-            'reference_versement': referenceVersement,
-            'document_path': documentPath,
-            'index_eau': indexEau,
-            'index_electricite': indexElectricite,
-            'justificatif_path': justificatifPath,
-          },
+          donnees: donnees,
         )
         case final demande?) {
       return demande;
@@ -5642,15 +5736,31 @@ class Supa {
     return result.toString();
   }
 
-  static Future<void> modifierContratImmobilier({
+  static Future<String?> modifierContratImmobilier({
     required String contratId,
     required Map<String, dynamic> valeurs,
+    bool brouillon = false,
+    String? actionId,
   }) async {
     final row = await client
         .from('immobilier_contrats')
         .select('proprietaire_id, locataire_id')
         .eq('id', contratId)
         .single();
+    if (brouillon) {
+      return enregistrerBrouillonContratImmobilier(
+        actionId: actionId,
+        proprietaireId: row['proprietaire_id'].toString(),
+        typeAction: 'CONTRAT_MODIFIER',
+        titre: 'Modifier un contrat de location',
+        details: 'Contrat du locataire ${row['locataire_id']}',
+        donnees: {
+          'contrat_id': contratId,
+          'locataire_id': row['locataire_id'],
+          ...valeurs,
+        },
+      );
+    }
     if (await _soumettreActionImmobilierGestionnaire(
           proprietaireId: row['proprietaire_id'].toString(),
           type: 'CONTRAT_MODIFIER',
@@ -5659,7 +5769,7 @@ class Supa {
           donnees: {'contrat_id': contratId, ...valeurs},
         ) !=
         null) {
-      return;
+      return null;
     }
     await client.rpc(
       'modifier_contrat_immobilier',
@@ -5675,6 +5785,7 @@ class Supa {
         'p_index_electricite': valeurs['index_electricite'],
       },
     );
+    return null;
   }
 
   static Future<void> confirmerContratImmobilier(String contratId) async {
@@ -5745,7 +5856,9 @@ class Supa {
       return;
     }
     await client.rpc(
-      'creer_facture_immobiliere_avec_encaissement',
+      valeurs['type_contrat'] == true
+          ? 'creer_facture_type_contrat_immobiliere'
+          : 'creer_facture_immobiliere_avec_encaissement',
       params: {
         'p_proprietaire_id': valeurs['proprietaire_id'],
         'p_locataire_id': valeurs['locataire_id'],

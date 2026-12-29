@@ -382,6 +382,7 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: const Text(
           'Paramètres · Configurations',
@@ -512,6 +513,10 @@ class _ConfigurationPageState extends State<ConfigurationPage> {
                               TextField(
                                 controller: _tauxAffiliationCtrl,
                                 enabled: _affiliationActive,
+                                scrollPadding: const EdgeInsets.only(
+                                  top: 24,
+                                  bottom: 180,
+                                ),
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
                                       decimal: true,

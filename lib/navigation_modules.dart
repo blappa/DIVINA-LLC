@@ -170,6 +170,7 @@ class _NavigationModulesState extends State<NavigationModules>
                         selected: section == titre,
                         onTap: () {
                           CadreNavigation.fermerMenu(context, dansCadre: true);
+                          CadreNavigation.revenirPageInitiale(context);
                           refresh(() => section = titre);
                           CadreNavigation.actualiserMenu(context);
                         },

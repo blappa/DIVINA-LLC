@@ -43,6 +43,15 @@ class CadreNavigation extends StatefulWidget {
     return Navigator.of(context).push<T>(route);
   }
 
+  /// Revient au contenu principal avant de sélectionner une section du menu.
+  static void revenirPageInitiale(BuildContext context) {
+    context
+        .getInheritedWidgetOfExactType<_CadreNavigationScope>()
+        ?.navigationKey
+        .currentState
+        ?.popUntil((route) => route.isFirst);
+  }
+
   @override
   State<CadreNavigation> createState() => _CadreNavigationState();
 }

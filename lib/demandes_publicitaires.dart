@@ -389,10 +389,34 @@ class _DemandePublicitairePageState extends State<DemandePublicitairePage> {
                 '${demande['reference']} · ${_statut(statut)}',
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              if (demande['commande_origine_reference'] != null)
+              if (demande['commande_origine_reference'] != null) ...[
                 Text(
                   'Commande d’origine : ${demande['commande_origine_reference']}',
                 ),
+                Container(
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.info_outline, color: Color(0xFFB45309)),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Cette demande est un nouveau brouillon distinct. '
+                          'Contactez le client pour confirmer son choix avant '
+                          'de créer une autre commande de vente.',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               Text('Publicité : ${demande['publicite_id']}'),
               Text('Client : ${demande['client']}'),
               if (demande['note'] != null) Text('Note : ${demande['note']}'),

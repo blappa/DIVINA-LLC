@@ -701,6 +701,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                   HistoriqueMouvementsTresorerie(
                     mouvements: historiqueMouvements,
                     enChargement: chargementHistorique,
+                    afficherResume: false,
                   ),
                 const SizedBox(height: 16),
                 // ===== STATISTIQUES VENTES (EXISTANT) =====

@@ -35,6 +35,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
   List<Map<String, dynamic>> _notificationsApprovisionnement = [];
   List<Map<String, dynamic>> _notificationsLivraison = [];
   List<Map<String, dynamic>> _notificationsImmobilier = [];
+  List<Map<String, dynamic>> _annoncesImmobilier = [];
   List<Map<String, dynamic>> _actionsImmobilier = [];
   Map<String, dynamic>? _selection;
   Timer? _timer;
@@ -87,6 +88,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
           }
           if (!_immobilierAutorise) {
             _notificationsImmobilier = [];
+            _annoncesImmobilier = [];
             _actionsImmobilier = [];
           }
         });
@@ -134,18 +136,48 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
         _notifications = [];
         _erreur = false;
       }
-      if (!_immobilierAutorise) _notificationsImmobilier = [];
+      if (!_immobilierAutorise) {
+        _notificationsImmobilier = [];
+        _annoncesImmobilier = [];
+      }
       try {
         _actionsImmobilier = await Supa.getNotificationsActionsImmobilier();
       } catch (error) {
         debugPrint('Alertes immobilières indisponibles : $error');
       }
+      var proprietairesImmobilier = <Map<String, dynamic>>[];
+      if (_immobilierAutorise) {
+        try {
+          proprietairesImmobilier =
+              await Supa.getImmobilierProprietairesAccessibles();
+          final annoncesParProprietaire = await Future.wait(
+            proprietairesImmobilier.map(
+              (proprietaire) => Supa.getAnnoncesImmobilier(
+                proprietaire['proprietaire_id'].toString(),
+              ),
+            ),
+          );
+          _annoncesImmobilier = annoncesParProprietaire
+              .expand((lignes) => lignes)
+              .where(
+                (annonce) =>
+                    const {
+                      'ANNONCE',
+                      'NOTIFICATION',
+                    }.contains(annonce['categorie']) &&
+                    annonce['lue'] != true,
+              )
+              .toList();
+        } catch (error) {
+          debugPrint(
+            'Annonces immobilières indisponibles dans les alertes : $error',
+          );
+        }
+      }
       if (_immobilierAutorise && inclureImmobilier) {
         try {
-          final proprietaires =
-              await Supa.getImmobilierProprietairesAccessibles();
           final listesLocataires = await Future.wait(
-            proprietaires.map(
+            proprietairesImmobilier.map(
               (proprietaire) => Supa.getImmobilierLocataires(
                 proprietaire['proprietaire_id'].toString(),
               ),
@@ -220,6 +252,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
         ..addAll(_notificationsApprovisionnement)
         ..addAll(_notificationsLivraison)
         ..addAll(_notificationsImmobilier)
+        ..addAll(_annoncesImmobilier)
         ..addAll(_actionsImmobilier);
 
   int get _articlesStockBas =>
@@ -553,6 +586,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
         _notificationsApprovisionnement.isEmpty &&
         _notificationsLivraison.isEmpty &&
         _notificationsImmobilier.isEmpty &&
+        _annoncesImmobilier.isEmpty &&
         _actionsImmobilier.isEmpty &&
         _articlesStockBas == 0 &&
         codeBarres.isEmpty;
@@ -635,6 +669,29 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
               marquerLue: () => Supa.marquerNotificationLivraison(
                 notification['id'].toString(),
               ),
+            ),
+          ),
+        for (final annonce in _annoncesImmobilier)
+          _ligneAlerte(
+            icone: annonce['categorie'] == 'NOTIFICATION'
+                ? Icons.notifications_outlined
+                : Icons.campaign_outlined,
+            titre: annonce['libelle']?.toString() ?? 'Annonce immobilière',
+            detail: annonce['categorie'] == 'NOTIFICATION'
+                ? 'Notification immobilière'
+                : 'Annonce immobilière',
+            ouvrir: () => _ouvrirElementAlerte(
+              type: 'immobilier_annonce',
+              id: annonce['id'].toString(),
+              supplement: {
+                'proprietaire_id': annonce['proprietaire_id'].toString(),
+                'categorie': annonce['categorie'].toString(),
+              },
+              marquerLue: () async {
+                if (annonce['peut_marquer'] == true) {
+                  await Supa.lireAnnonceImmobilier(annonce['id'].toString());
+                }
+              },
             ),
           ),
         for (final notification in _notificationsImmobilier)

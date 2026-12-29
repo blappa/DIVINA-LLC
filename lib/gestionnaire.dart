@@ -86,9 +86,17 @@ class _GestionnairePageState extends State<GestionnairePage> {
 
   Future<void> _verifierAccesImmobilier() async {
     try {
-      final accessibles = await Supa.getImmobilierProprietairesAccessibles();
+      final profils = await Supa.droitsModules();
+      final profilGestionnaire = profils
+          .where(
+            (profil) =>
+                profil['role']?.toString().toUpperCase() == 'GESTIONNAIRE',
+          )
+          .firstOrNull;
       if (!mounted) return;
-      final disponible = accessibles.isNotEmpty;
+      final disponible =
+          profilGestionnaire?['actif'] == true &&
+          profilGestionnaire?['immobilier'] == true;
       if (_immobilierDisponible != disponible) {
         setState(() => _immobilierDisponible = disponible);
         CadreNavigation.actualiserMenu(context);

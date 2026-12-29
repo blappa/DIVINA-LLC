@@ -448,7 +448,7 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
           onTimeout: _retourConnexionApresInactivite,
           child: cadreApplication(context, child),
         );
-        final contenu = contenucadre;
+        final contenu = _RevelerChampSaisi(child: contenucadre);
         if (!_proposerInstallationApk) return contenu;
         return Stack(
           fit: StackFit.expand,
@@ -514,6 +514,54 @@ class _DivinaAppState extends State<DivinaApp> with WidgetsBindingObserver {
       ],
     );
   }
+}
+
+/// Keeps focused inputs above the keyboard in the app's scrollable forms.
+class _RevelerChampSaisi extends StatefulWidget {
+  const _RevelerChampSaisi({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_RevelerChampSaisi> createState() => _RevelerChampSaisiState();
+}
+
+class _RevelerChampSaisiState extends State<_RevelerChampSaisi> {
+  Timer? _reveilClavier;
+  double _insetPrecedent = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    if (inset == _insetPrecedent) return;
+    _insetPrecedent = inset;
+    _reveilClavier?.cancel();
+    if (inset <= 0) return;
+    _reveilClavier = Timer(const Duration(milliseconds: 240), () {
+      if (!mounted) return;
+      final focus = FocusManager.instance.primaryFocus;
+      final champ = focus?.context;
+      if (focus?.hasFocus != true || champ == null) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          champ,
+          alignment: 0.35,
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOut,
+        ),
+      );
+    });
+  }
+
+  @override
+  void dispose() {
+    _reveilClavier?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class DivinaEntryPage extends StatefulWidget {

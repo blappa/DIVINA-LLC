@@ -295,6 +295,14 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           locataireInitialId: id,
           notificationInitialeId: donnees['notification_id']?.toString(),
         );
+      } else if (type == 'immobilier_annonce') {
+        destination = ImmobilierPage(
+          role: widget.role,
+          section: 'Annonce et Notification',
+          proprietaireInitialId: donnees['proprietaire_id']?.toString(),
+          annonceInitialeId: id,
+          categorieAnnonceInitiale: donnees['categorie']?.toString(),
+        );
       } else if (type == 'immobilier_action') {
         if (widget.role != 'PROPRIETAIRE' &&
             widget.role != 'ADMINISTRATEUR' &&
