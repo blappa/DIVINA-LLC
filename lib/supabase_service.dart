@@ -4868,6 +4868,7 @@ class Supa {
       'immobilier_factures',
       'immobilier_v_factures',
       'immobilier_paiements',
+      'immobilier_recus',
       'immobilier_depenses',
     };
     if (!tables.contains(table))
