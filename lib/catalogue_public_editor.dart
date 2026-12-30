@@ -5,7 +5,9 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'catalogue_indicateurs.dart';
 import 'messages_erreur.dart';
+import 'presence_catalogue.dart';
 import 'supabase_service.dart';
 import 'telechargement_photo_publique.dart';
 
@@ -83,6 +85,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
   final Map<String, Set<String>> _photosSelectionnees = {};
   final List<_ArticleCataloguePublic> _articles = [];
   Timer? _timerCompteARebours;
+  PresenceCatalogue? _presenceCatalogue;
   String? _code;
   String? _erreur;
   DateTime? _expirationCatalogue;
@@ -97,6 +100,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
     _timerCompteARebours = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) {
         setState(() => _instantCourant = DateTime.now().toUtc());
+        _actualiserExpirationPresence();
       }
     });
   }
@@ -107,6 +111,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
       timer.cancel();
     }
     _timerCompteARebours?.cancel();
+    _presenceCatalogue?.dispose();
     _codeController.dispose();
     for (final controller in [
       ..._nomControllers.values,
@@ -186,13 +191,38 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
           );
         }
       });
+      _demarrerPresence(result['presence_canal']);
     } catch (error) {
       if (!mounted) return;
+      _presenceCatalogue?.dispose();
+      _presenceCatalogue = null;
       setState(() {
         _chargement = false;
         _catalogueOuvert = false;
         _erreur = texteErreur(error);
       });
+    }
+  }
+
+  void _demarrerPresence(dynamic canal) {
+    if (canal is! String ||
+        !RegExp(r'^catalogue-presence-[a-f0-9]{64}$').hasMatch(canal)) {
+      return;
+    }
+    if (_presenceCatalogue?.canal == canal) {
+      _actualiserExpirationPresence();
+      return;
+    }
+    _presenceCatalogue?.dispose();
+    _presenceCatalogue = PresenceCatalogue(client: Supa.client, canal: canal)
+      ..demarrer();
+    _actualiserExpirationPresence();
+  }
+
+  void _actualiserExpirationPresence() {
+    final expiration = _expirationCatalogue;
+    if (expiration != null) {
+      _presenceCatalogue?.definirExpire(!_instantCourant.isBefore(expiration));
     }
   }
 
@@ -714,7 +744,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
               const Icon(Icons.lock_outline, color: _rougeCatalogue, size: 34),
               const SizedBox(height: 12),
               const Text(
-                'Ouvrir le catalogue partagé',
+                'Aidez-nous à mettre à jour le catalogue',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: _encreCatalogue,
@@ -724,7 +754,7 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
               ),
               const SizedBox(height: 8),
               const Text(
-                'Entrez le code transmis avec le lien pour accéder aux articles.',
+                'Cet espace est dédié aux personnes invitées à contribuer à la mise à jour des informations des articles. Saisissez le code reçu avec le lien pour accéder au catalogue et apporter votre aide.',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: Color(0xFF697386)),
               ),
@@ -1036,7 +1066,20 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
       ),
       body: SafeArea(
         child: !_catalogueOuvert
-            ? Padding(padding: const EdgeInsets.all(20), child: _pageCode())
+            ? LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: (constraints.maxHeight - 40).clamp(
+                        0,
+                        double.infinity,
+                      ),
+                    ),
+                    child: _pageCode(),
+                  ),
+                ),
+              )
             : LayoutBuilder(
                 builder: (context, constraints) {
                   final filtered = _articlesFiltres;
@@ -1052,6 +1095,18 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                              if (_presenceCatalogue case final presence?) ...[
+                                ValueListenableBuilder<EtatPresenceCatalogue>(
+                                  valueListenable: presence,
+                                  builder: (context, etat, _) =>
+                                      CartePresenceCatalogue(
+                                        etat: etat,
+                                        sessionId: presence.sessionId,
+                                        onReessayer: presence.reessayer,
+                                      ),
+                                ),
+                                const SizedBox(height: 14),
+                              ],
                               Container(
                                 padding: const EdgeInsets.all(20),
                                 decoration: BoxDecoration(
@@ -1098,52 +1153,16 @@ class _CataloguePublicEditorPageState extends State<CataloguePublicEditorPage> {
                                       ),
                                     ),
                                     const SizedBox(height: 14),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 16,
-                                        vertical: 13,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFF7F4FA),
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(
-                                          color: const Color(0xFFE9E1F0),
-                                        ),
-                                      ),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          const Text(
-                                            'Temps restant avant expiration',
-                                            style: TextStyle(
-                                              color: Color(0xFF697386),
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 3),
-                                          Text(
-                                            _tempsRestant,
-                                            style: const TextStyle(
-                                              color: _encreCatalogue,
-                                              fontSize: 34,
-                                              fontWeight: FontWeight.w600,
-                                              fontFeatures: [
-                                                FontFeature.tabularFigures(),
-                                              ],
-                                              letterSpacing: 1.5,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 2),
-                                          const Text(
-                                            'Le délai de 24 h repart à chaque activité. Heure du Cameroun.',
-                                            style: TextStyle(
-                                              color: Color(0xFF7B7180),
-                                              fontSize: 12,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
+                                    IndicateursCatalogue(
+                                      total: _articles.length,
+                                      modifies: _articles
+                                          .where(
+                                            (article) => article
+                                                .champsModifies
+                                                .isNotEmpty,
+                                          )
+                                          .length,
+                                      tempsRestant: _tempsRestant,
                                     ),
                                   ],
                                 ),

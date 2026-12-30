@@ -1,5 +1,7 @@
 // @ts-ignore Deno resolves URL imports at runtime.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { canalPresenceCatalogue } from "./presence.ts";
+import { collecterPhotosSignees } from "./photos.ts";
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -131,19 +133,16 @@ async function chargerArticles(client: ReturnType<typeof createClient>, partageI
       ordre_affichage: photo.ordre_affichage,
     }));
   });
-  const chemins = [...new Set(photos.map((photo) => safePath(photo.chemin, deno.env.get("SUPABASE_URL") ?? "")))];
-  if (chemins.some((path) => path === null)) throw new Error("Chemin de photo invalide.");
+  const chemins = [...new Set(photos
+    .map((photo) => safePath(photo.chemin, deno.env.get("SUPABASE_URL") ?? ""))
+    .filter((path): path is string => path !== null))];
   const signedUrls = new Map<string, string>();
   for (let start = 0; start < chemins.length; start += 100) {
     const lot = chemins.slice(start, start + 100) as string[];
     if (!lot.length) continue;
     const { data, error } = await client.storage.from("divina-images").createSignedUrls(lot, 48 * 60 * 60);
     if (error || !data || data.length !== lot.length) throw new Error("Signature des photos impossible.");
-    for (let index = 0; index < data.length; index++) {
-      const signed = data[index];
-      if (!signed.signedUrl || signed.error) throw new Error("Une photo du catalogue est indisponible.");
-      signedUrls.set(lot[index], signed.signedUrl);
-    }
+    for (const [path, url] of collecterPhotosSignees(lot, data)) signedUrls.set(path, url);
   }
 
   const { data: changes, error: changeError } = await client
@@ -167,7 +166,8 @@ async function chargerArticles(client: ReturnType<typeof createClient>, partageI
       nom: article.nom,
       prix_vente: article.prix_vente,
       photos: photos
-        .filter((photo) => photo.article_id === id)
+        .filter((photo) => photo.article_id === id &&
+          signedUrls.has(safePath(photo.chemin, deno.env.get("SUPABASE_URL") ?? "") ?? ""))
         .sort((left, right) => Number(left.ordre_affichage) - Number(right.ordre_affichage))
         .map((photo) => ({
           id: photo.id,
@@ -328,6 +328,7 @@ deno.serve(async (request) => {
       return json(200, {
         articles: await chargerArticles(client, partageId),
         expire_le: expireLe,
+        presence_canal: await canalPresenceCatalogue(partageId, serviceKey),
       });
     }
     if (typeof input.article_id !== "string" || !UUID.test(input.article_id)) {
@@ -489,7 +490,9 @@ deno.serve(async (request) => {
     }
     return json(400, { error: "Action de catalogue inconnue." });
   } catch (error) {
-    console.error("Échec de l’édition publique du catalogue", error instanceof Error ? error.name : "erreur");
-    return json(500, { error: "Impossible d’enregistrer cette modification. Réessayez." });
+    console.error("Échec de l’édition publique du catalogue", input.action, error instanceof Error ? error.name : "erreur");
+    return json(500, { error: input.action === "charger"
+      ? "Impossible d’ouvrir le catalogue pour le moment. Réessayez."
+      : "Impossible d’enregistrer cette modification. Réessayez." });
   }
 });

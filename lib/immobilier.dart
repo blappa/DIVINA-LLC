@@ -11,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 
 import 'app.dart';
+import 'apercu_document_immobilier.dart';
 import 'heure_cameroun.dart';
 import 'immobilier_situation.dart';
 import 'messages_erreur.dart';
@@ -232,6 +233,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   String? _erreurClotureLocataire;
   List<Map<String, dynamic>> _documentsProfilLocataire = [];
   List<Map<String, dynamic>> _notificationsProfilLocataire = [];
+  int _versionChargementNotificationsProfil = 0;
   bool _chargementDocumentsProfil = false;
   String _ongletProfilLocataire = 'Documents';
   String? _contratProfilOuvertId;
@@ -423,6 +425,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         _erreur = null;
         _chargement = false;
       });
+      final locataireSelectionneId = _locataireSelectionneId;
+      if (locataireSelectionneId != null) {
+        unawaited(_chargerNotificationsProfilLocataire(locataireSelectionneId));
+      }
       if (!_actionInitialeTraitee && widget.actionInitialeId != null) {
         final action = _actionsImmobilier
             .where((row) => row['id']?.toString() == widget.actionInitialeId)
@@ -552,6 +558,58 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
 
   List<Map<String, dynamic>> get _locatairesActifs =>
       _locataires.where((e) => e['archive'] != true).toList();
+
+  List<Map<String, dynamic>> get _locatairesNavigation =>
+      _locatairesActifs..sort((a, b) {
+        final ordreNom = '${a['nom'] ?? ''}'.compareTo('${b['nom'] ?? ''}');
+        if (ordreNom != 0) return ordreNom;
+        final ordrePrenom = '${a['prenom'] ?? ''}'.compareTo(
+          '${b['prenom'] ?? ''}',
+        );
+        return ordrePrenom != 0
+            ? ordrePrenom
+            : '${a['id'] ?? ''}'.compareTo('${b['id'] ?? ''}');
+      });
+
+  Widget _navigationProfilsLocataires({
+    required String? locataireId,
+    required ValueChanged<Map<String, dynamic>> onSelection,
+  }) {
+    final locataires = _locatairesNavigation;
+    final index = locataires.indexWhere(
+      (row) => row['id']?.toString() == locataireId,
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Locataire précédent',
+          visualDensity: VisualDensity.compact,
+          color: const Color(0xFF9F2034),
+          onPressed: index > 0
+              ? () => onSelection(locataires[index - 1])
+              : null,
+          icon: const Icon(Icons.chevron_left, size: 23),
+        ),
+        IconButton(
+          tooltip: 'Locataire suivant',
+          visualDensity: VisualDensity.compact,
+          color: const Color(0xFF9F2034),
+          onPressed: index >= 0 && index + 1 < locataires.length
+              ? () => onSelection(locataires[index + 1])
+              : null,
+          icon: const Icon(Icons.chevron_right, size: 23),
+        ),
+      ],
+    );
+  }
+
+  void _naviguerProfilLocataire(Map<String, dynamic> locataire) {
+    if (_profilLocataireTabScrollController.hasClients) {
+      _profilLocataireTabScrollController.jumpTo(0);
+    }
+    unawaited(_selectionnerLocataire(locataire, conserverAffichage: true));
+  }
 
   List<Map<String, dynamic>> get _logementsActifs =>
       _logements.where((e) => e['archive'] != true).toList();
@@ -1448,8 +1506,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                                   title: Text(
                                     '${locataire['prenom'] ?? ''} ${locataire['nom'] ?? ''}'
                                         .trim(),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                    softWrap: true,
                                   ),
                                   onChanged: saving
                                       ? null
@@ -2188,8 +2245,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             title: Text('Reçu ${recu['reference'] ?? ''} · à valider'),
             subtitle: Text(
               '${_nomLocataireRecu(recu)} · ${recu['description'] ?? ''}',
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
+              softWrap: true,
             ),
             trailing: TextButton(
               onPressed: () => _ouvrirRecuEnAttente(recu),
@@ -3258,39 +3314,39 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final nom =
         row['locataire']?.toString() ??
         '${row['prenom'] ?? ''} ${row['nom'] ?? ''}'.trim();
-    final statutContrat = _statutContratLocataire(locataireId);
-    final statutPaiement = managerRow
-        ? row['statut']?.toString() ?? 'EN_REGLE'
-        : (_echeancesEnRetard.any(
-                (e) => e['locataire_id']?.toString() == locataireId,
-              )
-              ? 'RETARD'
-              : 'EN_REGLE');
-    final status = statutContrat == 'CONTRAT_ACTIF'
-        ? statutPaiement
-        : statutContrat;
-    final retard = _nombre(row['jours_retard']);
-    final couleur = switch (status) {
-      'RETARD' =>
-        retard >= 7 ? const Color(0xFFDC2626) : const Color(0xFFD97706),
-      'CLOTURE' => const Color(0xFF64748B),
-      'CONTRAT_EXPIRE' => const Color(0xFFDC2626),
-      'CONTRAT_A_VENIR' || 'SANS_CONTRAT' => const Color(0xFF64748B),
-      _ => const Color(0xFF16A34A),
-    };
-    final libelleStatut = switch (status) {
-      'RETARD' => '$retard j de retard',
-      'CLOTURE' => 'Clôturé',
-      'CONTRAT_EXPIRE' => 'Sans contrat',
-      'CONTRAT_A_VENIR' => 'Contrat à venir',
-      'SANS_CONTRAT' => 'Sans contrat',
-      _ => 'En règle',
-    };
+    final situation = _situationLocataire(locataireId);
+    final status = situation.statut;
+    final couleur = situation.couleur;
+    final libelleStatut = situation.libelle;
     final detail = managerRow
         ? '${row['immeuble'] ?? 'Immeuble'} · ${row['logement'] ?? 'Logement'} · $libelleStatut'
         : '${_nomImmeublePourLocataire(locataireId)} · ${_referenceLogementPourLocataire(locataireId)}';
     final selectionne =
         selectionDansListe && _locataireSelectionneId == locataireId;
+    final badgeStatut = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: couleur.withValues(alpha: .12),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            libelleStatut,
+            maxLines: 1,
+            softWrap: false,
+            style: TextStyle(
+              color: couleur,
+              fontWeight: FontWeight.w700,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(width: 2),
+          const Icon(Icons.chevron_right, size: 17),
+        ],
+      ),
+    );
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: () {
@@ -3319,128 +3375,117 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             width: selectionne ? 1.2 : 0,
           ),
         ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            SizedBox(
-              width: 40,
-              height: 40,
-              child: CircleAvatar(
-                backgroundColor:
-                    (selectionne ? const Color(0xFF9F2034) : couleur)
-                        .withValues(alpha: .12),
-                child: Icon(
-                  selectionne
-                      ? Icons.person_pin_circle_outlined
-                      : status == 'RETARD'
-                      ? Icons.priority_high
-                      : status == 'CLOTURE'
-                      ? Icons.task_alt
-                      : status == 'CONTRAT_ACTIF' || status == 'EN_REGLE'
-                      ? Icons.check
-                      : Icons.description_outlined,
-                  color: selectionne ? const Color(0xFF9F2034) : couleur,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compact = constraints.maxWidth < 520;
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 40,
+                  height: 40,
+                  child: CircleAvatar(
+                    backgroundColor:
+                        (selectionne ? const Color(0xFF9F2034) : couleur)
+                            .withValues(alpha: .12),
+                    child: Icon(
+                      selectionne
+                          ? Icons.person_pin_circle_outlined
+                          : status == 'RETARD'
+                          ? Icons.priority_high
+                          : status == 'CLOTURE'
+                          ? Icons.task_alt
+                          : status == 'CONTRAT_ACTIF' || status == 'EN_REGLE'
+                          ? Icons.check
+                          : Icons.description_outlined,
+                      color: selectionne ? const Color(0xFF9F2034) : couleur,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    nom.isEmpty ? 'Locataire' : nom,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: selectionne ? const Color(0xFF9F2034) : null,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w800,
-                    ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        nom.isEmpty ? 'Locataire' : nom,
+                        softWrap: true,
+                        style: TextStyle(
+                          color: selectionne ? const Color(0xFF9F2034) : null,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        detail,
+                        softWrap: true,
+                        style: const TextStyle(
+                          color: Color(0xFF6B7280),
+                          fontSize: 12,
+                        ),
+                      ),
+                      if (compact)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 6),
+                          child: badgeStatut,
+                        ),
+                    ],
                   ),
-                  const SizedBox(height: 2),
-                  Text(
-                    detail,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFF6B7280),
-                      fontSize: 12,
-                    ),
+                ),
+                if (!compact) ...[const SizedBox(width: 8), badgeStatut],
+                if (_peutModifierDossiers)
+                  PopupMenuButton<String>(
+                    tooltip: 'Actions du locataire',
+                    onSelected: (action) {
+                      if (action == 'MODIFIER') {
+                        _modifierLocataire(row);
+                      } else {
+                        _archiverLocataire(row);
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      PopupMenuItem(
+                        value: 'MODIFIER',
+                        enabled: _locataireModifiable(row),
+                        child: const Text('Modifier le locataire'),
+                      ),
+                      PopupMenuItem(
+                        value: 'SUPPRIMER',
+                        enabled: _locataireArchivageAutorise(row),
+                        child: const Text('Archiver le locataire'),
+                      ),
+                      if (!_locataireArchivageAutorise(row))
+                        const PopupMenuItem<String>(
+                          enabled: false,
+                          child: Text('Verrouillé par un contrat confirmé'),
+                        ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-              decoration: BoxDecoration(
-                color: couleur.withValues(alpha: .12),
-                borderRadius: BorderRadius.circular(18),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    libelleStatut,
-                    maxLines: 1,
-                    softWrap: false,
-                    style: TextStyle(
-                      color: couleur,
-                      fontWeight: FontWeight.w700,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(width: 2),
-                  const Icon(Icons.chevron_right, size: 17),
-                ],
-              ),
-            ),
-            if (_peutModifierDossiers)
-              PopupMenuButton<String>(
-                tooltip: 'Actions du locataire',
-                onSelected: (action) {
-                  if (action == 'MODIFIER') {
-                    _modifierLocataire(row);
-                  } else {
-                    _archiverLocataire(row);
-                  }
-                },
-                itemBuilder: (context) => [
-                  PopupMenuItem(
-                    value: 'MODIFIER',
-                    enabled: _locataireModifiable(row),
-                    child: const Text('Modifier le locataire'),
-                  ),
-                  PopupMenuItem(
-                    value: 'SUPPRIMER',
-                    enabled: _locataireArchivageAutorise(row),
-                    child: const Text('Archiver le locataire'),
-                  ),
-                  if (!_locataireArchivageAutorise(row))
-                    const PopupMenuItem<String>(
-                      enabled: false,
-                      child: Text('Verrouillé par un contrat confirmé'),
-                    ),
-                ],
-              ),
-          ],
+              ],
+            );
+          },
         ),
       ),
     );
   }
 
-  Future<void> _selectionnerLocataire(Map<String, dynamic> locataire) async {
+  Future<void> _selectionnerLocataire(
+    Map<String, dynamic> locataire, {
+    bool conserverAffichage = false,
+  }) async {
     final tenantId = locataire['id']?.toString();
     if (tenantId == null || tenantId.isEmpty) return;
     final changementLocataire = _locataireSelectionneId != tenantId;
     setState(() {
       if (changementLocataire) {
-        _profilLocataireEtendu =
-            MediaQuery.sizeOf(context).width < 720 ||
-            widget.locataireInitialId == tenantId;
-        _profilLocataireEtenduSession = _profilLocataireEtendu;
+        if (!conserverAffichage) {
+          _profilLocataireEtendu =
+              MediaQuery.sizeOf(context).width < 720 ||
+              widget.locataireInitialId == tenantId;
+          _profilLocataireEtenduSession = _profilLocataireEtendu;
+        }
         _afficherClotureLocataire = false;
         _typeClotureLocataire = 'RESILIE';
         _erreurClotureLocataire = null;
@@ -3449,7 +3494,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       _documentsProfilLocataire = [];
       _notificationsProfilLocataire = [];
       _contratProfilOuvertId = null;
-      if (changementLocataire) _ongletProfilLocataire = 'Historique';
+      if (changementLocataire && !conserverAffichage) {
+        _ongletProfilLocataire = 'Historique';
+      }
       _chargementDocumentsProfil = _peutModifierDossiers;
     });
     if (!_peutModifierDossiers) return;
@@ -3460,24 +3507,50 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       }
       return;
     }
+    final chargementNotifications = _chargerNotificationsProfilLocataire(
+      tenantId,
+    );
     try {
       final documents = await Supa.getImmobilierDocumentsLocataire(
         proprietaireId: ownerId,
         locataireId: tenantId,
       );
-      final notifications = await Supa.getNotificationsImmobilierLocataire(
-        tenantId,
-      );
       if (!mounted || _locataireSelectionneId != tenantId) return;
       setState(() {
         _documentsProfilLocataire = documents;
-        _notificationsProfilLocataire = notifications;
         _chargementDocumentsProfil = false;
       });
     } catch (error) {
       if (!mounted || _locataireSelectionneId != tenantId) return;
       setState(() => _chargementDocumentsProfil = false);
       _message('Documents indisponibles : ${texteErreur(error)}');
+    }
+    await chargementNotifications;
+  }
+
+  Future<void> _chargerNotificationsProfilLocataire(String tenantId) async {
+    final version = ++_versionChargementNotificationsProfil;
+    try {
+      final notifications = await Supa.getNotificationsImmobilierLocataire(
+        tenantId,
+      );
+      if (!mounted ||
+          _locataireSelectionneId != tenantId ||
+          version != _versionChargementNotificationsProfil)
+        return;
+      notifications.sort(
+        (a, b) => (_date(b['created_at'] ?? b['date_cible']) ?? DateTime(1900))
+            .compareTo(
+              _date(a['created_at'] ?? a['date_cible']) ?? DateTime(1900),
+            ),
+      );
+      setState(() => _notificationsProfilLocataire = notifications);
+    } catch (error) {
+      if (!mounted ||
+          _locataireSelectionneId != tenantId ||
+          version != _versionChargementNotificationsProfil)
+        return;
+      _message('Notifications indisponibles : ${texteErreur(error)}');
     }
   }
 
@@ -3545,7 +3618,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           ('Caution imputée', '${_montant(recu['montant_impute'])} FCFA'),
         (
           estFacture ? 'Date du paiement' : 'Date du reçu',
-          _jour(estFacture ? recu['date_paiement'] : recu['created_at']),
+          _jour(recu['date_paiement'] ?? recu['created_at']),
         ),
         if (estFacture)
           ('Échéance de la facture', _jour(facture?['date_limite'])),
@@ -4915,53 +4988,21 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
 
   Future<void> _ouvrirDocumentLocataire(String chemin) async {
     try {
-      final url = await Supa.urlDocumentImmobilier(chemin);
-      if (!await launchUrl(
-        Uri.parse(url),
-        mode: LaunchMode.externalApplication,
-      )) {
-        throw StateError('Document impossible à ouvrir.');
-      }
+      await ApercuDocumentImmobilier.ouvrir(
+        context,
+        chemin: chemin,
+        charger: () => Supa.telechargerDocumentImmobilier(chemin),
+      );
     } catch (error) {
       if (mounted) _message('Ouverture impossible : ${texteErreur(error)}');
     }
   }
 
-  Widget _apercuDocumentImmobilier(String chemin) {
-    final extension = chemin.split('.').last.toLowerCase();
-    if (const {'png', 'jpg', 'jpeg', 'webp'}.contains(extension)) {
-      return FutureBuilder<String>(
-        future: Supa.urlDocumentImmobilier(chemin),
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return const Center(child: Text('Aperçu indisponible.'));
-          }
-          if (!snapshot.hasData) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          return InteractiveViewer(
-            minScale: 0.7,
-            maxScale: 4,
-            child: Image.network(
-              snapshot.data!,
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) =>
-                  const Center(child: Text('Image impossible à afficher.')),
-            ),
-          );
-        },
-      );
-    }
-    return PdfPreview(
-      build: (_) => Supa.telechargerDocumentImmobilier(chemin),
-      allowPrinting: false,
-      allowSharing: false,
-      canChangeOrientation: false,
-      canChangePageFormat: false,
-      useActions: false,
-      maxPageWidth: 900,
-    );
-  }
+  Widget _apercuDocumentImmobilier(String chemin) => ApercuDocumentImmobilier(
+    key: ValueKey(chemin),
+    chemin: chemin,
+    charger: () => Supa.telechargerDocumentImmobilier(chemin),
+  );
 
   Widget _actionsDocumentImmobilier(
     Map<String, dynamic> doc, {
@@ -5088,32 +5129,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final tenantId = locataire['id']?.toString();
     final ownerId = locataire['proprietaire_id']?.toString() ?? _proprietaireId;
     if (tenantId == null || ownerId == null) return;
-    final unit = _chercher(
-      _logements,
-      (e) => e['id']?.toString() == locataire['logement_id']?.toString(),
-    );
-    final unitName = unit?['nom']?.toString().trim() ?? '';
-    final unitLabel = unitName.isNotEmpty
-        ? unitName
-        : unit?['reference']?.toString() ?? '—';
-    final tenantContracts =
-        _contrats
-            .where((e) => e['locataire_id']?.toString() == tenantId)
-            .toList()
-          ..sort(
-            (a, b) => (_date(b['date_fin']) ?? DateTime(1900)).compareTo(
-              _date(a['date_fin']) ?? DateTime(1900),
-            ),
-          );
-    final tenantPayments =
-        _paiements
-            .where((e) => e['locataire_id']?.toString() == tenantId)
-            .toList()
-          ..sort(
-            (a, b) => (_date(b['date_paiement']) ?? DateTime(1900)).compareTo(
-              _date(a['date_paiement']) ?? DateTime(1900),
-            ),
-          );
     List<Map<String, dynamic>> customDocs = [];
     if (_peutGerer) {
       try {
@@ -5126,66 +5141,135 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           _message('Documents indisponibles : ${texteErreur(error)}');
       }
     }
-    final docs =
-        <Map<String, dynamic>>[
-          ...customDocs.map(
-            (doc) => {
-              ...doc,
-              'date': doc['date_document'],
-              'chemin': doc['document_path'],
-            },
-          ),
-          for (final contract in tenantContracts)
-            if (contract['document_path']?.toString().isNotEmpty == true)
-              {
-                'titre': 'Contrat de location',
-                'categorie': 'CONTRAT',
-                'id': contract['id'],
-                'contrat_id': contract['id'],
-                'contrat_actif': contract['statut'] == 'ACTIF',
-                'date': contract['date_debut'] ?? contract['created_at'],
-                'chemin': contract['document_path'],
-              },
-          for (final payment in tenantPayments)
-            if (payment['justificatif_path']?.toString().isNotEmpty == true)
-              {
-                'titre':
-                    'Reçu de paiement · ${payment['nature'] ?? 'Paiement'}',
-                'categorie': 'RECU',
-                'date': payment['date_paiement'] ?? payment['created_at'],
-                'chemin': payment['justificatif_path'],
-              },
-          for (final invoice in _factures)
-            if (invoice['locataire_id']?.toString() == tenantId &&
-                invoice['document_path']?.toString().isNotEmpty == true)
-              {
-                'titre': invoice['libelle'] ?? 'Facture',
-                'categorie': 'FACTURE',
-                'date': invoice['date_limite'] ?? invoice['created_at'],
-                'chemin': invoice['document_path'],
-              },
-        ]..sort(
-          (a, b) => (_date(b['date']) ?? DateTime(1900)).compareTo(
-            _date(a['date']) ?? DateTime(1900),
-          ),
-        );
-    final phone = locataire['telephone']?.toString() ?? '';
-    final whatsapp =
-        (locataire['whatsapp']?.toString().trim().isNotEmpty ?? false)
-        ? locataire['whatsapp']?.toString()
-        : phone;
-    final releaseDate =
-        locataire['date_sortie'] ??
-        (tenantContracts.isEmpty ? null : tenantContracts.first['date_fin']);
     _afficherClotureLocataire = false;
     _typeClotureLocataire = 'RESILIE';
     _erreurClotureLocataire = null;
+    var locataireAffiche = locataire;
+    var versionChargementProfil = 0;
     var ongletProfil = 'Documents';
     String? contratProfilModalOuvertId;
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, refreshProfil) {
+          final locataire = locataireAffiche;
+          final tenantId = locataire['id']?.toString();
+
+          void naviguerLocataire(Map<String, dynamic> suivant) {
+            final suivantId = suivant['id']?.toString();
+            final suivantOwnerId =
+                suivant['proprietaire_id']?.toString() ?? _proprietaireId;
+            if (suivantId == null || suivantOwnerId == null) return;
+            final version = ++versionChargementProfil;
+            refreshProfil(() {
+              locataireAffiche = suivant;
+              customDocs = [];
+              contratProfilModalOuvertId = null;
+              _afficherClotureLocataire = false;
+              _typeClotureLocataire = 'RESILIE';
+              _erreurClotureLocataire = null;
+            });
+            if (!_peutGerer) return;
+            unawaited(() async {
+              try {
+                final documents = await Supa.getImmobilierDocumentsLocataire(
+                  proprietaireId: suivantOwnerId,
+                  locataireId: suivantId,
+                );
+                if (!mounted ||
+                    !dialogContext.mounted ||
+                    version != versionChargementProfil)
+                  return;
+                refreshProfil(() => customDocs = documents);
+              } catch (error) {
+                if (!mounted ||
+                    !dialogContext.mounted ||
+                    version != versionChargementProfil)
+                  return;
+                _message('Documents indisponibles : ${texteErreur(error)}');
+              }
+            }());
+          }
+
+          final unit = _chercher(
+            _logements,
+            (e) => e['id']?.toString() == locataire['logement_id']?.toString(),
+          );
+          final unitName = unit?['nom']?.toString().trim() ?? '';
+          final unitLabel = unitName.isNotEmpty
+              ? unitName
+              : unit?['reference']?.toString() ?? '—';
+          final tenantContracts =
+              _contrats
+                  .where((e) => e['locataire_id']?.toString() == tenantId)
+                  .toList()
+                ..sort(
+                  (a, b) => (_date(b['date_debut']) ?? DateTime(1900))
+                      .compareTo(_date(a['date_debut']) ?? DateTime(1900)),
+                );
+          final tenantPayments =
+              _paiements
+                  .where((e) => e['locataire_id']?.toString() == tenantId)
+                  .toList()
+                ..sort(
+                  (a, b) => (_date(b['date_paiement']) ?? DateTime(1900))
+                      .compareTo(_date(a['date_paiement']) ?? DateTime(1900)),
+                );
+          final docs =
+              <Map<String, dynamic>>[
+                ...customDocs.map(
+                  (doc) => {
+                    ...doc,
+                    'date': doc['date_document'],
+                    'chemin': doc['document_path'],
+                  },
+                ),
+                for (final contract in tenantContracts)
+                  if (contract['document_path']?.toString().isNotEmpty == true)
+                    {
+                      'titre': 'Contrat de location',
+                      'categorie': 'CONTRAT',
+                      'id': contract['id'],
+                      'contrat_id': contract['id'],
+                      'contrat_actif': contract['statut'] == 'ACTIF',
+                      'date': contract['date_debut'] ?? contract['created_at'],
+                      'chemin': contract['document_path'],
+                    },
+                for (final payment in tenantPayments)
+                  if (payment['justificatif_path']?.toString().isNotEmpty ==
+                      true)
+                    {
+                      'titre':
+                          'Reçu de paiement · ${payment['nature'] ?? 'Paiement'}',
+                      'categorie': 'RECU',
+                      'date': payment['date_paiement'] ?? payment['created_at'],
+                      'chemin': payment['justificatif_path'],
+                    },
+                for (final invoice in _factures)
+                  if (invoice['locataire_id']?.toString() == tenantId &&
+                      invoice['document_path']?.toString().isNotEmpty == true)
+                    {
+                      'titre': invoice['libelle'] ?? 'Facture',
+                      'categorie': 'FACTURE',
+                      'date': invoice['date_limite'] ?? invoice['created_at'],
+                      'chemin': invoice['document_path'],
+                    },
+              ]..sort(
+                (a, b) => (_date(b['date']) ?? DateTime(1900)).compareTo(
+                  _date(a['date']) ?? DateTime(1900),
+                ),
+              );
+          final phone = locataire['telephone']?.toString() ?? '';
+          final whatsapp =
+              (locataire['whatsapp']?.toString().trim().isNotEmpty ?? false)
+              ? locataire['whatsapp']?.toString()
+              : phone;
+          final releaseDate =
+              locataire['date_sortie'] ??
+              (tenantContracts.isEmpty
+                  ? null
+                  : tenantContracts.first['date_fin']);
+
           final screen = MediaQuery.sizeOf(dialogContext);
           final compact = screen.width < 760;
           final displayName =
@@ -5663,6 +5747,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                               style: TextStyle(fontSize: 11),
                             ),
                           ),
+                        _navigationProfilsLocataires(
+                          locataireId: tenantId,
+                          onSelection: naviguerLocataire,
+                        ),
                         IconButton(
                           onPressed: () => Navigator.pop(dialogContext),
                           icon: const Icon(Icons.close, size: 19),
@@ -5708,6 +5796,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                                         children: [
                                           Text(
                                             displayName,
+                                            softWrap: true,
                                             style: const TextStyle(
                                               color: ink,
                                               fontWeight: FontWeight.w800,
@@ -5829,6 +5918,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                                     children: [
                                       Text(
                                         displayName,
+                                        softWrap: true,
                                         style: const TextStyle(
                                           color: ink,
                                           fontWeight: FontWeight.w800,
@@ -6133,8 +6223,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   }
 
   Widget _sectionLocataires() {
-    final rows = _locatairesActifs.toList()
-      ..sort((a, b) => '${a['nom']}'.compareTo('${b['nom']}'));
+    final rows = _locatairesNavigation;
     final liste = _panneau(
       titre: 'Locataires enregistrés',
       sousTitre: '${rows.length} profil(s)',
@@ -6553,9 +6642,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             .where((row) => row['locataire_id']?.toString() == tenantId)
             .toList()
           ..sort(
-            (a, b) => (_date(b['created_at']) ?? DateTime(1900)).compareTo(
-              _date(a['created_at']) ?? DateTime(1900),
-            ),
+            (a, b) =>
+                (_date(b['date_paiement'] ?? b['created_at']) ?? DateTime(1900))
+                    .compareTo(
+                      _date(a['date_paiement'] ?? a['created_at']) ??
+                          DateTime(1900),
+                    ),
           );
     final dernierContratCloture = dernierContratClotureLocataire(
       tenantId,
@@ -6574,43 +6666,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           ..sort(
             (a, b) => '${b['date_limite']}'.compareTo('${a['date_limite']}'),
           );
-    final joursRetardMaximum = tenantDues.fold<int>(
-      0,
-      (maximum, due) => _nombre(due['montant_restant']) > 0
-          ? (_nombre(due['jours_retard']) > maximum
-                ? _nombre(due['jours_retard'])
-                : maximum)
-          : maximum,
-    );
-    final statutContratActuel = _statutContratLocataire(tenantId);
-    final statutProfilActuel = statutContratActuel == 'CONTRAT_ACTIF'
-        ? (_echeancesEnRetard.any(
-                (due) => due['locataire_id']?.toString() == tenantId,
-              )
-              ? 'RETARD'
-              : 'EN_REGLE')
-        : statutContratActuel;
-    final libelleStatutProfilActuel = switch (statutProfilActuel) {
-      'RETARD' =>
-        joursRetardMaximum > 0
-            ? '$joursRetardMaximum j de retard'
-            : 'En retard',
-      'CLOTURE' => 'Clôturé',
-      'CONTRAT_EXPIRE' || 'SANS_CONTRAT' => 'Sans contrat',
-      'CONTRAT_A_VENIR' => 'Contrat à venir',
-      _ => 'En règle',
-    };
-    final couleurStatutProfilActuel = switch (statutProfilActuel) {
-      'RETARD' =>
-        joursRetardMaximum >= 7
-            ? const Color(0xFFDC2626)
-            : const Color(0xFFD97706),
-      'CLOTURE' ||
-      'SANS_CONTRAT' ||
-      'CONTRAT_A_VENIR' => const Color(0xFF64748B),
-      'CONTRAT_EXPIRE' => const Color(0xFFDC2626),
-      _ => const Color(0xFF16A34A),
-    };
+    final situation = _situationLocataire(tenantId);
+    final joursRetardMaximum = situation.joursRetard;
+    final libelleStatutProfilActuel = situation.libelle;
+    final couleurStatutProfilActuel = situation.couleur;
     final tenantBills =
         _factures
             .where((row) => row['locataire_id']?.toString() == tenantId)
@@ -6826,8 +6885,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               )
               .toList()
             ..sort(
-              (a, b) => (_date(a['periode_debut']) ?? DateTime(1900)).compareTo(
-                _date(b['periode_debut']) ?? DateTime(1900),
+              (a, b) => (_date(b['periode_debut']) ?? DateTime(1900)).compareTo(
+                _date(a['periode_debut']) ?? DateTime(1900),
               ),
             );
       final chronologieContrats =
@@ -6851,8 +6910,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 'donnees': facture,
               },
           ]..sort((a, b) {
-            final ordreDate = (a['date'] as DateTime).compareTo(
-              b['date'] as DateTime,
+            final ordreDate = (b['date'] as DateTime).compareTo(
+              a['date'] as DateTime,
             );
             if (ordreDate != 0) return ordreDate;
             if (a['type'] == b['type']) return 0;
@@ -7923,7 +7982,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                             ),
                           ),
                           subtitle: Text(
-                            '${_jour(estFacture ? recu['date_paiement'] : recu['created_at'])} · ${recu['description'] ?? ''}'
+                            '${_jour(recu['date_paiement'] ?? recu['created_at'])} · ${recu['description'] ?? ''}'
                             '${estFacture && joursRetard > 0 ? ' · Payé avec $joursRetard j de retard' : ''}',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
@@ -8065,16 +8124,15 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       'Historique' => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          notificationsPanel(),
-          const Divider(height: 20),
           contractsPanel(),
           const Divider(height: 20),
           recusPanel(),
-          if (!_gestionnaire) ...[const Divider(height: 20), paymentsPanel()],
+          if (!_gestionnaire) paymentsPanel(),
+          const Divider(height: 20),
+          notificationsPanel(),
         ],
       ),
       'Contrats' => contractsPanel(),
-      'Notifications' => notificationsPanel(),
       'Échéances' => duePanel(),
       'Paiements' => paymentsPanel(),
       'Reçus' => recusPanel(),
@@ -8097,7 +8155,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                       facture['frequence_recurrence'] == 'CONTRAT',
                 )
                 .length,
-      'Notifications' => _notificationsProfilLocataire.length,
       'Paiements' => payments.length,
       'Reçus' => tenantRecus.length,
       'Factures et charges' => tenantBills.length,
@@ -8180,6 +8237,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                       _badgeStatutActionImmobilier(
                         derniereActionLocataire['statut']?.toString(),
                       ),
+                    _navigationProfilsLocataires(
+                      locataireId: tenantId,
+                      onSelection: _naviguerProfilLocataire,
+                    ),
                     boutonFermerProfil,
                   ],
                 ),
@@ -8221,6 +8282,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     ),
                   ),
                 if (_peutModifierDossiers) boutonModifierProfil,
+                _navigationProfilsLocataires(
+                  locataireId: tenantId,
+                  onSelection: _naviguerProfilLocataire,
+                ),
                 boutonFermerProfil,
               ],
             ),
@@ -8239,8 +8304,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               runSpacing: 12,
               children: [
                 SizedBox(
-                  width: 220,
+                  width: compact ? double.infinity : 300,
                   child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       CircleAvatar(
                         radius: 25,
@@ -8260,20 +8326,20 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    displayName,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      color: ink,
-                                      fontWeight: FontWeight.w800,
-                                    ),
+                                Text(
+                                  displayName,
+                                  softWrap: true,
+                                  style: const TextStyle(
+                                    color: ink,
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
                                   ),
                                 ),
-                                const SizedBox(width: 5),
                                 _badge(
                                   libelleStatutProfilActuel,
                                   couleurStatutProfilActuel,
@@ -8419,7 +8485,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               children: [
                 for (final tab in [
                   ('Historique', Icons.schedule),
-                  ('Notifications', Icons.notifications_outlined),
                   ('Contrats', Icons.description_outlined),
                   if (!_gestionnaire) ('Échéances', Icons.event_outlined),
                   if (!_gestionnaire) ('Paiements', Icons.payments_outlined),
@@ -8470,8 +8535,6 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 ? 'Reçus du locataire'
                 : _ongletProfilLocataire == 'Contrats'
                 ? 'Contrats'
-                : _ongletProfilLocataire == 'Notifications'
-                ? 'Notifications du locataire'
                 : 'Historique du locataire',
             sousTitre: '',
             action:
@@ -9873,6 +9936,37 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     _ => const Color(0xFF64748B),
   };
 
+  ({String statut, String libelle, Color couleur, int joursRetard})
+  _situationLocataire(String? tenantId) {
+    final jours = joursRetardLocataire(tenantId, _echeancesEnRetard);
+    final statutContrat = _statutContratLocataire(tenantId);
+    final statut = statutContrat == 'CONTRAT_ACTIF'
+        ? (jours > 0 ? 'RETARD' : 'EN_REGLE')
+        : statutContrat;
+    final libelle = switch (statut) {
+      'RETARD' => '$jours j de retard',
+      'CLOTURE' => 'Clôturé',
+      'CONTRAT_EXPIRE' || 'SANS_CONTRAT' => 'Sans contrat',
+      'CONTRAT_A_VENIR' => 'Contrat à venir',
+      _ => 'En règle',
+    };
+    final couleur = switch (statut) {
+      'RETARD' =>
+        jours >= 7 ? const Color(0xFFDC2626) : const Color(0xFFD97706),
+      'CLOTURE' ||
+      'SANS_CONTRAT' ||
+      'CONTRAT_A_VENIR' => const Color(0xFF64748B),
+      'CONTRAT_EXPIRE' => const Color(0xFFDC2626),
+      _ => const Color(0xFF16A34A),
+    };
+    return (
+      statut: statut,
+      libelle: libelle,
+      couleur: couleur,
+      joursRetard: jours,
+    );
+  }
+
   String _statutContratLocataire(String? tenantId) {
     if (tenantId == null || tenantId.isEmpty) return 'SANS_CONTRAT';
     final locataire = _chercher(
@@ -10284,7 +10378,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       );
     }
     events.sort(
-      (a, b) => (a.date ?? DateTime(1900)).compareTo(b.date ?? DateTime(1900)),
+      (a, b) => (b.date ?? DateTime(1900)).compareTo(a.date ?? DateTime(1900)),
     );
 
     try {
@@ -12100,6 +12194,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     required ValueChanged<T?> onChanged,
     Map<String, String> labels = const {},
   }) {
+    final nomComplet = label == 'Locataire';
     String title(T? item) {
       if (item == null)
         return label == 'Immeuble'
@@ -12125,6 +12220,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       child: DropdownButtonFormField<T>(
         initialValue: value,
         isExpanded: true,
+        isDense: !nomComplet,
+        itemHeight: nomComplet ? null : kMinInteractiveDimension,
         decoration: InputDecoration(
           labelText: label,
           border: const OutlineInputBorder(),
@@ -12134,7 +12231,13 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           for (final item in items)
             DropdownMenuItem<T>(
               value: item,
-              child: Text(title(item), overflow: TextOverflow.ellipsis),
+              child: Text(
+                title(item),
+                softWrap: nomComplet,
+                overflow: nomComplet
+                    ? TextOverflow.visible
+                    : TextOverflow.ellipsis,
+              ),
             ),
         ],
         onChanged: onChanged,
@@ -12728,8 +12831,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     dense: true,
                     title: Text(
                       transform?.call(item).key ?? item.key,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      softWrap: true,
                     ),
                     trailing: Text(
                       '${_montant(item.value)} FCFA',
@@ -15353,12 +15455,21 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   children: [
                     DropdownButtonFormField<String>(
                       initialValue: tenantId,
+                      isExpanded: true,
+                      isDense: false,
+                      itemHeight: null,
                       decoration: const InputDecoration(labelText: 'Locataire'),
                       items: [
                         for (final e in _locatairesActifs)
                           DropdownMenuItem(
                             value: e['id'].toString(),
-                            child: Text('${e['prenom']} ${e['nom']}'),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Text(
+                                '${e['prenom']} ${e['nom']}',
+                                softWrap: true,
+                              ),
+                            ),
                           ),
                       ],
                       onChanged: (v) => refresh(() {
@@ -16117,6 +16228,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     if (locataireInitial == null)
                       DropdownButtonFormField<String>(
                         initialValue: tenantId,
+                        isExpanded: true,
+                        isDense: false,
+                        itemHeight: null,
                         decoration: const InputDecoration(
                           labelText: 'Locataire',
                         ),
@@ -16124,7 +16238,15 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                           for (final e in _locatairesActifs)
                             DropdownMenuItem(
                               value: e['id'].toString(),
-                              child: Text('${e['prenom']} ${e['nom']}'),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 8,
+                                ),
+                                child: Text(
+                                  '${e['prenom']} ${e['nom']}',
+                                  softWrap: true,
+                                ),
+                              ),
                             ),
                         ],
                         onChanged: (v) => refresh(() {

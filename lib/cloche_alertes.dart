@@ -565,6 +565,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
     String? detail,
     required Future<void> Function() ouvrir,
     Color couleur = bleuNuit,
+    bool detailComplet = false,
   }) => ListTile(
     dense: true,
     visualDensity: VisualDensity.compact,
@@ -572,7 +573,14 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
     title: Text(titre, maxLines: 2, overflow: TextOverflow.ellipsis),
     subtitle: detail == null || detail.isEmpty
         ? null
-        : Text(detail, maxLines: 2, overflow: TextOverflow.ellipsis),
+        : Text(
+            detail,
+            maxLines: detailComplet ? null : 2,
+            softWrap: true,
+            overflow: detailComplet
+                ? TextOverflow.visible
+                : TextOverflow.ellipsis,
+          ),
     trailing: const Icon(Icons.chevron_right),
     onTap: () => unawaited(ouvrir()),
   );
@@ -697,6 +705,7 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
         for (final notification in _notificationsImmobilier)
           _ligneAlerte(
             icone: Icons.apartment_outlined,
+            detailComplet: true,
             titre: notification['titre']?.toString() ?? 'Rappel immobilier',
             detail:
                 '${notification['locataire_nom']} · '
@@ -726,9 +735,8 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
               id: action['type_notification'] == 'RETARD_PAIEMENT'
                   ? action['locataire_id'].toString()
                   : (action['action_id'] ?? action['id']).toString(),
-              marquerLue: () => Supa.marquerActionImmobilierNotifiee(
-                action['id'].toString(),
-              ),
+              marquerLue: () =>
+                  Supa.marquerActionImmobilierNotifiee(action['id'].toString()),
             ),
           ),
         for (final notification in codeBarres)

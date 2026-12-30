@@ -18,6 +18,7 @@ void main() {
             'articles': [
               {
                 'id': 'a',
+                'code_barres': '1234567890123',
                 'nom': 'Article test',
                 'prix_vente': 1000,
                 'photos': [],
@@ -56,6 +57,7 @@ void main() {
               'articles': [
                 {
                   'id': 'a',
+                  'code_barres': '1234567890123',
                   'nom': 'Article test',
                   'prix_vente': 1000,
                   'photos': [],

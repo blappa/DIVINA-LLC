@@ -1953,8 +1953,7 @@ class _StatistiquesPageState extends State<StatistiquesPage> {
                 children: [
                   Text(
                     locataire.nom,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    softWrap: true,
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   const SizedBox(height: 3),
@@ -3990,13 +3989,21 @@ class _HistoriqueMouvementsTresorierieState
     child: DropdownButtonFormField<String>(
       initialValue: value ?? '',
       isExpanded: true,
+      isDense: label != 'Locataire',
+      itemHeight: label == 'Locataire' ? null : kMinInteractiveDimension,
       decoration: InputDecoration(labelText: label, isDense: true),
       items: [
         const DropdownMenuItem(value: '', child: Text('Tous')),
         for (final (id, text) in options)
           DropdownMenuItem(
             value: id,
-            child: Text(text, overflow: TextOverflow.ellipsis),
+            child: Text(
+              text,
+              softWrap: label == 'Locataire',
+              overflow: label == 'Locataire'
+                  ? TextOverflow.visible
+                  : TextOverflow.ellipsis,
+            ),
           ),
       ],
       onChanged: (v) => onChanged(v == null || v.isEmpty ? null : v),
