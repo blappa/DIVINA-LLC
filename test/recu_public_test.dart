@@ -20,6 +20,18 @@ class _StockageTest extends GotrueAsyncStorage {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   var type = 'publicite';
+  var photos = <Map<String, String>>[
+    {'id': 'p1', 'url': 'https://example.invalid/p1.jpg'},
+    {'id': 'p2', 'url': 'https://example.invalid/p2.jpg'},
+  ];
+
+  setUp(() {
+    type = 'publicite';
+    photos = [
+      {'id': 'p1', 'url': 'https://example.invalid/p1.jpg'},
+      {'id': 'p2', 'url': 'https://example.invalid/p2.jpg'},
+    ];
+  });
 
   setUpAll(() async {
     FlutterSecureStorage.setMockInitialValues({});
@@ -54,10 +66,7 @@ void main() {
                 'prix_vente': 900,
                 'prix_initial': 1000,
                 'remise_pourcentage': 10,
-                'photos': [
-                  {'id': 'p1', 'url': 'https://example.invalid/p1.jpg'},
-                  {'id': 'p2', 'url': 'https://example.invalid/p2.jpg'},
-                ],
+                'photos': photos,
               },
             ],
             'plus': false,
@@ -121,5 +130,30 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('garde le catalogue utilisable quand un article est sans photo', (
+    tester,
+  ) async {
+    photos = [];
+    await afficher(tester);
+
+    expect(find.text('Robe'), findsWidgets);
+    expect(find.text('Aucune photo disponible'), findsOneWidget);
+    expect(find.text('900 FCFA'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ignore les photos manquantes sans invalider le catalogue', (
+    tester,
+  ) async {
+    photos = [
+      {'id': 'sans-url', 'url': ''},
+      {'id': 'p1', 'url': 'https://example.invalid/p1.jpg'},
+    ];
+    await afficher(tester);
+
+    expect(find.text('Robe'), findsWidgets);
+    expect(tester.takeException(), isNull);
   });
 }

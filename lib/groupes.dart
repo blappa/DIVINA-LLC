@@ -20,6 +20,7 @@ class _GroupesPageState extends State<GroupesPage> {
   final _label = TextEditingController();
   final _description = TextEditingController();
   String? _groupeSelectionneId;
+  bool _detailsOuvertsMobile = false;
   String _filtre = 'Tous';
   String _termeRecherche = '';
   bool _edition = false;
@@ -338,6 +339,7 @@ class _GroupesPageState extends State<GroupesPage> {
           borderRadius: BorderRadius.circular(12),
           onTap: () => setState(() {
             _groupeSelectionneId = groupe['id'].toString();
+            _detailsOuvertsMobile = true;
             _edition = false;
             _copierDansEdition(groupe);
           }),
@@ -522,7 +524,7 @@ class _GroupesPageState extends State<GroupesPage> {
     ),
   );
 
-  Widget _panneauDetails() {
+  Widget _panneauDetails({bool avecFermeture = false}) {
     final groupe = _groupeSelectionne;
     if (groupe == null) {
       return Container(
@@ -604,6 +606,15 @@ class _GroupesPageState extends State<GroupesPage> {
                   ],
                 ),
               ),
+              if (avecFermeture)
+                IconButton(
+                  tooltip: 'Fermer le groupe',
+                  onPressed: () => setState(() {
+                    _detailsOuvertsMobile = false;
+                    _edition = false;
+                  }),
+                  icon: const Icon(Icons.close),
+                ),
             ],
           ),
           const SizedBox(height: 18),
@@ -849,14 +860,9 @@ class _GroupesPageState extends State<GroupesPage> {
                           ],
                         ),
                       )
-                    : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          _panneauListe(large: false),
-                          const SizedBox(height: 18),
-                          _panneauDetails(),
-                        ],
-                      );
+                    : _detailsOuvertsMobile && _groupeSelectionne != null
+                    ? _panneauDetails(avecFermeture: true)
+                    : _panneauListe(large: false);
                 return SingleChildScrollView(
                   child: Center(
                     child: ConstrainedBox(

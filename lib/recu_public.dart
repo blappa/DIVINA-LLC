@@ -88,22 +88,25 @@ class _Article {
         remise is! num ||
         remise < 0 ||
         remise > 100 ||
-        donneesPhotos is! List ||
-        donneesPhotos.isEmpty) {
+        (donneesPhotos != null && donneesPhotos is! List)) {
       throw const FormatException('Article public invalide.');
     }
     final photos = <_Photo>[];
-    for (final valeur in donneesPhotos) {
-      if (valeur is! Map ||
-          valeur['id'] is! String ||
-          valeur['url'] is! String) {
-        throw const FormatException('Photo publique invalide.');
+    if (donneesPhotos is List) {
+      for (final valeur in donneesPhotos) {
+        if (valeur is! Map ||
+            valeur['id'] is! String ||
+            (valeur['id'] as String).trim().isEmpty ||
+            valeur['url'] is! String) {
+          continue;
+        }
+        final urlTexte = (valeur['url'] as String).trim();
+        final url = Uri.tryParse(urlTexte);
+        if (url == null || !url.hasAuthority || url.scheme != 'https') {
+          continue;
+        }
+        photos.add(_Photo((valeur['id'] as String).trim(), urlTexte));
       }
-      final url = Uri.tryParse(valeur['url'] as String);
-      if (url == null || !url.hasAuthority || url.scheme != 'https') {
-        throw const FormatException('Adresse de photo invalide.');
-      }
-      photos.add(_Photo(valeur['id'] as String, valeur['url'] as String));
     }
     return _Article(
       id: id,
@@ -1460,8 +1463,13 @@ class _CarteVitrineState extends State<_CarteVitrine> {
   @override
   Widget build(BuildContext context) {
     final article = widget.article;
-    final courante = _courante.clamp(0, article.photos.length - 1);
-    final ligne = widget.selection[article.photos[courante].id];
+    final sansPhoto = article.photos.isEmpty;
+    final courante = sansPhoto
+        ? 0
+        : _courante.clamp(0, article.photos.length - 1);
+    final ligne = sansPhoto
+        ? null
+        : widget.selection[article.photos[courante].id];
     final choisies = article.photos
         .where((photo) => widget.selection.containsKey(photo.id))
         .length;
@@ -1479,70 +1487,88 @@ class _CarteVitrineState extends State<_CarteVitrine> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Expanded(
-            child: Stack(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: ScrollConfiguration(
-                    behavior: const MaterialScrollBehavior().copyWith(
-                      dragDevices: PointerDeviceKind.values.toSet(),
+            child: sansPhoto
+                ? Container(
+                    color: const Color(0xFFF5F1F4),
+                    alignment: Alignment.center,
+                    child: const Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.image_not_supported_outlined, size: 42),
+                        SizedBox(height: 8),
+                        Text('Aucune photo disponible'),
+                      ],
                     ),
-                    child: PageView.builder(
-                      controller: _pages,
-                      itemCount: article.photos.length,
-                      onPageChanged: (page) => setState(() => _courante = page),
-                      itemBuilder: _photo,
-                    ),
-                  ),
-                ),
-                if (article.remise > 0)
-                  Positioned(
-                    right: 8,
-                    top: 12,
-                    child: _BadgePromotion(
-                      texte: '-${article.remise.toStringAsFixed(0)}%',
-                    ),
-                  ),
-                if (courante > 0)
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: IconButton(
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.transparent,
-                        padding: EdgeInsets.zero,
-                        minimumSize: const Size(32, 32),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  )
+                : Stack(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: ScrollConfiguration(
+                          behavior: const MaterialScrollBehavior().copyWith(
+                            dragDevices: PointerDeviceKind.values.toSet(),
+                          ),
+                          child: PageView.builder(
+                            controller: _pages,
+                            itemCount: article.photos.length,
+                            onPageChanged: (page) =>
+                                setState(() => _courante = page),
+                            itemBuilder: _photo,
+                          ),
+                        ),
                       ),
-                      tooltip: 'Photo précédente',
-                      onPressed: () => _aller(courante - 1),
-                      icon: const Icon(
-                        Icons.chevron_left,
-                        color: Colors.white,
-                        shadows: [Shadow(color: Colors.black, blurRadius: 5)],
-                      ),
-                    ),
+                      if (article.remise > 0)
+                        Positioned(
+                          right: 8,
+                          top: 12,
+                          child: _BadgePromotion(
+                            texte: '-${article.remise.toStringAsFixed(0)}%',
+                          ),
+                        ),
+                      if (courante > 0)
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: IconButton(
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.transparent,
+                              padding: EdgeInsets.zero,
+                              minimumSize: const Size(32, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            tooltip: 'Photo précédente',
+                            onPressed: () => _aller(courante - 1),
+                            icon: const Icon(
+                              Icons.chevron_left,
+                              color: Colors.white,
+                              shadows: [
+                                Shadow(color: Colors.black, blurRadius: 5),
+                              ],
+                            ),
+                          ),
+                        ),
+                      if (courante < article.photos.length - 1)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: IconButton(
+                            style: IconButton.styleFrom(
+                              backgroundColor: Colors.transparent,
+                              padding: EdgeInsets.zero,
+                              minimumSize: const Size(32, 32),
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            tooltip: 'Photo suivante',
+                            onPressed: () => _aller(courante + 1),
+                            icon: const Icon(
+                              Icons.chevron_right,
+                              color: Colors.white,
+                              shadows: [
+                                Shadow(color: Colors.black, blurRadius: 5),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
-                if (courante < article.photos.length - 1)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: IconButton(
-                      style: IconButton.styleFrom(
-                        backgroundColor: Colors.transparent,
-                        padding: EdgeInsets.zero,
-                        minimumSize: const Size(32, 32),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      tooltip: 'Photo suivante',
-                      onPressed: () => _aller(courante + 1),
-                      icon: const Icon(
-                        Icons.chevron_right,
-                        color: Colors.white,
-                        shadows: [Shadow(color: Colors.black, blurRadius: 5)],
-                      ),
-                    ),
-                  ),
-              ],
-            ),
           ),
           Padding(
             padding: const EdgeInsets.all(10),
@@ -1575,11 +1601,12 @@ class _CarteVitrineState extends State<_CarteVitrine> {
                       ),
                   ],
                 ),
-                Text(
-                  'Style ${courante + 1}/${article.photos.length}'
-                  '${choisies > 0 ? ' · $choisies choisi(s)' : ''}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+                if (!sansPhoto)
+                  Text(
+                    'Style ${courante + 1}/${article.photos.length}'
+                    '${choisies > 0 ? ' · $choisies choisi(s)' : ''}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
                 if (ligne != null)
                   Wrap(
                     crossAxisAlignment: WrapCrossAlignment.center,
@@ -1688,6 +1715,7 @@ class _BanniereState extends State<_Banniere> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.articles.isEmpty) return const SizedBox.shrink();
     final promos = widget.articles.where((a) => a.remise > 0).toList();
     final vedettes = (promos.isEmpty ? widget.articles : promos)
         .take(6)
@@ -1729,7 +1757,9 @@ class _BanniereState extends State<_Banniere> {
               child: Stack(
                 fit: StackFit.expand,
                 children: [
-                  _image(article.photos.first.url),
+                  _image(
+                    article.photos.isEmpty ? null : article.photos.first.url,
+                  ),
                   const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(

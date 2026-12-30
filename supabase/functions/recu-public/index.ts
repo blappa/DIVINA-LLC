@@ -101,8 +101,13 @@ deno.serve(async (request) => {
   if (secretKeys) {
     try {
       const secrets = object(JSON.parse(secretKeys));
-      const selected = secrets?.default ?? secrets?.service_role;
-      if (typeof selected === "string" && selected) key = selected;
+      const serviceRoleKey = secrets?.service_role;
+      const defaultKey = secrets?.default;
+      if (typeof serviceRoleKey === "string" && serviceRoleKey) {
+        key = serviceRoleKey;
+      } else if (!key && typeof defaultKey === "string" && defaultKey) {
+        key = defaultKey;
+      }
     } catch {
       console.error("Configuration des clés Supabase invalide");
       return response(500, { error: "Configuration serveur invalide." });
@@ -115,17 +120,26 @@ deno.serve(async (request) => {
   const client = createClient(url, key, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
-  const { data: jetonRecu, error: erreurLienRecu } = await client.rpc(
-    "resoudre_lien_public_court",
-    { p_type_lien: "recu", p_code: input.jeton },
-  );
-  if (erreurLienRecu || typeof jetonRecu !== "string" ||
-      !/^[0-9a-f]{64}$/.test(jetonRecu)) {
-    if (erreurLienRecu?.code === "P0002") {
-      return response(404, { error: "Lien indisponible." });
+  let jetonRecu: string;
+  if (/^[0-9a-f]{64}$/.test(input.jeton)) {
+    jetonRecu = input.jeton;
+  } else {
+    const { data, error } = await client.rpc(
+      "resoudre_lien_public_court",
+      { p_type_lien: "recu", p_code: input.jeton },
+    );
+    if (error || typeof data !== "string" || !/^[0-9a-f]{64}$/.test(data)) {
+      if (error?.code === "P0002") {
+        return response(404, { error: "Lien indisponible." });
+      }
+      console.error(
+        "Resolution du lien de recu impossible",
+        error?.code,
+        error?.message,
+      );
+      return response(400, { error: "Lien invalide." });
     }
-    console.error("Resolution du lien de recu impossible", erreurLienRecu?.code);
-    return response(400, { error: "Lien invalide." });
+    jetonRecu = data;
   }
   let jetonCommission: string | null = null;
   if (input.jeton_acces_affiliation !== undefined) {
@@ -133,15 +147,19 @@ deno.serve(async (request) => {
         !/^(?:[0-9a-f]{64}|[A-Za-z0-9]{8})$/.test(input.jeton_acces_affiliation)) {
       return response(400, { error: "Acces affilie invalide." });
     }
-    const { data: cibleCommission, error: erreurCommission } = await client.rpc(
-      "resoudre_lien_public_court",
-      { p_type_lien: "commission", p_code: input.jeton_acces_affiliation },
-    );
-    if (erreurCommission || typeof cibleCommission !== "string" ||
-        !/^[0-9a-f]{64}$/.test(cibleCommission)) {
-      return response(404, { error: "Acces affilie indisponible." });
+    if (/^[0-9a-f]{64}$/.test(input.jeton_acces_affiliation)) {
+      jetonCommission = input.jeton_acces_affiliation;
+    } else {
+      const { data: cibleCommission, error: erreurCommission } = await client.rpc(
+        "resoudre_lien_public_court",
+        { p_type_lien: "commission", p_code: input.jeton_acces_affiliation },
+      );
+      if (erreurCommission || typeof cibleCommission !== "string" ||
+          !/^[0-9a-f]{64}$/.test(cibleCommission)) {
+        return response(404, { error: "Acces affilie indisponible." });
+      }
+      jetonCommission = cibleCommission;
     }
-    jetonCommission = cibleCommission;
   }
 
   if (input.action === "envoyer") {
@@ -223,7 +241,7 @@ deno.serve(async (request) => {
   const lignes = recu.lignes.map(object);
   const articles = result.articles.map(object);
   if (lignes.some((ligne) => !ligne) || articles.some((article) => !article) ||
-      articles.some((article) => !Array.isArray(article?.photos))) {
+      articles.some((article) => article?.photos != null && !Array.isArray(article.photos))) {
     return response(500, { error: "Données des articles invalides." });
   }
   const articleIds = articles.map((article) => String(article!.id));
@@ -246,12 +264,14 @@ deno.serve(async (request) => {
   for (const article of articles) {
     article!.code_barres = codesParArticle.get(String(article!.id));
   }
-  const photos = articles.flatMap((article) => (article!.photos as unknown[]).map(object));
+  const photos = articles.flatMap((article) =>
+    (Array.isArray(article!.photos) ? article!.photos as unknown[] : []).map(object)
+  );
   if (photos.some((photo) => !photo)) {
     return response(500, { error: "Données des photos invalides." });
   }
   const chemins = new Set<string>();
-  const cheminsArticles = new Set<string>();
+  const cheminsHistoriques = new Set<string>();
   let photosHistoriquesIndisponibles = 0;
   for (const ligne of lignes) {
     const valeur = ligne!.image_produit_url;
@@ -270,9 +290,9 @@ deno.serve(async (request) => {
     }
     chemins.add(chemin);
   }
-  for (const photo of photos) {
-    if (typeof photo!.chemin === "string" && photo!.chemin) {
-      cheminsArticles.add(photo!.chemin);
+  for (const ligne of lignes) {
+    if (typeof ligne!.image_produit_url === "string" && ligne!.image_produit_url) {
+      cheminsHistoriques.add(ligne!.image_produit_url);
     }
   }
   if (chemins.size > 1000) {
@@ -284,18 +304,14 @@ deno.serve(async (request) => {
     const cheminsDemandes = [...chemins];
     const { data: signed, error: signedError } = await client.storage
       .from("divina-images").createSignedUrls(cheminsDemandes, 300);
-    if (signedError || !signed || signed.length !== chemins.size) {
-      console.error("Échec de signature des photos");
-      return response(502, { error: "Impossible de charger les photos." });
+    if (signedError || !signed || signed.length !== cheminsDemandes.length) {
+      console.warn("Certaines photos publiques ne peuvent pas être signées");
     }
-    for (let i = 0; i < signed.length; i++) {
-      const item = signed[i];
+    for (let i = 0; i < cheminsDemandes.length; i++) {
+      const item = signed?.[i];
       const chemin = cheminsDemandes[i];
-      if (!item.signedUrl || item.error) {
-        if (cheminsArticles.has(chemin)) {
-          return response(502, { error: "Impossible de charger les photos." });
-        }
-        photosHistoriquesIndisponibles++;
+      if (!item?.signedUrl || item.error) {
+        if (cheminsHistoriques.has(chemin)) photosHistoriquesIndisponibles++;
       } else {
         urls.set(chemin, item.signedUrl);
       }

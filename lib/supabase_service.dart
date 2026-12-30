@@ -4934,6 +4934,12 @@ class Supa {
   }
 
   static Future<List<Map<String, dynamic>>>
+  getAlertesRetardsImmobilier() async {
+    final result = await client.rpc('lister_alertes_retards_immobilier');
+    return List<Map<String, dynamic>>.from(result as List);
+  }
+
+  static Future<List<Map<String, dynamic>>>
   getImmobilierGestionnairesAccessibles() async {
     final result = await client.rpc('immobilier_gestionnaires_accessibles');
     return List<Map<String, dynamic>>.from(result as List);
@@ -6107,6 +6113,23 @@ class Supa {
         null) {
       return;
     }
+    final echeanceId = valeurs['echeance_id']?.toString();
+    if (echeanceId != null && echeanceId.isNotEmpty) {
+      await client.rpc(
+        'creer_facture_echeance_immobiliere',
+        params: {
+          'p_echeance_id': echeanceId,
+          'p_libelle': valeurs['libelle'],
+          'p_document_path': valeurs['document_path'],
+          'p_justificatif_path': justificatifPath,
+          'p_montant_recu': montantRecu,
+          'p_date_paiement': datePaiement?.toIso8601String().split('T').first,
+          'p_mode_paiement': modePaiement,
+          'p_observations': observations,
+        },
+      );
+      return;
+    }
     await client.rpc(
       valeurs['type_contrat'] == true
           ? 'creer_facture_type_contrat_immobiliere'
@@ -6127,6 +6150,27 @@ class Supa {
         'p_date_paiement': datePaiement?.toIso8601String().split('T').first,
         'p_mode_paiement': modePaiement,
         'p_observations': observations,
+      },
+    );
+  }
+
+  static Future<void> modifierFactureImmobiliere({
+    required String factureId,
+    required String libelle,
+    required int montant,
+    required DateTime dateLimite,
+    DateTime? periodeDebut,
+    DateTime? periodeFin,
+  }) async {
+    await client.rpc(
+      'modifier_facture_immobiliere',
+      params: {
+        'p_facture_id': factureId,
+        'p_libelle': libelle.trim(),
+        'p_montant': montant,
+        'p_date_limite': dateLimite.toIso8601String().split('T').first,
+        'p_periode_debut': periodeDebut?.toIso8601String().split('T').first,
+        'p_periode_fin': periodeFin?.toIso8601String().split('T').first,
       },
     );
   }
