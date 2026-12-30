@@ -8141,7 +8141,10 @@ class _ReceptionCommandePageState extends State<ReceptionCommandePage>
 
   Future<void> _partagerLien() async {
     try {
-      final lien = lienPartage(TypeLienPartage.bonFournisseur, commandeId);
+      final lien = lienPartage(
+        TypeLienPartage.bonFournisseur,
+        await Supa.lienPartageCourt('bon-fournisseur', commandeId),
+      );
       await SharePlus.instance.share(
         ShareParams(
           title: 'Bon de commande ${_commande['reference']}',

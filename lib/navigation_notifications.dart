@@ -204,7 +204,17 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           (!type.startsWith('immobilier') && !droits.commerce)) {
         return;
       }
-      final id = donnees['id'] as String;
+      var id = donnees['id'] as String;
+      final typePartage = switch (type) {
+        'commande_partagee' => 'commande',
+        'depense_partagee' => 'depense',
+        'simulation_partagee' => 'simulation',
+        'bonFournisseur_partagee' => 'bon-fournisseur',
+        _ => null,
+      };
+      if (typePartage != null) {
+        id = await Supa.resoudreLienPartageCourt(typePartage, id);
+      }
       Widget destination;
       if (type == 'simulation_partagee') {
         if (widget.role != 'PROPRIETAIRE') {
@@ -302,6 +312,12 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           proprietaireInitialId: donnees['proprietaire_id']?.toString(),
           annonceInitialeId: id,
           categorieAnnonceInitiale: donnees['categorie']?.toString(),
+        );
+      } else if (type == 'immobilier_recu') {
+        destination = ImmobilierPage(
+          role: widget.role,
+          section: 'Tableau de bord immobilier',
+          recuInitialId: id,
         );
       } else if (type == 'immobilier_action') {
         if (widget.role != 'PROPRIETAIRE' &&

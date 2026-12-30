@@ -769,9 +769,38 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Votre reçu', style: Theme.of(context).textTheme.titleLarge),
+            Text(
+              'Votre commande précédente',
+              style: Theme.of(
+                context,
+              ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+            ),
             const SizedBox(height: 8),
-            Text('Commande ${recu['reference']} · ${_statut(recu['statut'])}'),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 10,
+              runSpacing: 6,
+              children: [
+                Text('Commande ${recu['reference']}'),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFF0D9),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: const Text(
+                    'En cours de préparation',
+                    style: TextStyle(
+                      color: Color(0xFF8A4B08),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
             Text('Date : ${recu['cree_le']}'),
             if ((recu['photos_historiques_indisponibles'] as int? ?? 0) > 0)
               const Text('Certaines photos historiques sont indisponibles.'),
@@ -796,7 +825,7 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
             const Divider(),
             Text('Livraison : ${recu['frais_livraison']} FCFA'),
             Text(
-              'Total : ${recu['total_reel_encaisse']} FCFA',
+              'Total estimatif : ${recu['total_reel_encaisse']} FCFA',
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
             ),
             Wrap(
@@ -903,11 +932,126 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
     );
   }
 
-  Widget _resume() {
-    final total = _selection.values.fold<int>(
-      0,
-      (somme, ligne) => somme + ligne.article.prix * ligne.quantite,
+  int get _totalSelection => _selection.values.fold<int>(
+    0,
+    (somme, ligne) => somme + ligne.article.prix * ligne.quantite,
+  );
+
+  Future<void> _ouvrirPanierDetails() async {
+    if (_selection.isEmpty && _envoiEnAttente == null) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(18, 8, 18, 20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 680),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Mon panier',
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
+                const SizedBox(height: 8),
+                for (final ligne in _selection.values)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(ligne.article.nom),
+                    subtitle: Text(
+                      '${ligne.quantite} article(s) · ${ligne.article.prix} FCFA',
+                    ),
+                    trailing: Text(
+                      '${ligne.article.prix * ligne.quantite} FCFA',
+                    ),
+                  ),
+                const Divider(),
+                Text(
+                  'Total estimatif : $_totalSelection FCFA',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: _accent),
+                  onPressed: _operation || _selection.isEmpty
+                      ? null
+                      : () {
+                          Navigator.pop(context);
+                          unawaited(_envoyer());
+                        },
+                  icon: const Icon(Icons.send_outlined),
+                  label: const Text('Soumettre ma commande'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
+  }
+
+  Widget _panierSelectionne() => Card(
+    color: const Color(0xFFFFF1F4),
+    child: Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.shopping_bag_outlined, color: _accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Votre panier',
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    color: _accent,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              Text('${_selection.length} article(s)'),
+            ],
+          ),
+          for (final ligne in _selection.values)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(ligne.article.nom),
+              subtitle: Text('${ligne.quantite} × ${ligne.article.prix} FCFA'),
+              trailing: IconButton(
+                tooltip: 'Retirer du panier',
+                onPressed: _operation
+                    ? null
+                    : () => setState(() {
+                        _selection.remove(ligne.photo.id);
+                      }),
+                icon: const Icon(Icons.close),
+              ),
+            ),
+          const Divider(),
+          Text(
+            'Total estimatif : $_totalSelection FCFA',
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 17),
+          ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: _accent),
+            onPressed: _operation ? null : _envoyer,
+            icon: const Icon(Icons.send_outlined),
+            label: const Text('Soumettre ma commande'),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget? _resume() {
+    if (_selection.isEmpty && _envoiEnAttente == null) return null;
     return Material(
       elevation: 8,
       color: Colors.white,
@@ -916,11 +1060,19 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Row(
             children: [
+              IconButton(
+                tooltip: 'Ouvrir le panier',
+                onPressed: _ouvrirPanierDetails,
+                icon: Badge(
+                  label: Text('${_selection.length}'),
+                  child: const Icon(Icons.shopping_cart_outlined),
+                ),
+              ),
               Expanded(
                 child: Text(
                   _envoiEnAttente != null
                       ? 'Envoi en attente de confirmation'
-                      : 'Articles sélectionnés (${_selection.length}) · $total FCFA',
+                      : 'Total estimatif : $_totalSelection FCFA',
                   maxLines: 2,
                 ),
               ),
@@ -932,7 +1084,7 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
                     ? null
                     : _envoyer,
                 child: Text(
-                  _envoiEnAttente == null ? 'Envoyer ma commande' : 'Réessayer',
+                  _envoiEnAttente == null ? 'Commander' : 'Réessayer',
                 ),
               ),
             ],
@@ -942,7 +1094,6 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
     );
   }
 
-  /// En-tête personnalisé pour le client d'un reçu.
   Widget _enTete() {
     final publicite = _recu?['type'] == 'publicite';
     final nom = _client?['nom']?.toString() ?? '';
@@ -1061,6 +1212,17 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
         backgroundColor: _accent,
         foregroundColor: Colors.white,
         title: const Text('DIVINA LLC · Beauty & Lingerie'),
+        actions: [
+          IconButton(
+            tooltip: 'Ouvrir le panier',
+            onPressed: _ouvrirPanierDetails,
+            icon: Badge(
+              isLabelVisible: _selection.isNotEmpty,
+              label: Text('${_selection.length}'),
+              child: const Icon(Icons.shopping_cart_outlined),
+            ),
+          ),
+        ],
       ),
       bottomNavigationBar: _recu == null ? null : _resume(),
       body: erreurInitiale
@@ -1108,8 +1270,47 @@ class _RecuPublicPageState extends State<RecuPublicPage> {
                             ),
                           ),
                         // Le reçu reste au-dessus du catalogue sur tout écran.
-                        if (!publiciteManuelle) _recuWidget(),
-                        _vitrine(),
+                        LayoutBuilder(
+                          builder: (context, contraintes) {
+                            if (publiciteManuelle) return _vitrine();
+                            if (contraintes.maxWidth >= 900) {
+                              return Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  SizedBox(
+                                    width: contraintes.maxWidth * .40,
+                                    child: _recuWidget(),
+                                  ),
+                                  const SizedBox(width: 16),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        _vitrine(),
+                                        if (_selection.isNotEmpty) ...[
+                                          const SizedBox(height: 14),
+                                          _panierSelectionne(),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              );
+                            }
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _recuWidget(),
+                                _vitrine(),
+                                if (_selection.isNotEmpty) ...[
+                                  const SizedBox(height: 14),
+                                  _panierSelectionne(),
+                                ],
+                              ],
+                            );
+                          },
+                        ),
                         const SizedBox(height: 16),
                         const Text(
                           'DIVINA LLC · Beauty & Lingerie',

@@ -1909,12 +1909,6 @@ class _CartePubliciteState extends State<_CartePublicite> {
                           ),
                         ),
                     ],
-                    if (widget.archivee && _peutSupprimer == false)
-                      const MenuItemButton(
-                        leadingIcon: Icon(Icons.lock_outline),
-                        onPressed: null,
-                        child: Text('Commande payée et confirmée'),
-                      ),
                     if (widget.archivee &&
                         _peutSupprimer == true &&
                         (widget.userRole == 'PROPRIETAIRE' ||

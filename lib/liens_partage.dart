@@ -6,7 +6,12 @@ final _identifiantUuid = RegExp(
 );
 
 final _jetonRecu = RegExp(r'^[0-9a-f]{64}$');
+final _codeLienPublic = RegExp(r'^[A-Za-z0-9]{8}$');
+bool _identifiantPartageValide(String value) =>
+    _identifiantUuid.hasMatch(value) || _codeLienPublic.hasMatch(value);
 final _codeAffiliation = RegExp(r'^[A-F0-9]{10}$');
+bool _identifiantLienPublicValide(String value) =>
+    _jetonRecu.hasMatch(value) || _codeLienPublic.hasMatch(value);
 
 Uri lienTelechargementApplication() =>
     Uri.https(_hotePartage, '/download.html');
@@ -20,7 +25,7 @@ bool estLienPublicPartage(Uri uri) =>
     lireLienPartage(uri) != null;
 
 Uri lienRecuPublic(String jeton, {String? codeAffiliation}) {
-  if (!_jetonRecu.hasMatch(jeton)) {
+  if (!_identifiantLienPublicValide(jeton)) {
     throw const FormatException('Lien de reçu invalide.');
   }
   if (codeAffiliation != null && !_codeAffiliation.hasMatch(codeAffiliation)) {
@@ -34,21 +39,21 @@ Uri lienRecuPublic(String jeton, {String? codeAffiliation}) {
 }
 
 Uri lienInvitationAffiliation(String jeton) {
-  if (!_jetonRecu.hasMatch(jeton)) {
+  if (!_identifiantLienPublicValide(jeton)) {
     throw const FormatException('Invitation d’affiliation invalide.');
   }
   return Uri.https(_hotePartage, '/affiliation/$jeton');
 }
 
 Uri lienCommissionAffiliation(String jeton) {
-  if (!_jetonRecu.hasMatch(jeton)) {
+  if (!_identifiantLienPublicValide(jeton)) {
     throw const FormatException('Lien de commission invalide.');
   }
   return Uri.https(_hotePartage, '/commission/$jeton');
 }
 
 Uri lienBoutiqueAffilie(String jeton) {
-  if (!_jetonRecu.hasMatch(jeton)) {
+  if (!_identifiantLienPublicValide(jeton)) {
     throw const FormatException('Lien public affilié invalide.');
   }
   return Uri.https(_hotePartage, '/boutique-affilie/$jeton');
@@ -69,7 +74,7 @@ String? _lireJetonAffiliation(Uri uri, String chemin) {
   }
   final segments = uri.pathSegments;
   if (segments.length != 2 || segments.first != chemin) return null;
-  return _jetonRecu.hasMatch(segments.last) ? segments.last : null;
+  return _identifiantLienPublicValide(segments.last) ? segments.last : null;
 }
 
 String? lireCodeAffiliation(Uri uri) {
@@ -78,7 +83,8 @@ String? lireCodeAffiliation(Uri uri) {
 }
 
 Uri lienCatalogueEditeurPublic(String partageId) {
-  if (!_identifiantUuid.hasMatch(partageId)) {
+  if (!_identifiantUuid.hasMatch(partageId) &&
+      !_codeLienPublic.hasMatch(partageId)) {
     throw const FormatException('Lien de catalogue invalide.');
   }
   return Uri.https(_hotePartage, '/catalogue-edit/$partageId');
@@ -90,7 +96,10 @@ String? lireIdentifiantCatalogueEditeurPublic(Uri uri) {
   }
   final segments = uri.pathSegments;
   if (segments.length != 2 || segments.first != 'catalogue-edit') return null;
-  return _identifiantUuid.hasMatch(segments.last) ? segments.last : null;
+  return _identifiantUuid.hasMatch(segments.last) ||
+          _codeLienPublic.hasMatch(segments.last)
+      ? segments.last
+      : null;
 }
 
 String? lireJetonRecuPublic(Uri uri) {
@@ -99,7 +108,7 @@ String? lireJetonRecuPublic(Uri uri) {
   }
   final segments = uri.pathSegments;
   if (segments.length != 2 || segments.first != 'recu') return null;
-  return _jetonRecu.hasMatch(segments.last) ? segments.last : null;
+  return _identifiantLienPublicValide(segments.last) ? segments.last : null;
 }
 
 enum TypeLienPartage { commande, depense, simulation, bonFournisseur }
@@ -110,7 +119,7 @@ String _cheminPartage(TypeLienPartage type) => switch (type) {
 };
 
 Uri lienPartage(TypeLienPartage type, String id) {
-  if (!_identifiantUuid.hasMatch(id)) {
+  if (!_identifiantPartageValide(id)) {
     throw const FormatException('Identifiant de partage invalide.');
   }
   return Uri.https(_hotePartage, '/${_cheminPartage(type)}/$id');
@@ -121,7 +130,7 @@ Uri lienPartage(TypeLienPartage type, String id) {
     return null;
   }
   final segments = uri.pathSegments;
-  if (segments.length != 2 || !_identifiantUuid.hasMatch(segments.last)) {
+  if (segments.length != 2 || !_identifiantPartageValide(segments.last)) {
     return null;
   }
   final type = switch (segments.first) {

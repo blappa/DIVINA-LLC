@@ -1129,7 +1129,10 @@ class _SimulationObjectifPageState extends State<SimulationObjectifPage> {
       await SharePlus.instance.share(
         ShareParams(
           title: 'Rapport de simulation',
-          text: lienPartage(TypeLienPartage.simulation, id).toString(),
+          text: lienPartage(
+            TypeLienPartage.simulation,
+            await Supa.lienPartageCourt('simulation', id),
+          ).toString(),
         ),
       );
     } catch (error) {

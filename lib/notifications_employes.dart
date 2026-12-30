@@ -197,16 +197,23 @@ Future<void> verifierNotificationsTelephone() async {
     }
     for (final action in await Supa.getNotificationsActionsImmobilier()) {
       final id = action['id'].toString();
-      if (!await PushService.estCouvert(id, 'immobilier_action')) {
+      final retard = action['type_notification'] == 'RETARD_PAIEMENT';
+      final type = retard
+          ? 'immobilier_locataire'
+          : action['type_notification'] == 'RECU' ||
+                action['titre'] == 'Reçu à valider'
+          ? 'immobilier_recu'
+          : 'immobilier_action';
+      final idDestination = retard
+          ? action['locataire_id']?.toString() ?? ''
+          : action['action_id'].toString();
+      if (!await PushService.estCouvert(id, type)) {
         await NotificationService.afficher(
           id: id.hashCode,
           tag: 'immobilier-action-$id',
           titre: action['titre']?.toString() ?? 'Action immobilière',
           message: action['message']?.toString() ?? '',
-          payload: jsonEncode({
-            'type': 'immobilier_action',
-            'id': action['action_id'],
-          }),
+          payload: jsonEncode({'type': type, 'id': idDestination}),
         );
         await Supa.marquerActionImmobilierNotifiee(id);
       }

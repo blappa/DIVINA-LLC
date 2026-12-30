@@ -91,7 +91,7 @@ deno.serve(async (request) => {
     return response(400, { error: "Requête invalide ou trop volumineuse." });
   }
   if (!input || typeof input.jeton !== "string" ||
-      !/^[0-9a-f]{64}$/.test(input.jeton)) {
+      !/^(?:[0-9a-f]{64}|[A-Za-z0-9]{8})$/.test(input.jeton)) {
     return response(400, { error: "Lien invalide." });
   }
 
@@ -115,6 +115,34 @@ deno.serve(async (request) => {
   const client = createClient(url, key, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
+  const { data: jetonRecu, error: erreurLienRecu } = await client.rpc(
+    "resoudre_lien_public_court",
+    { p_type_lien: "recu", p_code: input.jeton },
+  );
+  if (erreurLienRecu || typeof jetonRecu !== "string" ||
+      !/^[0-9a-f]{64}$/.test(jetonRecu)) {
+    if (erreurLienRecu?.code === "P0002") {
+      return response(404, { error: "Lien indisponible." });
+    }
+    console.error("Resolution du lien de recu impossible", erreurLienRecu?.code);
+    return response(400, { error: "Lien invalide." });
+  }
+  let jetonCommission: string | null = null;
+  if (input.jeton_acces_affiliation !== undefined) {
+    if (typeof input.jeton_acces_affiliation !== "string" ||
+        !/^(?:[0-9a-f]{64}|[A-Za-z0-9]{8})$/.test(input.jeton_acces_affiliation)) {
+      return response(400, { error: "Acces affilie invalide." });
+    }
+    const { data: cibleCommission, error: erreurCommission } = await client.rpc(
+      "resoudre_lien_public_court",
+      { p_type_lien: "commission", p_code: input.jeton_acces_affiliation },
+    );
+    if (erreurCommission || typeof cibleCommission !== "string" ||
+        !/^[0-9a-f]{64}$/.test(cibleCommission)) {
+      return response(404, { error: "Acces affilie indisponible." });
+    }
+    jetonCommission = cibleCommission;
+  }
 
   if (input.action === "envoyer") {
     if (input.code_affiliation !== undefined &&
@@ -124,7 +152,7 @@ deno.serve(async (request) => {
     }
     if (input.jeton_acces_affiliation !== undefined &&
         (typeof input.jeton_acces_affiliation !== "string" ||
-          !/^[0-9a-f]{64}$/.test(input.jeton_acces_affiliation))) {
+          !/^(?:[0-9a-f]{64}|[A-Za-z0-9]{8})$/.test(input.jeton_acces_affiliation))) {
       return response(400, { error: "Accès affilié invalide." });
     }
     if (input.commission_montant !== undefined &&
@@ -140,7 +168,7 @@ deno.serve(async (request) => {
       return response(400, { error: "Sélection invalide." });
     }
     const { data, error } = await client.rpc("envoyer_demande_publicitaire_affilie", {
-      p_jeton: input.jeton,
+      p_jeton: jetonRecu,
       p_cle_soumission: input.cle_soumission,
       p_lignes: input.lignes,
       p_client: input.client ?? null,
@@ -149,10 +177,7 @@ deno.serve(async (request) => {
       p_code_affiliation: typeof input.code_affiliation === "string"
         ? input.code_affiliation
         : null,
-      p_jeton_acces_affiliation:
-        typeof input.jeton_acces_affiliation === "string"
-          ? input.jeton_acces_affiliation
-          : null,
+      p_jeton_acces_affiliation: jetonCommission,
       p_commission_montant:
         typeof input.commission_montant === "number"
           ? input.commission_montant
@@ -180,7 +205,7 @@ deno.serve(async (request) => {
     return response(400, { error: "Requête invalide." });
   }
   const { data, error } = await client.rpc("get_donnees_recu_public", {
-    p_jeton: input.jeton,
+    p_jeton: jetonRecu,
     p_page: input.page,
   });
   if (error) {

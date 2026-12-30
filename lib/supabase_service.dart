@@ -65,6 +65,70 @@ class Supa {
   static Future<void> demanderLienReinitialisation(String email) =>
       client.auth.resetPasswordForEmail(email.trim().toLowerCase());
 
+  static Future<String> _codeLienPublic(String type, String cible) async {
+    final result = await client.rpc(
+      'creer_lien_public_court',
+      params: {'p_type_lien': type, 'p_cible': cible},
+    );
+    if (result is! String || !RegExp(r'^[A-Za-z0-9]{8}$').hasMatch(result)) {
+      throw const FormatException('Code de lien public invalide.');
+    }
+    return result;
+  }
+
+  static Future<String> lienPartageCourt(String type, String cible) =>
+      _codeLienPublic(type, cible);
+
+  static Future<String> resoudreLienPartageCourt(
+    String type,
+    String code,
+  ) async {
+    if (RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    ).hasMatch(code)) {
+      return code;
+    }
+    final result = await client.rpc(
+      'resoudre_lien_partage_court',
+      params: {'p_type_lien': type, 'p_code': code},
+    );
+    if (result is! String ||
+        !RegExp(
+          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        ).hasMatch(result)) {
+      throw const FormatException('Identifiant de partage invalide.');
+    }
+    return result;
+  }
+
+  static Future<dynamic> _raccourcirLiensAffiliation(dynamic value) async {
+    if (value is List) {
+      final resultat = <dynamic>[];
+      for (final item in value) {
+        resultat.add(await _raccourcirLiensAffiliation(item));
+      }
+      return resultat;
+    }
+    if (value is! Map) return value;
+    final resultat = Map<String, dynamic>.from(value);
+    final jetonAcces = resultat['jeton_acces'];
+    if (jetonAcces is String &&
+        RegExp(r'^[0-9a-f]{64}$').hasMatch(jetonAcces)) {
+      resultat['jeton_acces'] = await _codeLienPublic('commission', jetonAcces);
+    }
+    final jetonPublic = resultat['jeton_public'];
+    if (jetonPublic is String &&
+        RegExp(r'^[0-9a-f]{64}$').hasMatch(jetonPublic)) {
+      resultat['jeton_public'] = await _codeLienPublic('recu', jetonPublic);
+    }
+    for (final entry in resultat.entries.toList()) {
+      if (entry.value is Map || entry.value is List) {
+        resultat[entry.key] = await _raccourcirLiensAffiliation(entry.value);
+      }
+    }
+    return resultat;
+  }
+
   static Future<Map<String, dynamic>> preparerRecuPublic(
     String commandeId,
   ) async {
@@ -77,7 +141,12 @@ class Supa {
         result['telephone'] is! String) {
       throw const FormatException('Données du reçu public invalides.');
     }
-    return Map<String, dynamic>.from(result);
+    final donnees = Map<String, dynamic>.from(result);
+    donnees['jeton'] = await _codeLienPublic(
+      'recu',
+      donnees['jeton'] as String,
+    );
+    return donnees;
   }
 
   static Future<Set<String>> commandesAvecRecuDisponible() async {
@@ -110,7 +179,12 @@ class Supa {
       'get_lien_publicite_recu',
       params: {'p_publicite_id': publiciteId},
     );
-    return result == null ? null : Map<String, dynamic>.from(result as Map);
+    if (result == null) return null;
+    final donnees = Map<String, dynamic>.from(result as Map);
+    final jeton = donnees['jeton'];
+    if (jeton is String)
+      donnees['jeton'] = await _codeLienPublic('recu', jeton);
+    return donnees;
   }
 
   static Future<Map<String, dynamic>> preparerPubliciteManuelle(
@@ -120,7 +194,11 @@ class Supa {
       'preparer_publicite_manuelle',
       params: {'p_publicite_id': publiciteId},
     );
-    return Map<String, dynamic>.from(result as Map);
+    final donnees = Map<String, dynamic>.from(result as Map);
+    final jeton = donnees['jeton'];
+    if (jeton is String)
+      donnees['jeton'] = await _codeLienPublic('recu', jeton);
+    return donnees;
   }
 
   static Future<Map<String, dynamic>> requeteRecuPublic(
@@ -190,7 +268,7 @@ class Supa {
     if (result is! Map || result['jeton'] is! String) {
       throw const FormatException('Invitation d’affiliation invalide.');
     }
-    return result['jeton'] as String;
+    return _codeLienPublic('affiliation', result['jeton'] as String);
   }
 
   static Future<List<Map<String, dynamic>>> getAffiliationsPublicite(
@@ -203,7 +281,10 @@ class Supa {
     if (result is! List) {
       throw const FormatException('Liste des affiliés invalide.');
     }
-    return [for (final item in result) Map<String, dynamic>.from(item as Map)];
+    return [
+      for (final item in result)
+        (await _raccourcirLiensAffiliation(item)) as Map<String, dynamic>,
+    ];
   }
 
   static Future<Map<String, Map<String, dynamic>>>
@@ -215,11 +296,14 @@ class Supa {
     if (result is! List) {
       throw const FormatException('Commissions des commandes invalides.');
     }
-    return {
-      for (final item in result)
-        if (item is Map && item['commande_id'] is String)
-          item['commande_id'] as String: Map<String, dynamic>.from(item),
-    };
+    final resultat = <String, Map<String, dynamic>>{};
+    for (final item in result) {
+      if (item is Map && item['commande_id'] is String) {
+        resultat[item['commande_id'] as String] =
+            (await _raccourcirLiensAffiliation(item)) as Map<String, dynamic>;
+      }
+    }
+    return resultat;
   }
 
   static Future<Map<String, Map<String, dynamic>>>
@@ -228,11 +312,14 @@ class Supa {
     if (result is! List) {
       throw const FormatException('Commissions des commandes invalides.');
     }
-    return {
-      for (final item in result)
-        if (item is Map && item['commande_id'] is String)
-          item['commande_id'] as String: Map<String, dynamic>.from(item),
-    };
+    final resultat = <String, Map<String, dynamic>>{};
+    for (final item in result) {
+      if (item is Map && item['commande_id'] is String) {
+        resultat[item['commande_id'] as String] =
+            (await _raccourcirLiensAffiliation(item)) as Map<String, dynamic>;
+      }
+    }
+    return resultat;
   }
 
   static Future<Map<String, dynamic>> payerCommissionAffiliation({
@@ -4569,6 +4656,9 @@ class Supa {
     required String libelle,
     required String description,
     String? documentPath,
+    String? typeNotification,
+    String? immeubleNotificationId,
+    List<String> locatairesNotificationIds = const [],
   }) async {
     if (await _soumettreActionImmobilierGestionnaire(
           proprietaireId: proprietaireId,
@@ -4584,10 +4674,30 @@ class Supa {
             'libelle': libelle.trim(),
             'description': description.trim(),
             'document_path': documentPath,
+            if (categorie == 'NOTIFICATION') ...{
+              'type_notification': typeNotification,
+              'immeuble_id': immeubleNotificationId,
+              'locataire_ids': locatairesNotificationIds,
+            },
           },
         ) !=
         null)
       return;
+    if (categorie == 'NOTIFICATION') {
+      await client.rpc(
+        'creer_notification_locataires_immobilier',
+        params: {
+          'p_proprietaire_id': proprietaireId,
+          'p_libelle': libelle.trim(),
+          'p_description': description.trim(),
+          'p_document_path': documentPath,
+          'p_type_notification': typeNotification,
+          'p_immeuble_id': immeubleNotificationId,
+          'p_locataire_ids': locatairesNotificationIds,
+        },
+      );
+      return;
+    }
     await client.rpc(
       'creer_annonce_immobilier',
       params: {
@@ -4848,6 +4958,24 @@ class Supa {
   static Future<int> genererEcheancesImmobilier(String proprietaireId) async {
     final result = await client.rpc(
       'generer_echeances_immobilier',
+      params: {'p_proprietaire_id': proprietaireId},
+    );
+    return (result as num?)?.toInt() ?? 0;
+  }
+
+  static Future<int> genererFacturesLoyerImmobilier(
+    String proprietaireId,
+  ) async {
+    final result = await client.rpc(
+      'generer_factures_loyer_immobilier',
+      params: {'p_proprietaire_id': proprietaireId},
+    );
+    return (result as num?)?.toInt() ?? 0;
+  }
+
+  static Future<int> traiterRetardsImmobilier(String proprietaireId) async {
+    final result = await client.rpc(
+      'traiter_retards_immobilier',
       params: {'p_proprietaire_id': proprietaireId},
     );
     return (result as num?)?.toInt() ?? 0;

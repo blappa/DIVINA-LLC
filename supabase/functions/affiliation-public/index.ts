@@ -72,7 +72,8 @@ deno.serve(async (request) => {
     return response(400, { error: "Requête invalide." });
   }
   if (!input || !["inscrire", "commission", "lien_public", "boutique"].includes(String(input.action)) ||
-      typeof input.jeton !== "string" || !/^[0-9a-f]{64}$/.test(input.jeton) ||
+      typeof input.jeton !== "string" ||
+      !/^(?:[0-9a-f]{64}|[A-Za-z0-9]{8})$/.test(input.jeton) ||
       (input.telephone !== undefined && typeof input.telephone !== "string")) {
     return response(400, { error: "Requête invalide." });
   }
@@ -97,13 +98,30 @@ deno.serve(async (request) => {
   const client = createClient(url, key, {
     auth: { autoRefreshToken: false, persistSession: false },
   });
+  const typeLien = input.action === "inscrire"
+    ? "affiliation"
+    : input.action === "commission" || input.action === "lien_public"
+    ? "commission"
+    : "boutique-affilie";
+  const { data: jetonInterne, error: erreurResolution } = await client.rpc(
+    "resoudre_lien_public_court",
+    { p_type_lien: typeLien, p_code: input.jeton },
+  );
+  if (erreurResolution || typeof jetonInterne !== "string" ||
+      !/^[0-9a-f]{64}$/.test(jetonInterne)) {
+    if (erreurResolution?.code === "P0002") {
+      return response(404, { error: "Lien ou espace affilie indisponible." });
+    }
+    console.error("Resolution du lien affilie impossible", erreurResolution?.code);
+    return response(400, { error: "Lien invalide." });
+  }
   const { data, error } = input.action === "commission"
     ? await client.rpc("dashboard_commission_affiliation", {
-      p_jeton: input.jeton,
+      p_jeton: jetonInterne,
     })
     : await client.rpc("action_affiliation_public", {
       p_action: input.action,
-      p_jeton: input.jeton,
+      p_jeton: jetonInterne,
       p_telephone: input.telephone ?? null,
     });
   if (error) {
@@ -115,6 +133,44 @@ deno.serve(async (request) => {
   }
   const result = object(data);
   if (!result) return response(500, { error: "Réponse serveur invalide." });
+  if (input.action === "inscrire") {
+    for (const [field, type] of [
+      ["jeton_acces", "commission"],
+      ["jeton_public", "recu"],
+    ] as const) {
+      const target = result[field];
+      if (typeof target !== "string") continue;
+      const { data: code, error: codeError } = await client.rpc(
+        "creer_lien_public_court",
+        { p_type_lien: type, p_cible: target },
+      );
+      if (codeError || typeof code !== "string") {
+        console.error("Short affiliate link creation failed", codeError?.code);
+        return response(500, { error: "Impossible de preparer l'acces affilie." });
+      }
+      result[field] = code;
+    }
+  } else if (input.action === "lien_public" && typeof result.jeton === "string") {
+    const { data: code, error: codeError } = await client.rpc(
+      "creer_lien_public_court",
+      { p_type_lien: "boutique-affilie", p_cible: result.jeton },
+    );
+    if (codeError || typeof code !== "string") {
+      console.error("Affiliate shop link creation failed", codeError?.code);
+      return response(500, { error: "Impossible de preparer le lien boutique." });
+    }
+    result.jeton = code;
+  } else if (input.action === "boutique" && typeof result.jeton_public === "string") {
+    const { data: code, error: codeError } = await client.rpc(
+      "creer_lien_public_court",
+      { p_type_lien: "recu", p_cible: result.jeton_public },
+    );
+    if (codeError || typeof code !== "string") {
+      console.error("Affiliate receipt link creation failed", codeError?.code);
+      return response(500, { error: "Impossible de preparer la boutique." });
+    }
+    result.jeton_public = code;
+  }
   if (Array.isArray(result.commandes)) {
     result.commandes = await Promise.all(result.commandes.map(async (value) => {
       const commande = object(value);

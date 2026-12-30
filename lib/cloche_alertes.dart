@@ -717,10 +717,17 @@ class _ClocheAlertesState extends State<ClocheAlertes> {
                 action['titre']?.toString() ?? 'Action immobilière à valider',
             detail: action['message']?.toString() ?? 'Demande immobilière',
             ouvrir: () => _ouvrirElementAlerte(
-              type: 'immobilier_action',
-              id: (action['action_id'] ?? action['id']).toString(),
+              type: action['type_notification'] == 'RETARD_PAIEMENT'
+                  ? 'immobilier_locataire'
+                  : action['type_notification'] == 'RECU' ||
+                        action['titre'] == 'Reçu à valider'
+                  ? 'immobilier_recu'
+                  : 'immobilier_action',
+              id: action['type_notification'] == 'RETARD_PAIEMENT'
+                  ? action['locataire_id'].toString()
+                  : (action['action_id'] ?? action['id']).toString(),
               marquerLue: () => Supa.marquerActionImmobilierNotifiee(
-                (action['action_id'] ?? action['id']).toString(),
+                action['id'].toString(),
               ),
             ),
           ),

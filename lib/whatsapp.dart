@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'liens_partage.dart';
+import 'supabase_service.dart';
 import 'messages_erreur.dart';
 
 Uri lienWhatsAppPartage(TypeLienPartage type, String id) {
@@ -19,8 +20,15 @@ Future<void> partagerParWhatsApp(
 ) async {
   final messenger = ScaffoldMessenger.of(context);
   try {
+    final typeLien = switch (type) {
+      TypeLienPartage.commande => 'commande',
+      TypeLienPartage.depense => 'depense',
+      TypeLienPartage.simulation => 'simulation',
+      TypeLienPartage.bonFournisseur => 'bon-fournisseur',
+    };
+    final code = await Supa.lienPartageCourt(typeLien, id);
     final ouvert = await launchUrl(
-      lienWhatsAppPartage(type, id),
+      lienWhatsAppPartage(type, code),
       mode: LaunchMode.externalApplication,
     );
     if (!ouvert) {

@@ -375,7 +375,6 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
   bool _chargement = false;
   List<Map<String, dynamic>> _depenses = [];
   List<Map<String, dynamic>> _demandes = [];
-  String? _groupeFiltre;
   String? _employeFiltre;
   DateTimeRange? _periode;
   Map<String, dynamic>? _depenseSelectionnee;
@@ -1230,7 +1229,6 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
   Widget build(BuildContext context) {
     final maintenant = DateTime.now();
     bool correspondFiltres(Map<String, dynamic> d) {
-      if (!correspondGroupe(_groupeFiltre, d['groupe_id'])) return false;
       if (_employeFiltre != null &&
           d['cree_par']?.toString() != _employeFiltre) {
         return false;
@@ -1295,11 +1293,6 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
         title: const Text('Filtres'),
         childrenPadding: const EdgeInsets.all(16),
         children: [
-          FiltreGroupe(
-            visible: widget.role == 'PROPRIETAIRE',
-            valeur: _groupeFiltre,
-            onChanged: (v) => setState(() => _groupeFiltre = v),
-          ),
           DropdownButtonFormField<String?>(
             key: const ValueKey('filtre-employe-depenses'),
             initialValue: employeSelectionne,

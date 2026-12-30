@@ -476,6 +476,247 @@ class _CommissionAffiliationPageState extends State<CommissionAffiliationPage> {
     );
   }
 
+  Future<void> _copierCodeCommission(String code) async {
+    if (code.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: code));
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Code de commission copié.')));
+  }
+
+  Widget _carteProgrammeCommission(Map<String, dynamic>? data) {
+    final code = data?['code']?.toString() ?? '';
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8F5EC),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Icon(
+                    Icons.account_balance_wallet_outlined,
+                    color: Color(0xFF16803C),
+                    size: 27,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Programme de commission',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Code : $code',
+                        style: Theme.of(context).textTheme.bodyMedium,
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Copier le code de commission',
+                  onPressed: code.isEmpty
+                      ? null
+                      : () => _copierCodeCommission(code),
+                  icon: const Icon(Icons.copy_outlined),
+                ),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Container(
+              constraints: const BoxConstraints(minHeight: 156),
+              padding: const EdgeInsets.all(18),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEEF8F1),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Votre taux de commission',
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(color: const Color(0xFF43534A)),
+                        ),
+                      ),
+                      const Icon(
+                        Icons.verified_rounded,
+                        color: Color(0xFF16803C),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    '${data?['taux'] ?? 0} %',
+                    style: const TextStyle(
+                      color: Color(0xFF16803C),
+                      fontSize: 44,
+                      fontWeight: FontWeight.w800,
+                      height: 1.1,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Commission sur les ventes éligibles',
+                    style: TextStyle(color: Color(0xFF286641)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _boutonPasserCommande({required bool pourSoi}) {
+    final couleur = const Color(0xFF6849A5);
+    final charge = _chargementLien;
+    return SizedBox(
+      width: double.infinity,
+      height: 78,
+      child: pourSoi
+          ? OutlinedButton(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: couleur,
+                backgroundColor: Colors.white,
+                side: BorderSide(color: couleur, width: 1.3),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
+              onPressed: charge
+                  ? null
+                  : () => _ouvrirBoutiquePourCommande(pourSoi: true),
+              child: _contenuBoutonCommande(
+                icone: Icons.shopping_bag_outlined,
+                titre: 'Commander pour moi',
+                sousTitre: 'Achat personnel',
+                couleur: couleur,
+              ),
+            )
+          : FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: couleur,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+              ),
+              onPressed: charge
+                  ? null
+                  : () => _ouvrirBoutiquePourCommande(pourSoi: false),
+              child: _contenuBoutonCommande(
+                icone: Icons.person_add_alt_1,
+                titre: 'Commander pour un client',
+                sousTitre: 'Effectuer une vente',
+                couleur: Colors.white,
+              ),
+            ),
+    );
+  }
+
+  Widget _contenuBoutonCommande({
+    required IconData icone,
+    required String titre,
+    required String sousTitre,
+    required Color couleur,
+  }) => Row(
+    children: [
+      Icon(icone, color: couleur),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              titre,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontWeight: FontWeight.w700, color: couleur),
+            ),
+            Text(
+              sousTitre,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                color: couleur.withValues(alpha: .82),
+              ),
+            ),
+          ],
+        ),
+      ),
+      Icon(Icons.chevron_right, color: couleur),
+    ],
+  );
+
+  Widget _cartePasserCommande() => Card(
+    margin: EdgeInsets.zero,
+    child: Padding(
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Passer une commande',
+            style: Theme.of(
+              context,
+            ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 12),
+          _boutonPasserCommande(pourSoi: false),
+          const SizedBox(height: 10),
+          _boutonPasserCommande(pourSoi: true),
+        ],
+      ),
+    ),
+  );
+
+  Widget _sectionsCommission(Map<String, dynamic>? data) => LayoutBuilder(
+    builder: (context, constraints) {
+      if (constraints.maxWidth < 900) {
+        return Column(
+          children: [
+            _carteProgrammeCommission(data),
+            const SizedBox(height: 12),
+            _cartePasserCommande(),
+          ],
+        );
+      }
+      return IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(flex: 4, child: _carteProgrammeCommission(data)),
+            const SizedBox(width: 16),
+            Expanded(flex: 6, child: _cartePasserCommande()),
+          ],
+        ),
+      );
+    },
+  );
   @override
   Widget build(BuildContext context) {
     final data = _donnees;
@@ -531,137 +772,11 @@ class _CommissionAffiliationPageState extends State<CommissionAffiliationPage> {
               child: SingleChildScrollView(
                 padding: const EdgeInsets.all(18),
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 680),
+                  constraints: const BoxConstraints(maxWidth: 1280),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Card(
-                        child: Padding(
-                          padding: const EdgeInsets.all(20),
-                          child: Column(
-                            children: [
-                              const Icon(
-                                Icons.account_balance_wallet_outlined,
-                                size: 42,
-                                color: Color(0xFF16803C),
-                              ),
-                              const SizedBox(height: 8),
-                              Text(
-                                'Commission · Code ${data?['code'] ?? ''}',
-                                style: Theme.of(context).textTheme.titleMedium,
-                              ),
-                              const SizedBox(height: 14),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 16,
-                                  vertical: 12,
-                                ),
-                                decoration: BoxDecoration(
-                                  gradient: const LinearGradient(
-                                    colors: [
-                                      Color(0xFFE8F7EC),
-                                      Color(0xFFF4FBF5),
-                                    ],
-                                  ),
-                                  borderRadius: BorderRadius.circular(16),
-                                  border: Border.all(
-                                    color: const Color(
-                                      0xFF16803C,
-                                    ).withValues(alpha: 0.2),
-                                  ),
-                                  boxShadow: const [
-                                    BoxShadow(
-                                      color: Color(0x1416803C),
-                                      blurRadius: 12,
-                                      offset: Offset(0, 4),
-                                    ),
-                                  ],
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Container(
-                                      width: 38,
-                                      height: 38,
-                                      alignment: Alignment.center,
-                                      decoration: const BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: Color(0xFF16803C),
-                                      ),
-                                      child: const Icon(
-                                        Icons.percent,
-                                        color: Colors.white,
-                                        size: 21,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Flexible(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            'VOTRE TAUX DE COMMISSION',
-                                            maxLines: 2,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: Colors.green.shade900,
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w800,
-                                              letterSpacing: 0.6,
-                                            ),
-                                          ),
-                                          Text(
-                                            '${data?['taux'] ?? 0}%',
-                                            style: TextStyle(
-                                              color: Colors.green.shade900,
-                                              fontSize: 26,
-                                              fontWeight: FontWeight.w900,
-                                              height: 1.1,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Icon(
-                                      Icons.verified_rounded,
-                                      color: Colors.green.shade700,
-                                      size: 22,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: _chargementLien
-                                ? null
-                                : () => _ouvrirBoutiquePourCommande(
-                                    pourSoi: true,
-                                  ),
-                            icon: const Icon(Icons.shopping_bag_outlined),
-                            label: const Text('Commander pour moi'),
-                          ),
-                          FilledButton.icon(
-                            onPressed: _chargementLien
-                                ? null
-                                : () => _ouvrirBoutiquePourCommande(
-                                    pourSoi: false,
-                                  ),
-                            icon: const Icon(Icons.person_add_alt_1),
-                            label: const Text('Commander pour un client'),
-                          ),
-                        ],
-                      ),
+                      _sectionsCommission(data),
                       const SizedBox(height: 12),
                       LayoutBuilder(
                         builder: (context, constraints) => Wrap(

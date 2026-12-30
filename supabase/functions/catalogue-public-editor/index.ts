@@ -7,6 +7,7 @@ const cors = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PUBLIC_ID = /^[A-Za-z0-9]{8}$/;
 const CODE = /^\d{4}$/;
 const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
 
@@ -229,14 +230,36 @@ deno.serve(async (request) => {
       .select("id")
       .single();
     if (createError || !created) return json(500, { error: "Impossible de créer le lien public." });
-    return json(200, { partage_id: created.id, code });
+    const { data: partageCourt, error: erreurLienCourt } = await client.rpc(
+      "creer_lien_public_court",
+      { p_type_lien: "catalogue-edit", p_cible: created.id },
+    );
+    if (erreurLienCourt || typeof partageCourt !== "string") {
+      await client.from("catalogue_liens_editeurs")
+        .update({ revoked_at: new Date().toISOString() })
+        .eq("id", created.id);
+      console.error("Short catalogue link creation failed", erreurLienCourt?.code);
+      return json(500, { error: "Impossible de creer le lien public." });
+    }
+    return json(200, { partage_id: partageCourt, code });
   }
 
-  const partageId = input.partage_id;
+  let partageId = input.partage_id;
   const code = input.code;
-  if (typeof partageId !== "string" || !UUID.test(partageId) ||
+  if (typeof partageId !== "string" ||
+      (!UUID.test(partageId) && !PUBLIC_ID.test(partageId)) ||
       typeof code !== "string" || !CODE.test(code)) {
     return json(400, { error: "Lien ou code invalide." });
+  }
+  if (PUBLIC_ID.test(partageId)) {
+    const { data: resolved, error: resolveError } = await client.rpc(
+      "resoudre_lien_public_court",
+      { p_type_lien: "catalogue-edit", p_code: partageId },
+    );
+    if (resolveError || typeof resolved !== "string" || !UUID.test(resolved)) {
+      return json(404, { error: "Lien public invalide." });
+    }
+    partageId = resolved;
   }
   const codeHash = await hashCode(code);
   const { data: partage, error: partageError } = await client
