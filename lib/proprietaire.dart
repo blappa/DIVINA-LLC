@@ -24,6 +24,7 @@ import 'vendeuse.dart';
 import 'statistiques.dart';
 import 'approvisionnement.dart';
 import 'supabase_service.dart';
+import 'communication.dart';
 import 'commandes_fournisseur.dart';
 import 'commandes_vente.dart';
 import 'simulation_objectif.dart';
@@ -1647,13 +1648,26 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
           MaterialPageRoute<void>(builder: (_) => const ImportsArticlesPage()),
         );
         return;
+      case 'Annonce':
+      case 'Notification':
+      case 'Autre':
+      case 'Annonce et Notification':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => CommunicationPage(
+              role: widget.administrateur ? 'ADMINISTRATEUR' : 'PROPRIETAIRE',
+              categorie: categorieMenuCommunication(entree) ?? 'ANNONCE',
+            ),
+          ),
+        );
+        return;
       case 'Immobilier':
       case 'Tableau de bord immobilier':
       case 'Immeubles et logements':
       case 'Locataires':
       case 'Dépenses et charges':
       case 'Dépenses immobilières':
-      case 'Annonce et Notification':
       case 'Statistiques immobilières':
         await Navigator.push(
           context,
@@ -2742,6 +2756,15 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
       'Simulation d\'objectif' => ouvrir(
         const SimulationObjectifPage(administrateur: true),
       ),
+      'Annonce' ||
+      'Notification' ||
+      'Autre' ||
+      'Annonce et Notification' => ouvrir(
+        CommunicationPage(
+          role: 'ADMINISTRATEUR',
+          categorie: categorieMenuCommunication(entree) ?? 'ANNONCE',
+        ),
+      ),
       'Immobilier' ||
       'Tableau de bord immobilier' ||
       'Immeubles et logements' ||
@@ -2832,6 +2855,7 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
               entree('Imports en attente', Icons.pending_actions),
               entree('Simulation d\'objectif', Icons.track_changes),
               menuImmobilier(),
+              MenuCommunication(onSelected: choisir),
               _enteteSectionMenu('ADMINISTRATION'),
               entree('Groupes', Icons.groups_outlined),
               entree('Employés', Icons.people),
@@ -3195,6 +3219,13 @@ class _P extends State<ProprietairePage> with WidgetsBindingObserver {
                   _immobilierActif ||
                   !_verificationAccesImmobilierConfirmee)
                 _menuImmobilierProprietaire(),
+              if (widget.administrateur ||
+                  _commerceActif ||
+                  _immobilierActif ||
+                  !_verificationAccesImmobilierConfirmee)
+                MenuCommunication(
+                  onSelected: (entree) => unawaited(ouvrirMenuAdmin(entree)),
+                ),
               if (widget.administrateur ||
                   _commerceActif ||
                   _immobilierActif ||

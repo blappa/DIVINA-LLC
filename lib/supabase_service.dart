@@ -4650,6 +4650,99 @@ class Supa {
     await client.rpc('lire_annonce_immobilier', params: {'p_annonce_id': id});
   }
 
+  static Future<Map<String, dynamic>> contexteCommunication() async =>
+      Map<String, dynamic>.from(
+        await client.rpc('contexte_communication') as Map,
+      );
+
+  static Future<List<Map<String, dynamic>>> getCommunications({
+    required String categorie,
+    String? module,
+    String? groupeId,
+  }) async {
+    final rows = await _lirePages((debut, fin) async {
+      final result = await client
+          .rpc(
+            'lister_communications',
+            params: {
+              'p_categorie': categorie,
+              'p_module': module,
+              'p_groupe_id': groupeId,
+            },
+          )
+          .range(debut, fin);
+      return List<Map<String, dynamic>>.from(result as List);
+    });
+    return List<Map<String, dynamic>>.from(rows);
+  }
+
+  static Future<void> enregistrerCommunication({
+    String? id,
+    required Map<String, dynamic> donnees,
+  }) async {
+    await client.rpc(
+      'enregistrer_communication',
+      params: {'p_id': id, 'p_donnees': donnees},
+    );
+  }
+
+  static Future<void> supprimerCommunication(String id) async {
+    await client.rpc('supprimer_communication', params: {'p_id': id});
+  }
+
+  static Future<void> lireCommunication(String id, String source) async {
+    await client.rpc(
+      'lire_communication',
+      params: {'p_id': id, 'p_source': source},
+    );
+  }
+
+  static Future<String> televerserDocumentCommunication({
+    required String groupeId,
+    required String module,
+    required String nomFichier,
+    required Uint8List contenu,
+    required String typeContenu,
+  }) async {
+    final nom = nomFichier.replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
+    final chemin =
+        '$groupeId/$module/${DateTime.now().toUtc().microsecondsSinceEpoch}-$nom';
+    await client.storage
+        .from('communications-documents')
+        .uploadBinary(
+          chemin,
+          contenu,
+          fileOptions: FileOptions(contentType: typeContenu, upsert: false),
+        );
+    return chemin;
+  }
+
+  static String _bucketCommunication(String bucket) {
+    if (!{
+      'immobilier-documents',
+      'communications-documents',
+    }.contains(bucket)) {
+      throw ArgumentError('Document de communication invalide.');
+    }
+    return bucket;
+  }
+
+  static Future<Uint8List> telechargerDocumentCommunication(
+    String chemin,
+    String bucket,
+  ) => client.storage.from(_bucketCommunication(bucket)).download(chemin);
+
+  static Future<String> urlDocumentCommunication(
+    String chemin,
+    String bucket,
+  ) => client.storage
+      .from(_bucketCommunication(bucket))
+      .createSignedUrl(
+        chemin,
+        900,
+        download: DownloadBehavior.withOriginalName,
+      );
+
   static Future<void> creerAnnonceImmobilier({
     required String proprietaireId,
     required String categorie,
@@ -6126,6 +6219,7 @@ class Supa {
           'p_date_paiement': datePaiement?.toIso8601String().split('T').first,
           'p_mode_paiement': modePaiement,
           'p_observations': observations,
+          'p_payeur': valeurs['payeur'] ?? 'LOCATAIRE',
         },
       );
       return;
@@ -6150,6 +6244,7 @@ class Supa {
         'p_date_paiement': datePaiement?.toIso8601String().split('T').first,
         'p_mode_paiement': modePaiement,
         'p_observations': observations,
+        'p_payeur': valeurs['payeur'] ?? 'LOCATAIRE',
       },
     );
   }
@@ -6186,6 +6281,7 @@ class Supa {
     required int montant,
     required String frequence,
     String? documentPath,
+    String payeur = 'LOCATAIRE',
   }) async {
     if (await _soumettreActionImmobilierGestionnaire(
           proprietaireId: proprietaireId,
@@ -6205,6 +6301,7 @@ class Supa {
             'montant': montant,
             'frequence': frequence,
             'document_path': documentPath,
+            'payeur': payeur,
           },
         ) !=
         null) {
@@ -6226,6 +6323,7 @@ class Supa {
         'p_montant': montant,
         'p_frequence': frequence,
         'p_document_path': documentPath,
+        'p_payeur': payeur,
       },
     );
     await genererFacturesRecurrentesImmobilier(proprietaireId);

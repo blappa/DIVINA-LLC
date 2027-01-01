@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'messages_erreur.dart';
+import 'filtres_dates.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:barcode/barcode.dart' as code_barres;
@@ -4461,9 +4462,9 @@ class _CommandesVentePageState extends State<CommandesVentePage>
   Future<void> _choisirPeriode() async {
     final periode = await showDateRangePicker(
       context: context,
-      firstDate: DateTime(1970),
+      firstDate: premiereDateFiltres,
       lastDate: DateTime(2100),
-      initialDateRange: _periode,
+      initialDateRange: bornerPeriodeFiltre(_periode),
     );
     if (periode != null && mounted) setState(() => _periode = periode);
   }

@@ -96,6 +96,7 @@ class SuiviVentesJour extends StatefulWidget {
     this.masquerRetournees = false,
     this.role = 'VENDEUR',
     this.dateSelectionnee,
+    this.dateMinimum,
     this.ouvrirCalendrier,
     this.changerDate,
   });
@@ -113,6 +114,7 @@ class SuiviVentesJour extends StatefulWidget {
   final bool masquerRetournees;
   final String role;
   final DateTime? dateSelectionnee;
+  final DateTime? dateMinimum;
   final VoidCallback? ouvrirCalendrier;
   final ValueChanged<DateTime>? changerDate;
 
@@ -182,9 +184,13 @@ class _SuiviVentesJourState extends State<SuiviVentesJour> {
               children: [
                 IconButton(
                   tooltip: 'Jour précédent',
-                  onPressed: () => widget.changerDate!(
-                    date.subtract(const Duration(days: 1)),
-                  ),
+                  onPressed:
+                      widget.dateMinimum != null &&
+                          !date.isAfter(widget.dateMinimum!)
+                      ? null
+                      : () => widget.changerDate!(
+                          date.subtract(const Duration(days: 1)),
+                        ),
                   icon: const Icon(Icons.chevron_left),
                 ),
                 Expanded(

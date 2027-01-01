@@ -16,6 +16,7 @@ import 'galerie_articles.dart';
 import 'montants.dart';
 import 'prix_achat.dart';
 import 'heure_cameroun.dart';
+import 'filtres_dates.dart';
 import 'export_articles_stock.dart';
 import 'liens_partage.dart';
 import 'recherche_article.dart';
@@ -732,9 +733,9 @@ class _ArticlesStockPageState extends State<ArticlesStockPage> {
                       final maintenant = heureCameroun(DateTime.now());
                       final dates = await showDateRangePicker(
                         context: context,
-                        firstDate: DateTime(2000),
+                        firstDate: premiereDateFiltres,
                         lastDate: DateTime(maintenant.year + 1),
-                        initialDateRange: _dates,
+                        initialDateRange: bornerPeriodeFiltre(_dates),
                       );
                       if (dates != null && mounted)
                         setState(() => _dates = dates);

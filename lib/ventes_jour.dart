@@ -10,6 +10,7 @@ import 'liens_partage.dart';
 import 'supabase_service.dart';
 import 'suivi_ventes_jour.dart';
 import 'heure_cameroun.dart';
+import 'filtres_dates.dart';
 import 'position_liste.dart';
 import 'whatsapp.dart';
 
@@ -90,7 +91,8 @@ class _VentesJourPageState extends State<VentesJourPage> {
 
   void _changerJour(DateTime jour) {
     final selection = DateTime(jour.year, jour.month, jour.day);
-    if (selection.isAfter(_aujourdhui)) return;
+    if (!dateDisponibleDansFiltres(selection) || selection.isAfter(_aujourdhui))
+      return;
     setState(() => _jourSelectionne = selection);
     unawaited(_charger());
   }
@@ -98,8 +100,8 @@ class _VentesJourPageState extends State<VentesJourPage> {
   Future<void> _choisirJour() async {
     final jour = await showDatePicker(
       context: context,
-      initialDate: _jourSelectionne,
-      firstDate: DateTime(2000),
+      initialDate: bornerDateFiltre(_jourSelectionne),
+      firstDate: premiereDateFiltres,
       lastDate: _aujourdhui,
     );
     if (jour != null && mounted) _changerJour(jour);
@@ -171,6 +173,7 @@ class _VentesJourPageState extends State<VentesJourPage> {
         masquerRetournees: true,
         role: widget.role,
         dateSelectionnee: _jourSelectionne,
+        dateMinimum: premiereDateFiltres,
         ouvrirCalendrier: _choisirJour,
         changerDate: _changerJour,
       ),
@@ -587,9 +590,9 @@ class _DepensesJourPageState extends State<DepensesJourPage> {
   Future<void> _choisirPeriode() async {
     final periode = await showDateRangePicker(
       context: context,
-      firstDate: DateTime(1970),
+      firstDate: premiereDateFiltres,
       lastDate: DateTime(2100),
-      initialDateRange: _periode,
+      initialDateRange: bornerPeriodeFiltre(_periode),
     );
     if (periode != null && mounted) setState(() => _periode = periode);
   }

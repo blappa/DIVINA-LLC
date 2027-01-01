@@ -13,7 +13,14 @@ import 'package:uuid/uuid.dart';
 import 'app.dart';
 import 'apercu_document_immobilier.dart';
 import 'heure_cameroun.dart';
+import 'filtres_dates.dart';
 import 'immobilier_situation.dart';
+import 'immobilier_paiements.dart';
+import 'immobilier_loyers_statistiques.dart';
+import 'immobilier_retards.dart';
+import 'immobilier_periodes_statistiques.dart';
+import 'choix_payeur_facture.dart';
+import 'carte_facture_locataire.dart';
 import 'messages_erreur.dart';
 import 'supabase_service.dart';
 import 'xlsx_export.dart';
@@ -23,7 +30,6 @@ const sectionsNavigationImmobilier = <(String, IconData)>[
   ('Immeubles et logements', Icons.apartment_outlined),
   ('Locataires', Icons.people_alt_outlined),
   ('Dépenses immobilières', Icons.money_off_csred_outlined),
-  ('Annonce et Notification', Icons.campaign_outlined),
   ('Statistiques immobilières', Icons.query_stats_outlined),
 ];
 
@@ -247,7 +253,8 @@ class ImmobilierPage extends StatefulWidget {
   State<ImmobilierPage> createState() => _ImmobilierPageState();
 }
 
-class _ImmobilierPageState extends State<ImmobilierPage> {
+class _ImmobilierPageState extends State<ImmobilierPage>
+    with WidgetsBindingObserver {
   late String _section;
   bool _chargement = true;
   bool _enregistrement = false;
@@ -268,6 +275,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   String? _annonceSelectionneeId;
   final GlobalKey _annonceApercuMobileKey = GlobalKey();
   String? _depenseSelectionneeId;
+  final GlobalKey _depenseApercuMobileKey = GlobalKey();
+  final GlobalKey _depensesListeMobileKey = GlobalKey();
   String _categorieAnnonce = 'ANNONCE';
   Timer? _annoncesTimer;
   bool _actualisationAnnonces = false;
@@ -302,6 +311,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       ScrollController();
   String _periodeStats = 'Ce mois';
   int? _anneeStats;
+  int _decalagePeriodeStats = 0;
+  Timer? _minuitStatsTimer;
   String? _filtreImmeuble;
   String? _filtreLogement;
   String? _filtreLocataire;
@@ -313,6 +324,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   bool get _gestionnaire => widget.role == 'GESTIONNAIRE';
   bool get _administrateur => widget.role == 'ADMINISTRATEUR';
   bool get _proprietaire => widget.role == 'PROPRIETAIRE';
+  bool get _peutVoirEcheancesLocataires =>
+      _proprietaire || _administrateur || _gestionnaire;
   bool get _financeVisible => _administrateur || _proprietaire;
   bool get _peutGerer => _administrateur || _proprietaire;
   bool get _peutModifierDossiers =>
@@ -323,6 +336,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _programmerActualisationPeriodeStats();
     if (widget.section == 'Locataires') {
       _profilLocataireEtenduSession = false;
     }
@@ -355,12 +370,35 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _minuitStatsTimer?.cancel();
     _annoncesTimer?.cancel();
     _profilLocataireTabScrollController.dispose();
     _immobilierScrollController.dispose();
     _situationLocatairesScrollController.dispose();
     _actionMotifRefusController.dispose();
     super.dispose();
+  }
+
+  void _programmerActualisationPeriodeStats() {
+    _minuitStatsTimer?.cancel();
+    final instant = DateTime.now();
+    final delai = prochainMinuitStatistiquesCameroun(
+      instant,
+    ).difference(instant.toUtc());
+    _minuitStatsTimer = Timer(delai, () {
+      if (!mounted) return;
+      if (_section == 'Statistiques immobilières') setState(() {});
+      _programmerActualisationPeriodeStats();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      if (_section == 'Statistiques immobilières') setState(() {});
+      _programmerActualisationPeriodeStats();
+    }
   }
 
   Future<void> _actualiserAnnonces() async {
@@ -444,8 +482,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       _proprietaires = accessibles;
       for (final p in accessibles) {
         final id = p['proprietaire_id'].toString();
-        await Supa.genererEcheancesImmobilier(id);
         if (!_gestionnaire) {
+          await Supa.genererEcheancesImmobilier(id);
           await Supa.genererFacturesRecurrentesImmobilier(id);
           await Supa.genererFacturesLoyerImmobilier(id);
           await Supa.traiterRetardsImmobilier(id);
@@ -580,6 +618,31 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
 
   int _nombre(Object? valeur) => valeur is num ? valeur.toInt() : 0;
 
+  int _joursRetardPaiement(Map<String, dynamic> paiement) {
+    final facture = _chercher(
+      _factures,
+      (row) => row['id'] != null && row['id'] == paiement['facture_id'],
+    );
+    final echeance = _chercher(
+      _echeances,
+      (row) => row['id'] != null && row['id'] == paiement['echeance_id'],
+    );
+    return joursRetardPaiementImmobilier(
+      paiement,
+      dateLimite: facture?['date_limite'] ?? echeance?['date_limite'],
+    );
+  }
+
+  String _resumeRenouvellementContrat(Map contrat) {
+    if (contrat['renouvellement_effectue_le'] == null) return '';
+    return '\nRenouvelé le ${_jour(contrat['renouvellement_effectue_le'])}';
+  }
+
+  Widget _badgeRetardRenouvellement(Map contrat) => _badge(
+    'Renouvelé en retard · ${_nombre(contrat['jours_retard_renouvellement'])} j',
+    const Color(0xFFB42318),
+  );
+
   List<Map<String, dynamic>> _historiquePaiementsAvecRemboursements({
     required List<Map<String, dynamic>> paiements,
     required List<Map<String, dynamic>> recus,
@@ -636,12 +699,17 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       });
     }
 
-    rows.sort(
+    final historique = inclureFacturesContratDansPaiements(
+      rows,
+      _factures,
+      locataireId: locataireId,
+    );
+    historique.sort(
       (a, b) => '${b['date_paiement'] ?? b['created_at']}'.compareTo(
         '${a['date_paiement'] ?? a['created_at']}',
       ),
     );
-    return rows;
+    return historique;
   }
 
   int _totalNetHistoriquePaiements(List<Map<String, dynamic>> paiements) =>
@@ -1087,8 +1155,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             separatorBuilder: (_, _) => const SizedBox(height: 4),
             itemBuilder: (context, index) {
               final item = lignes[index];
-              final alerteSysteme =
-                  item['alerte_echeance_systeme'] == true;
+              final alerteSysteme = item['alerte_echeance_systeme'] == true;
               final selectionnee =
                   item['id']?.toString() ==
                   annonceSelectionnee?['id']?.toString();
@@ -1226,9 +1293,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     if (afficherFermer)
                       IconButton(
                         tooltip: 'Fermer l’aperçu',
-                        onPressed: () => setState(
-                          () => _annonceSelectionneeId = null,
-                        ),
+                        onPressed: () =>
+                            setState(() => _annonceSelectionneeId = null),
                         icon: const Icon(Icons.close),
                       ),
                   ],
@@ -5658,6 +5724,14 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                                   color: muted,
                                 ),
                               ),
+                              if (_joursRetardPaiement(payment) > 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 5),
+                                  child: _badge(
+                                    'Payé avec ${_joursRetardPaiement(payment)} j de retard',
+                                    const Color(0xFFB42318),
+                                  ),
+                                ),
                             ],
                           ),
                         ),
@@ -5722,14 +5796,40 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                                     color: ink,
                                   ),
                                 ),
-                                subtitle: Text(
-                                  _financeVisible
-                                      ? 'Total ${_montant(contract['montant_total_attendu'])} FCFA · versé ${_montant(contract['montant_verse'])} FCFA · reste ${_montant(contract['montant_restant'])} FCFA${_resumeVersementInitial(contract)}'
-                                      : 'Contrat ${contract['confirme_par_proprietaire'] == true ? 'confirmé par le propriétaire' : 'à confirmer'}',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: muted,
-                                  ),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      _financeVisible
+                                          ? 'Total ${_montant(contract['montant_total_attendu'])} FCFA · versé ${_montant(contract['montant_verse'])} FCFA · reste ${_montant(contract['montant_restant'])} FCFA${_resumeVersementInitial(contract)}'
+                                          : 'Contrat ${contract['confirme_par_proprietaire'] == true ? 'confirmé par le propriétaire' : 'à confirmer'}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: muted,
+                                      ),
+                                    ),
+                                    if (contract['renouvellement_effectue_le'] !=
+                                        null)
+                                      Text(
+                                        _resumeRenouvellementContrat(
+                                          contract,
+                                        ).trim(),
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: muted,
+                                        ),
+                                      ),
+                                    if (_nombre(
+                                          contract['jours_retard_renouvellement'],
+                                        ) >
+                                        0)
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 5),
+                                        child: _badgeRetardRenouvellement(
+                                          contract,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                                 trailing: _badge(
                                   _libelleStatutContrat(
@@ -5842,7 +5942,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                       ],
                     ),
                     const Divider(height: 14),
-                    content,
+                    Material(type: MaterialType.transparency, child: content),
                   ],
                 ),
               );
@@ -6876,6 +6976,22 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         break;
       }
     }
+    final finContratAProlonger = _date(contratAProlonger?['date_fin']);
+    final maintenantCameroun = heureCameroun(DateTime.now());
+    final aujourdHui = DateTime(
+      maintenantCameroun.year,
+      maintenantCameroun.month,
+      maintenantCameroun.day,
+    );
+    final renouvellementAutorise =
+        finContratAProlonger != null &&
+        !aujourdHui.isBefore(
+          DateTime(
+            finContratAProlonger.year,
+            finContratAProlonger.month,
+            finContratAProlonger.day,
+          ).subtract(const Duration(days: 7)),
+        );
     final payments = _historiquePaiementsAvecRemboursements(
       paiements: _paiements,
       recus: _recus,
@@ -7277,6 +7393,20 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   ),
                   champ('Frequence', valeur('frequence')),
                   champ('Statut', valeur('statut')),
+                  if (donnees['renouvellement_effectue_le'] != null) ...[
+                    champ(
+                      'Renouvellement effectué',
+                      _jour(donnees['renouvellement_effectue_le']),
+                    ),
+                    champ(
+                      'Fin du contrat précédent',
+                      _jour(donnees['renouvellement_fin_precedente']),
+                    ),
+                    champ(
+                      'Retard de renouvellement',
+                      '${_nombre(donnees['jours_retard_renouvellement'])} jour(s)',
+                    ),
+                  ],
                 ],
               ),
               const SizedBox(height: 12),
@@ -7407,7 +7537,21 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              subtitle: Text(sousTitre, style: const TextStyle(fontSize: 11)),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$sousTitre${estFacture ? '' : _resumeRenouvellementContrat(donnees)}',
+                    style: const TextStyle(fontSize: 11),
+                  ),
+                  if (!estFacture &&
+                      _nombre(donnees['jours_retard_renouvellement']) > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: _badgeRetardRenouvellement(donnees),
+                    ),
+                ],
+              ),
               trailing: _badge(statut ?? '—', couleurStatut),
               onTap: () {
                 if (estFacture) {
@@ -7422,6 +7566,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             if (ouverte && estFacture)
               _tableauDetailProfilLocataire(cle, [
                 ('Type', 'Facture type contrat'),
+                ('Paiement par', libellePayeurFacture(donnees['payeur'])),
                 ('Référence', donnees['reference']?.toString() ?? '—'),
                 ('Début de période', _jour(donnees['periode_debut'])),
                 ('Fin de période', _jour(donnees['periode_fin'])),
@@ -7580,89 +7725,102 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
 
     Widget duePanel() => tenantDues.isEmpty
         ? _messageVide('Aucune échéance enregistrée.')
-        : Column(
-            children: [
-              for (final due in tenantDues)
-                Builder(
-                  builder: (context) {
-                    final id = 'echeance:${due['id'] ?? due['date_limite']}';
-                    final ouverte = _contratProfilOuvertId == id;
-                    final statut = due['statut'] == 'PAYEE'
-                        ? 'Payée'
-                        : due['statut'] == 'ECHEC'
-                        ? 'Échec · ${_nombre(due['jours_retard'])} j'
-                        : due['statut'] == 'RETARD'
-                        ? 'En retard · ${_nombre(due['jours_retard'])} j'
-                        : due['statut'] == 'A_ECHEANCE'
-                        ? 'À échéance'
-                        : 'À venir';
-                    final contrat = _chercher(
-                      contracts,
-                      (row) =>
-                          row['id']?.toString() ==
-                          due['contrat_id']?.toString(),
-                    );
-                    return Column(
-                      children: [
-                        ListTile(
-                          dense: true,
-                          selected: ouverte,
-                          selectedTileColor: const Color(0xFFF1F5F9),
-                          contentPadding: EdgeInsets.zero,
-                          leading: const Icon(Icons.event_outlined, color: red),
-                          title: Text(
-                            'Échéance du ${_jour(due['date_limite'])}',
-                            style: const TextStyle(fontSize: 12),
+        : Material(
+            type: MaterialType.transparency,
+            child: Column(
+              children: [
+                for (final due in tenantDues)
+                  Builder(
+                    builder: (context) {
+                      final id = 'echeance:${due['id'] ?? due['date_limite']}';
+                      final ouverte = _contratProfilOuvertId == id;
+                      final statut = due['statut'] == 'PAYEE'
+                          ? 'Payée'
+                          : due['statut'] == 'ECHEC'
+                          ? 'Échec · ${_nombre(due['jours_retard'])} j'
+                          : due['statut'] == 'RETARD'
+                          ? 'En retard · ${_nombre(due['jours_retard'])} j'
+                          : due['statut'] == 'A_ECHEANCE'
+                          ? 'À échéance'
+                          : 'À venir';
+                      final contrat = _chercher(
+                        contracts,
+                        (row) =>
+                            row['id']?.toString() ==
+                            due['contrat_id']?.toString(),
+                      );
+                      return Column(
+                        children: [
+                          ListTile(
+                            dense: true,
+                            selected: ouverte,
+                            selectedTileColor: const Color(0xFFF1F5F9),
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(
+                              Icons.event_outlined,
+                              color: red,
+                            ),
+                            title: Text(
+                              'Échéance du ${_jour(due['date_limite'])}',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            subtitle: Text(
+                              _financeVisible
+                                  ? '${_montant(due['montant_paye'])} / ${_montant(due['montant_attendu'])} FCFA payés'
+                                  : 'Période du ${_jour(due['periode_debut'])} au ${_jour(due['periode_fin'])}',
+                              style: const TextStyle(fontSize: 11),
+                            ),
+                            trailing: Wrap(
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                _badge(
+                                  statut,
+                                  due['statut'] == 'PAYEE'
+                                      ? const Color(0xFF16A34A)
+                                      : due['statut'] == 'RETARD' ||
+                                            due['statut'] == 'ECHEC'
+                                      ? const Color(0xFFDC2626)
+                                      : const Color(0xFFD97706),
+                                ),
+                                Icon(
+                                  ouverte
+                                      ? Icons.keyboard_arrow_up
+                                      : Icons.keyboard_arrow_down,
+                                  size: 20,
+                                ),
+                              ],
+                            ),
+                            onTap: () => _basculerDetailProfilLocataire(id),
                           ),
-                          subtitle: Text(
-                            '${_montant(due['montant_paye'])} / ${_montant(due['montant_attendu'])} FCFA payés',
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          trailing: Wrap(
-                            crossAxisAlignment: WrapCrossAlignment.center,
-                            children: [
-                              _badge(
-                                statut,
-                                due['statut'] == 'PAYEE'
-                                    ? const Color(0xFF16A34A)
-                                    : due['statut'] == 'RETARD' ||
-                                          due['statut'] == 'ECHEC'
-                                    ? const Color(0xFFDC2626)
-                                    : const Color(0xFFD97706),
+                          _tableauDetailProfilLocataire(id, [
+                            ('Date limite', _jour(due['date_limite'])),
+                            if (_financeVisible) ...[
+                              (
+                                'Montant attendu',
+                                '${_montant(due['montant_attendu'])} FCFA',
                               ),
-                              Icon(
-                                ouverte
-                                    ? Icons.keyboard_arrow_up
-                                    : Icons.keyboard_arrow_down,
-                                size: 20,
+                              (
+                                'Montant payé',
+                                '${_montant(due['montant_paye'])} FCFA',
+                              ),
+                              (
+                                'Reste',
+                                '${_montant(due['montant_restant'])} FCFA',
                               ),
                             ],
-                          ),
-                          onTap: () => _basculerDetailProfilLocataire(id),
-                        ),
-                        _tableauDetailProfilLocataire(id, [
-                          ('Date limite', _jour(due['date_limite'])),
-                          (
-                            'Montant attendu',
-                            '${_montant(due['montant_attendu'])} FCFA',
-                          ),
-                          (
-                            'Montant payé',
-                            '${_montant(due['montant_paye'])} FCFA',
-                          ),
-                          ('Reste', '${_montant(due['montant_restant'])} FCFA'),
-                          ('Statut', statut),
-                          if (contrat != null)
-                            (
-                              'Contrat',
-                              '${_jour(contrat['date_debut'])} au ${_jour(contrat['date_fin'])}',
-                            ),
-                        ]),
-                      ],
-                    );
-                  },
-                ),
-            ],
+                            ('Statut', statut),
+                            if (contrat != null)
+                              (
+                                'Contrat',
+                                '${_jour(contrat['date_debut'])} au ${_jour(contrat['date_fin'])}',
+                              ),
+                          ]),
+                        ],
+                      );
+                    },
+                  ),
+              ],
+            ),
           );
 
     Widget invoicesPanel() {
@@ -7694,6 +7852,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     action['type_action']?.toString() ?? 'Facture',
                   ),
                   ('Nature', donnees['nature']?.toString() ?? '—'),
+                  ('Paiement par', libellePayeurFacture(donnees['payeur'])),
                   ('Libellé', donnees['libelle']?.toString() ?? '—'),
                   if (donnees['montant'] != null)
                     ('Montant', '${_montant(donnees['montant'])} FCFA'),
@@ -7812,7 +7971,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 final lignes = <(String, String)>[
                   ('Référence', bill['reference']?.toString() ?? '—'),
                   ('Nature', _natureFacture(bill)),
+                  ('Paiement par', libellePayeurFacture(bill['payeur'])),
                   ('Date limite', _jour(bill['date_limite'])),
+                  if (bill['date_paiement'] != null)
+                    ('Date de paiement', _jour(bill['date_paiement'])),
                   ('Montant', '${_montant(bill['montant'])} FCFA'),
                   ('Montant payé', '${_montant(bill['montant_paye'])} FCFA'),
                   ('Reste', '${_montant(bill['montant_restant'])} FCFA'),
@@ -7833,12 +7995,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 ];
                 return Column(
                   children: [
-                    ListTile(
-                      dense: true,
-                      selected: ouverte,
-                      selectedTileColor: const Color(0xFFF1F5F9),
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(
+                    CarteFactureLocataire(
+                      expanded: ouverte,
+                      icon: Icon(
                         bill['nature'] == 'LOYER'
                             ? Icons.payments_outlined
                             : bill['nature'] == 'EAU'
@@ -7848,66 +8007,64 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                             : Icons.receipt_long_outlined,
                         color: red,
                       ),
-                      title: Text(
-                        bill['libelle']?.toString() ?? _natureFacture(bill),
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      subtitle: Text(
-                        '${_natureFacture(bill)} · Réf. ${bill['reference'] ?? '—'}'
-                        '${bill['type_contrat'] == true || bill['frequence_recurrence'] == 'CONTRAT' ? ' · Facture de contrat' : ''}'
-                        '${bill['facture_precedente_id'] == null ? '' : ' · Suite de ${_referenceFactureLiee(bill)}'}'
-                        ' · ${_resumeMontantsFacture(bill)}'
-                        '${bill['nature'] == 'LOYER' ? ' · échéance ${_jour(bill['date_limite'])}' : ''}',
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      trailing: Wrap(
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 2,
-                        children: [
-                          _badge(
-                            _libelleStatutFacture(bill),
-                            _couleurStatutFacture(bill),
+                      title:
+                          bill['libelle']?.toString() ?? _natureFacture(bill),
+                      payer:
+                          'Paiement par ${libellePayeurFacture(bill['payeur'])}',
+                      category: _natureFacture(bill),
+                      metadata:
+                          '${bill['type_contrat'] == true || bill['frequence_recurrence'] == 'CONTRAT' ? 'Facture de contrat • ' : ''}'
+                          'Réf. ${bill['reference'] ?? '—'} • Échéance : ${_jour(bill['date_limite'])}'
+                          '${bill['facture_precedente_id'] == null ? '' : ' · Suite de ${_referenceFactureLiee(bill)}'}'
+                          ' · ${_resumeMontantsFacture(bill)}',
+                      balance:
+                          'Reste : ${_montant(bill['montant_restant'])} FCFA',
+                      statusLabel: _libelleStatutFacture(bill),
+                      statusColor: _couleurStatutFacture(bill),
+                      actions: [
+                        if (_peutCreerDossierLocatif &&
+                            _nombre(bill['montant_restant']) > 0)
+                          IconButton(
+                            tooltip: 'Régler la facture',
+                            style: IconButton.styleFrom(
+                              backgroundColor: const Color(0xFFECFDF5),
+                              foregroundColor: const Color(0xFF059669),
+                              shape: const CircleBorder(),
+                            ),
+                            onPressed: () =>
+                                _enregistrerPaiement(factureInitiale: bill),
+                            icon: const Icon(
+                              Icons.payments_outlined,
+                              size: 17,
+                              color: Color(0xFF16834A),
+                            ),
                           ),
-                          if (_peutCreerDossierLocatif &&
-                              _nombre(bill['montant_restant']) > 0)
-                            IconButton(
-                              tooltip: 'Régler la facture',
-                              onPressed: () =>
-                                  _enregistrerPaiement(factureInitiale: bill),
-                              icon: const Icon(
-                                Icons.payments_outlined,
-                                size: 17,
-                                color: Color(0xFF16834A),
-                              ),
-                            ),
-                          if ((_proprietaire || _administrateur) &&
-                              bill['type_contrat'] != true &&
-                              bill['echeance_id'] == null &&
-                              _nombre(bill['montant_restant']) > 0 &&
-                              _nombre(bill['montant_paye']) == 0)
-                            IconButton(
-                              tooltip: 'Modifier la facture',
-                              onPressed: () =>
-                                  _modifierFactureImmobiliere(bill),
-                              icon: const Icon(Icons.edit_outlined, size: 17),
-                            ),
-                          if (bill['document_path']?.toString().isNotEmpty ==
-                              true)
-                            IconButton(
-                              tooltip: 'Ouvrir la facture',
-                              onPressed: () => _ouvrirDocumentLocataire(
-                                bill['document_path'].toString(),
-                              ),
-                              icon: const Icon(Icons.open_in_new, size: 16),
-                            ),
-                          Icon(
-                            ouverte
-                                ? Icons.keyboard_arrow_up
-                                : Icons.keyboard_arrow_down,
-                            size: 20,
+                        if ((_proprietaire || _administrateur) &&
+                            bill['type_contrat'] != true &&
+                            bill['echeance_id'] == null &&
+                            _nombre(bill['montant_restant']) > 0 &&
+                            _nombre(bill['montant_paye']) == 0)
+                          IconButton(
+                            tooltip: 'Modifier la facture',
+                            onPressed: () => _modifierFactureImmobiliere(bill),
+                            icon: const Icon(Icons.edit_outlined, size: 17),
                           ),
-                        ],
-                      ),
+                        if (bill['document_path']?.toString().isNotEmpty ==
+                            true)
+                          IconButton(
+                            tooltip: 'Ouvrir la facture',
+                            onPressed: () => _ouvrirDocumentLocataire(
+                              bill['document_path'].toString(),
+                            ),
+                            icon: const Icon(Icons.open_in_new, size: 16),
+                          ),
+                        Icon(
+                          ouverte
+                              ? Icons.keyboard_arrow_up
+                              : Icons.keyboard_arrow_down,
+                          size: 20,
+                        ),
+                      ],
                       onTap: () => _basculerDetailProfilLocataire(id),
                     ),
                     _tableauDetailProfilLocataire(id, lignes),
@@ -7975,6 +8132,13 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                   final path = payment['justificatif_path']?.toString();
                   final remboursementCaution =
                       payment['nature'] == 'REMBOURSEMENT_CAUTION';
+                  final factureTypeContrat =
+                      payment['facture_type_contrat'] == true;
+                  final libellePaiement = factureTypeContrat
+                      ? 'Facture type contrat · ${payment['facture_reference'] ?? ''}'
+                      : remboursementCaution
+                      ? 'Remboursement de caution'
+                      : payment['nature'] ?? 'Paiement';
                   final sensTexte = payment['sens'] == 'SORTIE' ? '−' : '+';
                   final factureLiee = payment['facture_id'] == null
                       ? null
@@ -7992,16 +8156,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                               due['id']?.toString() ==
                               payment['echeance_id']?.toString(),
                         );
-                  final dateLimitePaiement = _date(
-                    factureLiee?['date_limite'] ?? echeanceLiee?['date_limite'],
+                  final joursRetardPaiement = joursRetardPaiementImmobilier(
+                    payment,
+                    dateLimite:
+                        factureLiee?['date_limite'] ??
+                        echeanceLiee?['date_limite'],
                   );
-                  final datePaiement = _date(payment['date_paiement']);
-                  final joursRetardPaiement =
-                      dateLimitePaiement != null &&
-                          datePaiement != null &&
-                          datePaiement.isAfter(dateLimitePaiement)
-                      ? datePaiement.difference(dateLimitePaiement).inDays
-                      : 0;
                   return Column(
                     children: [
                       ListTile(
@@ -8015,7 +8175,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                           size: 18,
                         ),
                         title: Text(
-                          '${remboursementCaution ? 'Remboursement de caution' : payment['nature'] ?? 'Paiement'} · $sensTexte${_montant(payment['montant'])} FCFA',
+                          payment['sens'] == 'NEUTRE'
+                              ? libellePaiement
+                              : '$libellePaiement · $sensTexte${_montant(payment['montant'])} FCFA',
                           style: const TextStyle(fontSize: 12),
                         ),
                         subtitle: Text(
@@ -8026,6 +8188,16 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                         trailing: Wrap(
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
+                            if (factureTypeContrat &&
+                                payment['sens'] == 'NEUTRE')
+                              _badge(
+                                payment['statut'] == 'PAYEE'
+                                    ? 'Réglée'
+                                    : 'Non réglée',
+                                payment['statut'] == 'PAYEE'
+                                    ? const Color(0xFF16A34A)
+                                    : const Color(0xFFD97706),
+                              ),
                             if (remboursementCaution &&
                                 payment['sens'] == 'SORTIE')
                               _badge('Remboursé', const Color(0xFFDC2626))
@@ -8066,6 +8238,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                                 : payment['nature']?.toString() ?? 'Paiement',
                           ),
                           ('Date', _jour(payment['date_paiement'])),
+                          if (_nombre(payment['jours_retard_renouvellement']) >
+                              0)
+                            (
+                              'Renouvellement en retard',
+                              '${_nombre(payment['jours_retard_renouvellement'])} jour(s)',
+                            ),
                           (
                             'Montant',
                             '$sensTexte${_montant(payment['montant'])} FCFA',
@@ -8398,7 +8576,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         ],
       ),
       'Contrats' => contractsPanel(),
-      'Échéances' => duePanel(),
+      'Échéances' when _peutVoirEcheancesLocataires => duePanel(),
       'Paiements' => paymentsPanel(),
       'Reçus' => recusPanel(),
       'Factures et charges' => invoicesPanel(),
@@ -8751,7 +8929,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 for (final tab in [
                   ('Historique', Icons.schedule),
                   ('Contrats', Icons.description_outlined),
-                  if (!_gestionnaire) ('Échéances', Icons.event_outlined),
+                  if (_peutVoirEcheancesLocataires)
+                    ('Échéances', Icons.event_outlined),
                   if (!_gestionnaire) ('Paiements', Icons.payments_outlined),
                   ('Factures et charges', Icons.request_quote_outlined),
                   ('Reçus', Icons.receipt_long_outlined),
@@ -8922,8 +9101,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                       locataire['date_sortie'] == null &&
                       contratAProlonger != null
                 ? FilledButton.icon(
-                    onPressed: () =>
-                        _prolongerContratImmobilier(contratAProlonger!),
+                    onPressed: renouvellementAutorise
+                        ? () => _prolongerContratImmobilier(contratAProlonger!)
+                        : null,
                     icon: const Icon(Icons.autorenew, size: 15),
                     label: const Text('Renouveler le contrat'),
                   )
@@ -8951,6 +9131,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       _profilLocataireLigneKeys.putIfAbsent(id, GlobalKey.new);
 
   void _ouvrirLigneProfilLocataire(String onglet, String id) {
+    if (onglet == 'Échéances' && !_peutVoirEcheancesLocataires) {
+      return;
+    }
     setState(() {
       _ongletProfilLocataire = onglet;
       _contratProfilOuvertId = id;
@@ -9777,7 +9960,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       ),
       subtitle: Text(
         '${remboursementCaution ? 'Remboursement de caution' : row['nature'] ?? 'Paiement'} · ${_jour(row['date_paiement'])} · ${row['mode_paiement'] ?? ''}'
-        '${reference == null || reference.isEmpty ? '' : ' · $reference'}',
+        '${reference == null || reference.isEmpty ? '' : ' · $reference'}'
+        '${_joursRetardPaiement(row) > 0 ? '\nPayé avec ${_joursRetardPaiement(row)} j de retard' : ''}',
       ),
       trailing: Column(
         mainAxisSize: MainAxisSize.min,
@@ -10100,6 +10284,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             ' · Réf. ${row['reference'] ?? '—'}'
             '${row['type_contrat'] == true || row['frequence_recurrence'] == 'CONTRAT' ? ' · Facture de contrat' : ''}'
             '${row['facture_precedente_id'] == null ? '' : ' · Suite de ${_referenceFactureLiee(row)}'}'
+            ' · Paiement par ${libellePayeurFacture(row['payeur'])}'
             ' · ${_resumeMontantsFacture(row)}',
           ),
           trailing: Wrap(
@@ -10413,22 +10598,25 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          CheckboxListTile(
-            contentPadding: EdgeInsets.zero,
-            dense: true,
-            value: _afficherClotureLocataire,
-            onChanged: _enregistrement
-                ? null
-                : (value) => rafraichir(() {
-                    _afficherClotureLocataire = value ?? false;
-                    _erreurClotureLocataire = null;
-                  }),
-            title: const Text(
-              'Résiliation ou rupture anticipée',
-              style: TextStyle(fontWeight: FontWeight.w800),
-            ),
-            subtitle: const Text(
-              'Conserver le contrat dans l’historique et clôturer le profil.',
+          Material(
+            type: MaterialType.transparency,
+            child: CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _afficherClotureLocataire,
+              onChanged: _enregistrement
+                  ? null
+                  : (value) => rafraichir(() {
+                      _afficherClotureLocataire = value ?? false;
+                      _erreurClotureLocataire = null;
+                    }),
+              title: const Text(
+                'Résiliation ou rupture anticipée',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              subtitle: const Text(
+                'Conserver le contrat dans l’historique et clôturer le profil.',
+              ),
             ),
           ),
           if (_afficherClotureLocataire) ...[
@@ -10562,11 +10750,14 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         if (row['facture_precedente_id'] != null)
           ('Facture précédente', _referenceFactureLiee(row)),
         ('Nature', _natureFacture(row)),
+        ('Paiement par', libellePayeurFacture(row['payeur'])),
         ('Libellé', row['libelle']?.toString() ?? ''),
         ('Montant', '${_montant(row['montant'])} FCFA'),
         ('Montant payé', '${_montant(row['montant_paye'])} FCFA'),
         ('Reste à payer', '${_montant(row['montant_restant'])} FCFA'),
         ('Date limite', _jour(row['date_limite'])),
+        if (row['date_paiement'] != null)
+          ('Date de paiement', _jour(row['date_paiement'])),
         ('Statut', row['statut']?.toString() ?? 'À venir'),
       ],
     );
@@ -10627,6 +10818,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     required List<Map<String, dynamic>> documents,
     String onglet = 'Historique',
   }) async {
+    if (onglet == 'Échéances' && !_peutVoirEcheancesLocataires) return;
     final events =
         <({DateTime? date, String type, String details, String amount})>[];
 
@@ -10656,6 +10848,16 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             : 'Attendu ${_montant(contract['montant_total_attendu'])} FCFA\n'
                   'Versé ${_montant(contract['montant_verse'])} FCFA · reste ${_montant(contract['montant_restant'])} FCFA',
       );
+      if (contract['renouvellement_effectue_le'] != null) {
+        final retard = _nombre(contract['jours_retard_renouvellement']);
+        addEvent(
+          date: contract['renouvellement_effectue_le'],
+          type: 'Renouvellement',
+          details:
+              'Fin du contrat précédent : ${_jour(contract['renouvellement_fin_precedente'])}'
+              '${retard > 0 ? ' · Renouvelé en retard : $retard jour(s)' : ' · Sans retard'}',
+        );
+      }
       if (contract['date_cloture'] != null) {
         addEvent(
           date: contract['date_cloture'],
@@ -10675,13 +10877,14 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         type: 'Paiement',
         details:
             '${remboursementCaution ? 'Remboursement de caution' : payment['nature'] ?? 'Paiement'} · ${payment['mode_paiement'] ?? 'Mode non renseigné'}'
-            '${reference?.isNotEmpty == true ? ' · Réf. $reference' : ''}',
+            '${reference?.isNotEmpty == true ? ' · Réf. $reference' : ''}'
+            '${_joursRetardPaiement(payment) > 0 ? ' · Payé avec ${_joursRetardPaiement(payment)} j de retard' : ''}',
         amount:
             '${payment['sens'] == 'SORTIE' ? '−' : '+'}${_montant(payment['montant'])} FCFA',
       );
     }
     for (final due
-        in !_gestionnaire && onglet == 'Échéances'
+        in _peutVoirEcheancesLocataires && onglet == 'Échéances'
             ? dues
             : <Map<String, dynamic>>[]) {
       addEvent(
@@ -10947,11 +11150,20 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       ..sort(
         (a, b) => '${b['date_depense']}'.compareTo('${a['date_depense']}'),
       );
-    final depenseSelectionnee =
-        rows
-            .where((row) => row['id']?.toString() == _depenseSelectionneeId)
-            .firstOrNull ??
-        rows.firstOrNull;
+    final selectionExplicite = rows
+        .where((row) => row['id']?.toString() == _depenseSelectionneeId)
+        .firstOrNull;
+    final depenseSelectionnee = selectionExplicite ?? rows.firstOrNull;
+    final indexSelectionne = selectionExplicite == null
+        ? -1
+        : rows.indexOf(selectionExplicite);
+
+    void selectionner(String? id) {
+      setState(() => _depenseSelectionneeId = id);
+      _defilerVersDepensesMobile(
+        id == null ? _depensesListeMobileKey : _depenseApercuMobileKey,
+      );
+    }
 
     String libelleStatut(Map<String, dynamic> row) =>
         switch (row['statut_validation']) {
@@ -10967,7 +11179,8 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           _ => const Color(0xFF16A34A),
         };
 
-    Widget listeDepenses(double hauteur) => SizedBox(
+    Widget listeDepenses(double hauteur, {bool compact = false}) => SizedBox(
+      key: _depensesListeMobileKey,
       height: hauteur,
       child: Card(
         clipBehavior: Clip.antiAlias,
@@ -11017,7 +11230,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                         final row = rows[index];
                         final id = row['id']?.toString();
                         final selected =
-                            id == depenseSelectionnee?['id']?.toString();
+                            id ==
+                            (compact
+                                    ? selectionExplicite
+                                    : depenseSelectionnee)?['id']
+                                ?.toString();
                         return Card(
                           margin: EdgeInsets.zero,
                           color: selected
@@ -11032,6 +11249,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                             ),
                           ),
                           child: ListTile(
+                            key: ValueKey('depense-liste-$id'),
                             dense: true,
                             selected: selected,
                             contentPadding: const EdgeInsets.symmetric(
@@ -11086,8 +11304,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                                 _badge(libelleStatut(row), couleurStatut(row)),
                               ],
                             ),
-                            onTap: () =>
-                                setState(() => _depenseSelectionneeId = id),
+                            onTap: () => selectionner(id),
                           ),
                         );
                       },
@@ -11098,7 +11315,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       ),
     );
 
-    Widget detailDepense(double hauteur) => SizedBox(
+    Widget detailDepense(
+      double hauteur, {
+      bool afficherNavigation = false,
+      Key? key,
+    }) => SizedBox(
+      key: key,
       height: hauteur,
       child: Card(
         clipBehavior: Clip.antiAlias,
@@ -11141,6 +11363,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 ),
               )
             : SingleChildScrollView(
+                key: ValueKey('depense-detail-${depenseSelectionnee['id']}'),
                 padding: const EdgeInsets.all(16),
                 child: Builder(
                   builder: (context) {
@@ -11165,6 +11388,46 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (afficherNavigation) ...[
+                          Row(
+                            children: [
+                              IconButton(
+                                tooltip: 'Dépense précédente',
+                                onPressed: indexSelectionne > 0
+                                    ? () => selectionner(
+                                        rows[indexSelectionne - 1]['id']
+                                            ?.toString(),
+                                      )
+                                    : null,
+                                icon: const Icon(Icons.chevron_left),
+                              ),
+                              Text(
+                                '${indexSelectionne + 1} / ${rows.length}',
+                                style: const TextStyle(
+                                  color: Color(0xFF697386),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Dépense suivante',
+                                onPressed: indexSelectionne < rows.length - 1
+                                    ? () => selectionner(
+                                        rows[indexSelectionne + 1]['id']
+                                            ?.toString(),
+                                      )
+                                    : null,
+                                icon: const Icon(Icons.chevron_right),
+                              ),
+                              const Spacer(),
+                              IconButton(
+                                tooltip: 'Fermer l’aperçu de la dépense',
+                                onPressed: () => selectionner(null),
+                                icon: const Icon(Icons.close),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                         Row(
                           children: [
                             const CircleAvatar(
@@ -11416,9 +11679,15 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             if (compact) {
               return Column(
                 children: [
-                  listeDepenses(300),
-                  const SizedBox(height: 10),
-                  detailDepense(500),
+                  if (selectionExplicite != null) ...[
+                    detailDepense(
+                      500,
+                      afficherNavigation: true,
+                      key: _depenseApercuMobileKey,
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  listeDepenses(300, compact: true),
                 ],
               );
             }
@@ -11434,6 +11703,22 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         ),
       ],
     );
+  }
+
+  void _defilerVersDepensesMobile(GlobalKey cible) {
+    if (MediaQuery.sizeOf(context).width >= 760) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final contexteCible = cible.currentContext;
+      if (!mounted || contexteCible == null) return;
+      unawaited(
+        Scrollable.ensureVisible(
+          contexteCible,
+          alignment: 0,
+          duration: const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    });
   }
 
   Widget _accesFinanceGestionnaire() => Container(
@@ -11493,7 +11778,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           ],
         ),
         const SizedBox(height: 8),
-        contenu,
+        Material(type: MaterialType.transparency, child: contenu),
       ],
     ),
   );
@@ -11673,59 +11958,30 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     );
   }
 
-  DateTimeRange _bornesStats() {
-    if (_periodePersonnalisee != null && _periodeStats == 'Personnalisée') {
-      return DateTimeRange(
-        start: debutDateCameroun(_periodePersonnalisee!.start),
-        end: debutDateCameroun(_periodePersonnalisee!.end),
-      );
-    }
-    final now = heureCameroun(DateTime.now());
-    final today = DateTime(now.year, now.month, now.day);
-    switch (_periodeStats) {
-      case 'Aujourd’hui':
-        return DateTimeRange(start: today, end: today);
-      case 'Cette semaine':
-        final start = today.subtract(Duration(days: today.weekday - 1));
-        return DateTimeRange(
-          start: start,
-          end: start.add(const Duration(days: 6)),
-        );
-      case 'Mois précédent':
-        final start = DateTime(today.year, today.month - 1);
-        return DateTimeRange(
-          start: start,
-          end: DateTime(today.year, today.month, 0),
-        );
-      case 'Ce trimestre':
-        final month = ((today.month - 1) ~/ 3) * 3 + 1;
-        final start = DateTime(today.year, month);
-        return DateTimeRange(
-          start: start,
-          end: DateTime(today.year, month + 3, 0),
-        );
-      case 'Cette année':
-        return DateTimeRange(
-          start: DateTime(today.year),
-          end: DateTime(today.year, 12, 31),
-        );
-      case 'Année précédente':
-        return DateTimeRange(
-          start: DateTime(today.year - 1),
-          end: DateTime(today.year - 1, 12, 31),
-        );
-      case 'Année sélectionnée':
-        final year = _anneeStats ?? today.year;
-        return DateTimeRange(
-          start: DateTime(year),
-          end: DateTime(year, 12, 31),
-        );
-      default:
-        return DateTimeRange(
-          start: DateTime(today.year, today.month),
-          end: DateTime(today.year, today.month + 1, 0),
-        );
-    }
+  DateTimeRange _bornesStats() => bornesStatistiquesImmobilier(
+    periode: _periodeStats,
+    instant: DateTime.now(),
+    annee: _anneeStats,
+    personnalisee: _periodePersonnalisee,
+    decalage: _decalagePeriodeStats,
+  );
+
+  void _decalerPeriodeStats(int direction) {
+    final periode = _bornesStats();
+    if (direction < 0 && !peutReculerStatistiquesImmobilier(periode)) return;
+    setState(() {
+      if (const {
+        'Cette année',
+        'Année précédente',
+        'Année sélectionnée',
+      }.contains(_periodeStats)) {
+        _anneeStats = periode.start.year + direction;
+        _periodeStats = 'Année sélectionnée';
+        _decalagePeriodeStats = 0;
+      } else {
+        _decalagePeriodeStats += direction;
+      }
+    });
   }
 
   DateTimeRange? _periodeOccupationLocataire(
@@ -11877,8 +12133,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
   bool _dansPeriode(Object? value, DateTimeRange range) {
     final date = _date(value);
     if (date == null) return false;
-    final jour = DateTime(date.year, date.month, date.day);
-    return !jour.isBefore(range.start) && !jour.isAfter(range.end);
+    return dateDansPeriodeStatistiquesImmobilier(date, range);
   }
 
   bool _respecteFiltres(Map<String, dynamic> row) {
@@ -11908,6 +12163,26 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       )
       .toList();
 
+  List<Map<String, dynamic>> _statsLoyersAttendus(DateTimeRange range) =>
+      mensualitesLoyersStatistiques(
+            contrats: _contrats,
+            factures: _factures,
+            logements: _logements,
+          )
+          .where(
+            (mois) =>
+                _dansPeriode(mois['periode_fin'], range) &&
+                _respecteFiltres(mois),
+          )
+          .toList();
+
+  int _loyersEncaissesStats(List<Map<String, dynamic>> paiements) => _somme(
+    paiements
+        .where((p) => p['nature'] == 'LOYER' && p['sens'] == 'ENTREE')
+        .toList(),
+    'montant',
+  );
+
   List<Map<String, dynamic>> _statsFactures(DateTimeRange range) => _factures
       .where(
         (f) => _dansPeriode(f['date_limite'], range) && _respecteFiltres(f),
@@ -11927,11 +12202,17 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
 
   Future<void> _choisirPeriodeStats() async {
     final now = heureCameroun(DateTime.now());
+    final periode = _bornesStats();
     final value = await showDateRangePicker(
       context: context,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(now.year + 5),
-      initialDateRange: _periodePersonnalisee ?? _bornesStats(),
+      firstDate: DateTime(premiereAnneeStatistiquesImmobilier),
+      lastDate: DateTime(
+        periode.end.year > now.year + 5 ? periode.end.year : now.year + 5,
+        12,
+        31,
+      ),
+      currentDate: DateTime(now.year, now.month, now.day),
+      initialDateRange: periode,
       helpText: 'Période des statistiques immobilières',
       saveText: 'APPLIQUER',
     );
@@ -11940,6 +12221,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         _periodePersonnalisee = value;
         _periodeStats = 'Personnalisée';
         _anneeStats = null;
+        _decalagePeriodeStats = 0;
       });
     }
   }
@@ -11951,8 +12233,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final receipts = _statsPaiements(period);
     final bills = _statsFactures(period);
     final costs = _statsDepenses(period);
-    final expectedRent = _somme(dues, 'montant_attendu');
+    final loyersAttendus = _statsLoyersAttendus(period);
+    final expectedRent = _somme(loyersAttendus, 'montant_attendu');
     final rentPaidByDue = _somme(dues, 'montant_paye');
+    final rentCollected = _loyersEncaissesStats(receipts);
     final rentOutstanding = _somme(dues, 'montant_restant');
     final rentLate = _somme(
       dues
@@ -12095,9 +12379,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       (total, unit) => total + _perteVacanceLogement(unit, period),
     );
     final estimatedRentLoss = vacancyLoss + rentLate;
-    final recovery = expectedRent == 0
+    final expectedByDue = _somme(dues, 'montant_attendu');
+    final recovery = expectedByDue == 0
         ? 0.0
-        : rentPaidByDue / expectedRent * 100;
+        : rentPaidByDue / expectedByDue * 100;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -12111,10 +12396,14 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         Wrap(
           spacing: 8,
           runSpacing: 6,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text(
-              'Période : ${_jour(period.start)} – ${_jour(period.end)}',
-              style: const TextStyle(fontWeight: FontWeight.w700),
+            NavigationPeriodeStatistiques(
+              periode: period,
+              onPrecedente: peutReculerStatistiquesImmobilier(period)
+                  ? () => _decalerPeriodeStats(-1)
+                  : null,
+              onSuivante: () => _decalerPeriodeStats(1),
             ),
             OutlinedButton.icon(
               onPressed: _exporterPdfStats,
@@ -12144,7 +12433,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           ),
           _carteStat(
             titre: 'Loyers encaissés',
-            valeur: '${_montant(rentPaidByDue)} FCFA',
+            valeur: '${_montant(rentCollected)} FCFA',
             icone: Icons.check_circle_outline,
             couleur: const Color(0xFF16A34A),
             onTap: () => setState(() => _section = 'Locataires'),
@@ -12355,9 +12644,9 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         const SizedBox(height: 12),
         _comparaisonPeriode(period),
         const SizedBox(height: 12),
-        _tableauImmeubles(period),
+        _tableauImmeubles(period, loyersAttendus),
         const SizedBox(height: 12),
-        _tableauLogements(period),
+        _tableauLogements(period, loyersAttendus),
         const SizedBox(height: 12),
         _classements(period),
         const SizedBox(height: 12),
@@ -12384,14 +12673,16 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             label: 'Période',
             value: _periodeStats,
             width: 220,
-            items: const [
+            items: [
               'Aujourd’hui',
               'Cette semaine',
               'Ce mois',
               'Mois précédent',
               'Ce trimestre',
               'Cette année',
-              'Année précédente',
+              if (heureCameroun(DateTime.now()).year >
+                  premiereAnneeStatistiquesImmobilier)
+                'Année précédente',
               'Année sélectionnée',
               'Personnalisée',
             ],
@@ -12402,7 +12693,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 setState(() {
                   _periodeStats = value;
                   _periodePersonnalisee = null;
-                  _anneeStats = null;
+                  _anneeStats = value == 'Année sélectionnée'
+                      ? heureCameroun(DateTime.now()).year
+                      : null;
+                  _decalagePeriodeStats = 0;
                 });
               }
             },
@@ -12413,12 +12707,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             width: 170,
             items: <int?>[
               null,
-              for (
-                var year = heureCameroun(DateTime.now()).year;
-                year >= 2000;
-                year--
-              )
-                year,
+              ...anneesDisponiblesDansFiltres(
+                derniereAnnee:
+                    _bornesStats().end.year > heureCameroun(DateTime.now()).year
+                    ? _bornesStats().end.year
+                    : heureCameroun(DateTime.now()).year,
+              ),
             ],
             onChanged: (value) {
               if (value == null) return;
@@ -12426,6 +12720,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 _anneeStats = value;
                 _periodeStats = 'Année sélectionnée';
                 _periodePersonnalisee = null;
+                _decalagePeriodeStats = 0;
               });
             },
           ),
@@ -12511,6 +12806,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
               _periodeStats = 'Ce mois';
               _periodePersonnalisee = null;
               _anneeStats = null;
+              _decalagePeriodeStats = 0;
               _filtreImmeuble = null;
               _filtreLogement = null;
               _filtreLocataire = null;
@@ -12743,7 +13039,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     );
   }
 
-  Widget _tableauImmeubles(DateTimeRange period) {
+  Widget _tableauImmeubles(
+    DateTimeRange period,
+    List<Map<String, dynamic>> loyersAttendus,
+  ) {
     final payments = _statsPaiements(period);
     final costs = _statsDepenses(period);
     final lines = <Map<String, Object?>>[];
@@ -12812,7 +13111,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 d['immeuble_id']?.toString() == building['id']?.toString(),
           )
           .fold<int>(0, (s, d) => s + _nombre(d['montant']));
-      final expected = _somme(dueRows, 'montant_attendu');
+      final expected = _somme(
+        loyersAttendus
+            .where((m) => unitIds.contains(m['logement_id']?.toString()))
+            .toList(),
+        'montant_attendu',
+      );
       final remaining = _somme(dueRows, 'montant_restant');
       final lateRent = _somme(
         dueRows
@@ -12862,9 +13166,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         'expense': expense,
         'net': net,
         'margin': paid == 0 ? 0.0 : net / paid * 100,
-        'recovery': expected == 0
+        'recovery': _somme(dueRows, 'montant_attendu') == 0
             ? 0.0
-            : _somme(dueRows, 'montant_paye') / expected * 100,
+            : _somme(dueRows, 'montant_paye') /
+                  _somme(dueRows, 'montant_attendu') *
+                  100,
       });
     }
     final total = <String, Object?>{
@@ -12943,7 +13249,10 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     );
   }
 
-  Widget _tableauLogements(DateTimeRange period) {
+  Widget _tableauLogements(
+    DateTimeRange period,
+    List<Map<String, dynamic>> loyersAttendus,
+  ) {
     final payments = _statsPaiements(period);
     final costs = _statsDepenses(period);
     final dueRows = _statsEcheances(period);
@@ -12993,7 +13302,12 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       final expense = costs
           .where((row) => row['logement_id']?.toString() == id)
           .fold<int>(0, (total, row) => total + _nombre(row['montant']));
-      final expected = _somme(unitDueRows, 'montant_attendu');
+      final expected = _somme(
+        loyersAttendus
+            .where((m) => m['logement_id']?.toString() == id)
+            .toList(),
+        'montant_attendu',
+      );
       final unpaid = _somme(unitDueRows, 'montant_restant');
       final lateRent = _somme(
         unitDueRows
@@ -13295,11 +13609,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             data: [
               [
                 'Loyers attendus',
-                '${_montant(_somme(dues, 'montant_attendu'))} FCFA',
+                '${_montant(_somme(_statsLoyersAttendus(period), 'montant_attendu'))} FCFA',
               ],
               [
                 'Loyers encaissés',
-                '${_montant(_somme(dues, 'montant_paye'))} FCFA',
+                '${_montant(_loyersEncaissesStats(payments))} FCFA',
               ],
               [
                 'Loyers impayés',
@@ -13398,8 +13712,11 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       final rows = <List<Object?>>[
         ['Période', '${_jour(period.start)} - ${_jour(period.end)}'],
         ['Propriétaire', _titreProprietaire(_proprietaireId)],
-        ['Loyers attendus', _somme(dues, 'montant_attendu')],
-        ['Loyers encaissés', _somme(dues, 'montant_paye')],
+        [
+          'Loyers attendus',
+          _somme(_statsLoyersAttendus(period), 'montant_attendu'),
+        ],
+        ['Loyers encaissés', _loyersEncaissesStats(payments)],
         ['Loyers restant à payer', _somme(dues, 'montant_restant')],
         [
           'Revenus immobiliers',
@@ -15916,6 +16233,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     String? observations,
     String? documentPath,
     String? libelleInitial,
+    String? payeur,
   }) async {
     final locataireId = locataire['id']?.toString();
     if (locataireId == null || montant <= 0) {
@@ -15987,7 +16305,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                 'Paiement réparti sur plusieurs échéances.'
           : observations;
 
-      if (facture != null) {
+      if (facture != null && payeur == null) {
         await Supa.enregistrerPaiementImmobilier(
           cleOperation: const Uuid().v4(),
           proprietaireId: _responsable(locataire),
@@ -16016,6 +16334,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             'locataire_id': locataireId,
             'logement_id': locataire['logement_id'],
             'nature': 'LOYER',
+            'payeur': payeur ?? facture?['payeur'] ?? 'LOCATAIRE',
             'echeance_id': echeance['id'],
             'libelle': libelle,
             'periode_debut': periodeDebut.toIso8601String().split('T').first,
@@ -16459,6 +16778,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
       text: donneesExistantes['montant_recu']?.toString() ?? '',
     );
     String nature = donneesExistantes['nature']?.toString() ?? 'EAU';
+    String payeur = donneesExistantes['payeur']?.toString() ?? 'LOCATAIRE';
     String? tenantId = locatairePreselectionne['id']?.toString();
     String recurrence =
         actionExistante?['type_action'] == 'FACTURE_RECURRENTE_CREER'
@@ -16501,6 +16821,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
     final factureOuverteInitiale = _facturesOuvertesLocataire(tenantId);
     if (actionExistante == null && factureOuverteInitiale.isNotEmpty) {
       final facture = factureOuverteInitiale.first;
+      payeur = facture['payeur']?.toString() ?? 'LOCATAIRE';
       final natureFacture = facture['nature']?.toString();
       if (const {
         'LOYER',
@@ -16687,6 +17008,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           justificatifPath: receiptPath,
           documentPath: path,
           libelleInitial: label.text.trim(),
+          payeur: payeur,
           observations: 'Règlement de l’échéance du ${_jour(due)}',
         );
         return;
@@ -16715,6 +17037,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             'locataire_id': tenantId,
             'logement_id': tenant['logement_id'],
             'nature': nature,
+            'payeur': payeur,
             'type_contrat': factureTypeContrat,
             if (facturePourEcheance && echeanceId != null)
               'echeance_id': echeanceId,
@@ -16759,6 +17082,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             'locataire_id': tenantId,
             'logement_id': tenant['logement_id'],
             'nature': nature,
+            'payeur': payeur,
             'type_contrat': factureTypeContrat,
             if (facturePourEcheance && echeanceId != null)
               'echeance_id': echeanceId,
@@ -16793,6 +17117,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           actionExistante['id'].toString(),
           {
             'nature': nature,
+            'payeur': payeur,
             'libelle': label.text.trim(),
             'montant': value,
             'document_path': path,
@@ -16826,6 +17151,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
             'locataire_id': tenantId,
             'logement_id': tenant['logement_id'],
             'nature': nature,
+            'payeur': payeur,
             'type_contrat': factureTypeContrat,
             if (facturePourEcheance && echeanceId != null)
               'echeance_id': echeanceId,
@@ -16867,6 +17193,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
           montant: value,
           frequence: recurrence,
           documentPath: path,
+          payeur: payeur,
         );
       }
     }
@@ -16920,6 +17247,7 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
         'locataire_id': tenantId,
         'logement_id': tenant['logement_id'],
         'nature': nature,
+        'payeur': payeur,
         'type_contrat': factureTypeContrat,
         if (facturePourEcheance && echeanceId != null)
           'echeance_id': echeanceId,
@@ -17044,11 +17372,14 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                           amountReceived.clear();
                           final ouvertes = _facturesOuvertesLocataire(v);
                           if (ouvertes.isEmpty) {
+                            payeur = 'LOCATAIRE';
                             amount.clear();
                             label.clear();
                             nature = 'EAU';
                           } else {
                             final facture = ouvertes.first;
+                            payeur =
+                                facture['payeur']?.toString() ?? 'LOCATAIRE';
                             final natureFacture = facture['nature']?.toString();
                             if (const {
                               'LOYER',
@@ -17174,6 +17505,13 @@ class _ImmobilierPageState extends State<ImmobilierPage> {
                         ),
                       ),
                     ],
+                    const SizedBox(height: 10),
+                    ChoixPayeurFacture(
+                      valeur: payeur,
+                      onChanged: saving
+                          ? null
+                          : (value) => refresh(() => payeur = value),
+                    ),
                     const SizedBox(height: 10),
                     DropdownButtonFormField<String>(
                       initialValue: nature,

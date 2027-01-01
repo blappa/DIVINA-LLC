@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'heure_cameroun.dart';
+import 'filtres_dates.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -344,7 +345,13 @@ class CarteChiffreAffaires extends StatelessWidget {
                   IconButton(
                     key: const ValueKey('navigation_ca_precedente'),
                     tooltip: 'Période précédente',
-                    onPressed: onPrecedent,
+                    onPressed:
+                        periodePrecedenteDisponibleDansFiltres(
+                          debutPeriode,
+                          periode,
+                        )
+                        ? onPrecedent
+                        : null,
                     icon: const Icon(Icons.chevron_left),
                     style: IconButton.styleFrom(
                       foregroundColor: Colors.white70,
@@ -537,7 +544,13 @@ class CalendrierChiffreAffaires extends StatelessWidget {
                     child: Tooltip(
                       message: 'Mois précédent',
                       child: GestureDetector(
-                        onTap: onMoisPrecedent,
+                        onTap:
+                            periodePrecedenteDisponibleDansFiltres(
+                              premierDuMois,
+                              'Mois',
+                            )
+                            ? onMoisPrecedent
+                            : null,
                         child: Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
@@ -2901,9 +2914,9 @@ class _HistoriqueMouvementsTresorierieState
   Future<void> _choisirPeriodeCommandes() async {
     final periode = await showDateRangePicker(
       context: context,
-      firstDate: DateTime(1970),
+      firstDate: premiereDateFiltres,
       lastDate: DateTime(2100),
-      initialDateRange: _periodeCommandes,
+      initialDateRange: bornerPeriodeFiltre(_periodeCommandes),
       helpText: 'Période des commandes',
       saveText: 'VALIDER',
     );

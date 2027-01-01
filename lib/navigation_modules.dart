@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'app.dart';
 import 'cadre_navigation.dart';
 import 'immobilier.dart';
+import 'communication.dart';
 import 'supabase_service.dart';
 import 'avatar_profil.dart';
 import 'cloche_alertes.dart';
@@ -223,6 +224,15 @@ class _NavigationModulesState extends State<NavigationModules>
                           },
                         ),
                     ],
+                    MenuCommunication(
+                      selection: section,
+                      onSelected: (titre) {
+                        CadreNavigation.fermerMenu(context, dansCadre: true);
+                        CadreNavigation.revenirPageInitiale(context);
+                        refresh(() => section = titre);
+                        CadreNavigation.actualiserMenu(context);
+                      },
+                    ),
                   ],
                 ),
               ),
@@ -232,11 +242,17 @@ class _NavigationModulesState extends State<NavigationModules>
                 : immobilierDisponible
                 ? NavigationNotifications(
                     role: role,
-                    child: ImmobilierPage(
-                      key: ValueKey(section),
-                      role: role,
-                      section: section,
-                    ),
+                    child: categorieMenuCommunication(section) != null
+                        ? CommunicationPage(
+                            key: ValueKey(section),
+                            role: role,
+                            categorie: categorieMenuCommunication(section)!,
+                          )
+                        : ImmobilierPage(
+                            key: ValueKey(section),
+                            role: role,
+                            section: section,
+                          ),
                   )
                 : const Center(
                     child: Text(

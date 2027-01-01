@@ -16,6 +16,7 @@ import 'push_service.dart';
 import 'notifications_employes.dart';
 import 'notifications_demandes_code_barres.dart';
 import 'immobilier.dart';
+import 'communication.dart';
 import 'reimpression_etiquettes.dart';
 import 'simulation_objectif.dart';
 import 'supabase_service.dart';
@@ -306,12 +307,10 @@ class _NavigationNotificationsState extends State<NavigationNotifications>
           notificationInitialeId: donnees['notification_id']?.toString(),
         );
       } else if (type == 'immobilier_annonce') {
-        destination = ImmobilierPage(
+        destination = CommunicationPage(
           role: widget.role,
-          section: 'Annonce et Notification',
-          proprietaireInitialId: donnees['proprietaire_id']?.toString(),
-          annonceInitialeId: id,
-          categorieAnnonceInitiale: donnees['categorie']?.toString(),
+          elementInitialId: id,
+          categorie: donnees['categorie']?.toString() ?? 'ANNONCE',
         );
       } else if (type == 'immobilier_recu') {
         destination = ImmobilierPage(

@@ -23,6 +23,7 @@ import 'publicites.dart';
 import 'promotions.dart';
 import 'recherche_article.dart';
 import 'immobilier.dart';
+import 'communication.dart';
 
 class GestionnairePage extends StatefulWidget {
   const GestionnairePage({
@@ -474,13 +475,26 @@ class _GestionnairePageState extends State<GestionnairePage>
           ),
         );
         return;
+      case 'Annonce':
+      case 'Notification':
+      case 'Autre':
+      case 'Annonce et Notification':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (_) => CommunicationPage(
+              role: 'GESTIONNAIRE',
+              categorie: categorieMenuCommunication(entree) ?? 'ANNONCE',
+            ),
+          ),
+        );
+        return;
       case 'Immobilier':
       case 'Tableau de bord immobilier':
       case 'Immeubles et logements':
       case 'Locataires':
       case 'Dépenses et charges':
       case 'Dépenses immobilières':
-      case 'Annonce et Notification':
       case 'Statistiques immobilières':
         await Navigator.push(
           context,
@@ -744,6 +758,10 @@ class _GestionnairePageState extends State<GestionnairePage>
               if (_immobilierDisponible ||
                   !_verificationAccesImmobilierConfirmee)
                 _blocNavigationImmobilier(),
+              MenuCommunication(
+                onSelected: (entree) =>
+                    unawaited(ouvrirMenuGestionnaire(entree)),
+              ),
             ],
           ),
         ),
