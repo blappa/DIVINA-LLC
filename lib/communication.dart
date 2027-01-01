@@ -3,9 +3,11 @@ import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'apercu_document_immobilier.dart';
+import 'document_notification_automatique.dart';
 import 'heure_cameroun.dart';
 import 'messages_erreur.dart';
 import 'supabase_service.dart';
@@ -695,7 +697,13 @@ class _CommunicationPageState extends State<CommunicationPage> {
                 ],
                 const SizedBox(height: 10),
                 Expanded(
-                  child: (item['document_path']?.toString() ?? '').isEmpty
+                  child: item['source'] != 'COMMUNICATION'
+                      ? ApercuNotificationAutomatique(
+                          key: ValueKey(_cle(item)),
+                          source: item['source'].toString(),
+                          id: item['id'].toString(),
+                        )
+                      : (item['document_path']?.toString() ?? '').isEmpty
                       ? Container(
                           alignment: Alignment.center,
                           decoration: BoxDecoration(
@@ -1189,6 +1197,161 @@ class _CommunicationPageState extends State<CommunicationPage> {
     );
     if (ok == true && mounted) await _charger(discret: true);
   }
+}
+
+class ApercuNotificationAutomatique extends StatefulWidget {
+  const ApercuNotificationAutomatique({
+    super.key,
+    required this.source,
+    required this.id,
+  });
+
+  final String source;
+  final String id;
+
+  @override
+  State<ApercuNotificationAutomatique> createState() =>
+      _ApercuNotificationAutomatiqueState();
+}
+
+class _ApercuNotificationAutomatiqueState
+    extends State<ApercuNotificationAutomatique> {
+  late Future<DocumentNotificationAutomatique> _document;
+
+  @override
+  void initState() {
+    super.initState();
+    _charger();
+  }
+
+  @override
+  void didUpdateWidget(covariant ApercuNotificationAutomatique oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.id != oldWidget.id || widget.source != oldWidget.source) {
+      _charger();
+    }
+  }
+
+  void _charger() {
+    _document = Supa.documentNotificationAutomatique(
+      widget.source,
+      widget.id,
+    ).then(DocumentNotificationAutomatique.depuisInstantane);
+  }
+
+  Future<void> _telecharger(DocumentNotificationAutomatique document) async {
+    try {
+      await Printing.sharePdf(
+        bytes: await document.creerPdf(),
+        filename: 'notification-${widget.id}.pdf',
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Export PDF impossible : ${texteErreur(error)}'),
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) => FutureBuilder<DocumentNotificationAutomatique>(
+    future: _document,
+    builder: (context, resultat) {
+      if (resultat.connectionState != ConnectionState.done) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      if (resultat.hasError) {
+        return Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Document indisponible : ${texteErreur(resultat.error!)}'),
+              TextButton(
+                onPressed: () => setState(_charger),
+                child: const Text('RÉESSAYER'),
+              ),
+            ],
+          ),
+        );
+      }
+      final document = resultat.requireData;
+      return Container(
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFE5E7EB)),
+        ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.description_outlined,
+                    color: Color(0xFF6546A0),
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Document automatique',
+                      style: TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Télécharger le document',
+                    icon: const Icon(Icons.download_outlined),
+                    onPressed: () => _telecharger(document),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      document.titre,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w900,
+                        color: Color(0xFF202637),
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    Text(
+                      'Notification automatique · ${document.dateFormatee}',
+                      style: const TextStyle(color: Color(0xFF697386)),
+                    ),
+                    for (final section in document.sections) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                        section.titre,
+                        style: const TextStyle(
+                          color: Color(0xFF6546A0),
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(section.texte, style: const TextStyle(height: 1.5)),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _ControleursFormulaireCommunication extends StatefulWidget {

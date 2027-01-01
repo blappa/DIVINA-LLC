@@ -4655,6 +4655,17 @@ class Supa {
         await client.rpc('contexte_communication') as Map,
       );
 
+  static Future<Map<String, dynamic>> documentNotificationAutomatique(
+    String source,
+    String id,
+  ) async => Map<String, dynamic>.from(
+    await client.rpc(
+          'document_notification_automatique',
+          params: {'p_source': source, 'p_id': id},
+        )
+        as Map,
+  );
+
   static Future<List<Map<String, dynamic>>> getCommunications({
     required String categorie,
     String? module,
