@@ -23,6 +23,8 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final anneeCourante = heureCameroun(DateTime.now()).year;
   var donneesLoyersAnnuels = false;
+  var avecImpayes = false;
+  final mois = heureCameroun(DateTime.now()).month.toString().padLeft(2, '0');
   setUpAll(() async {
     await Supabase.initialize(
       url: 'https://example.invalid',
@@ -31,6 +33,31 @@ void main() {
       authOptions: FlutterAuthClientOptions(pkceAsyncStorage: _Storage()),
       httpClient: MockClient((request) async {
         final Object resultat = switch (request.url.path) {
+          '/rest/v1/immobilier_locataires' when avecImpayes => [
+            {
+              'id': 'locataire',
+              'proprietaire_id': 'owner',
+              'prenom': 'Alexandra Marie',
+              'nom': 'Nom composé pour le test',
+              'telephone': '600000000',
+            },
+          ],
+          '/rest/v1/immobilier_v_echeances' when avecImpayes => [
+            for (final jour in [12, 18])
+              {
+                'id': 'due-$jour',
+                'proprietaire_id': 'owner',
+                'locataire_id': 'locataire',
+                'date_limite': '$anneeCourante-$mois-$jour',
+                'periode_debut': '$anneeCourante-$mois-$jour',
+                'periode_fin': '$anneeCourante-$mois-28',
+                'montant_attendu': 140000,
+                'montant_paye': jour == 12 ? 20000 : 0,
+                'montant_restant': jour == 12 ? 120000 : 140000,
+                'jours_retard': jour == 12 ? 8 : 0,
+                'statut': jour == 12 ? 'RETARD' : 'A_VENIR',
+              },
+          ],
           '/rest/v1/rpc/immobilier_proprietaires_accessibles' => [
             {'proprietaire_id': 'owner', 'nom': 'Propriétaire'},
           ],
@@ -84,6 +111,67 @@ void main() {
       }),
     );
   });
+
+  for (final largeur in [320, 390, 1366]) {
+    testWidgets(
+      'Impayés à $largeur px : déplier, changer, relancer et replier',
+      (tester) async {
+        avecImpayes = true;
+        addTearDown(() => avecImpayes = false);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(largeur.toDouble(), 800);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        await tester.pumpWidget(
+          MaterialApp(
+            home: ImmobilierPage(
+              role: largeur > 800 ? 'ADMINISTRATEUR' : 'PROPRIETAIRE',
+              section: 'Statistiques immobilières',
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final premiere = find.textContaining('Échéance du 12/$mois/');
+        final seconde = find.textContaining('Échéance du 18/$mois/');
+        final detail = find.text('Période couverte');
+        expect(detail, findsNothing);
+        await tester.ensureVisible(premiere);
+        await tester.pumpAndSettle();
+        await tester.tap(premiere);
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsNothing);
+        expect(detail, findsOneWidget);
+        expect(
+          find.text('12/$mois/$anneeCourante – 28/$mois/$anneeCourante'),
+          findsOneWidget,
+        );
+        expect(find.text('20 000 FCFA'), findsWidgets);
+        await tester.ensureVisible(seconde);
+        await tester.pumpAndSettle();
+        await tester.tap(seconde);
+        await tester.pumpAndSettle();
+        expect(detail, findsOneWidget);
+        expect(
+          find.text('18/$mois/$anneeCourante – 28/$mois/$anneeCourante'),
+          findsOneWidget,
+        );
+        expect(find.text('Reste à payer').hitTestable(), findsOneWidget);
+        await tester.tap(
+          find.byTooltip('Envoyer un message personnalisé').last,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Message au locataire'), findsOneWidget);
+        await tester.tap(find.text('ANNULER'));
+        await tester.pumpAndSettle();
+        expect(detail, findsOneWidget);
+        await tester.tap(seconde);
+        await tester.pumpAndSettle();
+        expect(detail, findsNothing);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   for (final role in ['ADMINISTRATEUR', 'PROPRIETAIRE']) {
     testWidgets('$role : année courante, historique et limite 2026', (

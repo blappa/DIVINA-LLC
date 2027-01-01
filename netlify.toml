@@ -33,6 +33,16 @@ Access-Control-Allow-Origin = "*"
 
 # Preserve previously published APK links without duplicating their files.
 [[redirects]]
+from = "/divina-1.0.49-arm64.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.49/app-arm64-v8a-release.apk"
+status = 302
+
+[[redirects]]
+from = "/divina-1.0.49-arm32.apk"
+to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.49/app-armeabi-v7a-release.apk"
+status = 302
+
+[[redirects]]
 from = "/divina-1.0.48-arm64.apk"
 to = "https://github.com/blappa/DIVINA-LLC/releases/download/v1.0.48/app-arm64-v8a-release.apk"
 status = 302
